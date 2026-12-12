@@ -593,7 +593,9 @@ def fake_release_source():
 
 
 @pytest.fixture
-def source_services(app_db, app_data_dir, keystore, ytdlp_tool, fake_ytdlp, sidecar_settings, fake_release_source):
+def source_services(
+    app_db, app_data_dir, keystore, ytdlp_tool, fake_ytdlp, sidecar_settings, fake_release_source
+):
     """Real services over the fake yt-dlp (installed as the active version)."""
     from frameflow.media.sources.credentials import CredentialStore
     from frameflow.media.sources.services import SourceServices
@@ -608,3 +610,48 @@ def source_services(app_db, app_data_dir, keystore, ytdlp_tool, fake_ytdlp, side
         releases=fake_release_source,
         disabled_platforms=frozenset(),
     )
+
+
+@pytest.fixture
+def downloaded_source_factory(app_db, make_source_video, source_services, job_context):
+    """Run the real download handler for a local file and return the refreshed source."""
+    from frameflow.db.repositories.sources import get_source_video
+    from frameflow.domain.enums import JobKind
+    from frameflow.media.sources.base import SourceInput, parse_source_input
+    from frameflow.media.sources.download_job import handle_download
+    from frameflow.media.sources.services import source_job_input_hash
+
+    def make(path):
+        ref = parse_source_input(SourceInput(kind="file", value=str(path)))
+        src = make_source_video(platform="local", source_ref=ref.source_ref)
+        with app_db.transaction() as tx:
+            job = create_job(
+                tx,
+                kind=JobKind.download,
+                project_id=src.project_id,
+                source_video_id=src.id,
+                input_snapshot_hash=source_job_input_hash(JobKind.download, src),
+            )
+        out = handle_download(job_context(job), services=source_services)
+        assert out.state == "completed", out
+        return get_source_video(app_db.connection(), src.id)
+
+    return make
+
+
+@pytest.fixture
+def proxy_job(app_db):
+    from frameflow.domain.enums import JobKind
+    from frameflow.media.sources.services import source_job_input_hash
+
+    def make(source):
+        with app_db.transaction() as tx:
+            return create_job(
+                tx,
+                kind=JobKind.proxy,
+                project_id=source.project_id,
+                source_video_id=source.id,
+                input_snapshot_hash=source_job_input_hash(JobKind.proxy, source),
+            )
+
+    return make

@@ -390,7 +390,7 @@ def test_startup_hooks_register_source_handlers(sidecar_settings):
 
     clear_handlers()
     with TestClient(create_app(sidecar_settings), client=("127.0.0.1", 50000)):
-        for kind in (JobKind.download, JobKind.tool_update):
+        for kind in (JobKind.download, JobKind.proxy, JobKind.tool_update):
             assert callable(get_handler(kind))
 
 

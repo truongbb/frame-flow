@@ -85,6 +85,7 @@ def source_job_input_hash(kind: JobKind, source: SourceVideo) -> str:
 
 def register_source_handlers(services: SourceServices) -> None:
     from frameflow.media.sources.download_job import handle_download
+    from frameflow.media.sources.proxy_job import handle_proxy
     from frameflow.tools.update import handle_tool_update
 
     def download(ctx: JobContext) -> HandlerOutcome:
@@ -93,7 +94,11 @@ def register_source_handlers(services: SourceServices) -> None:
     def tool_update(ctx: JobContext) -> HandlerOutcome:
         return handle_tool_update(ctx, tool=services.tool, releases=services.releases)
 
+    def proxy(ctx: JobContext) -> HandlerOutcome:
+        return handle_proxy(ctx, services=services)
+
     register_handler(JobKind.download, download)
+    register_handler(JobKind.proxy, proxy)
     register_handler(JobKind.tool_update, tool_update)
 
 
