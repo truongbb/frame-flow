@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Batch View */
+        get: operations["batch_view_batches__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/capabilities": {
         parameters: {
             query?: never;
@@ -161,6 +178,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Batch */
+        post: operations["create_batch_projects__project_id__batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/shutdown": {
         parameters: {
             query?: never;
@@ -218,6 +252,72 @@ export interface components {
              * @enum {string}
              */
             status: "available" | "unavailable" | "unverified";
+        };
+        /** Batch */
+        Batch: {
+            applied_preset?: components["schemas"]["Preset"] | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /**
+             * Completed Count
+             * @default 0
+             */
+            completed_count: number;
+            /** Created At */
+            created_at: string;
+            /**
+             * Failed Count
+             * @default 0
+             */
+            failed_count: number;
+            /** Id */
+            id: string;
+            /** Input Count */
+            input_count: number;
+            /** Preset Id */
+            preset_id?: string | null;
+            /** Preset Revision */
+            preset_revision?: number | null;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /** Started At */
+            started_at?: string | null;
+            /** @default created */
+            status: components["schemas"]["BatchStatus"];
+        };
+        /** BatchCreate */
+        BatchCreate: {
+            /** Inputs */
+            inputs: components["schemas"]["SourceInput"][];
+            /** Preset Id */
+            preset_id?: string | null;
+        };
+        /** BatchCreateResponse */
+        BatchCreateResponse: {
+            batch: components["schemas"]["Batch"];
+            /** Items */
+            items: components["schemas"]["IntakeItem"][];
+        };
+        /** BatchSourceItem */
+        BatchSourceItem: {
+            review: components["schemas"]["SourceReviewModel"];
+            source: components["schemas"]["SourceVideo"];
+        };
+        /**
+         * BatchStatus
+         * @enum {string}
+         */
+        BatchStatus: "created" | "running" | "needs_review" | "completed" | "failed" | "cancelled";
+        /** BatchView */
+        BatchView: {
+            batch: components["schemas"]["Batch"];
+            /** Sources */
+            sources: components["schemas"]["BatchSourceItem"][];
         };
         /** Body_upload_preset_asset_presets__preset_id__assets_post */
         Body_upload_preset_asset_presets__preset_id__assets_post: {
@@ -366,6 +466,23 @@ export interface components {
             /** Ytdlp Version */
             ytdlp_version: string | null;
         };
+        /** IntakeItem */
+        IntakeItem: {
+            error_code: components["schemas"]["ErrorCode"] | null;
+            /** Existing Source Id */
+            existing_source_id: string | null;
+            /** Index */
+            index: number;
+            /** Message */
+            message: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "created" | "duplicate" | "rejected";
+            /** Source Id */
+            source_id: string | null;
+        };
         /** JobEvent */
         JobEvent: {
             /** Artifact Id */
@@ -409,10 +526,21 @@ export interface components {
             type: string;
         };
         /**
+         * JobKind
+         * @enum {string}
+         */
+        JobKind: "download" | "proxy" | "separate" | "extract" | "translate" | "tts" | "render" | "preview_render" | "model_install" | "tool_update" | "cleanup";
+        /**
          * JobState
          * @enum {string}
          */
         JobState: "created" | "queued" | "running" | "waiting_review" | "completed" | "failed" | "cancelled";
+        /** LocalizationSettings */
+        LocalizationSettings: {
+            fitting: components["schemas"]["FittingOptions"];
+            translation_profile: components["schemas"]["TranslationProfile"];
+            voice: components["schemas"]["VoiceSettings"];
+        };
         /** Mask */
         Mask: {
             /** Blur Radius */
@@ -510,6 +638,11 @@ export interface components {
              */
             video_codec: string;
         };
+        /**
+         * Platform
+         * @enum {string}
+         */
+        Platform: "bilibili" | "douyin" | "rednote" | "local";
         /** Preset */
         Preset: {
             /** @default preview_rendered */
@@ -625,11 +758,103 @@ export interface components {
             /** Watermarks */
             watermarks?: components["schemas"]["Watermark"][];
         };
+        /** SeparationArtifacts */
+        SeparationArtifacts: {
+            /** Background Artifact Id */
+            background_artifact_id: string;
+            /** Vocals Artifact Id */
+            vocals_artifact_id: string;
+        };
         /**
          * SeparationPolicy
          * @enum {string}
          */
         SeparationPolicy: "off" | "auto" | "required";
+        /** SourceInput */
+        SourceInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "url" | "file";
+            /** Value */
+            value: string;
+        };
+        /** SourceReviewModel */
+        SourceReviewModel: {
+            /** Job Id */
+            job_id: string | null;
+            job_kind: components["schemas"]["JobKind"] | null;
+            /** Job Revision */
+            job_revision: number | null;
+            job_state: components["schemas"]["JobState"] | null;
+            /** Reasons */
+            reasons: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "processing" | "ready" | "needs_attention" | "failed";
+        };
+        /**
+         * SourceStatus
+         * @enum {string}
+         */
+        SourceStatus: "queued" | "downloading" | "downloaded" | "failed";
+        /** SourceVideo */
+        SourceVideo: {
+            /** Active Extraction Id */
+            active_extraction_id?: string | null;
+            /** Batch Id */
+            batch_id?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Duplicate Of Source Id */
+            duplicate_of_source_id?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /**
+             * Editor Revision
+             * @default 1
+             */
+            editor_revision: number;
+            error_code?: components["schemas"]["ErrorCode"] | null;
+            /** Frame Rate */
+            frame_rate?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Id */
+            id: string;
+            localization_settings?: components["schemas"]["LocalizationSettings"] | null;
+            platform: components["schemas"]["Platform"];
+            /** Platform Source Id */
+            platform_source_id?: string | null;
+            /** Preset Id */
+            preset_id?: string | null;
+            /** Preset Revision */
+            preset_revision?: number | null;
+            /** Project Id */
+            project_id: string;
+            /** Proxy Path */
+            proxy_path?: string | null;
+            separation_artifact_ids?: components["schemas"]["SeparationArtifacts"] | null;
+            /** Source Hash */
+            source_hash?: string | null;
+            /** Source Path */
+            source_path?: string | null;
+            /** Source Ref */
+            source_ref: string;
+            /** @default queued */
+            source_status: components["schemas"]["SourceStatus"];
+            /** Thumbnail Path */
+            thumbnail_path?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Updated At */
+            updated_at: string;
+            /** Width */
+            width?: number | null;
+        };
         /** SubtitleStyle */
         SubtitleStyle: {
             /**
@@ -780,6 +1005,93 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    batch_view_batches__batch_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     capabilities_capabilities_get: {
         parameters: {
             query?: never;
@@ -1823,6 +2135,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_batch_projects__project_id__batches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchCreateResponse"];
                 };
             };
             /** @description Unauthorized */
