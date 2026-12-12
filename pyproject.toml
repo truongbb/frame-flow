@@ -20,6 +20,7 @@ dependencies = [
     "pillow>=11,<13",
     "portalocker>=3,<4",
     "anthropic>=2.20,<3",
+    "httpx2>=2.18,<3",
 ]
 
 [project.optional-dependencies]

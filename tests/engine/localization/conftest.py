@@ -127,3 +127,78 @@ def configured_providers(app_db, keystore):
     keystore.set(f"provider:{LLM}", "sk-test-llm-key")
     keystore.set(f"provider:{TTS}", "sk-test-tts-key")
     return {LLM: "fake_llm", TTS: "fake_tts"}
+
+
+# --- loopback servers for real transport classification (Task 2) --------------------------
+
+
+def _serve(handler):
+    import socket
+    import threading
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(5)
+    sock.settimeout(0.2)
+    stop = threading.Event()
+    seen: list[bytes] = []
+
+    def loop():
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                continue
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    handler(conn, seen)
+                except OSError:
+                    pass
+
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    return sock, stop, t, seen
+
+
+@pytest.fixture
+def unused_tcp_port():
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+@pytest.fixture
+def plaintext_loopback_server():
+    def handler(conn, seen):
+        seen.append(conn.recv(4096))
+        conn.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+
+    sock, stop, t, seen = _serve(handler)
+    yield sock.getsockname()[1], seen
+    stop.set()
+    sock.close()
+    t.join(2)
+
+
+@pytest.fixture
+def close_after_read_server():
+    def handler(conn, seen):
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        seen.append(data)
+
+    sock, stop, t, seen = _serve(handler)
+    yield sock.getsockname()[1], seen
+    stop.set()
+    sock.close()
+    t.join(2)
