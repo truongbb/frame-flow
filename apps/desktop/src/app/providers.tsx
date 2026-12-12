@@ -1,0 +1,56 @@
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { ApiClient } from "@/lib/api/client";
+import { connectEventStream } from "@/lib/api/events";
+import type { ApiLike } from "@/lib/api/api-like";
+import { getSidecarConnection, isDesktop, onSidecarState, restartSidecar, type SidecarConnection, type SidecarState } from "@/lib/sidecar";
+import { defaultNative } from "@/lib/native";
+
+export type { ApiLike } from "@/lib/api/api-like";
+
+export interface SidecarBridge {
+  getConnection(): Promise<SidecarConnection>;
+  onState(cb: (s: SidecarState) => void): Promise<() => void>;
+  restart(): Promise<SidecarState>;
+}
+export type ApiFactory = (conn: Pick<SidecarConnection, "base_url" | "token">) => ApiLike;
+export type EventConnector = typeof connectEventStream;
+export interface NativeBridge {
+  pickDirectory(): Promise<string | null>;
+  pickVideoFiles(): Promise<string[]>;
+  revealInFolder(projectId: string, relPath: string): Promise<void>;
+  requestMediaUrl(projectId: string, artifactId: string): Promise<string>;
+}
+export interface AppProvidersProps {
+  sidecar?: SidecarBridge; createApi?: ApiFactory; connectEvents?: EventConnector; native?: NativeBridge;
+  pollIntervalMs?: number; children: ReactNode;
+}
+export interface Bridges {
+  sidecar: SidecarBridge; createApi: ApiFactory; connectEvents: EventConnector; native: NativeBridge; pollIntervalMs: number;
+}
+
+const BROWSER_PREVIEW: SidecarState = {
+  state: "unavailable", reason: "Browser preview: open the FrameFlow desktop app to connect to the local engine.", exit_code: null, stderr_tail: [],
+};
+/** Backed by M1 `sidecar.ts`. Outside the desktop shell it reports an honest "unavailable" state instead of invoking Tauri. */
+export const defaultSidecar: SidecarBridge = {
+  getConnection: () => (isDesktop() ? getSidecarConnection() : Promise.resolve({ base_url: "", ws_url: "", token: "", state: BROWSER_PREVIEW })),
+  onState: (cb) => (isDesktop() ? onSidecarState(cb) : Promise.resolve(() => undefined)),
+  restart: () => (isDesktop() ? restartSidecar() : Promise.resolve(BROWSER_PREVIEW)),
+};
+export const defaultCreateApi: ApiFactory = (conn) => new ApiClient(conn);
+
+const BridgeContext = createContext<Bridges | null>(null);
+
+export function BridgeProvider({ sidecar = defaultSidecar, createApi = defaultCreateApi, connectEvents = connectEventStream, native = defaultNative, pollIntervalMs = 15_000, children }: AppProvidersProps) {
+  const value = useMemo<Bridges>(() => ({ sidecar, createApi, connectEvents, native, pollIntervalMs }), [sidecar, createApi, connectEvents, native, pollIntervalMs]);
+  return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
+}
+export function AppProviders(props: AppProvidersProps) {
+  return <BridgeProvider {...props}>{props.children}</BridgeProvider>;
+}
+export function useBridges(): Bridges {
+  const value = useContext(BridgeContext);
+  if (!value) throw new Error("AppProviders is missing.");
+  return value;
+}
+export function useNative(): NativeBridge { return useBridges().native; }

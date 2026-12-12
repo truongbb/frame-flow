@@ -19,7 +19,7 @@ export class ApiClient {
     this.#token = conn.token;
     this.#fetch = opts?.fetchImpl ?? fetch;
   }
-  async #send<T>(method: HttpMethod, path: string, opts: RequestOptions = {}, form?: FormData): Promise<T> {
+  async #send<T>(method: HttpMethod, path: string, opts: RequestOptions = {}, form?: FormData, asBlob = false): Promise<T> {
     if (!path.startsWith("/") || path.startsWith("//") || /[\\\r\n#]/.test(path)) throw new Error("Expected a sidecar API path.");
     const url = new URL(path, this.#base);
     if (url.origin !== this.#base.origin) throw new Error("Expected a sidecar API path.");
@@ -36,6 +36,7 @@ export class ApiClient {
       throw new ApiError("The local engine could not be reached. Try restarting it.", { status: 0, code: "SIDECAR_UNREACHABLE", retryable: true });
     }
     if (response.status === 204) return undefined as T;
+    if (asBlob && response.ok) return (await response.blob()) as T;
     let payload: unknown;
     try { payload = await response.json(); } catch { payload = null; }
     if (!response.ok) {
@@ -62,4 +63,6 @@ export class ApiClient {
   put<T>(path: string, body?: unknown, opts?: Omit<RequestOptions, "body">): Promise<T> { return this.request("PUT", path, { ...opts, body }); }
   delete<T>(path: string, opts?: Omit<RequestOptions, "body">): Promise<T> { return this.request("DELETE", path, opts); }
   postForm<T>(path: string, form: FormData, opts?: Omit<RequestOptions, "body">): Promise<T> { return this.#send("POST", path, opts, form); }
+  putForm<T>(path: string, form: FormData, opts?: Omit<RequestOptions, "body">): Promise<T> { return this.#send("PUT", path, opts, form); }
+  getBlob(path: string, opts?: Omit<RequestOptions, "body">): Promise<Blob> { return this.#send<Blob>("GET", path, opts, undefined, true); }
 }

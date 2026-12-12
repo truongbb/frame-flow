@@ -5,5 +5,5 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  test: { environment: "jsdom", include: ["../../tests/ui/**/*.test.{ts,tsx}"], restoreMocks: true },
+  test: { environment: "jsdom", include: ["../../tests/ui/**/*.test.{ts,tsx}"], restoreMocks: true, setupFiles: ["../../tests/ui/setup.ts"] },
 });
