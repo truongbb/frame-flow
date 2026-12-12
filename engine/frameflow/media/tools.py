@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from frameflow.config import SidecarSettings
-from frameflow.errors import ToolNotInstalled
+from frameflow.errors import FfmpegUnavailable, ToolNotInstalled
 
 
 @dataclass(frozen=True)
@@ -37,3 +37,10 @@ def resolve_ffmpeg_tools(settings: SidecarSettings) -> FfmpegTools:
     ffmpeg = shutil.which(_exe("ffmpeg"))
     ffprobe = shutil.which(_exe("ffprobe"))
     return FfmpegTools(Path(ffmpeg) if ffmpeg else None, Path(ffprobe) if ffprobe else None)
+
+
+def require_ffmpeg(tools: FfmpegTools) -> tuple[Path, Path]:
+    """(ffmpeg, ffprobe) or FfmpegUnavailable (503) when either is missing."""
+    if tools.ffmpeg is None or tools.ffprobe is None:
+        raise FfmpegUnavailable()
+    return tools.ffmpeg, tools.ffprobe

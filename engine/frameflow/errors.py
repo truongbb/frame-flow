@@ -48,6 +48,21 @@ class ErrorCode(StrEnum):
     CREDENTIAL_INVALID = "CREDENTIAL_INVALID"
     CREDENTIAL_UNREADABLE = "CREDENTIAL_UNREADABLE"
     ASSET_INVALID = "ASSET_INVALID"
+    MODEL_NOT_INSTALLED = "MODEL_NOT_INSTALLED"
+    MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
+    MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
+    BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
+    FFMPEG_UNAVAILABLE = "FFMPEG_UNAVAILABLE"
+    NO_AUDIO_STREAM = "NO_AUDIO_STREAM"
+    IMAGE_SUBTITLES_UNSUPPORTED = "IMAGE_SUBTITLES_UNSUPPORTED"
+    ASR_TIMESTAMPS_INVALID = "ASR_TIMESTAMPS_INVALID"
+    EXTRACTION_NO_CONTENT = "EXTRACTION_NO_CONTENT"
+    EXTRACTION_REPLACEMENT_PENDING = "EXTRACTION_REPLACEMENT_PENDING"
+    EDITS_WOULD_BE_REPLACED = "EDITS_WOULD_BE_REPLACED"
+    SOURCE_NOT_READY = "SOURCE_NOT_READY"
+    SOURCE_HASH_MISMATCH = "SOURCE_HASH_MISMATCH"
+    SEPARATION_OUTPUT_INVALID = "SEPARATION_OUTPUT_INVALID"
+    JOB_CANCELLED = "JOB_CANCELLED"
 
 
 class FrameFlowError(Exception):
@@ -339,3 +354,83 @@ class AssetInvalid(FrameFlowError):
         super().__init__(
             ErrorCode.ASSET_INVALID, message, status_code=422, field_errors={"file": [message]}
         )
+
+
+# --- M3: models, backends, extraction and separation ---
+
+
+class ModelNotInstalled(FrameFlowError):
+    def __init__(
+        self, message: str = "The model is not installed", *, model_id: str, status: str
+    ) -> None:
+        super().__init__(
+            ErrorCode.MODEL_NOT_INSTALLED,
+            message,
+            status_code=409,
+            details={"model_id": model_id, "status": status},
+        )
+
+
+class ModelDownloadFailed(FrameFlowError):
+    def __init__(self, message: str = "The model download failed") -> None:
+        super().__init__(ErrorCode.MODEL_DOWNLOAD_FAILED, message, status_code=502, retryable=True)
+
+
+class ModelChecksumMismatch(FrameFlowError):
+    def __init__(self, message: str = "The downloaded model failed checksum verification") -> None:
+        super().__init__(ErrorCode.MODEL_CHECKSUM_MISMATCH, message, status_code=502)
+
+
+class BackendUnavailable(FrameFlowError):
+    def __init__(self, message: str = "The processing backend is unavailable") -> None:
+        super().__init__(ErrorCode.BACKEND_UNAVAILABLE, message, status_code=503)
+
+
+class FfmpegUnavailable(FrameFlowError):
+    def __init__(self, message: str = "FFmpeg is not installed") -> None:
+        super().__init__(ErrorCode.FFMPEG_UNAVAILABLE, message, status_code=503)
+
+
+class NoAudioStream(FrameFlowError):
+    def __init__(self, message: str = "The source has no audio") -> None:
+        super().__init__(ErrorCode.NO_AUDIO_STREAM, message, status_code=422)
+
+
+class ImageSubtitlesUnsupported(FrameFlowError):
+    def __init__(self, message: str = "Only image subtitles are embedded; use OCR") -> None:
+        super().__init__(ErrorCode.IMAGE_SUBTITLES_UNSUPPORTED, message, status_code=422)
+
+
+class AsrTimestampsInvalid(FrameFlowError):
+    def __init__(self, message: str = "Speech recognition returned invalid timestamps") -> None:
+        super().__init__(ErrorCode.ASR_TIMESTAMPS_INVALID, message, status_code=500)
+
+
+class EditsWouldBeReplaced(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "Activating would replace edited segments",
+        *,
+        edited_segment_ids: list[str],
+    ) -> None:
+        super().__init__(
+            ErrorCode.EDITS_WOULD_BE_REPLACED,
+            message,
+            status_code=409,
+            details={"edited_segment_ids": edited_segment_ids},
+        )
+
+
+class SourceNotReady(FrameFlowError):
+    def __init__(self, message: str = "The source has not been downloaded") -> None:
+        super().__init__(ErrorCode.SOURCE_NOT_READY, message, status_code=409)
+
+
+class SourceHashMismatch(FrameFlowError):
+    def __init__(self, message: str = "The source changed since the request was made") -> None:
+        super().__init__(ErrorCode.SOURCE_HASH_MISMATCH, message, status_code=409)
+
+
+class SeparationOutputInvalid(FrameFlowError):
+    def __init__(self, message: str = "Separation produced invalid stems") -> None:
+        super().__init__(ErrorCode.SEPARATION_OUTPUT_INVALID, message, status_code=500)
