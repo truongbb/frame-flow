@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from frameflow.domain.enums import Platform
+from frameflow.domain.enums import JobKind, Platform
+from frameflow.domain.hashing import sha256_json
+from frameflow.domain.source import SourceVideo
+from frameflow.jobs.handlers import RECOVERY_HOOKS, HandlerOutcome, JobContext, register_handler
 from frameflow.media.sources.base import SourceAdapter
 from frameflow.media.sources.credentials import CredentialStore
 from frameflow.media.tools import FfmpegTools
@@ -65,3 +69,66 @@ def get_source_services(ctx: AppContext) -> SourceServices:
     )
     ctx.source_services = services
     return services
+
+
+def source_job_input_hash(kind: JobKind, source: SourceVideo) -> str:
+    """Input identity for download/proxy jobs (used by M5's chain builder)."""
+    return sha256_json(
+        {
+            "kind": JobKind(kind).value,
+            "source_id": source.id,
+            "platform": source.platform,
+            "source_ref": source.source_ref,
+        }
+    )
+
+
+def register_source_handlers(services: SourceServices) -> None:
+    from frameflow.media.sources.download_job import handle_download
+    from frameflow.tools.update import handle_tool_update
+
+    def download(ctx: JobContext) -> HandlerOutcome:
+        return handle_download(ctx, services=services)
+
+    def tool_update(ctx: JobContext) -> HandlerOutcome:
+        return handle_tool_update(ctx, tool=services.tool, releases=services.releases)
+
+    register_handler(JobKind.download, download)
+    register_handler(JobKind.tool_update, tool_update)
+
+
+def _run_tool(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+
+    return run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=30)
+
+
+def install_baseline_ytdlp_hook(ctx: AppContext) -> None:
+    """Startup hook: copy the bundled yt-dlp on first launch (non-destructive)."""
+    from frameflow.tools.ytdlp import install_baseline_ytdlp
+
+    services = get_source_services(ctx)
+    install_baseline_ytdlp(ctx.db, services.tool, ctx.settings.bundled_tools_dir, run=_run_tool)
+
+
+def register_source_handlers_hook(ctx: AppContext) -> None:
+    register_source_handlers(get_source_services(ctx))
+
+
+def scrub_credentials_hook(ctx: AppContext) -> None:
+    """Recovery hook (R18/R22): removes orphaned plaintext cookie files under the lock."""
+    from frameflow.media.sources.credentials import scrub_credential_tmp
+
+    scrub_credential_tmp(ctx.settings.app_data_dir)
+
+
+def _register_recovery_hooks() -> None:
+    from frameflow.media.sources.download_job import mark_interrupted_downloads
+
+    for hook in (scrub_credentials_hook, mark_interrupted_downloads):
+        if hook not in RECOVERY_HOOKS:
+            RECOVERY_HOOKS.append(hook)
+
+
+_register_recovery_hooks()

@@ -26,6 +26,10 @@ from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
 from frameflow.jobs.events import EventPublisher
+from frameflow.media.sources.services import (
+    install_baseline_ytdlp_hook,
+    register_source_handlers_hook,
+)
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,
@@ -44,7 +48,13 @@ def run_migrations(ctx: AppContext) -> None:
     migrate(ctx.db)
 
 
-STARTUP_HOOKS: list[Callable[[AppContext], None]] = [run_migrations]
+# Startup hooks are non-destructive; anything that removes files or fails live work
+# belongs in frameflow.jobs.handlers.RECOVERY_HOOKS (run under the worker lock, R18).
+STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
+    run_migrations,
+    install_baseline_ytdlp_hook,
+    register_source_handlers_hook,
+]
 
 
 def create_app(
