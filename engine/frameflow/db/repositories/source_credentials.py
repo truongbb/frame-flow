@@ -3,6 +3,7 @@ from typing import TypeVar
 
 from frameflow.db.connection import Transaction
 from frameflow.domain.enums import (
+    CredentialStatus,
     Platform,
 )
 
@@ -45,10 +46,11 @@ def record_credential_result(
         "source_credentials",
         c.model_copy(
             update={
-                "status": "working" if success else "failing",
+                "status": CredentialStatus.working if success else CredentialStatus.failing,
                 "last_success_at": tx.now_iso if success else c.last_success_at,
                 "last_failure_at": None if success else tx.now_iso,
                 "last_failure_code": None if success else failure_code,
             }
         ),
+        key="platform",
     )

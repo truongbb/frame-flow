@@ -317,3 +317,50 @@ def attempt(app_db, make_job):
     with app_db.transaction() as tx:
         _, a = start_attempt(tx, job.id)
     return a
+
+
+@pytest.fixture
+def make_snapshot_body(project, source_with_active_set, make_artifact):
+    def make(**overrides):
+        from frameflow.domain.render import (
+            PinnedArtifact,
+            RenderSnapshotBody,
+            SnapshotSegment,
+            default_render_spec_value,
+        )
+
+        src, seg = source_with_active_set
+        art = make_artifact(
+            kind="source",
+            rel_path=f"sources/{new_id()}.mp4",
+            content=b"synthetic-source",
+            source_video_id=src.id,
+        )
+        values = {
+            "project_id": project.id,
+            "source_video_id": src.id,
+            "source_artifact": PinnedArtifact(artifact_id=art.id, sha256=art.sha256),
+            "extraction_id": src.active_extraction_id,
+            "extraction_config_revision": 1,
+            "editor_revision": 1,
+            "segments": [
+                SnapshotSegment(
+                    **{
+                        k: v
+                        for k, v in seg.model_dump().items()
+                        if k in SnapshotSegment.model_fields
+                    }
+                )
+            ],
+            "render_spec_revision": 1,
+            "render_spec": default_render_spec_value(),
+            "voice_artifacts": [],
+            "voice_track": None,
+            "assets": [],
+            "separation": [],
+            "renderer": {"engine": "synthetic"},
+        }
+        values.update(overrides)
+        return RenderSnapshotBody(**values)
+
+    return make
