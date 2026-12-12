@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from frameflow.domain.enums import Platform
 from frameflow.errors import ConfigInvalid
 
 
@@ -15,6 +16,8 @@ class SidecarSettings:
     port: int = 0
     ffmpeg_dir: Path | None = None
     log_level: str = "INFO"
+    bundled_tools_dir: Path | None = None
+    disabled_platforms: frozenset[Platform] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.app_data_dir.is_absolute() or len(self.api_token) < 32:
@@ -25,6 +28,10 @@ class SidecarSettings:
             raise ConfigInvalid("Invalid sidecar port")
         if self.ffmpeg_dir is not None and not self.ffmpeg_dir.is_absolute():
             raise ConfigInvalid("FFmpeg directory must be absolute")
+        if self.bundled_tools_dir is not None and not self.bundled_tools_dir.is_absolute():
+            raise ConfigInvalid("Bundled tools directory must be absolute")
+        if Platform.local in self.disabled_platforms:
+            raise ConfigInvalid("Local file import cannot be disabled")
 
     @property
     def db_path(self) -> Path:
@@ -41,6 +48,8 @@ class SidecarSettings:
         except ValueError as exc:
             raise ConfigInvalid("Invalid sidecar port") from exc
         ffmpeg = os.environ.get("FRAMEFLOW_FFMPEG_DIR")
+        tools = os.environ.get("FRAMEFLOW_BUNDLED_TOOLS_DIR")
+        disabled = _parse_platforms(os.environ.get("FRAMEFLOW_DISABLED_PLATFORMS", ""))
         return cls(
             Path(root),
             token,
@@ -55,4 +64,24 @@ class SidecarSettings:
             port,
             Path(ffmpeg) if ffmpeg else None,
             os.environ.get("FRAMEFLOW_LOG_LEVEL", "INFO"),
+            Path(tools) if tools else None,
+            disabled,
         )
+
+
+def _parse_platforms(value: str) -> frozenset[Platform]:
+    result: set[Platform] = set()
+    for item in value.split(","):
+        name = item.strip().lower()
+        if not name:
+            continue
+        try:
+            platform = Platform(name)
+        except ValueError as exc:
+            raise ConfigInvalid(
+                f"Unknown platform in FRAMEFLOW_DISABLED_PLATFORMS: {name}"
+            ) from exc
+        if platform == Platform.local:
+            raise ConfigInvalid("Local file import cannot be disabled")
+        result.add(platform)
+    return frozenset(result)

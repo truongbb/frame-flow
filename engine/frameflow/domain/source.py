@@ -15,6 +15,7 @@ from frameflow.domain.types import (
     UtcTimestamp,
     UUIDStr,
 )
+from frameflow.errors import ErrorCode
 
 
 class SeparationArtifacts(DomainModel):
@@ -46,3 +47,6 @@ class SourceVideo(DomainModel):
     separation_artifact_ids: SeparationArtifacts | None = None
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
+    title: str | None = None
+    error_code: Annotated[ErrorCode, Field(strict=False)] | None = None
+    duplicate_of_source_id: UUIDStr | None = None

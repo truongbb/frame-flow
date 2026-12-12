@@ -42,6 +42,24 @@ def upsert_extraction_config(
     )
 
 
+def set_extraction_config_source_hash(
+    tx: Transaction, source_video_id: str, source_hash: str
+) -> ExtractionConfig | None:
+    """Fill a NULL source hash once, without bumping the config revision."""
+    old = get_extraction_config(tx.conn, source_video_id)
+    if old is None:
+        return None
+    if old.source_hash == source_hash:
+        return old
+    if old.source_hash is not None:
+        raise ValueError("Extraction config already pins a different source hash")
+    tx.conn.execute(
+        "UPDATE extraction_configs SET source_hash=? WHERE source_video_id=? AND source_hash IS NULL",
+        (source_hash, source_video_id),
+    )
+    return require(get_extraction_config(tx.conn, source_video_id))
+
+
 def get_extraction_config(conn: Connection, source_video_id: str) -> ExtractionConfig | None:
     return get(conn, "extraction_configs", ExtractionConfig, "source_video_id", source_video_id)
 

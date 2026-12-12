@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from frameflow.db.connection import Database
-from frameflow.db.migrate import migrate
+from frameflow.db.migrate import SCHEMA_VERSION, migrate
 from frameflow.domain.job import JobEventDraft
 from frameflow.domain.types import new_id
 from frameflow.errors import DatabaseBusy, NestedTransactionError, SubscriptionClosed
@@ -51,7 +51,7 @@ def test_pragmas_nested_and_migrations(app_db):
     assert c.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA busy_timeout").fetchone()[0] == 15000
-    assert migrate(app_db) == 3
+    assert migrate(app_db) == SCHEMA_VERSION
     with app_db.transaction(), pytest.raises(NestedTransactionError), app_db.transaction():
         pass
 

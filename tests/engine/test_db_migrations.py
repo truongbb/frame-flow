@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 from frameflow.db.connection import Database
-from frameflow.db.migrate import migrate
+from frameflow.db.migrate import SCHEMA_VERSION, migrate
 from frameflow.domain.types import new_id
 from frameflow.errors import SchemaTooNew
 
@@ -22,7 +22,7 @@ def test_upgrade_preserves_v1_rows_and_idempotent(tmp_path):
             1,
         ),
     )
-    assert migrate(db) == 3 and migrate(db) == 3
+    assert migrate(db) == SCHEMA_VERSION and migrate(db) == SCHEMA_VERSION
     assert (
         db.connection().execute("SELECT name FROM projects WHERE id=?", (pid,)).fetchone()[0]
         == "historical"

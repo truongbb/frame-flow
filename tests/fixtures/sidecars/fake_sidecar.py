@@ -1,14 +1,14 @@
 """Loopback-only stdlib sidecar fixture for native process lifecycle tests."""
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 
 def run(default_mode="graceful"):

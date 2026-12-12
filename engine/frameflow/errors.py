@@ -35,6 +35,19 @@ class ErrorCode(StrEnum):
     SOURCE_EXTRACTOR_FAILED = "SOURCE_EXTRACTOR_FAILED"
     SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
     SOURCE_RATE_LIMITED = "SOURCE_RATE_LIMITED"
+    SOURCE_REFERENCE_INVALID = "SOURCE_REFERENCE_INVALID"
+    SOURCE_NETWORK_ERROR = "SOURCE_NETWORK_ERROR"
+    MEDIA_PROBE_FAILED = "MEDIA_PROBE_FAILED"
+    MEDIA_TRANSCODE_FAILED = "MEDIA_TRANSCODE_FAILED"
+    TOOL_NOT_INSTALLED = "TOOL_NOT_INSTALLED"
+    TOOL_UPDATE_FAILED = "TOOL_UPDATE_FAILED"
+    TOOL_CHECKSUM_MISMATCH = "TOOL_CHECKSUM_MISMATCH"
+    TOOL_SMOKE_TEST_FAILED = "TOOL_SMOKE_TEST_FAILED"
+    TOOL_UPDATE_IN_PROGRESS = "TOOL_UPDATE_IN_PROGRESS"
+    TOOL_ROLLBACK_UNAVAILABLE = "TOOL_ROLLBACK_UNAVAILABLE"
+    CREDENTIAL_INVALID = "CREDENTIAL_INVALID"
+    CREDENTIAL_UNREADABLE = "CREDENTIAL_UNREADABLE"
+    ASSET_INVALID = "ASSET_INVALID"
 
 
 class FrameFlowError(Exception):
@@ -210,4 +223,119 @@ class DuplicateSource(FrameFlowError):
             message,
             status_code=409,
             details={"existing_source_id": existing_source_id},
+        )
+
+
+class SourceReferenceInvalid(FrameFlowError):
+    def __init__(self, message: str = "Invalid source reference", *, field: str = "value") -> None:
+        super().__init__(
+            ErrorCode.SOURCE_REFERENCE_INVALID,
+            message,
+            status_code=422,
+            field_errors={field: [message]},
+        )
+
+
+SOURCE_FAILURE_CODES = frozenset(
+    {
+        ErrorCode.SOURCE_AUTH_REQUIRED,
+        ErrorCode.SOURCE_EXTRACTOR_FAILED,
+        ErrorCode.SOURCE_UNAVAILABLE,
+        ErrorCode.SOURCE_RATE_LIMITED,
+        ErrorCode.SOURCE_NETWORK_ERROR,
+        ErrorCode.DUPLICATE_SOURCE,
+    }
+)
+
+
+class SourceFailureError(FrameFlowError):
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        *,
+        suggestion: str | None = None,
+        existing_source_id: str | None = None,
+    ) -> None:
+        if code not in SOURCE_FAILURE_CODES:
+            raise ValueError(f"{code} is not a source failure code")
+        details: dict[str, object] = {}
+        if suggestion is not None:
+            details["suggestion"] = suggestion
+        if existing_source_id is not None:
+            details["existing_source_id"] = existing_source_id
+        super().__init__(
+            code,
+            message,
+            status_code=502,
+            retryable=code in (ErrorCode.SOURCE_RATE_LIMITED, ErrorCode.SOURCE_NETWORK_ERROR),
+            details=details or None,
+        )
+        self.suggestion = suggestion
+        self.existing_source_id = existing_source_id
+
+
+class MediaProbeFailed(FrameFlowError):
+    def __init__(self, message: str = "Media could not be read") -> None:
+        super().__init__(ErrorCode.MEDIA_PROBE_FAILED, message, status_code=422)
+
+
+class MediaTranscodeFailed(FrameFlowError):
+    def __init__(self, message: str = "Media transcoding failed") -> None:
+        super().__init__(ErrorCode.MEDIA_TRANSCODE_FAILED, message, status_code=500)
+
+
+class ToolNotInstalled(FrameFlowError):
+    def __init__(self, message: str = "Tool is not installed") -> None:
+        super().__init__(ErrorCode.TOOL_NOT_INSTALLED, message, status_code=503)
+
+
+class ToolUpdateFailed(FrameFlowError):
+    def __init__(self, message: str = "Tool update failed") -> None:
+        super().__init__(ErrorCode.TOOL_UPDATE_FAILED, message, status_code=502, retryable=True)
+
+
+class ToolChecksumMismatch(FrameFlowError):
+    def __init__(self, message: str = "Downloaded tool failed checksum verification") -> None:
+        super().__init__(ErrorCode.TOOL_CHECKSUM_MISMATCH, message, status_code=502)
+
+
+class ToolSmokeTestFailed(FrameFlowError):
+    def __init__(self, message: str = "Tool failed its smoke test") -> None:
+        super().__init__(ErrorCode.TOOL_SMOKE_TEST_FAILED, message, status_code=502)
+
+
+class ToolUpdateInProgress(FrameFlowError):
+    def __init__(
+        self, message: str = "A tool update is in progress", *, job_id: str | None
+    ) -> None:
+        super().__init__(
+            ErrorCode.TOOL_UPDATE_IN_PROGRESS,
+            message,
+            status_code=409,
+            details={"job_id": job_id},
+        )
+
+
+class ToolRollbackUnavailable(FrameFlowError):
+    def __init__(self, message: str = "No previous version is available") -> None:
+        super().__init__(ErrorCode.TOOL_ROLLBACK_UNAVAILABLE, message, status_code=409)
+
+
+class CredentialInvalid(FrameFlowError):
+    def __init__(self, message: str = "Invalid cookies file") -> None:
+        super().__init__(
+            ErrorCode.CREDENTIAL_INVALID, message, status_code=422, field_errors={"file": [message]}
+        )
+
+
+class CredentialUnreadable(FrameFlowError):
+    def __init__(self, message: str = "Stored cookies cannot be read; import them again") -> None:
+        super().__init__(ErrorCode.CREDENTIAL_UNREADABLE, message, status_code=409)
+
+
+class AssetInvalid(FrameFlowError):
+    def __init__(self, message: str = "Invalid asset file") -> None:
+        super().__init__(
+            ErrorCode.ASSET_INVALID, message, status_code=422, field_errors={"file": [message]}
         )

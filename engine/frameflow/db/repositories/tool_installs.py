@@ -32,3 +32,7 @@ def activate_tool_install(tx: Transaction, tool: str, install_id: str) -> ToolIn
         "UPDATE tool_installs SET is_active=1 WHERE id=? AND tool=?", (install_id, tool)
     )
     return install.model_copy(update={"is_active": True})
+
+
+def get_tool_install(conn: sqlite3.Connection, install_id: str) -> ToolInstall | None:
+    return get(conn, "tool_installs", ToolInstall, "id", install_id)

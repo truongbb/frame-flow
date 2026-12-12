@@ -380,3 +380,10 @@ def job_context(app_db, app_data_dir):
         return FakeJobContext.start(app_db, job.id, app_data_dir=app_data_dir)
 
     return start
+
+
+@pytest.fixture
+def keystore():
+    from frameflow.security.keystore import MemoryKeyStore
+
+    return MemoryKeyStore()

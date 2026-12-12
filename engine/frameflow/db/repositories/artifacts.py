@@ -8,7 +8,7 @@ from frameflow.domain.enums import (
 )
 
 T = TypeVar("T")
-from frameflow.db.rows import get, insert, select
+from frameflow.db.rows import decode, get, insert, select
 from frameflow.errors import NotFound
 
 
@@ -29,6 +29,16 @@ def insert_artifact(tx: Transaction, artifact: Artifact) -> Artifact:
 
 def get_artifact(conn: Connection, artifact_id: str) -> Artifact | None:
     return get(conn, "artifacts", Artifact, "id", artifact_id)
+
+
+def get_artifact_by_path(conn: Connection, project_id: str, path: str) -> Artifact | None:
+    return decode(
+        Artifact,
+        conn.execute(
+            "SELECT * FROM artifacts WHERE project_id=? AND path=?",
+            (project_id, normalize_rel_path(path)),
+        ).fetchone(),
+    )
 
 
 def get_artifact_for_project(

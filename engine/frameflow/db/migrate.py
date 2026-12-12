@@ -4,7 +4,8 @@ from pathlib import Path
 from frameflow.db.connection import Database
 from frameflow.errors import SchemaTooNew
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+FK_OFF_DIRECTIVE = "-- frameflow:foreign-keys-off"
 MIGRATIONS = sorted((Path(__file__).parent / "migrations").glob("*.sql"))
 
 
@@ -16,6 +17,11 @@ def migrate(db: Database, target: int | None = None) -> int:
     target = SCHEMA_VERSION if target is None else target
     for v in range(current + 1, target + 1):
         sql = _sql(v)
+        # Table rebuilds (SQLite's 12-step ALTER procedure) need foreign keys off;
+        # the pragma is a no-op inside a transaction, so it is switched before BEGIN.
+        fk_off = sql.startswith(FK_OFF_DIRECTIVE)
+        if fk_off:
+            conn.execute("PRAGMA foreign_keys=OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
             statement = ""
@@ -26,12 +32,17 @@ def migrate(db: Database, target: int | None = None) -> int:
                     statement = ""
             if statement.strip():
                 conn.execute(statement)
+            if fk_off and conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise sqlite3.IntegrityError(f"Migration {v} left foreign key violations")
             conn.execute(f"PRAGMA user_version={v}")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise
+        finally:
+            if fk_off:
+                conn.execute("PRAGMA foreign_keys=ON")
     return target
 
 

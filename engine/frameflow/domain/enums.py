@@ -7,6 +7,7 @@ from pydantic import Field
 class Platform(StrEnum):
     bilibili = "bilibili"
     douyin = "douyin"
+    rednote = "rednote"
     local = "local"
 
 

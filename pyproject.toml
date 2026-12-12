@@ -7,7 +7,19 @@ name = "frameflow"
 version = "0.1.0"
 description = "Private local video localization desktop engine"
 requires-python = "==3.12.*"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "websockets>=15,<17", "pydantic>=2.10,<3", "psutil>=6,<8"]
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
+    "websockets>=15,<17",
+    "pydantic>=2.10,<3",
+    "psutil>=6,<8",
+    "httpx>=0.27,<1",
+    "cryptography>=44,<47",
+    "keyring>=25,<26",
+    "python-multipart>=0.0.20,<1",
+    "pillow>=11,<13",
+    "portalocker>=3,<4",
+]
 
 [project.optional-dependencies]
 ocr = []
@@ -22,7 +34,10 @@ packages = ["engine/frameflow"]
 [tool.pytest.ini_options]
 testpaths = ["tests/engine"]
 addopts = "--allow-hosts=127.0.0.1,::1 --timeout=60 -p no:cacheprovider"
-markers = ["pending_milestone(name): feature test owned by a later milestone; xfail(strict=True)"]
+markers = [
+    "pending_milestone(name): feature test owned by a later milestone; xfail(strict=True)",
+    "requires_ffmpeg: needs ffmpeg/ffprobe on FRAMEFLOW_FFMPEG_DIR or PATH",
+]
 
 [tool.ruff]
 line-length = 100

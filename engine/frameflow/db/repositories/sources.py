@@ -1,15 +1,17 @@
+from collections.abc import Sequence
 from sqlite3 import Connection
 from typing import TypeVar
 
 from frameflow.db.connection import Transaction
 from frameflow.domain.enums import (
     Platform,
+    SourceStatus,
 )
 from frameflow.domain.preset import LocalizationSettings
 
 T = TypeVar("T")
 from frameflow.db.rows import decode, get, insert, select, update
-from frameflow.errors import NotFound
+from frameflow.errors import ErrorCode, NotFound
 
 
 def require[T](value: T | None) -> T:
@@ -57,6 +59,74 @@ def insert_source_video(tx: Transaction, source: SourceVideo) -> SourceVideo:
         raise
 
 
+def list_sources_for_project(
+    conn: Connection,
+    project_id: str,
+    *,
+    limit: int,
+    after: tuple[str, str] | None = None,
+    batch_id: str | None = None,
+    status: SourceStatus | None = None,
+) -> list[SourceVideo]:
+    """Newest first; ``after`` is the (created_at, id) of the last row already returned."""
+    where = ["project_id=?"]
+    args: list[object] = [project_id]
+    if batch_id is not None:
+        where.append("batch_id=?")
+        args.append(batch_id)
+    if status is not None:
+        where.append("source_status=?")
+        args.append(SourceStatus(status))
+    if after is not None:
+        where.append("(created_at<? OR (created_at=? AND id<?))")
+        args.extend([after[0], after[0], after[1]])
+    rows = conn.execute(
+        f"SELECT * FROM source_videos WHERE {' AND '.join(where)} "
+        "ORDER BY created_at DESC, id DESC LIMIT ?",
+        (*args, limit),
+    ).fetchall()
+    return [s for s in (decode(SourceVideo, r) for r in rows) if s is not None]
+
+
+def find_source_by_ref(
+    conn: Connection, project_id: str, *, platform: Platform, source_ref: str
+) -> SourceVideo | None:
+    return decode(
+        SourceVideo,
+        conn.execute(
+            "SELECT * FROM source_videos WHERE project_id=? AND platform=? AND source_ref=? "
+            "ORDER BY created_at, id LIMIT 1",
+            (project_id, Platform(platform), source_ref),
+        ).fetchone(),
+    )
+
+
+def mark_sources_status(
+    tx: Transaction,
+    *,
+    from_status: SourceStatus,
+    to_status: SourceStatus,
+    error_code: ErrorCode | None,
+    source_ids: Sequence[str] | None = None,
+) -> list[str]:
+    """Conditionally move sources between statuses; returns the IDs that changed."""
+    if source_ids is not None and not source_ids:
+        return []
+    where = "source_status=?"
+    args: list[object] = [SourceStatus(from_status)]
+    if source_ids is not None:
+        where += f" AND id IN ({','.join('?' for _ in source_ids)})"
+        args.extend(source_ids)
+    ids = [r[0] for r in tx.conn.execute(f"SELECT id FROM source_videos WHERE {where}", args)]
+    if ids:
+        tx.conn.execute(
+            f"UPDATE source_videos SET source_status=?, error_code=?, updated_at=? "
+            f"WHERE id IN ({','.join('?' for _ in ids)})",
+            (SourceStatus(to_status), error_code, tx.now_iso, *ids),
+        )
+    return ids
+
+
 def get_source_video(conn: Connection, source_id: str) -> SourceVideo | None:
     return get(conn, "source_videos", SourceVideo, "id", source_id)
 
@@ -86,6 +156,10 @@ def update_source_video(tx: Transaction, source_id: str, **fields: object) -> So
         "separation_artifact_ids",
         "preset_id",
         "preset_revision",
+        "platform_source_id",
+        "title",
+        "error_code",
+        "duplicate_of_source_id",
     }
     if fields.keys() - allowed:
         raise ValueError("Only media facts may be updated")
