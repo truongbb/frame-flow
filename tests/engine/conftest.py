@@ -716,3 +716,25 @@ def png_bytes(size=(4, 3), fmt="PNG", mode="RGBA"):
 
 
 from extraction_fixtures import fake_registry, installed  # noqa: F401  (M3 fixtures)
+
+
+@pytest.fixture
+def extract_setup(ffmpeg_tools, installed):  # noqa: F811
+    from extraction_fixtures import ExtractSetup
+
+    return ExtractSetup(tools=ffmpeg_tools, registry=installed("fake-asr-1", "fake-ocr-1"))
+
+
+@pytest.fixture
+def downloaded_source(
+    app_db, project, make_source_video, make_artifact, ffmpeg_tools, tmp_path_factory
+):
+    """A downloaded 3 s clip (tone audio) with saved ASR extraction settings."""
+    from extraction_fixtures import register_source_file, save_config
+    from media_fixtures import make_clip
+
+    clip = make_clip(ffmpeg_tools, tmp_path_factory.mktemp("clip") / "c.mp4", duration_s=3.0)
+    src = make_source_video(duration_ms=3000)
+    src = register_source_file(app_db, project, src, clip, make_artifact=make_artifact)
+    save_config(app_db, src.id, mode="asr")
+    return src

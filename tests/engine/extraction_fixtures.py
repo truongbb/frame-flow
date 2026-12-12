@@ -208,8 +208,9 @@ class FakeOcrBackend:
 
 
 class FakeAsrBackend:
-    def __init__(self, cues=(), *, spec=None):
+    def __init__(self, cues=(), *, spec=None, on_transcribe=None):
         self.cues = list(cues)
+        self.on_transcribe = on_transcribe
         self.inputs: list[Path] = []
         self.used = UsedModel(
             "asr", "fake-asr", spec.model_id if spec else "fake-asr-1", "1", "cpu"
@@ -218,6 +219,8 @@ class FakeAsrBackend:
     def transcribe(self, wav_16k_mono, *, language, cancel, progress):
         self.inputs.append(Path(wav_16k_mono))
         cancel.raise_if_cancelled()
+        if self.on_transcribe is not None:
+            self.on_transcribe()
         progress(1.0)
         return list(self.cues)
 
@@ -331,3 +334,114 @@ def mode_env(tools, clip, work_dir, *, probe=None, input=None, **overrides) -> M
     }
     values.update(overrides)
     return ModeEnv(**values)
+
+
+# --- extract handler setup (Task 8) ---
+
+from dataclasses import dataclass as _dataclass
+
+from frameflow.db.repositories.extractions import (
+    get_extraction_config,
+    upsert_extraction_config,
+)
+from frameflow.db.repositories.sources import get_source_video, update_source_video
+from frameflow.domain.extraction import ExtractionConfig
+from frameflow.domain.hashing import sha256_file
+from frameflow.domain.job import Job
+from frameflow.jobs.handlers import HandlerOutcome
+from frameflow.media.extraction.handler import ExtractHandler
+from frameflow.media.extraction.service import enqueue_extraction, prepare_extract_input
+
+
+def register_source_file(
+    app_db, project, source, data_path: Path, *, make_artifact, name="original.mp4"
+):
+    rel = f"sources/{source.id}/generations/{new_id()}/{name}"
+    art = make_artifact(
+        kind="source", rel_path=rel, content=data_path.read_bytes(), source_video_id=source.id
+    )
+    with app_db.transaction() as tx:
+        return update_source_video(
+            tx, source.id, source_status="downloaded", source_path=rel, source_hash=art.sha256
+        )
+
+
+def save_config(app_db, source_id, **fields):
+    with app_db.transaction() as tx:
+        old = get_extraction_config(tx.conn, source_id)
+        base = (
+            old.model_dump()
+            if old
+            else {"source_video_id": source_id, "revision": 0, "source_hash": None}
+        )
+        merged = {**base, **fields, "revision": base["revision"] + 1, "updated_at": tx.now_iso}
+        return upsert_extraction_config(
+            tx,
+            ExtractionConfig.model_validate(merged),
+            expected_revision=old.revision if old else None,
+        )
+
+
+def enqueue(app_db, source, *, registry, next_job_id=None, **config):
+    """Save config (if given), prepare pins outside the transaction, then enqueue."""
+    if config:
+        save_config(app_db, source.id, **config)
+    conn = app_db.connection()
+    source = get_source_video(conn, source.id)
+    cfg = get_extraction_config(conn, source.id)
+    prepared = prepare_extract_input(conn, source, cfg, registry)
+    with app_db.transaction() as tx:
+        return enqueue_extraction(
+            tx,
+            source_video_id=source.id,
+            expected_config_revision=cfg.revision,
+            source_hash=source.source_hash,
+            prepared_input=prepared,
+            next_job_id=next_job_id,
+        )
+
+
+def apply_outcome_as_worker(db: Database, job_id: str, outcome: HandlerOutcome) -> Job:
+    from frameflow.domain.enums import JobAttemptState
+    from frameflow.jobs.service import transition_job
+
+    attempt = {
+        "completed": JobAttemptState.completed,
+        "waiting_review": JobAttemptState.completed,
+        "failed": JobAttemptState.failed,
+    }[outcome.state]
+    with db.transaction() as tx:
+        return transition_job(
+            tx,
+            job_id,
+            outcome.state,
+            attempt_state=attempt,
+            error_code=outcome.error_code,
+            output_artifact_id=outcome.output_artifact_id,
+        )
+
+
+@_dataclass
+class ExtractSetup:
+    tools: object
+    registry: ModelRegistry
+
+    def handler(self, *, cues=(), asr=None, ocr=None, probe=None) -> ExtractHandler:
+        kwargs = {
+            "tools": self.tools,
+            "registry": self.registry,
+            "backends": fake_backends(asr=asr or FakeAsrBackend(cues), ocr=ocr),
+        }
+        if probe is not None:
+            kwargs["probe"] = probe
+        return ExtractHandler(**kwargs)
+
+
+__all__ += [
+    "ExtractSetup",
+    "apply_outcome_as_worker",
+    "enqueue",
+    "register_source_file",
+    "save_config",
+    "sha256_file",
+]
