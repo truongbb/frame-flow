@@ -23,6 +23,7 @@ def make_clip(
     srt: str | None = None,
     music_track: bool = False,
     sample_rate: int = 48000,
+    audio_channels: int | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     args: list[str] = []
@@ -59,6 +60,8 @@ def make_clip(
     codec = ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
     if audio is not None or music_track:
         codec += ["-c:a", "aac", "-ar", str(sample_rate)]
+        if audio_channels is not None:
+            codec += ["-ac", str(audio_channels)]
     if srt is not None:
         codec += ["-c:s", "mov_text"]
     if music_track:

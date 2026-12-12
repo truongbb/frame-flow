@@ -217,9 +217,12 @@ class SeparateHandler:
             artifact = get_artifact(conn, artifact_id)
             if artifact is None or artifact.status != ArtifactStatus.ready:
                 return HandlerOutcome("failed", ErrorCode.ARTIFACT_MISSING)
-            try:
-                resolve_existing_project_file(ctx.project_root, artifact.path)
-            except FrameFlowError:
+            try:  # the registered file itself must still be there and intact
+                path = resolve_existing_project_file(ctx.project_root, artifact.path)
+                intact = sha256_file(path) == artifact.sha256
+            except (FrameFlowError, OSError):
+                intact = False
+            if not intact:
                 return HandlerOutcome("failed", ErrorCode.ARTIFACT_MISSING)
         return _outcome_from(envelope.promotion_outcome)
 
@@ -260,7 +263,7 @@ class SeparateHandler:
             out_dir / "input.wav",
             audio_index=inp.dialogue_audio_index,
             sample_rate=rate,
-            channels=None,
+            channels=2,  # the separation model takes stereo; downmix 5.1 and wider sources
             source_start_ms=inp.dialogue_source_start_ms,
             source_duration_ms=inp.source_duration_ms,
         )

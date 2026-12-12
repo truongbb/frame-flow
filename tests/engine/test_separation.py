@@ -310,3 +310,49 @@ def test_reseparation_keeps_previous_artifacts(
     assert get_artifact(conn, old.vocals_artifact_id).status == "ready"
     assert get_artifact(conn, old.background_artifact_id).status == "ready"
     _ = (first, second, update_source_video)
+
+
+def test_multichannel_dialogue_is_downmixed_to_stereo_for_the_model(
+    app_db, app_data_dir, clip_source, sep_registry, ffmpeg_tools
+):
+    import wave
+
+    src = clip_source(audio_channels=6)
+    seen: list[int] = []
+
+    class Recording(FakeSeparationBackend):
+        def separate(self, wav, out_dir, *, cancel, progress):
+            with wave.open(str(wav), "rb") as w:
+                seen.append(w.getnchannels())
+            return super().separate(wav, out_dir, cancel=cancel, progress=progress)
+
+    _, out = go(
+        app_db, app_data_dir, queued(app_db, src), handler(ffmpeg_tools, sep_registry, Recording())
+    )
+    assert out.state == "completed" and seen == [2]
+
+
+def test_separation_retry_after_commit_fails_when_a_stem_was_modified(
+    app_db, app_data_dir, clip_source, sep_registry, ffmpeg_tools, project
+):
+    src = clip_source()
+    job = queued(app_db, src)
+    _, out = go(app_db, app_data_dir, job, handler(ffmpeg_tools, sep_registry))
+    assert out.state == "completed"
+    vocals = get_artifact(app_db.connection(), stems(app_db, src.id).vocals_artifact_id)
+    path = Path(project.root_path) / vocals.path
+    data = bytearray(path.read_bytes())
+    data[-1] ^= 0xFF  # same size, different bytes
+    path.write_bytes(bytes(data))
+    with app_db.transaction() as tx:
+        transition_job(
+            tx, job.id, "failed", attempt_state="failed", error_code="SIDECAR_INTERRUPTED"
+        )
+        retry_job(tx, job.id, acknowledge_possible_charge=False)
+    _, again = go(
+        app_db,
+        app_data_dir,
+        get_job(app_db.connection(), job.id),
+        handler(ffmpeg_tools, sep_registry),
+    )
+    assert (again.state, again.error_code) == ("failed", ErrorCode.ARTIFACT_MISSING)
