@@ -147,6 +147,32 @@ def plan_translation_requests(
     ]
 
 
+def build_translate_request(
+    active: Sequence[Segment],
+    ordered_ids: Sequence[str],
+    *,
+    config: ProviderConfig,
+    profile: TranslationProfile,
+) -> TranslationRequest | None:
+    """Rebuild one chunk from current state; None unless the IDs are consecutive and active."""
+    _check_revision(profile)
+    index = {s.id: i for i, s in enumerate(active)}
+    if not ordered_ids or any(i not in index for i in ordered_ids):
+        return None
+    positions = [index[i] for i in ordered_ids]
+    if positions != list(range(positions[0], positions[0] + len(positions))):
+        return None
+    return _request(
+        active,
+        positions[0],
+        positions[-1],
+        [_item(active[p], profile) for p in positions],
+        mode="translate",
+        config=config,
+        profile=profile,
+    )
+
+
 def build_shorten_request(
     active: Sequence[Segment],
     segment: Segment,

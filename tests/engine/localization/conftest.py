@@ -248,3 +248,62 @@ def localization_runtime(keystore, fake_translator, fake_tts, fake_audio):
         register_localization_handlers()
     yield runtime
     configure_localization_runtime(None)
+
+
+# --- running jobs like the worker (Task 7) -------------------------------------------------
+
+# R26 / M5 apply_result attempt-state mapping.
+_FAILED_ATTEMPT_CODES = {"SPEND_CAP_REACHED", "SPEND_PRICE_UNKNOWN", "SPEND_LIMIT_UNSET"}
+
+
+def attempt_state_for(outcome):
+    from frameflow.domain.enums import JobAttemptState
+
+    if outcome.state == "waiting_review":
+        code = str(outcome.error_code) if outcome.error_code else None
+        if code == "PROVIDER_OUTCOME_UNKNOWN":
+            return JobAttemptState.outcome_unknown
+        if code in _FAILED_ATTEMPT_CODES:
+            return JobAttemptState.failed
+        return JobAttemptState.completed
+    return JobAttemptState(outcome.state)
+
+
+@pytest.fixture
+def run_job(app_db, app_data_dir):
+    from frameflow.db.repositories.jobs import get_job
+    from frameflow.jobs.handlers import get_handler
+    from frameflow.jobs.service import enqueue_job
+    from jobs_fakes import FakeJobContext
+
+    def run(job_id, *, before=None):
+        job = get_job(app_db.connection(), job_id)
+        if job.state == "created":
+            with app_db.transaction() as tx:
+                enqueue_job(tx, job_id)
+        ctx = FakeJobContext.start(app_db, job_id, app_data_dir=app_data_dir)
+        if before is not None:
+            before(ctx)
+        return get_handler(ctx.job.kind)(ctx)
+
+    return run
+
+
+@pytest.fixture
+def finish_like_worker(app_db):
+    from frameflow.domain.enums import JobState
+    from frameflow.jobs.service import transition_job
+
+    def finish(job_id, outcome):
+        with app_db.transaction() as tx:
+            return transition_job(
+                tx,
+                job_id,
+                JobState(outcome.state),
+                attempt_state=attempt_state_for(outcome),
+                error_code=str(outcome.error_code) if outcome.error_code else None,
+                error_detail=outcome.error_detail,
+                output_artifact_id=outcome.output_artifact_id,
+            )
+
+    return finish
