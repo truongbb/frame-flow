@@ -533,6 +533,17 @@
           "cuda": {
             "$ref": "#/components/schemas/ProbeResult"
           },
+          "free_disk_bytes": {
+            "title": "Free Disk Bytes",
+            "type": "integer"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "metal": {
             "$ref": "#/components/schemas/ProbeResult"
           },
@@ -542,6 +553,10 @@
             },
             "title": "Models",
             "type": "array"
+          },
+          "models_dir": {
+            "title": "Models Dir",
+            "type": "string"
           },
           "platform": {
             "enum": [
@@ -568,7 +583,10 @@
           "cuda",
           "metal",
           "videotoolbox",
-          "models"
+          "models",
+          "models_dir",
+          "free_disk_bytes",
+          "issues"
         ],
         "title": "CapabilitiesResponse",
         "type": "object"
@@ -600,6 +618,76 @@
         ],
         "title": "CropPreset",
         "type": "string"
+      },
+      "DiagnosticCode": {
+        "enum": [
+          "FFMPEG_MISSING",
+          "FFPROBE_MISSING",
+          "FFMPEG_INTEGRITY_FAILED",
+          "YTDLP_MISSING",
+          "BACKEND_UNAVAILABLE",
+          "NO_MODELS_INSTALLED",
+          "MODELS_DIR_UNWRITABLE",
+          "DISK_SPACE_LOW",
+          "ENCODER_UNAVAILABLE",
+          "CPU_ENCODER_FALLBACK",
+          "CUDA_UNAVAILABLE",
+          "CREDENTIALS_DIR_NOT_PRIVATE",
+          "RUNTIME_NOT_UTF8"
+        ],
+        "title": "DiagnosticCode",
+        "type": "string"
+      },
+      "DiagnosticIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "area": {
+            "enum": [
+              "ffmpeg",
+              "yt-dlp",
+              "ocr",
+              "asr",
+              "separation",
+              "models",
+              "encoder",
+              "gpu",
+              "storage",
+              "security",
+              "runtime"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/DiagnosticCode"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "area",
+          "summary",
+          "action"
+        ],
+        "title": "DiagnosticIssue",
+        "type": "object"
       },
       "ErrorCode": {
         "enum": [

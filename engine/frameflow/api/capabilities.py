@@ -14,6 +14,7 @@ from frameflow.api.schemas.common import ApiModel
 
 logger = logging.getLogger(__name__)
 from frameflow.config import SidecarSettings
+from frameflow.diagnostics import DiagnosticIssue
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.runtime import FfmpegIntegrity, verify_ffmpeg_integrity
 
@@ -49,6 +50,10 @@ class CapabilitiesResponse(ApiModel):
     metal: ProbeResult
     videotoolbox: ProbeResult
     models: list[ModelState]
+    # M8 additions; the /capabilities route fills them on every request.
+    models_dir: str
+    free_disk_bytes: int
+    issues: list[DiagnosticIssue]
 
 
 def _output(argv: list[str]) -> str | None:
@@ -89,6 +94,9 @@ def probe_capabilities(
             status="unverified" if encoders and "h264_videotoolbox" in encoders else "unavailable"
         ),
         models=[],
+        models_dir=str(settings.models_path) if settings else "",
+        free_disk_bytes=0,
+        issues=[],
     ), version.splitlines()[0] if version else None
 
 

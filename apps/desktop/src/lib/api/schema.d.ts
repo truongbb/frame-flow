@@ -674,9 +674,15 @@ export interface components {
             /** Cpu Count */
             cpu_count: number;
             cuda: components["schemas"]["ProbeResult"];
+            /** Free Disk Bytes */
+            free_disk_bytes: number;
+            /** Issues */
+            issues: components["schemas"]["DiagnosticIssue"][];
             metal: components["schemas"]["ProbeResult"];
             /** Models */
             models: components["schemas"]["ModelState"][];
+            /** Models Dir */
+            models_dir: string;
             /**
              * Platform
              * @enum {string}
@@ -701,6 +707,29 @@ export interface components {
          * @enum {string}
          */
         CropPreset: "original" | "9:16" | "16:9" | "1:1" | "4:5" | "custom";
+        /**
+         * DiagnosticCode
+         * @enum {string}
+         */
+        DiagnosticCode: "FFMPEG_MISSING" | "FFPROBE_MISSING" | "FFMPEG_INTEGRITY_FAILED" | "YTDLP_MISSING" | "BACKEND_UNAVAILABLE" | "NO_MODELS_INSTALLED" | "MODELS_DIR_UNWRITABLE" | "DISK_SPACE_LOW" | "ENCODER_UNAVAILABLE" | "CPU_ENCODER_FALLBACK" | "CUDA_UNAVAILABLE" | "CREDENTIALS_DIR_NOT_PRIVATE" | "RUNTIME_NOT_UTF8";
+        /** DiagnosticIssue */
+        DiagnosticIssue: {
+            /** Action */
+            action: string;
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "ffmpeg" | "yt-dlp" | "ocr" | "asr" | "separation" | "models" | "encoder" | "gpu" | "storage" | "security" | "runtime";
+            code: components["schemas"]["DiagnosticCode"];
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning" | "info";
+            /** Summary */
+            summary: string;
+        };
         /**
          * ErrorCode
          * @enum {string}

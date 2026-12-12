@@ -10,6 +10,7 @@ from frameflow.api.schemas.common import ApiModel
 from frameflow.api.version import API_VERSION
 from frameflow.db.migrate import SCHEMA_VERSION
 from frameflow.db.repositories.tool_installs import get_active_tool_install
+from frameflow.diagnostics import collect_issues, gather_diagnostic_inputs
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.runtime import (
     FfmpegIntegrity,
@@ -65,8 +66,17 @@ def health(ctx: ContextDep) -> HealthResponse:
 @router.get("/capabilities", response_model=CapabilitiesResponse, responses=ERROR_RESPONSES)
 def capabilities(ctx: ContextDep) -> CapabilitiesResponse:
     base = ctx.probes.capabilities or probe_capabilities(ctx.settings)[0]
-    # Model installation state is read live, never from the startup cache.
-    return base.model_copy(update={"models": ctx.probes.live_models()})
+    inputs = gather_diagnostic_inputs(ctx)
+    # Model installation state, disk space and issues are read live, never from the
+    # startup cache.
+    return base.model_copy(
+        update={
+            "models": ctx.probes.live_models(),
+            "models_dir": str(ctx.settings.models_path),
+            "free_disk_bytes": inputs.free_disk_bytes,
+            "issues": collect_issues(inputs),
+        }
+    )
 
 
 @router.post("/shutdown", status_code=202, responses=ERROR_RESPONSES)
