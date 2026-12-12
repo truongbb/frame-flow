@@ -30,3 +30,8 @@ main{color:var(--text-body)}
 .project-row .project-path{color:var(--muted-strong)}
 .field-error .text-button{margin-left:6px}
 .empty-state h3{color:var(--text-strong)}
+.job-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.job-actions .error-banner{flex-basis:100%;margin:6px 0 0}
+.button.small{min-height:30px;padding:5px 11px;font-size:11px}
+.check-row{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--text-strong);margin:4px 0 8px}
+.check-row input{width:16px;height:16px;accent-color:var(--accent)}

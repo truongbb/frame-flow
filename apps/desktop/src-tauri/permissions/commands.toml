@@ -12,3 +12,8 @@ commands.allow = ["request_media_url"]
 identifier = "allow-restart-sidecar"
 description = "Restart the local engine."
 commands.allow = ["restart_sidecar"]
+
+[[permission]]
+identifier = "allow-reveal-in-folder"
+description = "Open a folder inside a project root in the system file manager."
+commands.allow = ["reveal_in_folder"]
