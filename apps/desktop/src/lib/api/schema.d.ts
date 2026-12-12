@@ -874,6 +874,16 @@ export interface components {
             /** App Version */
             app_version: string;
             asr: components["schemas"]["BackendAvailability"];
+            /**
+             * Ffmpeg Integrity
+             * @enum {string}
+             */
+            ffmpeg_integrity: "verified" | "mismatch" | "unpinned";
+            /**
+             * Ffmpeg Source
+             * @enum {string}
+             */
+            ffmpeg_source: "bundled" | "path" | "missing";
             /** Ffmpeg Version */
             ffmpeg_version: string | null;
             ocr: components["schemas"]["BackendAvailability"];
@@ -884,6 +894,7 @@ export interface components {
              * @default false
              */
             probes_complete: boolean;
+            runtime: components["schemas"]["RuntimeInfo"];
             /** Schema Version */
             schema_version: number;
             /** Selected Encoder */
@@ -1296,6 +1307,20 @@ export interface components {
             transform?: components["schemas"]["Transform"];
             /** Watermarks */
             watermarks?: components["schemas"]["Watermark"][];
+        };
+        /** RuntimeInfo */
+        RuntimeInfo: {
+            /** Executable */
+            executable: string;
+            /**
+             * Mechanism
+             * @enum {string}
+             */
+            mechanism: "pyinstaller" | "pbs-uv" | "dev";
+            /** Python Version */
+            python_version: string;
+            /** Utf8 Mode */
+            utf8_mode: boolean;
         };
         /** SeparateSourceRequest */
         SeparateSourceRequest: {

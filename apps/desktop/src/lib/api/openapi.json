@@ -1128,6 +1128,24 @@
           "asr": {
             "$ref": "#/components/schemas/BackendAvailability"
           },
+          "ffmpeg_integrity": {
+            "enum": [
+              "verified",
+              "mismatch",
+              "unpinned"
+            ],
+            "title": "Ffmpeg Integrity",
+            "type": "string"
+          },
+          "ffmpeg_source": {
+            "enum": [
+              "bundled",
+              "path",
+              "missing"
+            ],
+            "title": "Ffmpeg Source",
+            "type": "string"
+          },
           "ffmpeg_version": {
             "anyOf": [
               {
@@ -1150,6 +1168,9 @@
             "default": false,
             "title": "Probes Complete",
             "type": "boolean"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/RuntimeInfo"
           },
           "schema_version": {
             "title": "Schema Version",
@@ -1191,7 +1212,10 @@
           "ocr",
           "asr",
           "separation",
-          "selected_encoder"
+          "selected_encoder",
+          "runtime",
+          "ffmpeg_source",
+          "ffmpeg_integrity"
         ],
         "title": "HealthResponse",
         "type": "object"
@@ -2382,6 +2406,40 @@
           }
         },
         "title": "RenderSpecValue",
+        "type": "object"
+      },
+      "RuntimeInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "executable": {
+            "title": "Executable",
+            "type": "string"
+          },
+          "mechanism": {
+            "enum": [
+              "pyinstaller",
+              "pbs-uv",
+              "dev"
+            ],
+            "title": "Mechanism",
+            "type": "string"
+          },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "utf8_mode": {
+            "title": "Utf8 Mode",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mechanism",
+          "python_version",
+          "executable",
+          "utf8_mode"
+        ],
+        "title": "RuntimeInfo",
         "type": "object"
       },
       "SeparateSourceRequest": {

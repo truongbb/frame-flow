@@ -1,7 +1,6 @@
 import logging
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import threading
@@ -15,6 +14,8 @@ from frameflow.api.schemas.common import ApiModel
 
 logger = logging.getLogger(__name__)
 from frameflow.config import SidecarSettings
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.runtime import FfmpegIntegrity, verify_ffmpeg_integrity
 
 
 class ProbeResult(ApiModel):
@@ -61,10 +62,10 @@ def _output(argv: list[str]) -> str | None:
 def probe_capabilities(
     settings: SidecarSettings | None = None,
 ) -> tuple[CapabilitiesResponse, str | None]:
-    exe = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
-    ffmpeg = (
-        str(settings.ffmpeg_dir / exe) if settings and settings.ffmpeg_dir else shutil.which(exe)
-    )
+    # M2's resolver is the single FFmpeg lookup (R1): a configured directory never falls
+    # back to PATH.
+    resolved = resolve_ffmpeg_tools(settings) if settings else None
+    ffmpeg = str(resolved.ffmpeg) if resolved and resolved.ffmpeg else None
     version = _output([ffmpeg, "-version"]) if ffmpeg else None
     encoders = _output([ffmpeg, "-hide_banner", "-encoders"]) if ffmpeg else None
     cuda = _output(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
@@ -101,6 +102,8 @@ class CapabilityProbes:
     encoder: str | None = None
     complete: bool = False
     models_provider: Callable[[], list[ModelState]] | None = None
+    # "unpinned" until the probe thread has hashed the bundled binaries (M8).
+    ffmpeg_integrity: FfmpegIntegrity = "unpinned"
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def set_models_provider(self, provider: Callable[[], list[ModelState]]) -> None:
@@ -143,9 +146,15 @@ class CapabilityProbes:
         except Exception:
             logger.exception("Encoder capability probe failed")
             encoder = None
+        try:
+            integrity = verify_ffmpeg_integrity(resolve_ffmpeg_tools(settings), settings.ffmpeg_dir)
+        except Exception:
+            logger.exception("FFmpeg integrity probe failed")
+            integrity = "mismatch"
         with self._lock:
             self.capabilities = caps
             self.ffmpeg_version = version
             self.backends = results
             self.encoder = encoder
+            self.ffmpeg_integrity = integrity
             self.complete = True

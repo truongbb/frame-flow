@@ -10,6 +10,14 @@ from frameflow.api.schemas.common import ApiModel
 from frameflow.api.version import API_VERSION
 from frameflow.db.migrate import SCHEMA_VERSION
 from frameflow.db.repositories.tool_installs import get_active_tool_install
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.runtime import (
+    FfmpegIntegrity,
+    FfmpegSource,
+    RuntimeInfo,
+    detect_runtime,
+    ffmpeg_source,
+)
 
 router = APIRouter(tags=["system"])
 
@@ -26,6 +34,9 @@ class HealthResponse(ApiModel):
     separation: BackendAvailability
     selected_encoder: str | None
     probes_complete: bool = False
+    runtime: RuntimeInfo
+    ffmpeg_source: FfmpegSource
+    ffmpeg_integrity: FfmpegIntegrity
 
 
 @router.get("/health", response_model=HealthResponse, responses=ERROR_RESPONSES)
@@ -45,6 +56,9 @@ def health(ctx: ContextDep) -> HealthResponse:
         separation=probes.backends.get("separation", fallback),
         selected_encoder=probes.encoder,
         probes_complete=probes.complete,
+        runtime=detect_runtime(),
+        ffmpeg_source=ffmpeg_source(ctx.settings, resolve_ffmpeg_tools(ctx.settings)),
+        ffmpeg_integrity=probes.ffmpeg_integrity,
     )
 
 
