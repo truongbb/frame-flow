@@ -26,7 +26,18 @@ ocr = []
 asr = []
 separation = []
 providers = []
-dev = ["pytest>=8,<10", "pytest-socket", "pytest-timeout", "httpx", "ruff", "mypy", "tzdata", "types-psutil"]
+dev = [
+    "pytest>=8,<10",
+    "pytest-socket",
+    "pytest-timeout",
+    "httpx",
+    "ruff",
+    "mypy",
+    "tzdata",
+    "types-psutil",
+    # Pinned Phase-0 version; only for offline tests of the RedNote extractor plugin.
+    "yt-dlp==2026.12.6",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["engine/frameflow"]
@@ -46,3 +57,5 @@ target-version = "py312"
 [tool.mypy]
 strict = true
 files = ["engine/frameflow"]
+# The yt-dlp extractor plugin runs inside yt-dlp, not the sidecar.
+exclude = ["engine/frameflow/media/sources/ytdlp_plugins/"]

@@ -7,6 +7,10 @@ from urllib.parse import SplitResult, parse_qs
 
 from frameflow.domain.enums import Platform
 from frameflow.media.sources.base import SourceReference
+from frameflow.media.sources.credentials import CredentialStore
+from frameflow.media.sources.ytdlp_adapter import YtDlpAdapter
+from frameflow.media.tools import FfmpegTools
+from frameflow.tools.ytdlp import YtDlpTool
 
 HOSTS = frozenset({"bilibili.com", "www.bilibili.com", "m.bilibili.com"})
 SHORT_HOSTS = frozenset({"b23.tv", "www.b23.tv"})
@@ -38,3 +42,12 @@ def parse_bilibili_url(url: SplitResult) -> SourceReference | None:
         ref += f"?p={page}"
         pid = f"{video_id}_p{page}"
     return SourceReference(Platform.bilibili, ref, pid)
+
+
+class BilibiliAdapter(YtDlpAdapter):
+    """Bilibili through yt-dlp; the isolation point for Bilibili-specific flags."""
+
+    def __init__(
+        self, *, tool: YtDlpTool, credentials: CredentialStore, ffmpeg: FfmpegTools
+    ) -> None:
+        super().__init__(Platform.bilibili, tool=tool, credentials=credentials, ffmpeg=ffmpeg)

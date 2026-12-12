@@ -590,3 +590,21 @@ class FakeReleaseSource:
 @pytest.fixture
 def fake_release_source():
     return FakeReleaseSource()
+
+
+@pytest.fixture
+def source_services(app_db, app_data_dir, keystore, ytdlp_tool, fake_ytdlp, sidecar_settings, fake_release_source):
+    """Real services over the fake yt-dlp (installed as the active version)."""
+    from frameflow.media.sources.credentials import CredentialStore
+    from frameflow.media.sources.services import SourceServices
+    from frameflow.media.tools import resolve_ffmpeg_tools
+
+    fake_ytdlp.install(app_db, app_data_dir)
+    return SourceServices(
+        app_data_dir=app_data_dir,
+        ffmpeg=resolve_ffmpeg_tools(sidecar_settings),
+        tool=ytdlp_tool,
+        credentials=CredentialStore(app_db, app_data_dir, keystore),
+        releases=fake_release_source,
+        disabled_platforms=frozenset(),
+    )

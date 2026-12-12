@@ -8,10 +8,15 @@ parameters the page needs (xsec_token, xsec_source); tracking parameters are dro
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from urllib.parse import SplitResult, parse_qsl, urlencode
 
 from frameflow.domain.enums import Platform
 from frameflow.media.sources.base import SourceReference
+from frameflow.media.sources.credentials import CredentialStore
+from frameflow.media.sources.ytdlp_adapter import YtDlpAdapter
+from frameflow.media.tools import FfmpegTools
+from frameflow.tools.ytdlp import YtDlpTool
 
 SHORT_HOSTS = frozenset({"xhslink.com", "www.xhslink.com"})
 NOTE_HOSTS = frozenset({"xiaohongshu.com", "www.xiaohongshu.com", "rednote.com", "www.rednote.com"})
@@ -39,3 +44,29 @@ def parse_rednote_url(url: SplitResult) -> SourceReference | None:
     if kept:
         ref += "?" + urlencode(kept)
     return SourceReference(Platform.rednote, ref, note_id)
+
+
+# The plugin package ships with the engine; yt-dlp loads it from this directory.
+PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
+EXTRACTOR = "frameflow:rednote"
+
+
+class RedNoteAdapter(YtDlpAdapter):
+    """RedNote/Xiaohongshu through yt-dlp plus the FrameFlow share-link extractor plugin.
+
+    Only this extractor is allowed for RedNote references, and no other plugin
+    directory is searched.
+    """
+
+    def __init__(
+        self, *, tool: YtDlpTool, credentials: CredentialStore, ffmpeg: FfmpegTools
+    ) -> None:
+        super().__init__(Platform.rednote, tool=tool, credentials=credentials, ffmpeg=ffmpeg)
+        self.config_id = "ytdlp:rednote:plugin-v1"
+        self.extra_args = (
+            "--no-plugin-dirs",
+            "--plugin-dirs",
+            str(PLUGIN_DIR),
+            "--use-extractors",
+            EXTRACTOR,
+        )

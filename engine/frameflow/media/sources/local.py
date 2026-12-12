@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 from frameflow.domain.enums import Platform
-from frameflow.errors import SourceReferenceInvalid
-from frameflow.media.sources.base import SourceReference
+from frameflow.errors import ErrorCode, SourceFailureError, SourceReferenceInvalid
+from frameflow.jobs.handlers import JobContext
+from frameflow.media.sources.base import DownloadedSource, SourceMetadata, SourceReference
 
 ALLOWED_LOCAL_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".mkv", ".webm", ".flv", ".avi"})
 
@@ -49,3 +51,55 @@ def path_from_file_uri(uri: str) -> Path:
     if parts.netloc and parts.netloc != "localhost":
         path = f"//{parts.netloc}{path}"
     return Path(url2pathname(path)) if os.name == "nt" else Path(path)
+
+
+class LocalFileAdapter:
+    """Copies a user-selected local file into the project, hashing as it goes."""
+
+    platform = Platform.local
+    config_id = "local:v1"
+
+    def __init__(self, *, chunk_size: int = 8 * 1024 * 1024) -> None:
+        self.chunk_size = chunk_size
+
+    def _source_path(self, ref: SourceReference) -> Path:
+        path = ref.local_path or path_from_file_uri(ref.source_ref)
+        try:
+            resolved = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            resolved = None
+        if resolved is None or not resolved.is_file() or not os.access(resolved, os.R_OK):
+            raise SourceFailureError(
+                ErrorCode.SOURCE_UNAVAILABLE, "The local file is missing or unreadable"
+            )
+        return resolved
+
+    def inspect(self, ref: SourceReference, ctx: JobContext) -> SourceMetadata:
+        path = self._source_path(ref)
+        return SourceMetadata(Platform.local, None, path.stem, None)
+
+    def download(self, ref: SourceReference, ctx: JobContext, dest_dir: Path) -> DownloadedSource:
+        src = self._source_path(ref)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        ext = src.suffix.lower()
+        dest = dest_dir / f"original{ext}"
+        h = hashlib.sha256()
+        size = 0
+        try:
+            with src.open("rb") as inp, open(dest, "xb") as out:
+                while block := inp.read(self.chunk_size):
+                    out.write(block)
+                    h.update(block)
+                    size += len(block)
+                    ctx.cancel.raise_if_cancelled()
+        except OSError:
+            dest.unlink(missing_ok=True)
+            raise SourceFailureError(
+                ErrorCode.SOURCE_UNAVAILABLE, "The local file could not be copied"
+            ) from None
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        return DownloadedSource(
+            path=dest, ext=ext.lstrip("."), sha256=h.hexdigest(), size_bytes=size
+        )

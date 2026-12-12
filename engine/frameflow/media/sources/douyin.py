@@ -7,6 +7,10 @@ from urllib.parse import SplitResult, parse_qs
 
 from frameflow.domain.enums import Platform
 from frameflow.media.sources.base import SourceReference
+from frameflow.media.sources.credentials import CredentialStore
+from frameflow.media.sources.ytdlp_adapter import YtDlpAdapter
+from frameflow.media.tools import FfmpegTools
+from frameflow.tools.ytdlp import YtDlpTool
 
 HOSTS = frozenset({"douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com"})
 SHORT_HOST = "v.douyin.com"
@@ -33,3 +37,12 @@ def parse_douyin_url(url: SplitResult) -> SourceReference | None:
     if video_id is None:
         return None
     return SourceReference(Platform.douyin, f"https://www.douyin.com/video/{video_id}", video_id)
+
+
+class DouyinAdapter(YtDlpAdapter):
+    """Douyin through yt-dlp; the isolation point for Douyin-specific flags."""
+
+    def __init__(
+        self, *, tool: YtDlpTool, credentials: CredentialStore, ffmpeg: FfmpegTools
+    ) -> None:
+        super().__init__(Platform.douyin, tool=tool, credentials=credentials, ffmpeg=ffmpeg)
