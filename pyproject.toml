@@ -19,6 +19,7 @@ dependencies = [
     "python-multipart>=0.0.20,<1",
     "pillow>=11,<13",
     "portalocker>=3,<4",
+    "anthropic>=2.20,<3",
 ]
 
 [project.optional-dependencies]

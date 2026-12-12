@@ -24,6 +24,7 @@ JSON_FIELDS = {
     "warnings",
     "value",
     "body",
+    "fit",
 }
 BOOL_FIELDS = {"voice_enabled", "is_active"}
 
