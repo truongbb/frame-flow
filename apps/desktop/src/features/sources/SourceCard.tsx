@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useMediaUrl } from "@/lib/media-url";
 import { Link } from "react-router";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
@@ -10,19 +11,6 @@ import { attentionLabel, jobKindLabel } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { outputLabel, PLATFORM_LABEL, REVIEW_LABEL } from "./labels";
-
-/** Resolves an artifact to a media URL; null while loading, when absent, or when access fails. */
-export function useMediaUrl(projectId: string, artifactId: string | null): string | null {
-  const native = useNative();
-  const [resolved, setResolved] = useState<{ id: string; url: string | null } | null>(null);
-  useEffect(() => {
-    if (!artifactId) return;
-    let live = true;
-    native.requestMediaUrl(projectId, artifactId).then((url) => { if (live) setResolved({ id: artifactId, url }); }, () => { if (live) setResolved({ id: artifactId, url: null }); });
-    return () => { live = false; };
-  }, [native, projectId, artifactId]);
-  return artifactId && resolved?.id === artifactId ? resolved.url : null;
-}
 
 export function SourceCard({ projectId, summary }: { projectId: string; summary: SourceSummaryModel }) {
   const { source, review, latest_render: render, current_job: currentJob } = summary;

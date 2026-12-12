@@ -70,3 +70,23 @@ progress{width:100%;height:6px;accent-color:var(--accent)}
 .text-link:hover{text-decoration:underline}
 .load-more{display:flex;justify-content:center;margin-top:20px}
 .sources-section{margin-top:8px}
+.region-editor{display:flex;flex-direction:column;gap:6px}
+.region-surface{position:relative;width:100%;max-height:420px;max-width:100%;margin:0 auto;background:#EFECF4;border:1px solid var(--border);border-radius:6px;overflow:hidden;touch-action:none;user-select:none;cursor:crosshair}
+.region-media{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.region-neutral{position:absolute;inset:0;display:grid;place-items:center;color:#A49AB3;font-size:12px;background:repeating-linear-gradient(45deg,#F3F1F7 0 12px,#EFECF4 12px 24px)}
+.region-rect{position:absolute;border:2px solid var(--accent);background:#7868A622;border-radius:2px;cursor:move}
+.region-rect.tone-mask{border-color:#B0574F;background:#B0574F22}
+.region-rect.tone-watermark{border-color:#4C7A56;background:#4C7A5618}
+.region-rect.is-selected{box-shadow:0 0 0 2px #fff,0 0 0 4px #7868A688}
+.region-rect.is-draft{border-style:dashed;pointer-events:none}
+.region-rect:focus-visible{outline:3px solid #A89AC4;outline-offset:2px}
+.region-label{position:absolute;left:0;top:-20px;font-size:10px;background:var(--accent);color:#fff;border-radius:3px;padding:1px 5px;white-space:nowrap;pointer-events:none}
+.region-rect img{width:100%;height:100%;object-fit:contain;pointer-events:none}
+.region-handle{position:absolute;width:10px;height:10px;background:#fff;border:2px solid var(--accent);border-radius:2px}
+.handle-nw{left:-6px;top:-6px;cursor:nwse-resize}.handle-se{right:-6px;bottom:-6px;cursor:nwse-resize}
+.handle-ne{right:-6px;top:-6px;cursor:nesw-resize}.handle-sw{left:-6px;bottom:-6px;cursor:nesw-resize}
+.region-status{min-height:18px;font-size:12px;color:var(--danger)}
+.frame-picker{display:flex;flex-direction:column;gap:10px}
+.frame-time{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted-strong)}
+.frame-time input{flex:1;accent-color:var(--accent)}
+.form-label.inline{display:flex;align-items:center;gap:10px;margin:0}
