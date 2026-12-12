@@ -50,10 +50,9 @@ def health(ctx: ContextDep) -> HealthResponse:
 
 @router.get("/capabilities", response_model=CapabilitiesResponse, responses=ERROR_RESPONSES)
 def capabilities(ctx: ContextDep) -> CapabilitiesResponse:
-    if ctx.probes.capabilities:
-        return ctx.probes.capabilities
-    # Computation is off the ASGI loop and does not block /health.
-    return probe_capabilities(ctx.settings)[0]
+    base = ctx.probes.capabilities or probe_capabilities(ctx.settings)[0]
+    # Model installation state is read live, never from the startup cache.
+    return base.model_copy(update={"models": ctx.probes.live_models()})
 
 
 @router.post("/shutdown", status_code=202, responses=ERROR_RESPONSES)

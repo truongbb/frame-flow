@@ -1,0 +1,178 @@
+"""Fakes and helpers for M3 model/extraction/separation tests."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+import pytest
+from frameflow.db.connection import Database
+from frameflow.domain.enums import JobKind, JobState
+from frameflow.domain.types import new_id
+from frameflow.errors import ModelDownloadFailed
+from frameflow.jobs.handlers import CancelToken, JobCancelled
+from frameflow.jobs.service import create_job, enqueue_job
+from frameflow.media.models.catalog import ModelFile, ModelSpec
+from frameflow.media.models.registry import ModelRegistry
+from jobs_fakes import FakeJobContext
+
+
+def _file(model_id: str, name: str, content: bytes) -> tuple[ModelFile, bytes]:
+    return (
+        ModelFile(
+            rel_path=name,
+            url=f"https://models.invalid/{model_id}/{name}",
+            sha256=hashlib.sha256(content).hexdigest(),
+            size_bytes=len(content),
+        ),
+        content,
+    )
+
+
+FAKE_FILES: dict[str, bytes] = {}
+
+
+def _spec(model_id: str, area: str, backend: str, files: Iterable[tuple[str, bytes]]) -> ModelSpec:
+    entries = []
+    for name, content in files:
+        f, data = _file(model_id, name, content)
+        FAKE_FILES[f.url] = data
+        entries.append(f)
+    return ModelSpec(
+        model_id=model_id,
+        area=area,  # type: ignore[arg-type]
+        backend=backend,
+        version="1",
+        files=tuple(entries),
+        license="test-only",
+        default=True,
+    )
+
+
+FAKE_CATALOG = (
+    _spec(
+        "fake-asr-1",
+        "asr",
+        "fake-asr",
+        [("model.bin", b"asr-weights" * 10), ("vocab.txt", b"vocab")],
+    ),
+    _spec("fake-ocr-1", "ocr", "fake-ocr", [("model.onnx", b"ocr-weights" * 10)]),
+    _spec("fake-sep-1", "separation", "fake-sep", [("htdemucs.th", b"sep-weights" * 10)]),
+)
+
+
+class FakeDownloader:
+    def __init__(
+        self, files: dict[str, bytes], corrupt: Iterable[str] = (), fail: Iterable[str] = ()
+    ):
+        self.files = files
+        self.corrupt = set(corrupt)
+        self.fail = set(fail)
+        self.urls: list[str] = []
+        self.before_fetch: Callable[[str], None] | None = None
+
+    @classmethod
+    def for_catalog(cls, catalog, *, corrupt=(), fail=()) -> FakeDownloader:
+        files = {f.url: FAKE_FILES[f.url] for spec in catalog for f in spec.files}
+        return cls(files, corrupt, fail)
+
+    def fetch(self, url, dest, *, expected_size, cancel, progress):
+        self.urls.append(url)
+        if self.before_fetch:
+            self.before_fetch(url)
+        cancel.raise_if_cancelled()
+        model_id = url.split("/")[3]
+        if model_id in self.fail:
+            raise ModelDownloadFailed("simulated network failure")
+        data = self.files[url]
+        if model_id in self.corrupt:
+            data = bytes(reversed(data))
+        Path(dest).write_bytes(data)
+        progress(len(data))
+
+
+class TripwireCancel(CancelToken):
+    """Reports cancelled from the ``after``-th is_cancelled() check on."""
+
+    def __init__(self, after: int) -> None:
+        super().__init__()
+        self.after = after
+        self.calls = 0
+
+    def is_cancelled(self) -> bool:
+        self.calls += 1
+        return self.calls >= self.after or super().is_cancelled()
+
+    def raise_if_cancelled(self) -> None:
+        if self.is_cancelled():
+            raise JobCancelled()
+
+
+def make_handler_ctx(db: Database, job, *, app_data_dir: Path, cancel: CancelToken | None = None):
+    from frameflow.db.repositories.jobs import get_job
+
+    if get_job(db.connection(), job.id).state == JobState.created:
+        with db.transaction() as tx:
+            enqueue_job(tx, job.id)
+    ctx = FakeJobContext.start(db, job.id, app_data_dir=app_data_dir)
+    if cancel is not None:
+        ctx.cancel = cancel
+    return ctx
+
+
+def make_install_ctx(db: Database, model_id: str, *, app_data_dir: Path, registry: ModelRegistry):
+    from frameflow.media.models.handler import enqueue_model_install
+
+    with db.transaction() as tx:
+        job = enqueue_model_install(tx, model_id, registry=registry)
+    return make_handler_ctx(db, job, app_data_dir=app_data_dir)
+
+
+def install_fake_model(registry: ModelRegistry, model_id: str, *, app_data_dir: Path) -> None:
+    from frameflow.media.models.install import install_model
+
+    ctx = make_install_ctx(registry.db, model_id, app_data_dir=app_data_dir, registry=registry)
+    install_model(
+        registry,
+        model_id,
+        ctx=ctx,
+        downloader=FakeDownloader.for_catalog(FAKE_CATALOG),
+        staging_dir=registry.models_dir / ".staging" / new_id(),
+        cancel=CancelToken(),
+        progress=lambda f: None,
+    )
+    from frameflow.domain.enums import JobAttemptState
+    from frameflow.jobs.service import transition_job
+
+    with registry.db.transaction() as tx:
+        transition_job(tx, ctx.job.id, JobState.completed, attempt_state=JobAttemptState.completed)
+
+
+@pytest.fixture
+def fake_registry(app_db, sidecar_settings):
+    return ModelRegistry(sidecar_settings.models_path, FAKE_CATALOG, db=app_db)
+
+
+@pytest.fixture
+def installed(fake_registry, app_data_dir):
+    def install(*model_ids):
+        for model_id in model_ids:
+            install_fake_model(fake_registry, model_id, app_data_dir=app_data_dir)
+        return fake_registry
+
+    return install
+
+
+__all__ = [
+    "FAKE_CATALOG",
+    "FakeDownloader",
+    "JobKind",
+    "TripwireCancel",
+    "create_job",
+    "fake_registry",
+    "install_fake_model",
+    "installed",
+    "make_handler_ctx",
+    "make_install_ctx",
+]

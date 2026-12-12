@@ -1,11 +1,15 @@
-"""Tool routes. M2: managed yt-dlp; M3 adds model routes."""
+"""Tool routes. M2: managed yt-dlp; M3: local ML models."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated, Literal
 
+from fastapi import APIRouter, Depends, Response
+
+from frameflow.api.capabilities import ModelState
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.schemas.common import ApiModel
 from frameflow.api.schemas.tools import JobAccepted, ToolInstallView, ToolsState, YtDlpState
 from frameflow.db.repositories.jobs import get_job
 from frameflow.db.repositories.tool_installs import list_tool_installs
@@ -15,6 +19,13 @@ from frameflow.domain.tools import ToolInstall
 from frameflow.jobs.handlers import CancelToken
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+from frameflow.media.models.catalog import MODEL_CATALOG
+from frameflow.media.models.handler import (
+    active_install_job,
+    enqueue_model_install,
+    install_input_hash,
+)
+from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.sources.services import get_source_services
 from frameflow.tools.update import (
     active_update_job_id,
@@ -90,3 +101,52 @@ def rollback(ctx: ContextDep) -> ToolsState:
         run=lambda argv: run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=60),
     )
     return _state(ctx)
+
+
+# --- M3: local ML models ---
+
+
+def get_model_registry(ctx: ContextDep) -> ModelRegistry:
+    """FastAPI dependency (tests override it); cached on the app context."""
+    if ctx.model_registry is None:
+        ctx.model_registry = ModelRegistry(ctx.settings.models_path, MODEL_CATALOG, db=ctx.db)
+    return ctx.model_registry
+
+
+RegistryDep = Annotated[ModelRegistry, Depends(get_model_registry)]
+
+
+class ModelsResponse(ApiModel):
+    models: list[ModelState]
+
+
+class ModelInstallResponse(ApiModel):
+    model_id: str
+    status: Literal["installed", "installing"]
+    job_id: str | None
+
+
+def _with_job(registry: ModelRegistry, state: ModelState) -> ModelState:
+    job = active_install_job(registry.db.connection(), install_input_hash(registry, state.model_id))
+    return state.model_copy(update={"install_job_id": job.id if job else None})
+
+
+@router.get("/models", response_model=ModelsResponse, responses=ERROR_RESPONSES)
+def models(registry: RegistryDep) -> ModelsResponse:
+    return ModelsResponse(models=[_with_job(registry, s) for s in registry.list_states()])
+
+
+@router.post(
+    "/models/{model_id}/install",
+    response_model=ModelInstallResponse,
+    status_code=202,
+    responses={**ERROR_RESPONSES, 200: {"model": ModelInstallResponse}},
+)
+def install(model_id: str, registry: RegistryDep, response: Response) -> ModelInstallResponse:
+    state = registry.state(model_id)  # NotFound for unknown models
+    if state.status == "installed":
+        response.status_code = 200
+        return ModelInstallResponse(model_id=model_id, status="installed", job_id=None)
+    with registry.db.transaction() as tx:
+        job = enqueue_model_install(tx, model_id, registry=registry)
+    return ModelInstallResponse(model_id=model_id, status="installing", job_id=job.id)

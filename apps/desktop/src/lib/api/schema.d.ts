@@ -89,6 +89,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Models */
+        get: operations["models_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/{model_id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install */
+        post: operations["install_models__model_id__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presets": {
         parameters: {
             query?: never;
@@ -582,7 +616,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -881,12 +915,51 @@ export interface components {
             /** Url */
             url?: string | null;
         };
-        /** ModelState */
-        ModelState: {
+        /** ModelInstallResponse */
+        ModelInstallResponse: {
+            /** Job Id */
+            job_id: string | null;
             /** Model Id */
             model_id: string;
-            /** Status */
-            status: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "installed" | "installing";
+        };
+        /** ModelState */
+        ModelState: {
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "ocr" | "asr" | "separation";
+            /** Backend */
+            backend: string;
+            /** Default */
+            default: boolean;
+            /** Install Job Id */
+            install_job_id?: string | null;
+            /** Installed At */
+            installed_at?: string | null;
+            /** License */
+            license: string;
+            /** Model Id */
+            model_id: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "installed" | "not_installed" | "corrupt";
+            /** Version */
+            version: string;
+        };
+        /** ModelsResponse */
+        ModelsResponse: {
+            /** Models */
+            models: components["schemas"]["ModelState"][];
         };
         /**
          * MusicMode
@@ -1740,6 +1813,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaAccessResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    models_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    install_models__model_id__install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelInstallResponse"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelInstallResponse"];
                 };
             };
             /** @description Unauthorized */

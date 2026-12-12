@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.config import SidecarSettings
@@ -8,6 +9,9 @@ from frameflow.db.connection import Database
 from frameflow.domain.time import Clock
 from frameflow.jobs.events import EventPublisher
 from frameflow.security.keystore import KeyringKeyStore, KeyStore
+
+if TYPE_CHECKING:
+    from frameflow.media.models.registry import ModelRegistry
 
 
 @dataclass
@@ -20,3 +24,4 @@ class AppContext:
     keystore: KeyStore = field(default_factory=KeyringKeyStore)
     # Typed as SourceServices once frameflow.media.sources exists (M2 Task 7).
     source_services: object | None = None
+    model_registry: ModelRegistry | None = None

@@ -28,7 +28,15 @@ class BackendAvailability(ProbeResult):
 
 class ModelState(ApiModel):
     model_id: str
-    status: str
+    area: Literal["ocr", "asr", "separation"]
+    backend: str
+    version: str
+    size_bytes: int
+    license: str
+    default: bool
+    status: Literal["installed", "not_installed", "corrupt"]
+    installed_at: str | None = None
+    install_job_id: str | None = None
 
 
 class CapabilitiesResponse(ApiModel):
@@ -92,7 +100,20 @@ class CapabilityProbes:
     backends: dict[str, BackendAvailability] = field(default_factory=dict)
     encoder: str | None = None
     complete: bool = False
+    models_provider: Callable[[], list[ModelState]] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def set_models_provider(self, provider: Callable[[], list[ModelState]]) -> None:
+        self.models_provider = provider
+
+    def live_models(self) -> list[ModelState]:
+        if self.models_provider is None:
+            return []
+        try:
+            return self.models_provider()
+        except Exception:
+            logger.exception("Model state provider failed")
+            return []
 
     def register_backend_probe(
         self, area: Literal["ocr", "asr", "separation"], probe: Callable[[], BackendAvailability]

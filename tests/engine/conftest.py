@@ -713,3 +713,6 @@ def png_bytes(size=(4, 3), fmt="PNG", mode="RGBA"):
     buf = io.BytesIO()
     Image.new(mode, size, (200, 100, 50, 255) if mode == "RGBA" else (200, 100, 50)).save(buf, fmt)
     return buf.getvalue()
+
+
+from extraction_fixtures import fake_registry, installed  # noqa: F401  (M3 fixtures)

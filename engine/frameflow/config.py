@@ -18,6 +18,7 @@ class SidecarSettings:
     log_level: str = "INFO"
     bundled_tools_dir: Path | None = None
     disabled_platforms: frozenset[Platform] = frozenset()
+    models_dir: Path | None = None  # defaults to <app-data>/models (R2)
 
     def __post_init__(self) -> None:
         if not self.app_data_dir.is_absolute() or len(self.api_token) < 32:
@@ -32,6 +33,16 @@ class SidecarSettings:
             raise ConfigInvalid("Bundled tools directory must be absolute")
         if Platform.local in self.disabled_platforms:
             raise ConfigInvalid("Local file import cannot be disabled")
+        if self.models_dir is None:
+            object.__setattr__(self, "models_dir", self.app_data_dir / "models")
+        elif not self.models_dir.is_absolute():
+            raise ConfigInvalid("Models directory must be absolute")
+
+    @property
+    def models_path(self) -> Path:
+        """models_dir, always set after construction."""
+        assert self.models_dir is not None
+        return self.models_dir
 
     @property
     def db_path(self) -> Path:
@@ -50,6 +61,7 @@ class SidecarSettings:
         ffmpeg = os.environ.get("FRAMEFLOW_FFMPEG_DIR")
         tools = os.environ.get("FRAMEFLOW_BUNDLED_TOOLS_DIR")
         disabled = _parse_platforms(os.environ.get("FRAMEFLOW_DISABLED_PLATFORMS", ""))
+        models = os.environ.get("FRAMEFLOW_MODELS_DIR")
         return cls(
             Path(root),
             token,
@@ -66,6 +78,7 @@ class SidecarSettings:
             os.environ.get("FRAMEFLOW_LOG_LEVEL", "INFO"),
             Path(tools) if tools else None,
             disabled,
+            Path(models) if models else None,
         )
 
 

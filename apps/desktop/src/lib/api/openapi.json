@@ -591,7 +591,22 @@
           "TOOL_ROLLBACK_UNAVAILABLE",
           "CREDENTIAL_INVALID",
           "CREDENTIAL_UNREADABLE",
-          "ASSET_INVALID"
+          "ASSET_INVALID",
+          "MODEL_NOT_INSTALLED",
+          "MODEL_DOWNLOAD_FAILED",
+          "MODEL_CHECKSUM_MISMATCH",
+          "BACKEND_UNAVAILABLE",
+          "FFMPEG_UNAVAILABLE",
+          "NO_AUDIO_STREAM",
+          "IMAGE_SUBTITLES_UNSUPPORTED",
+          "ASR_TIMESTAMPS_INVALID",
+          "EXTRACTION_NO_CONTENT",
+          "EXTRACTION_REPLACEMENT_PENDING",
+          "EDITS_WOULD_BE_REPLACED",
+          "SOURCE_NOT_READY",
+          "SOURCE_HASH_MISMATCH",
+          "SEPARATION_OUTPUT_INVALID",
+          "JOB_CANCELLED"
         ],
         "title": "ErrorCode",
         "type": "string"
@@ -1498,23 +1513,137 @@
         "title": "MediaAccessResponse",
         "type": "object"
       },
-      "ModelState": {
+      "ModelInstallResponse": {
         "additionalProperties": false,
         "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
           "model_id": {
             "title": "Model Id",
             "type": "string"
           },
           "status": {
+            "enum": [
+              "installed",
+              "installing"
+            ],
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
           "model_id",
+          "status",
+          "job_id"
+        ],
+        "title": "ModelInstallResponse",
+        "type": "object"
+      },
+      "ModelState": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "enum": [
+              "ocr",
+              "asr",
+              "separation"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "default": {
+            "title": "Default",
+            "type": "boolean"
+          },
+          "install_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Job Id"
+          },
+          "installed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed At"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "installed",
+              "not_installed",
+              "corrupt"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "area",
+          "backend",
+          "version",
+          "size_bytes",
+          "license",
+          "default",
           "status"
         ],
         "title": "ModelState",
+        "type": "object"
+      },
+      "ModelsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelState"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "title": "ModelsResponse",
         "type": "object"
       },
       "MusicMode": {
@@ -3496,6 +3625,209 @@
         "summary": "Access",
         "tags": [
           "media"
+        ]
+      }
+    },
+    "/models": {
+      "get": {
+        "operationId": "models_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Models",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/models/{model_id}/install": {
+      "post": {
+        "operationId": "install_models__model_id__install_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInstallResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInstallResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Install",
+        "tags": [
+          "tools"
         ]
       }
     },
