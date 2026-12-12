@@ -90,3 +90,19 @@ def test_install_repairs_same_size_corruption(models_client, fake_registry, app_
     assert fake_registry.state("fake-asr-1").status == "installed"  # size check only
     r = models_client.post("/models/fake-asr-1/install")
     assert r.status_code == 202 and r.json()["status"] == "installing" and r.json()["job_id"]
+
+
+def test_install_repairs_unreadable_weights(
+    models_client, fake_registry, app_data_dir, monkeypatch
+):
+    from frameflow.media.models import registry as module
+
+    install_fake_model(fake_registry, "fake-asr-1", app_data_dir=app_data_dir)
+
+    def unreadable(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(module, "sha256_file", unreadable)
+    assert fake_registry.is_intact("fake-asr-1") is False
+    r = models_client.post("/models/fake-asr-1/install")
+    assert r.status_code == 202 and r.json()["status"] == "installing"

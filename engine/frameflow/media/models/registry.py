@@ -39,6 +39,14 @@ def _pointer(conn: sqlite3.Connection, model_id: str) -> sqlite3.Row | None:
     return row
 
 
+def _hash_or_none(path: Path) -> str | None:
+    """SHA-256 of a regular file; None when missing or unreadable (treated as corrupt)."""
+    try:
+        return sha256_file(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
 class ModelRegistry:
     def __init__(self, models_dir: Path, catalog: Sequence[ModelSpec], *, db: Database) -> None:
         self.models_dir = Path(models_dir)
@@ -129,7 +137,7 @@ class ModelRegistry:
         hashes: dict[str, str] = {}
         for f in spec.files:
             path = directory.joinpath(*normalize_rel_path(f.rel_path).split("/"))
-            digest = sha256_file(path)
+            digest = _hash_or_none(path)
             if digest != f.sha256:
                 raise ModelNotInstalled(model_id=model_id, status="corrupt")
             hashes[f.rel_path] = digest
@@ -153,10 +161,6 @@ class ModelRegistry:
             raise ModelNotInstalled(model_id=model.model_id, status="corrupt")
         for rel, digest in model.weight_hashes.items():
             path = directory.joinpath(*normalize_rel_path(rel).split("/"))
-            try:
-                size_ok = path.is_file()
-            except OSError:
-                size_ok = False
-            if not size_ok or sha256_file(path) != digest:
+            if _hash_or_none(path) != digest:
                 raise ModelNotInstalled(model_id=model.model_id, status="corrupt")
         return directory
