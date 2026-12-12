@@ -236,9 +236,9 @@ class FakeSeparationBackend:
         self.calls.append(Path(wav))
         cancel.raise_if_cancelled()
         with wave.open(str(wav), "rb") as src:
-            rate, channels, frames = src.getframerate(), src.getnchannels(), src.getnframes()
+            rate, frames = src.getframerate(), src.getnframes()
         seconds = frames / rate
-        n = int(round(seconds * self.sample_rate)) + self.extra_frames
+        n = round(seconds * self.sample_rate) + self.extra_frames
         if self.truncate_to is not None:
             n = self.truncate_to
         out_dir = Path(out_dir)
@@ -271,3 +271,51 @@ def fake_backends(*, ocr=None, asr=None, separation=None) -> BackendRegistry:
         import_name="json",
     )
     return reg
+
+
+# --- mode environment (Task 5) ---
+
+from frameflow.domain.render import PinnedArtifact
+from frameflow.media.extraction.inputs import ExtractJobInput
+from frameflow.media.extraction.modes import ModeEnv
+from frameflow.media.probe import probe_media
+from media_helpers import plain_run
+
+
+def extract_input(**overrides) -> ExtractJobInput:
+    values = {
+        "extraction_id": new_id(),
+        "source_video_id": new_id(),
+        "source_hash": "a" * 64,
+        "config_revision": 1,
+        "mode": "embedded",
+        "region": None,
+        "sample_fps": 2.0,
+        "ocr_merge_gap_ms": 300,
+        "asr_model_id": None,
+        "ocr_model_id": None,
+        "source_artifact": PinnedArtifact(artifact_id=new_id(), sha256="a" * 64),
+        "asr_input_artifact": None,
+        "asr_input_kind": None,
+        "asr_audio_index": None,
+        "asr_source_start_ms": 0,
+        "models": {},
+    }
+    values.update(overrides)
+    return ExtractJobInput(**values)
+
+
+def mode_env(tools, clip, work_dir, *, probe=None, input=None, **overrides) -> ModeEnv:
+    probe = probe or probe_media(tools.ffprobe, clip, run=plain_run)
+    values = {
+        "ffmpeg": tools.ffmpeg if tools else Path("/unused/ffmpeg"),
+        "run": plain_run,
+        "source_path": clip,
+        "probe": probe,
+        "work_dir": Path(work_dir),
+        "input": input or extract_input(),
+        "cancel": CancelToken(),
+        "progress": lambda f, msg: None,
+    }
+    values.update(overrides)
+    return ModeEnv(**values)
