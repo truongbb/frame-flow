@@ -14,6 +14,10 @@ SubprocessRunner = Callable[[list[str]], subprocess.CompletedProcess[bytes]]
 
 
 class AudioOps(Protocol):
+    def ensure_available(self) -> None:
+        """Raise before any paid call when the audio toolchain is missing."""
+        ...
+
     def normalize(self, src: Path, dst: Path, *, run: SubprocessRunner) -> None:
         """Any provider container -> canonical WAV (PCM s16le, 48 kHz, mono)."""
         ...
@@ -28,6 +32,9 @@ class FfmpegAudioOps:
 
     def __init__(self, tools: FfmpegTools) -> None:
         self._tools = tools
+
+    def ensure_available(self) -> None:
+        self._ffmpeg()
 
     def _ffmpeg(self) -> Path:
         if self._tools.ffmpeg is None:

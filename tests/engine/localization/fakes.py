@@ -231,6 +231,9 @@ class FakeAudioOps:
     normalize_calls: list[Path] = field(default_factory=list)
     stretch_calls: list[float] = field(default_factory=list)
 
+    def ensure_available(self) -> None:
+        return None
+
     def normalize(self, src: Path, dst: Path, *, run: object) -> None:
         self.normalize_calls.append(src)
         shutil.copyfile(src, dst)

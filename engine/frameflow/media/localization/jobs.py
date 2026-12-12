@@ -71,10 +71,6 @@ def register_localization_handlers() -> None:
     from frameflow.media.localization.translate_handler import handle_translate
 
     register_handler(JobKind.translate, handle_translate)
-    import importlib
+    from frameflow.media.localization.tts_handler import handle_tts
 
-    try:  # Task 10 adds the tts handler
-        tts = importlib.import_module("frameflow.media.localization.tts_handler")
-    except ModuleNotFoundError:  # pragma: no cover
-        return
-    register_handler(JobKind.tts, tts.handle_tts)
+    register_handler(JobKind.tts, handle_tts)
