@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Generic, Literal, TypeVar
+from typing import Literal, TypeVar
 
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.jobs import check_attempt_fence, get_job, get_job_attempt
@@ -56,7 +56,7 @@ class ProviderCallSpec:
 
 
 @dataclass(frozen=True)
-class SentCall(Generic[R]):
+class SentCall[R]:
     request: ProviderRequest  # status == "sent"
     value: R
 
@@ -79,7 +79,7 @@ def _release(db: Database, request_id: str) -> None:
         log.warning("Could not release a prepared provider request; recovery will release it")
 
 
-def run_provider_call(
+def run_provider_call[R](
     db: Database,
     *,
     attempt_id: str,
@@ -160,7 +160,7 @@ def run_provider_call(
                 resolve_provider_request(
                     tx, row.id, status="failed", response_artifact_id=None, response_hash=None
                 )
-        except Exception as exc:  # noqa: BLE001 - durable sent row stays unresolved
+        except Exception as exc:
             raise ProviderOutcomeUnknown() from exc
         raise
     except Exception as exc:
@@ -169,7 +169,7 @@ def run_provider_call(
             try:
                 with db.transaction() as tx:
                     mark_provider_request_not_sent(tx, row.id)
-            except Exception as db_exc:  # noqa: BLE001 - sent stays durable and blocks resend
+            except Exception as db_exc:
                 raise ProviderOutcomeUnknown() from db_exc
             raise ProviderUnreachable() from exc
         _mark_unknown(db, row.id)
@@ -208,7 +208,7 @@ def record_provider_failure(db: Database, request_id: str) -> ProviderRequest:
 
 
 @contextmanager
-def provider_response_commit(db: Database, call: SentCall[R]) -> Iterator[SentCall[R]]:
+def provider_response_commit[R](db: Database, call: SentCall[R]) -> Iterator[SentCall[R]]:
     """Guard the interval between a provider response and its durable success commit.
 
     On any Exception (including JobCancelled) while the request is still ``sent``, it becomes
