@@ -712,3 +712,32 @@ def test_fail_interrupted_extractions(app_context, app_db, make_source_video):
     got = get_extraction(conn, rows["running"].id)
     assert (got.status, got.error_code) == ("failed", "SIDECAR_INTERRUPTED")
     assert get_extraction(conn, rows["queued"].id).status == "queued"
+
+
+@pytest.mark.parametrize("damage", ["delete", "modify"])
+def test_retry_after_promotion_fails_when_result_file_is_missing(
+    app_db, app_data_dir, downloaded_source, extract_setup, project, damage
+):
+    from frameflow.jobs.service import transition_job
+
+    job, _ext = enqueue(app_db, downloaded_source, registry=extract_setup.registry)
+    _, out = run(app_db, app_data_dir, extract_setup, job, cues=[AsrCue(0, 1000, "你好", 0.9)])
+    conn = app_db.connection()
+    result = Path(project.root_path) / get_artifact(conn, out.output_artifact_id).path
+    if damage == "delete":
+        result.unlink()
+    else:
+        result.write_bytes(b"{}")
+    with app_db.transaction() as tx:
+        transition_job(
+            tx, job.id, "failed", attempt_state="failed", error_code="SIDECAR_INTERRUPTED"
+        )
+        retry_job(tx, job.id, acknowledge_possible_charge=False)
+    _, again = run(
+        app_db,
+        app_data_dir,
+        extract_setup,
+        get_job(conn, job.id),
+        cues=[AsrCue(0, 500, "其他", 0.9)],
+    )
+    assert (again.state, again.error_code) == ("failed", ErrorCode.ARTIFACT_MISSING)

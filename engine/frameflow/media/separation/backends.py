@@ -6,7 +6,6 @@ the production model file and pins are not yet in the catalog.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,19 +35,23 @@ class SeparationBackend(Protocol):
     ) -> SeparatedStems: ...
 
 
-class TorchaudioHDemucsBackend:  # pragma: no cover - needs the optional separation extra
+class TorchaudioHDemucsBackend:
     CHUNK_S = 10.0
 
+    SOURCES = ("drums", "bass", "other", "vocals")
+    SAMPLE_RATE = 44100
+
     def __init__(self, spec: ModelSpec, model_dir: Path, device: DevicePreference) -> None:
-        os.environ["HF_HUB_OFFLINE"] = "1"
         import torch  # type: ignore[import-not-found]
-        from torchaudio.pipelines import HDEMUCS_HIGH_MUSDB_PLUS  # type: ignore[import-not-found]
+        from torchaudio.models import hdemucs_high  # type: ignore[import-not-found]
 
         self._torch = torch
-        self._bundle = HDEMUCS_HIGH_MUSDB_PLUS
-        model = self._bundle.get_model()  # architecture only; weights come from model_dir
+        # Architecture only: the pipeline bundle's get_model() would fetch pretrained
+        # weights through Torch Hub. Weights come solely from the pinned local file.
+        model = hdemucs_high(sources=list(self.SOURCES))
         weights = model_dir / spec.files[0].rel_path
-        model.load_state_dict(torch.load(str(weights), map_location="cpu"))
+        state = torch.load(str(weights), map_location="cpu", weights_only=True)
+        model.load_state_dict(state)
         resolved = "cuda" if device in ("auto", "cuda") and torch.cuda.is_available() else "cpu"
         self._model = model.to(resolved).eval()
         self._device = resolved
@@ -68,11 +71,11 @@ class TorchaudioHDemucsBackend:  # pragma: no cover - needs the optional separat
         audio, rate = torchaudio.load(str(wav))
         if audio.shape[0] == 1:
             audio = audio.repeat(2, 1)
-        target = self._bundle.sample_rate
+        target = self.SAMPLE_RATE
         if rate != target:
             audio = torchaudio.functional.resample(audio, rate, target)
         chunk = int(self.CHUNK_S * target)
-        sources = list(self._model.sources)
+        sources = list(self.SOURCES)
         outputs = []
         total = audio.shape[1]
         with torch.no_grad():

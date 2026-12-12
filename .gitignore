@@ -5,7 +5,7 @@ dist/
 apps/desktop/src-tauri/target/
 work/
 .superpowers/
-models/
+/models/
 *.mp4
 *.mkv
 *.mov

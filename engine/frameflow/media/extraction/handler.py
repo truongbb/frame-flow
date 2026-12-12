@@ -294,6 +294,13 @@ class ExtractHandler:
             artifact = get_artifact(ctx.db.connection(), prior.output_artifact_id)
             if artifact is None or artifact.status != ArtifactStatus.ready:
                 return HandlerOutcome("failed", ErrorCode.ARTIFACT_MISSING)
+            try:  # the registered file itself must still be there and intact
+                path = resolve_existing_project_file(ctx.project_root, artifact.path)
+                intact = sha256_file(path) == artifact.sha256
+            except (FrameFlowError, OSError):
+                intact = False
+            if not intact:
+                return HandlerOutcome("failed", ErrorCode.ARTIFACT_MISSING)
         return prior
 
     def _mark_cancelled(self, ctx: JobContext, extraction_id: str) -> None:
