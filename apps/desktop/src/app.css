@@ -20,3 +20,13 @@ main{color:var(--text-body)}
 .error-actions{display:flex;gap:8px;flex-shrink:0}
 .diagnostic-id{font-size:11px;color:#8A5A55}
 .diagnostic-id code{user-select:all;font-family:"SF Mono",Consolas,monospace;background:#fff;border:1px solid #F0DCDA;border-radius:3px;padding:1px 5px}
+.modal-backdrop{position:fixed;inset:0;display:grid;place-items:center;background:#2A223838;backdrop-filter:blur(3px);z-index:60;padding:24px}
+.modal-panel{width:min(520px,92vw);max-height:90vh;overflow:auto;background:var(--surface);border:1px solid #E1D9EA;border-radius:12px;padding:28px 30px;box-shadow:0 15px 90px #30204018;color:var(--text-strong)}
+.modal-panel .dialog-heading h2{font-size:22px;letter-spacing:-.5px;font-weight:600}
+.modal-panel .icon-button{font-size:20px;line-height:1}
+.project-section{margin-top:26px}
+.section-heading{font-size:13px;font-weight:600;color:var(--text-strong);margin:0 0 10px;letter-spacing:-.1px}
+.project-row{display:grid;grid-template-columns:1.1fr 1fr auto;gap:22px;align-items:center;padding:16px 22px}
+.project-row .project-path{color:var(--muted-strong)}
+.field-error .text-button{margin-left:6px}
+.empty-state h3{color:var(--text-strong)}

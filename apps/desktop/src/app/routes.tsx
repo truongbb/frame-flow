@@ -3,19 +3,10 @@ import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-rout
 import { AppShell } from "./AppShell";
 import { EngineGate, RestartEngineButton } from "./SidecarGate";
 import { SettingsPlaceholder } from "./SettingsPlaceholder";
+import { ProjectsPage } from "@/features/projects/ProjectsPage";
+import { ProjectRoute } from "@/features/projects/ProjectRoute";
 
-export const paths = {
-  projects: "/" as const,
-  project: (id: string) => `/projects/${encodeURIComponent(id)}`,
-  newBatch: (projectId: string) => `/projects/${encodeURIComponent(projectId)}/batches/new`,
-  batch: (projectId: string, batchId: string) => `/projects/${encodeURIComponent(projectId)}/batches/${encodeURIComponent(batchId)}`,
-  extraction: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/extraction`,
-  editor: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/editor`,
-  presets: "/presets" as const,
-  preset: (id: string) => `/presets/${encodeURIComponent(id)}`,
-  settings: "/settings" as const,
-  diagnostics: "/diagnostics" as const,
-};
+export { paths } from "./paths";
 
 function NotBuilt({ title }: { title: string }) {
   return <div className="page-heading"><div><div className="eyebrow">COMING SOON</div><h1>{title}</h1><p>This screen is not available yet.</p></div></div>;
@@ -43,12 +34,12 @@ export function projectChildRoutes(): ReactNode {
   </>;
 }
 function ProjectRoutes() {
-  return <Routes>{projectChildRoutes()}</Routes>;
+  return <ProjectRoute><Routes>{projectChildRoutes()}</Routes></ProjectRoute>;
 }
 
 function GatedRoutes() {
   return <Routes>
-    <Route path="/" element={<NotBuilt title="Projects" />} />
+    <Route path="/" element={<ProjectsPage />} />
     <Route path="/projects/:projectId/*" element={<ProjectRoutes />} />
     <Route path="/presets" element={<NotBuilt title="Presets" />} />
     <Route path="/presets/:presetId" element={<NotBuilt title="Preset" />} />

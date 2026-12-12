@@ -3,7 +3,7 @@ import { useBridges } from "@/app/providers";
 import { refreshSidecarConnection } from "@/app/SidecarGate";
 import { useConnectionStore } from "@/lib/connection-store";
 import type { JobEvent, JobLike } from "@/lib/api/types";
-import { currentProjectId, subscribeProjectId } from "./project-ref";
+import { openProjectId, useProjectStore } from "@/features/projects/project-store";
 import { SyncEngine, type SyncStatus } from "./sync-engine";
 import { toJobLike, useSyncStore, type BatchEntry, type JobEntry } from "./sync-store";
 
@@ -20,7 +20,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const engine = useMemo(() => {
     if (!api || !wsUrl || !token) return null;
     return new SyncEngine({
-      api, conn: { ws_url: wsUrl, token }, connect: connectEvents, projectId: currentProjectId, pollIntervalMs,
+      api, conn: { ws_url: wsUrl, token }, connect: connectEvents, projectId: openProjectId, pollIntervalMs,
       refreshConnection: () => refreshSidecarConnection(sidecar, createApi),
     });
     // The generation identifies the connection; api/wsUrl/token change together with it.
@@ -29,7 +29,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!engine) return;
     engine.start();
-    const off = subscribeProjectId(() => engine.projectChanged());
+    let last = openProjectId();
+    const off = useProjectStore.subscribe(() => { const next = openProjectId(); if (next !== last) { last = next; engine.projectChanged(); } });
     return () => { off(); engine.stop(); };
   }, [engine]);
   return <SyncContext.Provider value={engine}>{children}</SyncContext.Provider>;

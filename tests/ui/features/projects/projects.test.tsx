@@ -1,0 +1,85 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { renderApp } from "../../support/render-app";
+import { createMockApi } from "../../support/mock-api";
+import { createFakeNative } from "../../support/fake-native";
+import { createFakeSidecar } from "../../support/fake-sidecar";
+import { fx } from "../../support/fixtures";
+import { recentProjectIds, recordRecentProject } from "@/features/projects/recent";
+import { useConnectionStore } from "@/lib/connection-store";
+import { useProjectStore } from "@/features/projects/project-store";
+
+beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); });
+
+describe("projects", () => {
+  it("lists recent projects first and drops missing recent ids", async () => {
+    recordRecentProject("p2", "2026-12-11T08:00:00.000Z"); recordRecentProject("gone", "2026-12-11T09:00:00.000Z");
+    const api = createMockApi().on("GET", "/projects", [fx.project({ id: "p1", name: "Alpha" }), fx.project({ id: "p2", name: "Beta", root_path: "/b" })]);
+    renderApp({ route: "/", api });
+    const recent = await screen.findByRole("list", { name: "Recent" });
+    expect(within(recent).getByText("Beta")).toBeVisible();
+    expect(within(recent).queryByText("Alpha")).toBeNull();
+    expect(within(screen.getByRole("list", { name: "All projects" })).getByText("Alpha")).toBeVisible();
+    expect(within(recent).getByRole("link", { name: "Open Beta" })).toHaveAttribute("href", "/projects/p2");
+    await waitFor(() => expect(recentProjectIds()).toEqual(["p2"]));
+  });
+  it("creates a project from the chosen folder and opens it", async () => {
+    const created = fx.project({ id: "p9", name: "Kênh 1", root_path: "/Users/x/Dự án" });
+    const api = createMockApi().on("GET", "/projects", []).on("POST", "/projects", created).on("GET", "/projects/p9", created)
+      .on("GET", "/projects/p9/sources?limit=50", { items: [], next_cursor: null });
+    const native = createFakeNative({ pickDirectory: () => Promise.resolve("/Users/x/Dự án") });
+    const { user, location } = renderApp({ route: "/", api, native });
+    await user.click(await screen.findByRole("button", { name: /New project/ }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("Name"), "Kênh 1");
+    await user.click(within(dialog).getByRole("button", { name: "Choose folder…" }));
+    expect(within(dialog).getByLabelText("Folder")).toHaveValue("/Users/x/Dự án");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({ name: "Kênh 1", root_path: "/Users/x/Dự án" });
+    await waitFor(() => expect(location()).toBe("/projects/p9"));
+    await waitFor(() => expect(recentProjectIds()[0]).toBe("p9"));
+  });
+  it("shows the root_path field error for PROJECT_ROOT_INVALID", async () => {
+    const api = createMockApi().on("GET", "/projects", []).fail("POST", "/projects", { status: 422, code: "PROJECT_ROOT_INVALID", field_errors: { "body.root_path": ["The directory is not writable."] } });
+    const native = createFakeNative({ pickDirectory: () => Promise.resolve("/ro") });
+    const { user } = renderApp({ route: "/", api, native });
+    await user.click(await screen.findByRole("button", { name: /New project/ }));
+    await user.type(screen.getByLabelText("Name"), "Draft");
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("The directory is not writable.")).toBeVisible();
+    expect(screen.getByLabelText("Folder")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+  it("offers to open the existing project on DUPLICATE_PROJECT_ROOT", async () => {
+    const existing = fx.project({ id: "p3", name: "Existing", root_path: "/dup" });
+    const api = createMockApi().on("GET", "/projects", [existing]).fail("POST", "/projects", { status: 409, code: "DUPLICATE_PROJECT_ROOT" })
+      .on("GET", "/projects/p3", existing).on("GET", "/projects/p3/sources?limit=50", { items: [], next_cursor: null });
+    const native = createFakeNative({ pickDirectory: () => Promise.resolve("/dup") });
+    const { user, location } = renderApp({ route: "/", api, native });
+    await user.click(await screen.findByRole("button", { name: /New project/ }));
+    await user.type(screen.getByLabelText("Name"), "Again");
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText(/This folder is already a project/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open it" }));
+    await waitFor(() => expect(location()).toBe("/projects/p3"));
+  });
+  it("shows Project not found and forgets it on 404", async () => {
+    recordRecentProject("p1", "2026-12-11T08:00:00.000Z");
+    const api = createMockApi().fail("GET", "/projects/p1", { status: 404, code: "NOT_FOUND" });
+    renderApp({ route: "/projects/p1", api });
+    expect(await screen.findByText("Project not found")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Back to Projects" })).toHaveAttribute("href", "/");
+    expect(recentProjectIds()).toEqual([]);
+  });
+  it("reloads the current project when the connection generation changes", async () => {
+    const sidecar = createFakeSidecar({ state: "ready", port: 5000 }, { token: "a" });
+    const api = createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/projects/p1/sources?limit=50", { items: [], next_cursor: null });
+    renderApp({ route: "/projects/p1", api, sidecar });
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/projects/p1")).toHaveLength(1));
+    act(() => sidecar.setState({ state: "ready", port: 5001 }, { token: "b" }));
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/projects/p1")).toHaveLength(2));
+  });
+});
