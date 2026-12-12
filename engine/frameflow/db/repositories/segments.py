@@ -48,3 +48,15 @@ def tombstone_segments(tx: Transaction, segment_ids: Sequence[str]) -> None:
         "UPDATE segments SET deleted_at=?,updated_at=? WHERE id=?",
         [(tx.now_iso, tx.now_iso, i) for i in segment_ids],
     )
+
+
+def list_user_edited_segment_ids(conn: Connection, extraction_id: str) -> list[str]:
+    """Segments carrying manual-edit provenance; an automatic needs_review cannot erase it."""
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM segments WHERE extraction_id=? AND (user_edited_at IS NOT NULL "
+            "OR deleted_at IS NOT NULL OR review_status IN ('edited','approved')) ORDER BY ordinal",
+            (extraction_id,),
+        )
+    ]

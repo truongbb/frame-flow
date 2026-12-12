@@ -121,7 +121,6 @@ def test_summary_latest_render_reports_job_state_and_revision(
     )
 
 
-@pytest.mark.pending_milestone("M3")
 def test_summary_latest_render_reads_snapshot_id_from_job_input(
     api_client, app_db, project, project_headers, make_source_video, make_job
 ):
@@ -135,7 +134,8 @@ def test_summary_latest_render_reads_snapshot_id_from_job_input(
     detail = api_client.get(f"/sources/{s.id}", headers=project_headers).json()
     assert detail["latest_render"]["snapshot_id"] == sid
     listed = api_client.get(f"/projects/{project.id}/sources", headers=project_headers).json()
-    assert listed["items"][0]["latest_render"]["snapshot_id"] == sid
+    item = next(i for i in listed["items"] if i["source"]["id"] == s.id)
+    assert item["latest_render"]["snapshot_id"] == sid
 
 
 def test_get_source_other_project_404(api_client, make_project, make_source_video, project_headers):

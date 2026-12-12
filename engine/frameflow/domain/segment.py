@@ -46,6 +46,8 @@ class Segment(DomainModel):
     voice_enabled: bool = True
     updated_at: UtcTimestamp
     deleted_at: UtcTimestamp | None = None
+    # Sticky manual-edit provenance (R30): review-status changes never clear it.
+    user_edited_at: UtcTimestamp | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:

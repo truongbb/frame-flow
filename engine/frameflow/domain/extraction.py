@@ -37,6 +37,7 @@ class Extraction(DomainModel):
     confidence_summary: dict[str, object] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     created_at: UtcTimestamp
+    job_id: UUIDStr | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
