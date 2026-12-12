@@ -1,0 +1,248 @@
+import wave
+
+import numpy as np
+import pytest
+from extraction_fixtures import FakeAsrBackend, FakeOcrBackend, mode_env
+from frameflow.domain.types import NormalizedRect
+from frameflow.errors import AsrTimestampsInvalid, ErrorCode
+from frameflow.media.audio import wav_info
+from frameflow.media.extraction.asr import prepare_asr_audio, run_asr, validate_asr_cues
+from frameflow.media.extraction.backends import AsrCue, OcrResult
+from frameflow.media.extraction.cues import Cue
+from frameflow.media.extraction.hybrid import match_hybrid, run_hybrid, text_similarity
+from media_fixtures import make_clip
+from media_helpers import generate
+
+BOTTOM = NormalizedRect(x=0, y=0.8, width=1, height=0.2)
+
+
+def samples(path):
+    with wave.open(str(path), "rb") as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+
+
+def test_validate_asr_cues_clamps_overlap_drops_empty_and_clips():
+    cues, warnings = validate_asr_cues(
+        [
+            AsrCue(0, 1200, "你好", 0.9),
+            AsrCue(1000, 1100, "嗯", 0.9),
+            AsrCue(1100, 2000, " ", 0.9),
+            AsrCue(1200, 6000, "再见", 0.7),
+        ],
+        duration_ms=5000,
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [
+        (0, 1200, "你好"),
+        (1200, 5000, "再见"),
+    ]
+    assert warnings == ["dropped_overlapping_cue"]
+
+
+def test_validate_asr_cues_moves_partial_overlap_start():
+    cues, _ = validate_asr_cues(
+        [AsrCue(0, 1000, "a", None), AsrCue(800, 1500, "b", None)], duration_ms=None
+    )
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(0, 1000), (1000, 1500)]
+
+
+@pytest.mark.parametrize(
+    "cue", [AsrCue(1000, 1000, "x", None), AsrCue(-1, 10, "x", None), AsrCue(10, 5, "x", None)]
+)
+def test_asr_cue_without_valid_timestamps_raises(cue):
+    with pytest.raises(AsrTimestampsInvalid):
+        validate_asr_cues([cue], duration_ms=5000)
+
+
+def test_long_cue_flagged_for_review():
+    cues, _ = validate_asr_cues([AsrCue(0, 31_000, "长", 0.9)], duration_ms=None)
+    assert cues[0].flags == ("long_cue",)
+
+
+@pytest.mark.requires_ffmpeg
+def test_asr_audio_is_mono_16k(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "a.mp4", duration_s=2.0)
+    wav = prepare_asr_audio(mode_env(ffmpeg_tools, clip, tmp_path / "w", mode="asr"))
+    info = wav_info(wav)
+    assert (wav.name, info.sample_rate, info.channels) == ("asr_input.wav", 16000, 1)
+    assert abs(info.frames - 32000) <= 160
+
+
+@pytest.mark.requires_ffmpeg
+@pytest.mark.parametrize("offset", [2500, -500])
+def test_asr_preserves_audio_start_offset_in_source_time(ffmpeg_tools, tmp_path, offset):
+    clip = make_clip(ffmpeg_tools, tmp_path / "a.mp4", duration_s=4.0)
+    env = mode_env(
+        ffmpeg_tools,
+        clip,
+        tmp_path / "w",
+        mode="asr",
+        asr_audio_index=0,
+        asr_source_start_ms=offset,
+    )
+    data = samples(prepare_asr_audio(env))
+    assert abs(len(data) - 64000) <= 160  # always the source duration
+    if offset > 0:
+        assert np.abs(data[: int(2.4 * 16000)]).max() == 0  # pre-roll silence
+        assert np.abs(data[int(2.6 * 16000) :]).max() > 1000
+    else:
+        assert np.abs(data[:1600]).max() > 1000  # trimmed, tone from frame zero
+
+
+@pytest.mark.requires_ffmpeg
+def test_asr_uses_vocals_input_when_given(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "a.mp4", duration_s=2.0)
+    vocals = tmp_path / "vocals.wav"
+    generate(
+        str(ffmpeg_tools.ffmpeg),
+        vocals,
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=220:duration=2",
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+    )
+    from frameflow.domain.render import PinnedArtifact
+    from frameflow.domain.types import new_id
+
+    fake = FakeAsrBackend([AsrCue(0, 1000, "你好", 0.9)])
+    env = mode_env(
+        ffmpeg_tools,
+        clip,
+        tmp_path / "w",
+        mode="asr",
+        asr=fake,
+        asr_input_path=vocals,
+        asr_input="vocals",
+        asr_input_kind="vocals",
+        asr_input_artifact=PinnedArtifact(artifact_id=new_id(), sha256="d" * 64),
+        asr_source_start_ms=777,
+    )
+    out = run_asr(env)
+    assert out.asr_input == "vocals" and out.status == "complete"
+    assert fake.inputs == [tmp_path / "w" / "asr_input.wav"]
+    info = wav_info(fake.inputs[0])
+    assert (info.sample_rate, info.channels) == (16000, 1)
+    assert np.abs(samples(fake.inputs[0])[:800]).max() > 1000  # stem used at offset 0
+
+
+@pytest.mark.requires_ffmpeg
+def test_asr_no_audio_stream_is_unsupported(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "v.mp4", audio=None)
+    out = run_asr(mode_env(ffmpeg_tools, clip, tmp_path, mode="asr", asr=FakeAsrBackend([])))
+    assert (out.status, out.error_code) == ("unsupported", ErrorCode.NO_AUDIO_STREAM)
+
+
+@pytest.mark.requires_ffmpeg
+def test_silent_audio_with_no_cues_is_no_content(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "s.mp4", audio="silence")
+    fake = FakeAsrBackend([])
+    out = run_asr(
+        mode_env(ffmpeg_tools, clip, tmp_path, mode="asr", asr=fake),
+        load_warnings=("cuda_fallback_cpu",),
+    )
+    assert (out.status, out.warnings, out.models) == (
+        "no_content",
+        ("cuda_fallback_cpu", "no_speech_found"),
+        (fake.used,),
+    )
+
+
+def test_text_similarity():
+    assert text_similarity("你好 世界", "你好世界") == 1.0
+    assert text_similarity("今天", "明天") == 0.5
+
+
+def test_hybrid_keeps_asr_text_and_flags_disagreement():
+    asr = [Cue(0, 2000, "今天天气很好", 0.9), Cue(2000, 4000, "我们去公园", 0.9)]
+    ocr = [Cue(0, 1900, "今天天气很好", 0.95), Cue(1900, 4100, "我们去商店", 0.9)]
+    m = match_hybrid(asr, ocr)
+    assert [(c.start_ms, c.end_ms, c.text) for c in m.cues] == [
+        (0, 2000, "今天天气很好"),
+        (2000, 4000, "我们去公园"),
+    ]
+    assert [c.flags for c in m.cues] == [(), ("hybrid_disagreement",)]
+    assert (m.candidates[1].ocr_text, m.candidates[1].agrees) == ("我们去商店", False)
+    assert m.unmatched_ocr == ()
+
+
+def test_hybrid_tie_prefers_earlier_ocr_interval():
+    m = match_hybrid(
+        [Cue(1000, 2000, "甲", 0.9)], [Cue(1500, 2500, "甲", 0.9), Cue(500, 1500, "乙", 0.9)]
+    )
+    assert m.candidates[0].ocr_text == "乙" and m.cues[0].flags == ("hybrid_disagreement",)
+
+
+def test_hybrid_unmatched_ocr_is_retained_not_duplicated():
+    asr = [Cue(0, 1000, "甲", 0.9), Cue(3000, 4000, "丙", 0.9)]
+    m = match_hybrid(asr, [Cue(1500, 2500, "乙", 0.9)])
+    assert len(m.cues) == 2 and [c.text for c in m.unmatched_ocr] == ["乙"]
+    assert all(c.ocr_text is None and c.agrees is None for c in m.candidates)
+    assert all(c.flags == () for c in m.cues)
+
+
+@pytest.mark.requires_ffmpeg
+def test_hybrid_no_audio_is_unsupported_with_ocr_suggestion(ffmpeg_tools, tmp_path):
+    ocr = FakeOcrBackend([])
+    out = run_hybrid(
+        mode_env(
+            ffmpeg_tools,
+            make_clip(ffmpeg_tools, tmp_path / "v.mp4", audio=None),
+            tmp_path,
+            mode="hybrid",
+            ocr=ocr,
+            asr=FakeAsrBackend([]),
+            region=BOTTOM,
+        )
+    )
+    assert (out.status, out.error_code, out.warnings) == (
+        "unsupported",
+        ErrorCode.NO_AUDIO_STREAM,
+        ("use_ocr_mode",),
+    )
+    assert ocr.shapes == []  # OCR not run
+
+
+@pytest.mark.requires_ffmpeg
+def test_hybrid_end_to_end_flags_and_unmatched(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "h.mp4", duration_s=3.0)
+    asr = FakeAsrBackend([AsrCue(0, 1000, "你好", 0.9)])
+    ocr = FakeOcrBackend(
+        [OcrResult("你好", 0.9)] * 2 + [OcrResult("", None)] * 2 + [OcrResult("广告", 0.9)]
+    )
+    out = run_hybrid(
+        mode_env(
+            ffmpeg_tools,
+            clip,
+            tmp_path,
+            mode="hybrid",
+            sample_fps=2.0,
+            ocr=ocr,
+            asr=asr,
+            region=BOTTOM,
+        )
+    )
+    assert out.status == "complete" and out.models == (asr.used, ocr.used)
+    assert [c.text for c in out.cues] == ["你好"] and out.candidates[0].agrees is True
+    assert [c.text for c in out.unmatched_ocr] == ["广告"] and "unmatched_ocr_text" in out.warnings
+
+
+@pytest.mark.requires_ffmpeg
+def test_hybrid_ocr_text_without_speech_is_no_content(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "h.mp4", duration_s=1.0)
+    out = run_hybrid(
+        mode_env(
+            ffmpeg_tools,
+            clip,
+            tmp_path,
+            mode="hybrid",
+            sample_fps=2.0,
+            ocr=FakeOcrBackend([OcrResult("字", 0.9)]),
+            asr=FakeAsrBackend([]),
+            region=BOTTOM,
+        )
+    )
+    assert out.status == "no_content" and "ocr_text_without_speech" in out.warnings
+    assert [c.text for c in out.unmatched_ocr] == ["字"]
