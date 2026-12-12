@@ -655,3 +655,61 @@ def proxy_job(app_db):
             )
 
     return make
+
+
+@pytest.fixture
+def app_context(sidecar_settings, app_db, publisher, frozen_clock, keystore, source_services):
+    from frameflow.api.capabilities import CapabilityProbes
+    from frameflow.api.context import AppContext
+
+    return AppContext(
+        sidecar_settings,
+        app_db,
+        publisher,
+        frozen_clock,
+        CapabilityProbes(),
+        keystore=keystore,
+        source_services=source_services,
+    )
+
+
+@pytest.fixture
+def api_client(app_context, sidecar_settings):
+    from fastapi.testclient import TestClient
+    from frameflow.api.app import create_app
+
+    with TestClient(
+        create_app(sidecar_settings, context=app_context),
+        headers={"Authorization": f"Bearer {sidecar_settings.api_token}"},
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    ) as client:
+        yield client
+
+
+@pytest.fixture
+def unauthenticated_client(app_context, sidecar_settings):
+    from fastapi.testclient import TestClient
+    from frameflow.api.app import create_app
+
+    with TestClient(
+        create_app(sidecar_settings, context=app_context),
+        client=("127.0.0.1", 50000),
+        raise_server_exceptions=False,
+    ) as client:
+        yield client
+
+
+@pytest.fixture
+def project_headers(project):
+    return {"X-FrameFlow-Project": project.id}
+
+
+def png_bytes(size=(4, 3), fmt="PNG", mode="RGBA"):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new(mode, size, (200, 100, 50, 255) if mode == "RGBA" else (200, 100, 50)).save(buf, fmt)
+    return buf.getvalue()

@@ -1,6 +1,48 @@
 {
   "components": {
     "schemas": {
+      "AudioMix": {
+        "additionalProperties": false,
+        "properties": {
+          "music_mode": {
+            "$ref": "#/components/schemas/MusicMode",
+            "default": "original"
+          },
+          "original_volume": {
+            "default": 1.0,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Original Volume",
+            "type": "number"
+          },
+          "vocals_volume": {
+            "default": 0.15,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Vocals Volume",
+            "type": "number"
+          },
+          "voice_volume": {
+            "default": 1.0,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Voice Volume",
+            "type": "number"
+          }
+        },
+        "title": "AudioMix",
+        "type": "object"
+      },
+      "AutoRunUntil": {
+        "enum": [
+          "none",
+          "extracted",
+          "voiced",
+          "preview_rendered"
+        ],
+        "title": "AutoRunUntil",
+        "type": "string"
+      },
       "BackendAvailability": {
         "additionalProperties": false,
         "properties": {
@@ -40,6 +82,30 @@
           "status"
         ],
         "title": "BackendAvailability",
+        "type": "object"
+      },
+      "Body_upload_preset_asset_presets__preset_id__assets_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "watermark",
+              "font"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "file"
+        ],
+        "title": "Body_upload_preset_asset_presets__preset_id__assets_post",
         "type": "object"
       },
       "CapabilitiesResponse": {
@@ -100,6 +166,18 @@
         "title": "CapabilitiesResponse",
         "type": "object"
       },
+      "CropPreset": {
+        "enum": [
+          "original",
+          "9:16",
+          "16:9",
+          "1:1",
+          "4:5",
+          "custom"
+        ],
+        "title": "CropPreset",
+        "type": "string"
+      },
       "ErrorCode": {
         "enum": [
           "UNAUTHORIZED",
@@ -132,7 +210,20 @@
           "SOURCE_AUTH_REQUIRED",
           "SOURCE_EXTRACTOR_FAILED",
           "SOURCE_UNAVAILABLE",
-          "SOURCE_RATE_LIMITED"
+          "SOURCE_RATE_LIMITED",
+          "SOURCE_REFERENCE_INVALID",
+          "SOURCE_NETWORK_ERROR",
+          "MEDIA_PROBE_FAILED",
+          "MEDIA_TRANSCODE_FAILED",
+          "TOOL_NOT_INSTALLED",
+          "TOOL_UPDATE_FAILED",
+          "TOOL_CHECKSUM_MISMATCH",
+          "TOOL_SMOKE_TEST_FAILED",
+          "TOOL_UPDATE_IN_PROGRESS",
+          "TOOL_ROLLBACK_UNAVAILABLE",
+          "CREDENTIAL_INVALID",
+          "CREDENTIAL_UNREADABLE",
+          "ASSET_INVALID"
         ],
         "title": "ErrorCode",
         "type": "string"
@@ -206,6 +297,96 @@
           "sequence"
         ],
         "title": "EventAuthenticatedMessage",
+        "type": "object"
+      },
+      "ExtractionDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "asr_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asr Model Id"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ExtractionMode",
+            "default": "embedded"
+          },
+          "ocr_merge_gap_ms": {
+            "default": 750,
+            "minimum": 0.0,
+            "title": "Ocr Merge Gap Ms",
+            "type": "integer"
+          },
+          "ocr_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Model Id"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalizedRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample_fps": {
+            "default": 2.0,
+            "maximum": 5.0,
+            "minimum": 0.5,
+            "title": "Sample Fps",
+            "type": "number"
+          }
+        },
+        "title": "ExtractionDefaults",
+        "type": "object"
+      },
+      "ExtractionMode": {
+        "enum": [
+          "embedded",
+          "ocr",
+          "asr",
+          "hybrid"
+        ],
+        "title": "ExtractionMode",
+        "type": "string"
+      },
+      "FittingOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_gap_borrow": {
+            "default": true,
+            "title": "Allow Gap Borrow",
+            "type": "boolean"
+          },
+          "auto_shorten": {
+            "default": true,
+            "title": "Auto Shorten",
+            "type": "boolean"
+          },
+          "max_speed": {
+            "default": 1.2,
+            "maximum": 1.5,
+            "minimum": 1.0,
+            "title": "Max Speed",
+            "type": "number"
+          }
+        },
+        "title": "FittingOptions",
         "type": "object"
       },
       "HealthResponse": {
@@ -451,6 +632,66 @@
         "title": "JobState",
         "type": "string"
       },
+      "Mask": {
+        "additionalProperties": false,
+        "properties": {
+          "blur_radius": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blur Radius"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fill_rgba": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rgba"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/MaskMode"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          }
+        },
+        "required": [
+          "id",
+          "rect",
+          "mode"
+        ],
+        "title": "Mask",
+        "type": "object"
+      },
+      "MaskMode": {
+        "enum": [
+          "blur",
+          "solid"
+        ],
+        "title": "MaskMode",
+        "type": "string"
+      },
       "MediaAccessRequest": {
         "additionalProperties": false,
         "properties": {
@@ -560,6 +801,264 @@
         "title": "ModelState",
         "type": "object"
       },
+      "MusicMode": {
+        "enum": [
+          "original",
+          "background_only",
+          "background_plus_vocals"
+        ],
+        "title": "MusicMode",
+        "type": "string"
+      },
+      "NormalizedRect": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "NormalizedRect",
+        "type": "object"
+      },
+      "OutputSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_codec": {
+            "default": "aac",
+            "title": "Audio Codec",
+            "type": "string"
+          },
+          "container": {
+            "const": "mp4",
+            "default": "mp4",
+            "title": "Container",
+            "type": "string"
+          },
+          "quality_preset": {
+            "default": "balanced",
+            "enum": [
+              "fast",
+              "balanced",
+              "quality"
+            ],
+            "title": "Quality Preset",
+            "type": "string"
+          },
+          "video_bitrate_kbps": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Bitrate Kbps"
+          },
+          "video_codec": {
+            "default": "h264",
+            "title": "Video Codec",
+            "type": "string"
+          }
+        },
+        "title": "OutputSettings",
+        "type": "object"
+      },
+      "Preset": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_run_until": {
+            "$ref": "#/components/schemas/AutoRunUntil",
+            "default": "preview_rendered"
+          },
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "extraction_defaults": {
+            "$ref": "#/components/schemas/ExtractionDefaults"
+          },
+          "fitting": {
+            "$ref": "#/components/schemas/FittingOptions"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "Default",
+            "title": "Name",
+            "type": "string"
+          },
+          "render_spec_defaults": {
+            "$ref": "#/components/schemas/RenderSpecValue"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "separation": {
+            "$ref": "#/components/schemas/SeparationPolicy",
+            "default": "off"
+          },
+          "translation_profile": {
+            "$ref": "#/components/schemas/TranslationProfile"
+          },
+          "updated_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceSettings"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Preset",
+        "type": "object"
+      },
+      "PresetAsset": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PresetAssetKind"
+          },
+          "owner_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Preset Id"
+          },
+          "rel_path": {
+            "title": "Rel Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "owner_preset_id",
+          "kind",
+          "rel_path",
+          "sha256",
+          "size_bytes",
+          "created_at"
+        ],
+        "title": "PresetAsset",
+        "type": "object"
+      },
+      "PresetAssetKind": {
+        "enum": [
+          "watermark",
+          "font"
+        ],
+        "title": "PresetAssetKind",
+        "type": "string"
+      },
+      "PresetUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "value": {
+            "$ref": "#/components/schemas/PresetValue"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "value"
+        ],
+        "title": "PresetUpdate",
+        "type": "object"
+      },
+      "PresetValue": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_run_until": {
+            "$ref": "#/components/schemas/AutoRunUntil",
+            "default": "preview_rendered"
+          },
+          "extraction_defaults": {
+            "$ref": "#/components/schemas/ExtractionDefaults"
+          },
+          "fitting": {
+            "$ref": "#/components/schemas/FittingOptions"
+          },
+          "name": {
+            "default": "Default",
+            "title": "Name",
+            "type": "string"
+          },
+          "render_spec_defaults": {
+            "$ref": "#/components/schemas/RenderSpecValue"
+          },
+          "separation": {
+            "$ref": "#/components/schemas/SeparationPolicy",
+            "default": "off"
+          },
+          "translation_profile": {
+            "$ref": "#/components/schemas/TranslationProfile"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceSettings"
+          }
+        },
+        "title": "PresetValue",
+        "type": "object"
+      },
       "ProbeResult": {
         "additionalProperties": false,
         "properties": {
@@ -652,6 +1151,304 @@
         ],
         "title": "ProjectCreate",
         "type": "object"
+      },
+      "RenderSpecValue": {
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "$ref": "#/components/schemas/AudioMix"
+          },
+          "masks": {
+            "items": {
+              "$ref": "#/components/schemas/Mask"
+            },
+            "title": "Masks",
+            "type": "array"
+          },
+          "output": {
+            "$ref": "#/components/schemas/OutputSettings"
+          },
+          "subtitle_style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          },
+          "transform": {
+            "$ref": "#/components/schemas/Transform"
+          },
+          "watermarks": {
+            "items": {
+              "$ref": "#/components/schemas/Watermark"
+            },
+            "title": "Watermarks",
+            "type": "array"
+          }
+        },
+        "title": "RenderSpecValue",
+        "type": "object"
+      },
+      "SeparationPolicy": {
+        "enum": [
+          "off",
+          "auto",
+          "required"
+        ],
+        "title": "SeparationPolicy",
+        "type": "string"
+      },
+      "SubtitleStyle": {
+        "additionalProperties": false,
+        "properties": {
+          "alignment": {
+            "default": 2,
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Alignment",
+            "type": "integer"
+          },
+          "font_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Artifact Id"
+          },
+          "font_family": {
+            "default": "Noto Sans",
+            "title": "Font Family",
+            "type": "string"
+          },
+          "font_size_px": {
+            "default": 48,
+            "maximum": 200.0,
+            "minimum": 8.0,
+            "title": "Font Size Px",
+            "type": "integer"
+          },
+          "margin_left_px": {
+            "default": 40,
+            "minimum": 0.0,
+            "title": "Margin Left Px",
+            "type": "integer"
+          },
+          "margin_right_px": {
+            "default": 40,
+            "minimum": 0.0,
+            "title": "Margin Right Px",
+            "type": "integer"
+          },
+          "margin_vertical_px": {
+            "default": 60,
+            "minimum": 0.0,
+            "title": "Margin Vertical Px",
+            "type": "integer"
+          },
+          "outline_color": {
+            "default": "#000000FF",
+            "pattern": "^#[0-9A-F]{8}$",
+            "title": "Outline Color",
+            "type": "string"
+          },
+          "outline_px": {
+            "default": 3.0,
+            "minimum": 0.0,
+            "title": "Outline Px",
+            "type": "number"
+          },
+          "primary_color": {
+            "default": "#FFFFFFFF",
+            "pattern": "^#[0-9A-F]{8}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "shadow_px": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Shadow Px",
+            "type": "number"
+          }
+        },
+        "title": "SubtitleStyle",
+        "type": "object"
+      },
+      "Transform": {
+        "additionalProperties": false,
+        "properties": {
+          "crop_preset": {
+            "$ref": "#/components/schemas/CropPreset",
+            "default": "original"
+          },
+          "crop_rect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalizedRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mirror": {
+            "default": false,
+            "title": "Mirror",
+            "type": "boolean"
+          },
+          "speed": {
+            "default": 1.0,
+            "maximum": 2.0,
+            "minimum": 0.5,
+            "title": "Speed",
+            "type": "number"
+          },
+          "target_height": {
+            "anyOf": [
+              {
+                "maximum": 4096.0,
+                "minimum": 16.0,
+                "multipleOf": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Height"
+          },
+          "target_width": {
+            "anyOf": [
+              {
+                "maximum": 4096.0,
+                "minimum": 16.0,
+                "multipleOf": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Width"
+          }
+        },
+        "title": "Transform",
+        "type": "object"
+      },
+      "TranslationProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "glossary": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Glossary",
+            "type": "object"
+          },
+          "model": {
+            "default": "default",
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_revision": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Prompt Revision",
+            "type": "integer"
+          },
+          "provider": {
+            "default": "local",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "title": "TranslationProfile",
+        "type": "object"
+      },
+      "VoiceSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "default": "default",
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "default": "local",
+            "title": "Provider",
+            "type": "string"
+          },
+          "voice_id": {
+            "default": "default",
+            "title": "Voice Id",
+            "type": "string"
+          }
+        },
+        "title": "VoiceSettings",
+        "type": "object"
+      },
+      "Watermark": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Artifact Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WatermarkKind"
+          },
+          "opacity": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Opacity",
+            "type": "number"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "rect"
+        ],
+        "title": "Watermark",
+        "type": "object"
+      },
+      "WatermarkKind": {
+        "enum": [
+          "text",
+          "image"
+        ],
+        "title": "WatermarkKind",
+        "type": "string"
       }
     }
   },
@@ -959,6 +1756,721 @@
         "summary": "Access",
         "tags": [
           "media"
+        ]
+      }
+    },
+    "/presets": {
+      "get": {
+        "operationId": "presets_presets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Preset"
+                  },
+                  "title": "Response Presets Presets Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Presets",
+        "tags": [
+          "presets"
+        ]
+      },
+      "post": {
+        "operationId": "create_preset_presets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Preset",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/presets/{preset_id}": {
+      "delete": {
+        "operationId": "remove_preset_presets__preset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Remove Preset",
+        "tags": [
+          "presets"
+        ]
+      },
+      "get": {
+        "operationId": "preset_presets__preset_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preset",
+        "tags": [
+          "presets"
+        ]
+      },
+      "put": {
+        "operationId": "put_preset_presets__preset_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Preset",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/presets/{preset_id}/assets": {
+      "post": {
+        "operationId": "upload_preset_asset_presets__preset_id__assets_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_preset_asset_presets__preset_id__assets_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetAsset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Upload Preset Asset",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/presets/{preset_id}/assets/{asset_id}/content": {
+      "get": {
+        "operationId": "preset_asset_content_presets__preset_id__assets__asset_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preset Asset Content",
+        "tags": [
+          "presets"
         ]
       }
     },

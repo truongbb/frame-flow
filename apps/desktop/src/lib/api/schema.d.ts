@@ -55,6 +55,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Presets */
+        get: operations["presets_presets_get"];
+        put?: never;
+        /** Create Preset */
+        post: operations["create_preset_presets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets/{preset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preset */
+        get: operations["preset_presets__preset_id__get"];
+        /** Put Preset */
+        put: operations["put_preset_presets__preset_id__put"];
+        post?: never;
+        /** Remove Preset */
+        delete: operations["remove_preset_presets__preset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets/{preset_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Preset Asset */
+        post: operations["upload_preset_asset_presets__preset_id__assets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets/{preset_id}/assets/{asset_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preset Asset Content */
+        get: operations["preset_asset_content_presets__preset_id__assets__asset_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -111,6 +182,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AudioMix */
+        AudioMix: {
+            /** @default original */
+            music_mode: components["schemas"]["MusicMode"];
+            /**
+             * Original Volume
+             * @default 1
+             */
+            original_volume: number;
+            /**
+             * Vocals Volume
+             * @default 0.15
+             */
+            vocals_volume: number;
+            /**
+             * Voice Volume
+             * @default 1
+             */
+            voice_volume: number;
+        };
+        /**
+         * AutoRunUntil
+         * @enum {string}
+         */
+        AutoRunUntil: "none" | "extracted" | "voiced" | "preview_rendered";
         /** BackendAvailability */
         BackendAvailability: {
             /** Backend */
@@ -122,6 +218,19 @@ export interface components {
              * @enum {string}
              */
             status: "available" | "unavailable" | "unverified";
+        };
+        /** Body_upload_preset_asset_presets__preset_id__assets_post */
+        Body_upload_preset_asset_presets__preset_id__assets_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "watermark" | "font";
         };
         /** CapabilitiesResponse */
         CapabilitiesResponse: {
@@ -146,10 +255,15 @@ export interface components {
             videotoolbox: components["schemas"]["ProbeResult"];
         };
         /**
+         * CropPreset
+         * @enum {string}
+         */
+        CropPreset: "original" | "9:16" | "16:9" | "1:1" | "4:5" | "custom";
+        /**
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -183,6 +297,49 @@ export interface components {
              * @default authenticated
              */
             type: string;
+        };
+        /** ExtractionDefaults */
+        ExtractionDefaults: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
+            /** @default embedded */
+            mode: components["schemas"]["ExtractionMode"];
+            /**
+             * Ocr Merge Gap Ms
+             * @default 750
+             */
+            ocr_merge_gap_ms: number;
+            /** Ocr Model Id */
+            ocr_model_id?: string | null;
+            region?: components["schemas"]["NormalizedRect"] | null;
+            /**
+             * Sample Fps
+             * @default 2
+             */
+            sample_fps: number;
+        };
+        /**
+         * ExtractionMode
+         * @enum {string}
+         */
+        ExtractionMode: "embedded" | "ocr" | "asr" | "hybrid";
+        /** FittingOptions */
+        FittingOptions: {
+            /**
+             * Allow Gap Borrow
+             * @default true
+             */
+            allow_gap_borrow: boolean;
+            /**
+             * Auto Shorten
+             * @default true
+             */
+            auto_shorten: boolean;
+            /**
+             * Max Speed
+             * @default 1.2
+             */
+            max_speed: number;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -256,6 +413,27 @@ export interface components {
          * @enum {string}
          */
         JobState: "created" | "queued" | "running" | "waiting_review" | "completed" | "failed" | "cancelled";
+        /** Mask */
+        Mask: {
+            /** Blur Radius */
+            blur_radius?: number | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Fill Rgba */
+            fill_rgba?: string | null;
+            /** Id */
+            id: string;
+            mode: components["schemas"]["MaskMode"];
+            rect: components["schemas"]["NormalizedRect"];
+        };
+        /**
+         * MaskMode
+         * @enum {string}
+         */
+        MaskMode: "blur" | "solid";
         /** MediaAccessRequest */
         MediaAccessRequest: {
             /** Artifact Id */
@@ -288,6 +466,118 @@ export interface components {
             model_id: string;
             /** Status */
             status: string;
+        };
+        /**
+         * MusicMode
+         * @enum {string}
+         */
+        MusicMode: "original" | "background_only" | "background_plus_vocals";
+        /** NormalizedRect */
+        NormalizedRect: {
+            /** Height */
+            height: number;
+            /** Width */
+            width: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** OutputSettings */
+        OutputSettings: {
+            /**
+             * Audio Codec
+             * @default aac
+             */
+            audio_codec: string;
+            /**
+             * Container
+             * @default mp4
+             * @constant
+             */
+            container: "mp4";
+            /**
+             * Quality Preset
+             * @default balanced
+             * @enum {string}
+             */
+            quality_preset: "fast" | "balanced" | "quality";
+            /** Video Bitrate Kbps */
+            video_bitrate_kbps?: number | null;
+            /**
+             * Video Codec
+             * @default h264
+             */
+            video_codec: string;
+        };
+        /** Preset */
+        Preset: {
+            /** @default preview_rendered */
+            auto_run_until: components["schemas"]["AutoRunUntil"];
+            /** Created At */
+            created_at: string;
+            extraction_defaults?: components["schemas"]["ExtractionDefaults"];
+            fitting?: components["schemas"]["FittingOptions"];
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @default Default
+             */
+            name: string;
+            render_spec_defaults?: components["schemas"]["RenderSpecValue"];
+            /** Revision */
+            revision: number;
+            /** @default off */
+            separation: components["schemas"]["SeparationPolicy"];
+            translation_profile?: components["schemas"]["TranslationProfile"];
+            /** Updated At */
+            updated_at: string;
+            voice?: components["schemas"]["VoiceSettings"];
+        };
+        /** PresetAsset */
+        PresetAsset: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            kind: components["schemas"]["PresetAssetKind"];
+            /** Owner Preset Id */
+            owner_preset_id: string | null;
+            /** Rel Path */
+            rel_path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /**
+         * PresetAssetKind
+         * @enum {string}
+         */
+        PresetAssetKind: "watermark" | "font";
+        /** PresetUpdate */
+        PresetUpdate: {
+            /** Expected Revision */
+            expected_revision: number;
+            value: components["schemas"]["PresetValue"];
+        };
+        /** PresetValue */
+        PresetValue: {
+            /** @default preview_rendered */
+            auto_run_until: components["schemas"]["AutoRunUntil"];
+            extraction_defaults?: components["schemas"]["ExtractionDefaults"];
+            fitting?: components["schemas"]["FittingOptions"];
+            /**
+             * Name
+             * @default Default
+             */
+            name: string;
+            render_spec_defaults?: components["schemas"]["RenderSpecValue"];
+            /** @default off */
+            separation: components["schemas"]["SeparationPolicy"];
+            translation_profile?: components["schemas"]["TranslationProfile"];
+            voice?: components["schemas"]["VoiceSettings"];
         };
         /** ProbeResult */
         ProbeResult: {
@@ -324,6 +614,163 @@ export interface components {
             /** Root Path */
             root_path: string;
         };
+        /** RenderSpecValue */
+        RenderSpecValue: {
+            audio?: components["schemas"]["AudioMix"];
+            /** Masks */
+            masks?: components["schemas"]["Mask"][];
+            output?: components["schemas"]["OutputSettings"];
+            subtitle_style?: components["schemas"]["SubtitleStyle"];
+            transform?: components["schemas"]["Transform"];
+            /** Watermarks */
+            watermarks?: components["schemas"]["Watermark"][];
+        };
+        /**
+         * SeparationPolicy
+         * @enum {string}
+         */
+        SeparationPolicy: "off" | "auto" | "required";
+        /** SubtitleStyle */
+        SubtitleStyle: {
+            /**
+             * Alignment
+             * @default 2
+             */
+            alignment: number;
+            /** Font Artifact Id */
+            font_artifact_id?: string | null;
+            /**
+             * Font Family
+             * @default Noto Sans
+             */
+            font_family: string;
+            /**
+             * Font Size Px
+             * @default 48
+             */
+            font_size_px: number;
+            /**
+             * Margin Left Px
+             * @default 40
+             */
+            margin_left_px: number;
+            /**
+             * Margin Right Px
+             * @default 40
+             */
+            margin_right_px: number;
+            /**
+             * Margin Vertical Px
+             * @default 60
+             */
+            margin_vertical_px: number;
+            /**
+             * Outline Color
+             * @default #000000FF
+             */
+            outline_color: string;
+            /**
+             * Outline Px
+             * @default 3
+             */
+            outline_px: number;
+            /**
+             * Primary Color
+             * @default #FFFFFFFF
+             */
+            primary_color: string;
+            /**
+             * Shadow Px
+             * @default 0
+             */
+            shadow_px: number;
+        };
+        /** Transform */
+        Transform: {
+            /** @default original */
+            crop_preset: components["schemas"]["CropPreset"];
+            crop_rect?: components["schemas"]["NormalizedRect"] | null;
+            /**
+             * Mirror
+             * @default false
+             */
+            mirror: boolean;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /** Target Height */
+            target_height?: number | null;
+            /** Target Width */
+            target_width?: number | null;
+        };
+        /** TranslationProfile */
+        TranslationProfile: {
+            /** Glossary */
+            glossary?: {
+                [key: string]: string;
+            };
+            /**
+             * Model
+             * @default default
+             */
+            model: string;
+            /**
+             * Prompt Revision
+             * @default 1
+             */
+            prompt_revision: number;
+            /**
+             * Provider
+             * @default local
+             */
+            provider: string;
+        };
+        /** VoiceSettings */
+        VoiceSettings: {
+            /**
+             * Model
+             * @default default
+             */
+            model: string;
+            /**
+             * Provider
+             * @default local
+             */
+            provider: string;
+            /**
+             * Voice Id
+             * @default default
+             */
+            voice_id: string;
+        };
+        /** Watermark */
+        Watermark: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Image Artifact Id */
+            image_artifact_id?: string | null;
+            kind: components["schemas"]["WatermarkKind"];
+            /**
+             * Opacity
+             * @default 1
+             */
+            opacity: number;
+            rect: components["schemas"]["NormalizedRect"];
+            /** Text */
+            text?: string | null;
+        };
+        /**
+         * WatermarkKind
+         * @enum {string}
+         */
+        WatermarkKind: "text" | "image";
     };
     responses: never;
     parameters: never;
@@ -522,6 +969,606 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MediaAccessResponse"];
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    presets_presets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_preset_presets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetValue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preset_presets__preset_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_preset_presets__preset_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_preset_presets__preset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    upload_preset_asset_presets__preset_id__assets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_preset_asset_presets__preset_id__assets_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetAsset"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preset_asset_content_presets__preset_id__assets__asset_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {
