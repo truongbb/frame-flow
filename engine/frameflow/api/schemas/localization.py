@@ -1,0 +1,48 @@
+"""M4 provider settings, translate and voice request/response models."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from pydantic import Field, SecretStr, StringConstraints
+
+from frameflow.api.schemas.common import ApiModel
+from frameflow.domain.localization import ProviderRoleField
+from frameflow.providers.base import AdapterCapabilities
+
+ProviderId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+Money = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class ProviderSettingsItem(ApiModel):
+    provider_id: ProviderId
+    role: ProviderRoleField
+    adapter: str
+    model: str | None = None
+    options: dict[str, str] = Field(default_factory=dict)
+    unit_price: Money | None = None
+    daily_cap: Money | None = None
+
+
+class ProviderSettingsPut(ApiModel):
+    providers: list[ProviderSettingsItem]  # full replacement
+
+
+class ProviderSettingsView(ProviderSettingsItem):
+    billing_unit: str
+    key_present: bool
+    capabilities: AdapterCapabilities
+    usage_today: float
+
+
+class ProviderSettingsResponse(ApiModel):
+    providers: list[ProviderSettingsView]
+
+
+class ProviderCredentialPut(ApiModel):
+    value: Annotated[SecretStr, Field(min_length=1, max_length=2048)]
+
+
+class ProviderCredentialState(ApiModel):
+    provider_id: str
+    key_present: bool

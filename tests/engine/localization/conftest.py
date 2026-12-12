@@ -202,3 +202,49 @@ def close_after_read_server():
     stop.set()
     sock.close()
     t.join(2)
+
+
+# --- fakes and the process-wide localization runtime (Task 4) ------------------------------
+
+
+@pytest.fixture
+def fake_translator():
+    from localization.fakes import FakeTranslator
+
+    return FakeTranslator()
+
+
+@pytest.fixture
+def fake_tts():
+    from localization.fakes import FakeTTS
+
+    return FakeTTS(ms_per_syllable=200)
+
+
+@pytest.fixture
+def fake_audio():
+    from localization.fakes import FakeAudioOps
+
+    return FakeAudioOps()
+
+
+@pytest.fixture(autouse=True)
+def localization_runtime(keystore, fake_translator, fake_tts, fake_audio):
+    from frameflow.providers.registry import ProviderRegistry
+    from frameflow.providers.runtime import LocalizationRuntime, configure_localization_runtime
+
+    from localization.fakes import fake_specs
+
+    registry = ProviderRegistry()
+    for spec in fake_specs(fake_translator, fake_tts):
+        registry.register(spec)
+    runtime = LocalizationRuntime(registry=registry, keystore=keystore, audio=fake_audio)
+    configure_localization_runtime(runtime)
+    try:
+        from frameflow.media.localization.jobs import register_localization_handlers
+    except ModuleNotFoundError:
+        pass
+    else:
+        register_localization_handlers()
+    yield runtime
+    configure_localization_runtime(None)
