@@ -176,3 +176,98 @@ __all__ = [
     "make_handler_ctx",
     "make_install_ctx",
 ]
+
+
+# --- backend fakes (Task 4) ---
+
+from frameflow.media.extraction.backends import (
+    BackendRegistry,
+    OcrResult,
+    UsedModel,
+)
+from frameflow.media.separation.backends import SeparatedStems
+
+
+class FakeOcrBackend:
+    def __init__(self, results=(), *, spec=None):
+        self.results = list(results)
+        self.shapes: list[tuple[int, ...]] = []
+        self.used = UsedModel(
+            "ocr", "fake-ocr", spec.model_id if spec else "fake-ocr-1", "1", "cpu"
+        )
+
+    def recognize(self, image):
+        self.shapes.append(tuple(image.shape))
+        if not self.results:
+            return OcrResult("", None)
+        return self.results.pop(0) if len(self.results) > 1 else self.results[0]
+
+
+class FakeAsrBackend:
+    def __init__(self, cues=(), *, spec=None):
+        self.cues = list(cues)
+        self.inputs: list[Path] = []
+        self.used = UsedModel(
+            "asr", "fake-asr", spec.model_id if spec else "fake-asr-1", "1", "cpu"
+        )
+
+    def transcribe(self, wav_16k_mono, *, language, cancel, progress):
+        self.inputs.append(Path(wav_16k_mono))
+        cancel.raise_if_cancelled()
+        progress(1.0)
+        return list(self.cues)
+
+
+class FakeSeparationBackend:
+    """Writes stems derived from the input; can drift in rate/length or truncate."""
+
+    def __init__(self, *, sample_rate=44100, extra_frames=0, truncate_to=None, spec=None):
+        self.sample_rate = sample_rate
+        self.extra_frames = extra_frames
+        self.truncate_to = truncate_to
+        self.calls: list[Path] = []
+        self.used = UsedModel(
+            "separation", "fake-sep", spec.model_id if spec else "fake-sep-1", "1", "cpu"
+        )
+
+    def separate(self, wav, out_dir, *, cancel, progress):
+        import wave
+
+        self.calls.append(Path(wav))
+        cancel.raise_if_cancelled()
+        with wave.open(str(wav), "rb") as src:
+            rate, channels, frames = src.getframerate(), src.getnchannels(), src.getnframes()
+        seconds = frames / rate
+        n = int(round(seconds * self.sample_rate)) + self.extra_frames
+        if self.truncate_to is not None:
+            n = self.truncate_to
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stems = SeparatedStems(out_dir / "vocals.wav", out_dir / "background.wav")
+        for path, level in ((stems.vocals, 1000), (stems.background, 2000)):
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(self.sample_rate)
+                sample = level.to_bytes(2, "little", signed=True) * 2
+                w.writeframes(sample * n)
+        progress(1.0)
+        return stems
+
+
+def fake_backends(*, ocr=None, asr=None, separation=None) -> BackendRegistry:
+    """Backend ids fake-ocr / fake-asr / fake-sep matching FAKE_CATALOG."""
+    reg = BackendRegistry()
+    reg.register(
+        "ocr", "fake-ocr", lambda spec, d, dev: ocr or FakeOcrBackend(spec=spec), import_name="json"
+    )
+    reg.register(
+        "asr", "fake-asr", lambda spec, d, dev: asr or FakeAsrBackend(spec=spec), import_name="json"
+    )
+    reg.register(
+        "separation",
+        "fake-sep",
+        lambda spec, d, dev: separation or FakeSeparationBackend(spec=spec),
+        import_name="json",
+    )
+    return reg

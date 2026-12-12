@@ -22,9 +22,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ocr = []
-asr = []
-separation = []
+# Engines are pinned from the Phase-0 ledger once selected; OpenCV/NumPy drive OCR sampling.
+ocr = ["opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "rapidocr-onnxruntime>=1.4,<2"]
+asr = ["faster-whisper>=1.1,<2"]
+separation = ["torch>=2.5,<3", "torchaudio>=2.5,<3"]
 providers = []
 dev = [
     "pytest>=8,<10",
@@ -35,6 +36,8 @@ dev = [
     "mypy",
     "tzdata",
     "types-psutil",
+    "opencv-python-headless>=4.10,<5",
+    "numpy>=1.26,<3",
     # Pinned Phase-0 version; only for offline tests of the RedNote extractor plugin.
     "yt-dlp==2026.12.6",
 ]

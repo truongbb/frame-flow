@@ -1,0 +1,155 @@
+"""OCR/ASR/separation backend protocols and the loader.
+
+Engines are loaded only from an installed local model directory; library imports
+happen inside factories so a missing optional extra never breaks ``import frameflow``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol
+
+from frameflow.api.capabilities import BackendAvailability
+from frameflow.errors import BackendUnavailable, FrameFlowError
+from frameflow.jobs.handlers import CancelToken
+from frameflow.media.models.catalog import ModelSpec
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from frameflow.media.models.registry import ModelRegistry
+    from frameflow.media.separation.backends import SeparationBackend
+
+log = logging.getLogger(__name__)
+
+DevicePreference = Literal["auto", "cpu", "cuda", "mps"]
+Area = Literal["ocr", "asr", "separation"]
+LANGUAGE = "zh"
+
+
+@dataclass(frozen=True)
+class UsedModel:
+    area: str
+    backend: str
+    model_id: str
+    version: str
+    device: str
+
+
+@dataclass(frozen=True)
+class OcrResult:
+    text: str  # lines joined top-to-bottom with "\n"; "" = no text
+    confidence: float | None
+
+
+class OcrBackend(Protocol):
+    used: UsedModel
+
+    def recognize(self, image: np.ndarray) -> OcrResult: ...  # 2-D uint8 grayscale
+
+
+@dataclass(frozen=True)
+class AsrCue:
+    start_ms: int
+    end_ms: int
+    text: str
+    confidence: float | None  # normalized to 0..1
+
+
+class AsrBackend(Protocol):
+    used: UsedModel
+
+    def transcribe(
+        self,
+        wav_16k_mono: Path,
+        *,
+        language: str,
+        cancel: CancelToken,
+        progress: Callable[[float], None],
+    ) -> list[AsrCue]: ...
+
+
+BackendFactory = Callable[[ModelSpec, Path, DevicePreference], object]
+
+
+@dataclass(frozen=True)
+class _Entry:
+    factory: BackendFactory
+    import_name: str
+
+
+class BackendRegistry:
+    def __init__(self) -> None:
+        self._entries: dict[tuple[str, str], _Entry] = {}
+
+    def register(
+        self, area: Area, backend_id: str, factory: BackendFactory, *, import_name: str
+    ) -> None:
+        self._entries[(area, backend_id)] = _Entry(factory, import_name)
+
+    def _build(
+        self, area: Area, spec: ModelSpec, model_dir: Path, device: DevicePreference
+    ) -> object:
+        entry = self._entries.get((area, spec.backend))
+        if entry is None or spec.area != area:
+            raise BackendUnavailable(f"No {area} backend named {spec.backend}")
+        try:
+            return entry.factory(spec, model_dir, device)
+        except FrameFlowError:
+            raise
+        except ImportError as exc:
+            raise BackendUnavailable(f"The {area} library is not installed") from exc
+        except Exception as exc:
+            log.warning("Backend %s failed to initialise: %s", spec.backend, type(exc).__name__)
+            raise BackendUnavailable(f"The {area} backend failed to start") from exc
+
+    def load_ocr(self, spec: ModelSpec, model_dir: Path) -> OcrBackend:
+        return self._build("ocr", spec, model_dir, "cpu")  # type: ignore[return-value]
+
+    def load_asr(
+        self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
+    ) -> tuple[AsrBackend, list[str]]:
+        try:
+            return self._build("asr", spec, model_dir, device), []  # type: ignore[return-value]
+        except BackendUnavailable:
+            if device not in ("auto", "cuda"):
+                raise
+            backend = self._build("asr", spec, model_dir, "cpu")
+            return backend, ["cuda_fallback_cpu"]  # type: ignore[return-value]
+
+    def load_separation(
+        self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
+    ) -> SeparationBackend:
+        return self._build("separation", spec, model_dir, device)  # type: ignore[return-value]
+
+    def availability(self, area: str, models: ModelRegistry) -> BackendAvailability:
+        entries = {bid: e for (a, bid), e in self._entries.items() if a == area}
+        importable = [bid for bid, e in entries.items() if importlib.util.find_spec(e.import_name)]
+        if not importable:
+            return BackendAvailability(status="unavailable", detail="not installed")
+        for state in models.list_states():
+            if state.area == area and state.status == "installed" and state.backend in importable:
+                # Health never claims "available" for a model it has not loaded.
+                return BackendAvailability(status="unverified", backend=state.backend)
+        return BackendAvailability(
+            status="unavailable", detail="model not installed", backend=importable[0]
+        )
+
+
+def default_backend_registry() -> BackendRegistry:
+    """Adapters for the Phase-0 candidates; unverified until the ledger pins their models."""
+    from frameflow.media.extraction.backends.faster_whisper import create_faster_whisper
+    from frameflow.media.extraction.backends.rapidocr import create_rapidocr
+    from frameflow.media.separation.backends import create_torchaudio_hdemucs
+
+    reg = BackendRegistry()
+    reg.register("ocr", "rapidocr", create_rapidocr, import_name="rapidocr_onnxruntime")
+    reg.register("asr", "faster-whisper", create_faster_whisper, import_name="faster_whisper")
+    reg.register(
+        "separation", "torchaudio-hdemucs", create_torchaudio_hdemucs, import_name="torchaudio"
+    )
+    return reg
