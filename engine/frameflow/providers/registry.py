@@ -39,16 +39,9 @@ class ProviderRegistry:
 
 def default_registry() -> ProviderRegistry:
     """Default candidates (Task 0 may replace them): Anthropic translation, Azure TTS."""
-    import importlib
+    from frameflow.providers import translation_anthropic, tts_azure
 
     registry = ProviderRegistry()
-    for module, name in (
-        ("frameflow.providers.translation_anthropic", "ANTHROPIC_ADAPTER_SPEC"),
-        ("frameflow.providers.tts_azure", "AZURE_ADAPTER_SPEC"),
-    ):
-        try:
-            spec = getattr(importlib.import_module(module), name)
-        except ModuleNotFoundError:
-            continue
-        registry.register(spec)
+    registry.register(translation_anthropic.ANTHROPIC_ADAPTER_SPEC)
+    registry.register(tts_azure.AZURE_ADAPTER_SPEC)
     return registry

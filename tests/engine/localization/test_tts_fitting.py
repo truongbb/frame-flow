@@ -87,7 +87,13 @@ def test_gap_borrow_never_reaches_next_voice():
 
 
 def test_fit_key_changes_with_timing_borrow_limit_and_options_but_not_text():
-    base = {"raw_sha256": "a" * 64, "start_ms": 0, "end_ms": 1000, "borrow_limit_ms": 2000, "options": OPT}
+    base = {
+        "raw_sha256": "a" * 64,
+        "start_ms": 0,
+        "end_ms": 1000,
+        "borrow_limit_ms": 2000,
+        "options": OPT,
+    }
     k = fit_key(**base)
     assert fit_key(**base) == k
     assert fit_key(**{**base, "end_ms": 1100}) != k
