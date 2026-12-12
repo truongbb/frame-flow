@@ -27,3 +27,5 @@ fixtures/media/generated/
 !fixtures/media/synthetic/
 !fixtures/media/synthetic/**
 .DS_Store
+packaging/build/
+apps/desktop/src-tauri/resources/

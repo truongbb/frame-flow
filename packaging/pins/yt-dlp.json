@@ -1,0 +1,31 @@
+{
+  "_status": "UNVERIFIED: no real pin recorded. Real URLs, versions and SHA-256 values must come from the Task 0 packaging probe in docs/phase-1-feasibility-results.md through a manual, user-approved step. load_pins refuses this file until then.",
+  "name": "yt-dlp",
+  "version": "UNVERIFIED",
+  "license": "Unlicense",
+  "source_url": "UNVERIFIED",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "file",
+      "files": [
+        {
+          "dest": "tools/yt-dlp_macos",
+          "sha256": "TBD"
+        }
+      ]
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "file",
+      "files": [
+        {
+          "dest": "tools/yt-dlp.exe",
+          "sha256": "TBD"
+        }
+      ]
+    }
+  }
+}
