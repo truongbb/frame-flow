@@ -70,7 +70,9 @@ __all__ = [
     "fail_interrupted_extractions",
     "prepare_extract_input",
     "publish_deferred_input",
+    "require_downloaded",
     "resolve_models",
+    "source_pin",
 ]
 
 ASR_MODES = (ExtractionMode.asr, ExtractionMode.hybrid)
@@ -95,7 +97,7 @@ def resolve_models(
     return asr, ocr
 
 
-def _require_downloaded(source: SourceVideo) -> tuple[str, str]:
+def require_downloaded(source: SourceVideo) -> tuple[str, str]:
     if (
         source.source_status != SourceStatus.downloaded
         or source.source_path is None
@@ -105,8 +107,8 @@ def _require_downloaded(source: SourceVideo) -> tuple[str, str]:
     return source.source_path, source.source_hash
 
 
-def _source_pin(conn: sqlite3.Connection, source: SourceVideo) -> PinnedArtifact:
-    path, source_hash = _require_downloaded(source)
+def source_pin(conn: sqlite3.Connection, source: SourceVideo) -> PinnedArtifact:
+    path, source_hash = require_downloaded(source)
     artifact = get_artifact_by_path(conn, source.project_id, path)
     if artifact is None or artifact.status != ArtifactStatus.ready:
         raise ArtifactMissing("The downloaded source file is not registered")
@@ -117,7 +119,7 @@ def _source_pin(conn: sqlite3.Connection, source: SourceVideo) -> PinnedArtifact
 
 def _vocals_pin(conn: sqlite3.Connection, source: SourceVideo) -> PinnedArtifact | None:
     ids = source.separation_artifact_ids
-    if ids is None:
+    if ids is None or ids.vocals_artifact_id is None:
         return None
     artifact = get_artifact(conn, ids.vocals_artifact_id)
     if artifact is None or artifact.status != ArtifactStatus.ready:
@@ -139,7 +141,7 @@ def prepare_extract_input(
     file itself (same bytes, same choice on every attempt), so no stream index is
     frozen here.
     """
-    source_pin = _source_pin(conn, source)
+    pinned_source = source_pin(conn, source)
     asr_model_id, ocr_model_id = resolve_models(config, registry)
     models = {}
     if asr_model_id:
@@ -150,7 +152,7 @@ def prepare_extract_input(
     asr_kind: str | None = None
     if config.mode in ASR_MODES:
         vocals = _vocals_pin(conn, source)
-        asr_artifact, asr_kind = (vocals, "vocals") if vocals else (source_pin, "source")
+        asr_artifact, asr_kind = (vocals, "vocals") if vocals else (pinned_source, "source")
     assert source.source_hash is not None
     return ExtractJobInput(
         extraction_id=extraction_id or new_id(),
@@ -163,7 +165,7 @@ def prepare_extract_input(
         ocr_merge_gap_ms=config.ocr_merge_gap_ms,
         asr_model_id=asr_model_id,
         ocr_model_id=ocr_model_id,
-        source_artifact=source_pin,
+        source_artifact=pinned_source,
         asr_input_artifact=asr_artifact,
         asr_input_kind=asr_kind,  # type: ignore[arg-type]
         asr_audio_index=None,
@@ -176,7 +178,7 @@ def _recheck_pins(tx: Transaction, source: SourceVideo, inp: ExtractJobInput) ->
     """In-transaction: the prepared pins still match the current source pointers."""
     if source.source_hash != inp.source_hash:
         raise SourceHashMismatch()
-    if _source_pin(tx.conn, source) != inp.source_artifact:
+    if source_pin(tx.conn, source) != inp.source_artifact:
         raise SourceHashMismatch()
     if inp.asr_input_kind == "vocals" and _vocals_pin(tx.conn, source) != inp.asr_input_artifact:
         raise RevisionConflict(
@@ -225,7 +227,7 @@ def enqueue_extraction(
     config = get_extraction_config(tx.conn, source_video_id)
     if config is None or config.revision != expected_config_revision:
         raise RevisionConflict(current_revision=config.revision if config else 0)
-    _require_downloaded(source)
+    require_downloaded(source)
     if source_hash != source.source_hash:
         raise SourceHashMismatch()
     if (
@@ -281,7 +283,7 @@ def publish_deferred_input(
         raise NotFound("Source not found")
     if config is None or config.revision != prepared_input.config_revision:
         raise RevisionConflict(current_revision=config.revision if config else 0)
-    _require_downloaded(source)
+    require_downloaded(source)
     _recheck_pins(tx, source, prepared_input)
     resolved = ResolvedExtractInput.of(prepared_input)
     _insert_linked_extraction(tx, prepared_input, job_id)

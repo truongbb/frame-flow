@@ -19,7 +19,8 @@ from frameflow.errors import ErrorCode
 
 
 class SeparationArtifacts(DomainModel):
-    vocals_artifact_id: UUIDStr
+    # None when an existing music track was registered as the background (no model run).
+    vocals_artifact_id: UUIDStr | None
     background_artifact_id: UUIDStr
 
 

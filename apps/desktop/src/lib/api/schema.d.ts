@@ -1129,7 +1129,7 @@ export interface components {
             /** Background Artifact Id */
             background_artifact_id: string;
             /** Vocals Artifact Id */
-            vocals_artifact_id: string;
+            vocals_artifact_id: string | null;
         };
         /**
          * SeparationPolicy

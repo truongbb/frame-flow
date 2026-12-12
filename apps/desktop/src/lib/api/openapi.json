@@ -2048,8 +2048,15 @@
             "type": "string"
           },
           "vocals_artifact_id": {
-            "title": "Vocals Artifact Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vocals Artifact Id"
           }
         },
         "required": [
