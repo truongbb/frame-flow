@@ -5,6 +5,7 @@ import { EngineGate, RestartEngineButton } from "./SidecarGate";
 import { SettingsPlaceholder } from "./SettingsPlaceholder";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
+import { LibraryPage } from "@/features/sources/LibraryPage";
 
 export { paths } from "./paths";
 
@@ -26,7 +27,7 @@ function DiagnosticsPlaceholder() {
 /** Project-scoped routes, rendered under `/projects/:projectId/*`. */
 export function projectChildRoutes(): ReactNode {
   return <>
-    <Route index element={<NotBuilt title="Library" />} />
+    <Route index element={<LibraryPage />} />
     <Route path="batches/new" element={<NotBuilt title="New batch" />} />
     <Route path="batches/:batchId" element={<NotBuilt title="Batch" />} />
     <Route path="sources/:sourceId/extraction" element={<NotBuilt title="Extraction setup" />} />

@@ -65,4 +65,5 @@ export type {
 } from "./pending-owner-types";
 
 import type { JobView } from "./pending-owner-types";
-export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision" | "error_code">;
+// error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.
+export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision"> & { error_code?: string | null };
