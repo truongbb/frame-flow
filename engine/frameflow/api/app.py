@@ -26,6 +26,7 @@ from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
 from frameflow.jobs.events import EventPublisher
+from frameflow.media.setup import install_media_services_hook
 from frameflow.media.sources.services import (
     install_baseline_ytdlp_hook,
     register_source_handlers_hook,
@@ -54,6 +55,7 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     run_migrations,
     install_baseline_ytdlp_hook,
     register_source_handlers_hook,
+    install_media_services_hook,
 ]
 
 

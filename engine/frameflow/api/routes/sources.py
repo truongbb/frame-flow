@@ -1,19 +1,34 @@
-"""Source library routes (M2). M3 adds extraction routes to this module."""
+"""Source library routes (M2) and extraction/separation routes (M3)."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from pydantic import Field
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.routes.tools import RegistryDep
+from frameflow.api.schemas.common import ApiModel
 from frameflow.api.schemas.sources import SourceDetail, SourcePage, SourceSummaryModel
+from frameflow.db.repositories.extractions import get_extraction_config, upsert_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.db.repositories.sources import get_source_video_for_project, list_sources_for_project
-from frameflow.domain.enums import SourceStatus
-from frameflow.domain.types import UUIDStr
-from frameflow.errors import NotFound
+from frameflow.domain.enums import ExtractionModeField, SourceStatus
+from frameflow.domain.extraction import ExtractionConfig
+from frameflow.domain.source import SourceVideo
+from frameflow.domain.types import NormalizedRect, Sha256Hex, UUIDStr
+from frameflow.errors import NotFound, RevisionConflict, SourceHashMismatch, ValidationFailed
+from frameflow.media.extraction.service import (
+    activate_extraction,
+    build_extraction_view,
+    enqueue_extraction,
+    prepare_extract_input,
+    require_downloaded,
+)
+from frameflow.media.models.registry import ModelRegistry
+from frameflow.media.separation.service import enqueue_separation
 from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
 
 router = APIRouter(tags=["sources"])
@@ -56,4 +71,195 @@ def source_detail(source_id: str, project: ProjectDep, ctx: ContextDep) -> Sourc
         key=lambda j: (j.created_at, j.id),
         reverse=True,
     )
-    return SourceDetail.model_validate({**SourceSummaryModel.fields_of(summary), "jobs": jobs})
+    extraction_config, pending_extraction = build_extraction_view(conn, source)
+    return SourceDetail.model_validate(
+        {
+            **SourceSummaryModel.fields_of(summary),
+            "jobs": jobs,
+            "extraction_config": extraction_config,
+            "pending_extraction": pending_extraction,
+        }
+    )
+
+
+# --- M3: extraction and separation ---
+
+
+class ExtractionConfigPut(ApiModel):
+    expected_revision: int | None  # None only when no config exists yet
+    mode: ExtractionModeField
+    region: NormalizedRect | None = None
+    sample_fps: Annotated[float, Field(ge=0.5, le=5)] = 2.0
+    ocr_merge_gap_ms: Annotated[int, Field(ge=0, le=10_000)] = 750
+    asr_model_id: str | None = None
+    ocr_model_id: str | None = None
+
+
+class StartExtractionRequest(ApiModel):
+    config_revision: int
+    source_hash: Sha256Hex
+
+
+class StartExtractionResponse(ApiModel):
+    job_id: UUIDStr
+    extraction_id: UUIDStr
+
+
+class SeparateSourceRequest(ApiModel):
+    model_id: str | None = None
+    music_stream_index: Annotated[int, Field(ge=0)] | None = None
+
+
+class JobCreatedResponse(ApiModel):
+    job_id: UUIDStr
+
+
+class ActivateExtractionRequest(ApiModel):
+    expected_active_extraction_id: UUIDStr | None
+    expected_editor_revision: int
+    replace_edited: bool = False
+
+
+class ActivateExtractionResponse(ApiModel):
+    source_video_id: UUIDStr
+    active_extraction_id: UUIDStr
+    editor_revision: int
+
+
+def _source(ctx: ContextDep, source_id: str, project_id: str) -> SourceVideo:
+    source = get_source_video_for_project(ctx.db.connection(), source_id, project_id)
+    if source is None:
+        raise NotFound("Source not found")
+    return source
+
+
+def _check_model(registry: ModelRegistry, model_id: str | None, area: str, field: str) -> None:
+    if model_id is None:
+        return
+    spec = next((s for s in registry.catalog if s.model_id == model_id), None)
+    if spec is None or spec.area != area:
+        raise ValidationFailed(
+            "Unknown model for this area", field_errors={field: [f"Not a known {area} model"]}
+        )
+
+
+@router.put(
+    "/sources/{source_id}/extraction-config",
+    response_model=ExtractionConfig,
+    responses=ERROR_RESPONSES,
+)
+def put_extraction_config(
+    source_id: str,
+    body: ExtractionConfigPut,
+    project: ProjectDep,
+    ctx: ContextDep,
+    registry: RegistryDep,
+) -> ExtractionConfig:
+    source = _source(ctx, source_id, project.id)
+    _check_model(registry, body.asr_model_id, "asr", "body.asr_model_id")
+    _check_model(registry, body.ocr_model_id, "ocr", "body.ocr_model_id")
+    if body.mode in ("ocr", "hybrid") and body.region is None:
+        raise ValidationFailed(
+            "OCR needs a subtitle region", field_errors={"body.region": ["Required for OCR"]}
+        )
+    with ctx.db.transaction() as tx:
+        old = get_extraction_config(tx.conn, source.id)
+        if old is None and body.expected_revision is not None:
+            raise RevisionConflict(current_revision=0)
+        if old is not None and body.expected_revision != old.revision:
+            raise RevisionConflict(current_revision=old.revision)
+        config = ExtractionConfig(
+            source_video_id=source.id,
+            revision=1 if old is None else old.revision + 1,
+            source_hash=source.source_hash,
+            updated_at=tx.now_iso,
+            **body.model_dump(exclude={"expected_revision"}),
+        )
+        return upsert_extraction_config(
+            tx, config, expected_revision=None if old is None else old.revision
+        )
+
+
+@router.post(
+    "/sources/{source_id}/extract",
+    response_model=StartExtractionResponse,
+    status_code=202,
+    responses=ERROR_RESPONSES,
+)
+def start_extraction(
+    source_id: str,
+    body: StartExtractionRequest,
+    project: ProjectDep,
+    ctx: ContextDep,
+    registry: RegistryDep,
+) -> StartExtractionResponse:
+    source = _source(ctx, source_id, project.id)
+    conn = ctx.db.connection()
+    config = get_extraction_config(conn, source.id)
+    if config is None or config.revision != body.config_revision:
+        raise RevisionConflict(current_revision=config.revision if config else 0)
+    require_downloaded(source)
+    if body.source_hash != source.source_hash:
+        raise SourceHashMismatch()
+    prepared = prepare_extract_input(conn, source, config, registry)  # file/model checks
+    with ctx.db.transaction() as tx:
+        job, extraction = enqueue_extraction(
+            tx,
+            source_video_id=source.id,
+            expected_config_revision=body.config_revision,
+            source_hash=body.source_hash,
+            prepared_input=prepared,
+        )
+    return StartExtractionResponse(job_id=job.id, extraction_id=extraction.id)
+
+
+@router.post(
+    "/sources/{source_id}/separate",
+    response_model=JobCreatedResponse,
+    status_code=202,
+    responses=ERROR_RESPONSES,
+)
+def start_separation(
+    source_id: str,
+    body: SeparateSourceRequest,
+    project: ProjectDep,
+    ctx: ContextDep,
+    registry: RegistryDep,
+) -> JobCreatedResponse:
+    source = _source(ctx, source_id, project.id)
+    require_downloaded(source)
+    _check_model(registry, body.model_id, "separation", "body.model_id")
+    with ctx.db.transaction() as tx:
+        job = enqueue_separation(
+            tx, source=source, model_id=body.model_id, music_stream_index=body.music_stream_index
+        )
+    return JobCreatedResponse(job_id=job.id)
+
+
+@router.post(
+    "/sources/{source_id}/extractions/{extraction_id}/activate",
+    response_model=ActivateExtractionResponse,
+    responses=ERROR_RESPONSES,
+)
+def activate(
+    source_id: str,
+    extraction_id: str,
+    body: ActivateExtractionRequest,
+    project: ProjectDep,
+    ctx: ContextDep,
+) -> ActivateExtractionResponse:
+    with ctx.db.transaction() as tx:
+        result = activate_extraction(
+            tx,
+            project_id=project.id,
+            source_video_id=source_id,
+            extraction_id=extraction_id,
+            expected_active_extraction_id=body.expected_active_extraction_id,
+            expected_editor_revision=body.expected_editor_revision,
+            replace_edited=body.replace_edited,
+        )
+    return ActivateExtractionResponse(
+        source_video_id=result.source_video_id,
+        active_extraction_id=result.active_extraction_id,
+        editor_revision=result.editor_revision,
+    )

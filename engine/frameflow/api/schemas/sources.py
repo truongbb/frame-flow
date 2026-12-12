@@ -3,6 +3,7 @@ from __future__ import annotations
 from frameflow.api.schemas.batches import SourceReviewModel
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.enums import ExtractionStatusField, JobStateField
+from frameflow.domain.extraction import Extraction, ExtractionConfig
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
 from frameflow.services.source_view import SourceSummary
@@ -57,3 +58,6 @@ class SourcePage(ApiModel):
 
 class SourceDetail(SourceSummaryModel):
     jobs: list[Job]  # newest first
+    # M3 (detail only): saved extraction settings and an extraction awaiting review.
+    extraction_config: ExtractionConfig | None = None
+    pending_extraction: Extraction | None = None

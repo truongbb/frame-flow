@@ -65,12 +65,13 @@ def test_capabilities_lists_live_model_states(
     from fastapi.testclient import TestClient
     from frameflow.api.app import create_app
 
-    app_context.probes.set_models_provider(fake_registry.list_states)
     with TestClient(
         create_app(sidecar_settings, context=app_context),
         headers={"Authorization": f"Bearer {sidecar_settings.api_token}"},
         client=("127.0.0.1", 50000),
     ) as c:
+        # Startup installs the production registry; point the live provider at the fake one.
+        app_context.probes.set_models_provider(fake_registry.list_states)
         before = {m["model_id"]: m["status"] for m in c.get("/capabilities").json()["models"]}
         install_fake_model(fake_registry, "fake-asr-1", app_data_dir=app_data_dir)
         after = {m["model_id"]: m["status"] for m in c.get("/capabilities").json()["models"]}

@@ -18,6 +18,7 @@ from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.db.repositories.extractions import (
     get_extraction,
     get_extraction_config,
+    get_pending_extraction,
     insert_extraction,
     mark_interrupted_extractions,
 )
@@ -64,6 +65,7 @@ __all__ = [
     "ActivationResult",
     "ExtractJobInput",
     "activate_extraction",
+    "build_extraction_view",
     "create_chain_extract_job",
     "deferred_input_hash",
     "enqueue_extraction",
@@ -353,3 +355,9 @@ def fail_interrupted_extractions(ctx: AppContext) -> None:
     """RECOVERY_HOOKS entry (R18): runs only under the worker lock."""
     with ctx.db.transaction() as tx:
         mark_interrupted_extractions(tx)
+
+
+def build_extraction_view(
+    conn: sqlite3.Connection, source: SourceVideo
+) -> tuple[ExtractionConfig | None, Extraction | None]:
+    return get_extraction_config(conn, source.id), get_pending_extraction(conn, source.id)
