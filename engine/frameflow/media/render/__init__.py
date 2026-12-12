@@ -10,6 +10,7 @@ from frameflow.media.render.encoder import (
     default_encoder_candidates,
     encoder_args,
     ffmpeg_version,
+    missing_render_filters,
     select_encoder,
 )
 from frameflow.media.render.fonts import (
@@ -19,6 +20,7 @@ from frameflow.media.render.fonts import (
     bundled_font_path,
     verify_bundled_font,
 )
+from frameflow.media.render.geometry import RenderGeometry, resolve_render_geometry
 from frameflow.media.render.subtitles import (
     ass_color,
     serialize_ass,
@@ -35,12 +37,15 @@ __all__ = [
     "RENDERER_VERSION",
     "BundledFont",
     "EncoderChoice",
+    "RenderGeometry",
     "SnapshotSegment",
     "ass_color",
     "bundled_font_path",
     "default_encoder_candidates",
     "encoder_args",
     "ffmpeg_version",
+    "missing_render_filters",
+    "resolve_render_geometry",
     "segment_content_hash",
     "select_encoder",
     "serialize_ass",

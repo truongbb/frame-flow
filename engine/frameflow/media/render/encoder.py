@@ -27,6 +27,31 @@ EncoderName = Literal["h264_videotoolbox", "h264_nvenc", "libx264"]
 KNOWN_ENCODERS: tuple[EncoderName, ...] = ("h264_videotoolbox", "h264_nvenc", "libx264")
 ENCODER_ENV = "FRAMEFLOW_RENDER_ENCODER"
 MIN_FFMPEG_MAJOR = 7
+REQUIRED_RENDER_FILTERS = frozenset(
+    {
+        "aformat",
+        "amix",
+        "anullsrc",
+        "apad",
+        "atempo",
+        "atrim",
+        "colorchannelmixer",
+        "crop",
+        "drawbox",
+        "drawtext",
+        "format",
+        "gblur",
+        "hflip",
+        "overlay",
+        "pad",
+        "scale",
+        "setpts",
+        "setsar",
+        "split",
+        "subtitles",
+        "volume",
+    }
+)
 
 _CPU_PRESETS = {"fast": "veryfast", "balanced": "medium", "quality": "slow"}
 _NVENC_PRESETS = {"fast": "p3", "balanced": "p5", "quality": "p7"}
@@ -35,6 +60,7 @@ _PREVIEW_KBPS = 1500
 _VERSION_RE = re.compile(rb"ffmpeg version n?(\d+)\.(\d+)")
 
 _version_cache: dict[tuple[str, int, int], str] = {}
+_filters_cache: dict[tuple[str, int, int], frozenset[str]] = {}
 _version_lock = threading.Lock()
 
 
@@ -81,6 +107,38 @@ def ffmpeg_version(tools: FfmpegTools) -> str:
     with _version_lock:
         _version_cache[key] = version
     return version
+
+
+def missing_render_filters(tools: FfmpegTools) -> tuple[str, ...]:
+    """Filters the render plan needs that this FFmpeg build lacks (sorted; empty = all present).
+
+    Builds without libass (``subtitles``) or libfreetype (``drawtext``) exist (for
+    example Homebrew's default ``ffmpeg``); callers report them instead of failing
+    mid-render.
+    """
+    ffmpeg, _ = _require(tools)
+    try:
+        st = ffmpeg.stat()
+    except OSError as exc:
+        raise FfmpegUnavailable() from exc
+    key = (str(ffmpeg), st.st_mtime_ns, st.st_size)
+    with _version_lock:
+        cached = _filters_cache.get(key)
+    if cached is None:
+        try:
+            cp = _run([str(ffmpeg), "-hide_banner", "-filters"], timeout_s=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise FfmpegUnavailable("FFmpeg could not be started") from exc
+        if cp.returncode != 0:
+            raise FfmpegUnavailable("FFmpeg filters could not be listed")
+        cached = frozenset(
+            parts[1]
+            for line in cp.stdout.decode("utf-8", "replace").splitlines()
+            if len(parts := line.split()) >= 3 and "->" in parts[2]
+        )
+        with _version_lock:
+            _filters_cache[key] = cached
+    return tuple(sorted(REQUIRED_RENDER_FILTERS - cached))
 
 
 def default_encoder_candidates(platform: str = sys.platform) -> tuple[str, ...]:
