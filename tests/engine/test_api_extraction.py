@@ -481,3 +481,14 @@ def test_extract_handler_is_usable_through_route_job(
         get_source_video(app_db.connection(), downloaded_source.id).active_extraction_id
         == r.json()["extraction_id"]
     )
+
+
+def test_extract_accepts_any_merge_gap_the_config_route_accepts(
+    client, project_headers, downloaded_source
+):
+    body = {"expected_revision": 1, "mode": "asr", "region": None, "ocr_merge_gap_ms": 10_000}
+    r = client.put(
+        f"/sources/{downloaded_source.id}/extraction-config", json=body, headers=project_headers
+    )
+    assert r.status_code == 200
+    assert start(client, project_headers, downloaded_source).status_code == 202

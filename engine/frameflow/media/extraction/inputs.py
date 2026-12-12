@@ -21,7 +21,7 @@ class ExtractJobInput(DomainModel):
     mode: ExtractionModeField
     region: NormalizedRect | None
     sample_fps: float = Field(gt=0, le=10)
-    ocr_merge_gap_ms: int = Field(ge=0, le=5000)
+    ocr_merge_gap_ms: int = Field(ge=0)  # same bound as the persisted ExtractionConfig
     asr_model_id: str | None
     ocr_model_id: str | None
     source_artifact: PinnedArtifact
