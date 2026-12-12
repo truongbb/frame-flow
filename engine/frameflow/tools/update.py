@@ -89,6 +89,16 @@ def _smoke(
         raise ToolSmokeTestFailed("yt-dlp did not report the expected version")
 
 
+def _same_version_install(
+    conn: sqlite3.Connection, version: str, expected_sha256: str
+) -> ToolInstall | None:
+    """The recorded install of ``version``; any record with a different build is a conflict."""
+    same = [i for i in list_tool_installs(conn, TOOL) if i.version == version]
+    if any(i.sha256 != expected_sha256 for i in same):
+        raise ToolUpdateFailed("A different build of this version is already installed")
+    return same[0] if same else None
+
+
 def handle_tool_update(
     ctx: JobContext, *, tool: YtDlpTool, releases: ReleaseSource
 ) -> HandlerOutcome:
@@ -116,14 +126,9 @@ def handle_tool_update(
         downloaded.unlink(missing_ok=True)
         raise ToolChecksumMismatch()
     ctx.cancel.raise_if_cancelled()
-    existing = next(
-        (i for i in list_tool_installs(ctx.db.connection(), TOOL) if i.version == release.version),
-        None,
-    )
+    existing = _same_version_install(ctx.db.connection(), release.version, expected)
     dest = install_dir / asset
     created_dir = not install_dir.exists()
-    if existing is not None and existing.sha256 != expected:
-        raise ToolUpdateFailed("A different build of this version is already installed")
     # Same published build: reuse an intact copy, or repair a missing/damaged one in place.
     reuse = existing is not None and _verified(tool, existing)
     if existing is not None and tool.absolute_path(existing) != dest:
@@ -145,7 +150,8 @@ def handle_tool_update(
                 attempt_id=ctx.attempt.id,
                 input_snapshot_hash=ctx.job.input_snapshot_hash,
             )
-            install = existing
+            # Re-read under the lock: another process may have registered this version.
+            install = _same_version_install(tx.conn, release.version, expected)
             if install is None:
                 install = insert_tool_install(
                     tx,

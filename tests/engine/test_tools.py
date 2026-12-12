@@ -313,3 +313,38 @@ def test_update_rejects_conflicting_build_of_recorded_version(
             update_ctx(job_context, make_job), tool=ytdlp_tool, releases=fake_release_source
         )
     assert get_active_tool_install(app_db.connection(), "yt-dlp").version == "2026.11.01"
+
+
+def test_tool_install_version_is_unique(app_db, ytdlp_tool, fake_ytdlp):
+    """Review r2: the database rejects a second record for the same tool version."""
+    import sqlite3
+
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01")
+    with pytest.raises(sqlite3.IntegrityError):
+        fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01", active=False)
+
+
+def test_update_rechecks_same_version_record_under_the_lock(
+    app_db, ytdlp_tool, fake_ytdlp, fake_release_source, job_context, make_job, monkeypatch
+):
+    """Review r2: a record registered concurrently (after the pre-lock lookup) is reused,
+    and a conflicting concurrent build is rejected instead of duplicated."""
+    from frameflow.tools import update as module
+
+    binary = fake_script_bytes("2026.12.01")
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.11.01")
+    fake_release_source.publish(version="2026.12.01", binary=binary)
+    real_smoke = module._smoke
+
+    def register_during_smoke(run, argv, expected):
+        real_smoke(run, argv, expected)
+        fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01", active=False)
+
+    monkeypatch.setattr(module, "_smoke", register_during_smoke)
+    out = handle_tool_update(
+        update_ctx(job_context, make_job), tool=ytdlp_tool, releases=fake_release_source
+    )
+    conn = app_db.connection()
+    assert out.state == "completed"
+    assert [i.version for i in list_tool_installs(conn, "yt-dlp")].count("2026.12.01") == 1
+    assert get_active_tool_install(conn, "yt-dlp").version == "2026.12.01"

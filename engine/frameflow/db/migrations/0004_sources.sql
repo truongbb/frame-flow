@@ -37,3 +37,5 @@ INSERT INTO source_credentials_m2 SELECT * FROM source_credentials WHERE platfor
 DROP TABLE source_credentials;
 ALTER TABLE source_credentials_m2 RENAME TO source_credentials;
 CREATE INDEX IF NOT EXISTS jobs_source ON jobs(source_video_id,created_at);
+-- One record per tool version; a different build of a recorded version is a conflict.
+CREATE UNIQUE INDEX tool_install_version ON tool_installs(tool,version);
