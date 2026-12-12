@@ -81,3 +81,12 @@ def test_capabilities_lists_live_model_states(
 def test_production_catalog_is_empty_until_phase0_pins(api_client):
     """No model is listed with invented hashes before the Phase-0 ledger pins one."""
     assert api_client.get("/models").json() == {"models": []}
+
+
+def test_install_repairs_same_size_corruption(models_client, fake_registry, app_data_dir):
+    install_fake_model(fake_registry, "fake-asr-1", app_data_dir=app_data_dir)
+    weights = fake_registry.require_installed("fake-asr-1") / "vocab.txt"
+    weights.write_bytes(bytes(reversed(weights.read_bytes())) or b"x")  # same length, wrong hash
+    assert fake_registry.state("fake-asr-1").status == "installed"  # size check only
+    r = models_client.post("/models/fake-asr-1/install")
+    assert r.status_code == 202 and r.json()["status"] == "installing" and r.json()["job_id"]

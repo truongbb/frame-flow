@@ -144,7 +144,8 @@ def models(registry: RegistryDep) -> ModelsResponse:
 )
 def install(model_id: str, registry: RegistryDep, response: Response) -> ModelInstallResponse:
     state = registry.state(model_id)  # NotFound for unknown models
-    if state.status == "installed":
+    # state() checks sizes only; a same-size corruption must still be repairable.
+    if state.status == "installed" and registry.is_intact(model_id):
         response.status_code = 200
         return ModelInstallResponse(model_id=model_id, status="installed", job_id=None)
     with registry.db.transaction() as tx:

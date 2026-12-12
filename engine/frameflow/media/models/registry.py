@@ -112,6 +112,14 @@ class ModelRegistry:
             raise ModelNotInstalled(model_id=model_id, status=status)
         return directory
 
+    def is_intact(self, model_id: str) -> bool:
+        """Full-hash check of the active generation (slow; outside transactions)."""
+        try:
+            self.pin(model_id)
+        except ModelNotInstalled:
+            return False
+        return True
+
     def pin(self, model_id: str) -> PinnedModel:
         """Pin the active generation with full weight hashes (computed outside any write tx)."""
         spec = self.get_spec(model_id)
