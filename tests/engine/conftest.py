@@ -468,3 +468,125 @@ def synthetic_media(tmp_path_factory):
         "-shortest",
     )
     return clips
+
+
+FAKE_YTDLP_SCRIPT = Path(__file__).parent.parent / "fixtures" / "tools" / "fake_ytdlp.py"
+
+
+def fake_script_bytes(version: str, *, version_output: str | None = None) -> bytes:
+    text = FAKE_YTDLP_SCRIPT.read_text(encoding="utf-8")
+    text = text.replace('VERSION = "2026.11.01"', f"VERSION = {version_output or version!r}")
+    return text.encode("utf-8")
+
+
+class FakeYtDlp:
+    def __init__(self, tmp_path, monkeypatch):
+        self.script = FAKE_YTDLP_SCRIPT
+        self.scenarios_path = tmp_path / "fake-ytdlp-scenarios.json"
+        self.log_path = tmp_path / "fake-ytdlp-log.jsonl"
+        self._scenarios = {}
+        self.scenarios_path.write_text("{}")
+        monkeypatch.setenv("FAKE_YTDLP_SCENARIOS", str(self.scenarios_path))
+        monkeypatch.setenv("FAKE_YTDLP_LOG", str(self.log_path))
+
+    def scenario(self, url, **fields):
+        import json
+
+        self._scenarios[url] = fields
+        self.scenarios_path.write_text(json.dumps(self._scenarios, ensure_ascii=False))
+
+    def calls(self):
+        import json
+
+        if not self.log_path.exists():
+            return []
+        return [json.loads(line) for line in self.log_path.read_text().splitlines() if line]
+
+    def install(self, db, app_data_dir, version="2026.11.01", *, active=True):
+        from frameflow.db.repositories.tool_installs import (
+            activate_tool_install,
+            insert_tool_install,
+        )
+        from frameflow.domain.tools import ToolInstall
+        from frameflow.tools.ytdlp import ytdlp_asset_name
+
+        rel = f"tools/yt-dlp/{version}/{ytdlp_asset_name()}"
+        dest = app_data_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = fake_script_bytes(version)
+        dest.write_bytes(data)
+        with db.transaction() as tx:
+            install = insert_tool_install(
+                tx,
+                ToolInstall(
+                    id=new_id(),
+                    tool="yt-dlp",
+                    version=version,
+                    sha256=sha256_bytes(data),
+                    path=rel,
+                    installed_at=tx.now_iso,
+                    is_active=False,
+                ),
+            )
+            if active:
+                install = activate_tool_install(tx, "yt-dlp", install.id)
+        return install
+
+
+@pytest.fixture
+def fake_ytdlp(tmp_path, monkeypatch):
+    return FakeYtDlp(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def ytdlp_tool(app_data_dir):
+    import sys
+
+    from frameflow.tools.ytdlp import YtDlpTool
+
+    def launcher(p):
+        return [sys.executable, str(p)]
+
+    return YtDlpTool(app_data_dir, launcher=launcher)
+
+
+class FakeReleaseSource:
+    def __init__(self):
+        self.release = None
+        self.files = {}
+        self.fetches = []
+
+    def publish(self, *, version, binary, sums=None, omit_sum=False):
+        from frameflow.tools.releases import Release
+        from frameflow.tools.ytdlp import ytdlp_asset_name
+
+        asset = ytdlp_asset_name()
+        base = f"https://github.com/yt-dlp/yt-dlp/releases/download/{version}/"
+        digest = sums if sums is not None else sha256_bytes(binary)
+        lines = [] if omit_sum else [f"{digest}  {asset}"]
+        lines.append(f"{'0' * 64}  yt-dlp_other")
+        self.files = {base + asset: binary, base + "SHA2-256SUMS": "\n".join(lines).encode()}
+        self.release = Release(
+            version=version,
+            assets={asset: base + asset, "SHA2-256SUMS": base + "SHA2-256SUMS"},
+        )
+
+    def latest(self):
+        assert self.release is not None
+        return self.release
+
+    def fetch(self, url, dest, *, cancel, max_bytes):
+        from frameflow.errors import ToolUpdateFailed
+
+        self.fetches.append(url)
+        cancel.raise_if_cancelled()
+        data = self.files[url]
+        if len(data) > max_bytes:
+            raise ToolUpdateFailed("too large")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
+
+@pytest.fixture
+def fake_release_source():
+    return FakeReleaseSource()

@@ -1,4 +1,5 @@
 """Loopback-only stdlib sidecar fixture for native process lifecycle tests."""
+
 import argparse
 import json
 import os
@@ -46,7 +47,9 @@ def run(default_mode="graceful"):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"api_version": args.health_version or args.api_version}).encode())
+            self.wfile.write(
+                json.dumps({"api_version": args.health_version or args.api_version}).encode()
+            )
 
         def do_POST(self):
             if not self.authorized():
@@ -57,23 +60,40 @@ def run(default_mode="graceful"):
                 threading.Thread(target=server.shutdown, daemon=True).start()
 
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("FRAMEFLOW_SIDECAR_PORT", "0"))), Handler)
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", int(os.environ.get("FRAMEFLOW_SIDECAR_PORT", "0"))), Handler
+        )
     except OSError:
         print('FRAMEFLOW_ERROR {"code":"SIDECAR_BIND_FAILED","message":"busy port"}', flush=True)
         raise SystemExit(2)
-    print("FRAMEFLOW_READY " + json.dumps({"port": server.server_port, "pid": os.getpid(), "api_version": args.api_version, "schema_version": 1}), flush=True)
+    print(
+        "FRAMEFLOW_READY "
+        + json.dumps(
+            {
+                "port": server.server_port,
+                "pid": os.getpid(),
+                "api_version": args.api_version,
+                "schema_version": 1,
+            }
+        ),
+        flush=True,
+    )
     if args.mode == "crashing":
+
         def crash():
             time.sleep(0.5)
             print("boom", file=sys.stderr, flush=True)
             os._exit(7)
+
         threading.Thread(target=crash, daemon=True).start()
     if args.mode == "leaky":
         print("fixture secret " + token, file=sys.stderr, flush=True)
     if args.mode != "stubborn":
+
         def eof():
             sys.stdin.buffer.read()
             server.shutdown()
+
         threading.Thread(target=eof, daemon=True).start()
     server.serve_forever(poll_interval=0.05)
     server.server_close()
