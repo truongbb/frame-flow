@@ -4,6 +4,7 @@ import { connectEventStream } from "@/lib/api/events";
 import type { ApiLike } from "@/lib/api/api-like";
 import { getSidecarConnection, isDesktop, onSidecarState, restartSidecar, type SidecarConnection, type SidecarState } from "@/lib/sidecar";
 import { defaultNative } from "@/lib/native";
+import { SyncProvider } from "@/features/jobs/sync-context";
 
 export type { ApiLike } from "@/lib/api/api-like";
 
@@ -46,7 +47,7 @@ export function BridgeProvider({ sidecar = defaultSidecar, createApi = defaultCr
   return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
 }
 export function AppProviders(props: AppProvidersProps) {
-  return <BridgeProvider {...props}>{props.children}</BridgeProvider>;
+  return <BridgeProvider {...props}><SyncProvider>{props.children}</SyncProvider></BridgeProvider>;
 }
 export function useBridges(): Bridges {
   const value = useContext(BridgeContext);
