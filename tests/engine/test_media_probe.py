@@ -41,20 +41,20 @@ def probe_json(duration="2.000000", video=None, extra_streams=(), audio=True):
 
 def test_parse_rotated_portrait_swaps_display_dims():
     p = parse_ffprobe_json(
-        probe_json(video=dict(width=1920, height=1080, side_data_list=[{"rotation": -90}]))
+        probe_json(video={"width": 1920, "height": 1080, "side_data_list": [{"rotation": -90}]})
     )
     assert p.video.rotation == 90 and (p.display_width, p.display_height) == (1080, 1920)
 
 
 def test_parse_rotate_tag_fallback():
-    p = parse_ffprobe_json(probe_json(video=dict(tags={"rotate": "270"})))
+    p = parse_ffprobe_json(probe_json(video={"tags": {"rotate": "270"}}))
     assert p.video.rotation == 270 and (p.display_width, p.display_height) == (240, 320)
 
 
 def test_parse_duration_rounds_half_up_and_frame_rate_fraction():
-    p = parse_ffprobe_json(probe_json(duration="12.3455", video=dict(avg_frame_rate="30000/1001")))
+    p = parse_ffprobe_json(probe_json(duration="12.3455", video={"avg_frame_rate": "30000/1001"}))
     assert p.duration_ms == 12346 and p.video.frame_rate == pytest.approx(29.97, abs=0.01)
-    assert parse_ffprobe_json(probe_json(video=dict(avg_frame_rate="0/0"))).video.frame_rate is None
+    assert parse_ffprobe_json(probe_json(video={"avg_frame_rate": "0/0"})).video.frame_rate is None
 
 
 def test_parse_ignores_attached_picture_and_counts_subtitles():
@@ -66,7 +66,7 @@ def test_parse_ignores_attached_picture_and_counts_subtitles():
         "height": 600,
         "disposition": {"attached_pic": 1},
     }
-    data = probe_json(video=dict(index=2), extra_streams=[{"index": 3, "codec_type": "subtitle"}])
+    data = probe_json(video={"index": 2}, extra_streams=[{"index": 3, "codec_type": "subtitle"}])
     data["streams"].insert(0, art)
     p = parse_ffprobe_json(data)
     assert p.video.index == 2 and p.video.codec_name == "h264" and p.subtitle_stream_count == 1
