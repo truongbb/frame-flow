@@ -192,9 +192,13 @@ class FakeOcrBackend:
     def __init__(self, results=(), *, spec=None):
         self.results = list(results)
         self.shapes: list[tuple[int, ...]] = []
+        self.raw_shapes: list[tuple[int, ...]] = []
         self.used = UsedModel(
             "ocr", "fake-ocr", spec.model_id if spec else "fake-ocr-1", "1", "cpu"
         )
+
+    def observe_raw(self, image):
+        self.raw_shapes.append(tuple(image.shape[:2]))
 
     def recognize(self, image):
         self.shapes.append(tuple(image.shape))
@@ -306,6 +310,14 @@ def extract_input(**overrides) -> ExtractJobInput:
 
 
 def mode_env(tools, clip, work_dir, *, probe=None, input=None, **overrides) -> ModeEnv:
+    """ExtractJobInput field names in ``overrides`` go to the input; the rest to ModeEnv."""
+    input_fields = {
+        k: overrides.pop(k) for k in list(overrides) if k in ExtractJobInput.model_fields
+    }
+    if input is None:
+        input = extract_input(**input_fields)
+    elif input_fields:
+        input = input.model_copy(update=input_fields)
     probe = probe or probe_media(tools.ffprobe, clip, run=plain_run)
     values = {
         "ffmpeg": tools.ffmpeg if tools else Path("/unused/ffmpeg"),
@@ -313,7 +325,7 @@ def mode_env(tools, clip, work_dir, *, probe=None, input=None, **overrides) -> M
         "source_path": clip,
         "probe": probe,
         "work_dir": Path(work_dir),
-        "input": input or extract_input(),
+        "input": input,
         "cancel": CancelToken(),
         "progress": lambda f, msg: None,
     }
