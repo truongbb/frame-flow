@@ -387,3 +387,84 @@ def keystore():
     from frameflow.security.keystore import MemoryKeyStore
 
     return MemoryKeyStore()
+
+
+@pytest.fixture
+def sidecar_settings(app_data_dir):
+    import os
+
+    from frameflow.config import SidecarSettings
+
+    ffmpeg_dir = os.environ.get("FRAMEFLOW_FFMPEG_DIR")
+    return SidecarSettings(
+        app_data_dir=app_data_dir,
+        api_token="test-frameflow-token-" + "z" * 32,
+        allowed_origins=("tauri://localhost",),
+        ffmpeg_dir=Path(ffmpeg_dir) if ffmpeg_dir else None,
+    )
+
+
+@pytest.fixture
+def ffmpeg_tools(sidecar_settings):
+    from frameflow.media.tools import resolve_ffmpeg_tools
+
+    return resolve_ffmpeg_tools(sidecar_settings)
+
+
+@pytest.fixture(scope="session")
+def synthetic_media(tmp_path_factory):
+    """Tiny generated clips; tests using it carry @pytest.mark.requires_ffmpeg."""
+    import os
+    import shutil
+
+    from media_helpers import generate
+
+    exe = ".exe" if os.name == "nt" else ""
+    configured = os.environ.get("FRAMEFLOW_FFMPEG_DIR")
+    ffmpeg = str(Path(configured) / f"ffmpeg{exe}") if configured else shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg not available")
+    root = tmp_path_factory.mktemp("synthetic-media")
+    clips = {
+        "h264_mp4": root / "clip.mp4",
+        "mpeg4_mkv": root / "clip.mkv",
+    }
+    generate(
+        ffmpeg,
+        clips["h264_mp4"],
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25:duration=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=2",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+    )
+    generate(
+        ffmpeg,
+        clips["mpeg4_mkv"],
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x480:rate=25:duration=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=330:duration=2",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "pcm_s16le",
+        "-shortest",
+    )
+    return clips
