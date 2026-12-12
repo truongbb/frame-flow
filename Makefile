@@ -24,6 +24,9 @@ ui-build:
 	pnpm --filter desktop build
 api-types:
 	pnpm --filter desktop api:types
+api-types-check:
+	$(MAKE) api-types
+	git diff --exit-code -- apps/desktop/src/lib/api/openapi.json apps/desktop/src/lib/api/schema.d.ts
 rust-test:
 	cd apps/desktop/src-tauri && FRAMEFLOW_SIDECAR_CMD='["uv","run","--project","../../..","python","-m","frameflow.sidecar"]' cargo test
-check: engine-lint engine-typecheck engine-test ui-typecheck ui-lint ui-test rust-test
+check: engine-lint engine-typecheck engine-test api-types-check ui-typecheck ui-lint ui-test rust-test

@@ -33,7 +33,11 @@ async def events(ws: WebSocket) -> None:
         return
     await ws.accept()
     try:
-        raw = await asyncio.wait_for(ws.receive_text(), timeout=AUTH_DEADLINE_S)
+        first = await asyncio.wait_for(ws.receive(), timeout=AUTH_DEADLINE_S)
+        if first["type"] != "websocket.receive" or first.get("text") is None:
+            await ws.close(code=4401)
+            return
+        raw = first["text"]
         try:
             payload = json.loads(raw)
         except ValueError:
