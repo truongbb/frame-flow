@@ -296,10 +296,19 @@ def _drawbox_color(rgba: str | None) -> str:
     return f"0x{value[:6].upper()}@{alpha:.4f}"
 
 
+def _even_aligned(r: PixelRect, frame_w: int, frame_h: int) -> PixelRect:
+    """Outward to even x/y/right/bottom edges, kept inside the frame."""
+    x0, y0 = r.x - r.x % 2, r.y - r.y % 2
+    x1 = min(r.x + r.w + (r.x + r.w) % 2, frame_w or r.x + r.w)
+    y1 = min(r.y + r.h + (r.y + r.h) % 2, frame_h or r.y + r.h)
+    return PixelRect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
 def _video_graph(plan: RenderPlan) -> list[str]:
     chains: list[str] = []
     current = "[0:v:0]"
     counter = 0
+    frame_w = frame_h = 0
 
     def label() -> str:
         nonlocal counter
@@ -314,14 +323,18 @@ def _video_graph(plan: RenderPlan) -> list[str]:
 
     for step in plan.video_steps:
         if isinstance(step, OrientationStep):
-            continue  # FFmpeg's default input autorotation applies the display matrix
+            # FFmpeg's default input autorotation applies the display matrix.
+            frame_w, frame_h = step.display_w, step.display_h
+            continue
         if isinstance(step, MaskStep):
             r = step.rect
             if step.mode == "blur":
+                # overlay snaps x/y to the chroma grid; grow the region to even edges.
+                r = _even_aligned(r, frame_w, frame_h)
                 base, region, blurred, out = label(), label(), label(), label()
                 chains.append(f"{current}split=2{base}{region}")
                 chains.append(
-                    f"{region}crop={r.w}:{r.h}:{r.x}:{r.y},"
+                    f"{region}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
                     f"gblur=sigma={_num(step.blur_sigma or 1.0)}{blurred}"
                 )
                 chains.append(f"{base}{blurred}overlay=x={r.x}:y={r.y}{out}")
@@ -333,7 +346,7 @@ def _video_graph(plan: RenderPlan) -> list[str]:
                 )
         elif isinstance(step, CropStep):
             r = step.rect
-            push(f"crop={r.w}:{r.h}:{r.x}:{r.y}")
+            push(f"crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1")
         elif isinstance(step, MirrorStep):
             push("hflip")
         elif isinstance(step, ScalePadStep):

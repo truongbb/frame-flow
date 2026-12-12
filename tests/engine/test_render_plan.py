@@ -738,3 +738,34 @@ def test_videotoolbox_args_render_when_available(
         ffmpeg_tools, work, body, preview=False, make_media=make_media, encoder=choice
     )
     assert result.video.codec_name == "h264"
+
+
+def test_crops_are_exact_and_blur_region_is_even_aligned(make_snapshot_body, inputs_all):
+    spec = default_render_spec_value().model_copy(
+        update={
+            "masks": [
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.101, y=0.101, width=0.2, height=0.2),
+                    mode="blur",
+                    blur_radius=4,
+                )
+            ],
+            "transform": transform(
+                crop_preset="custom",
+                crop_rect=NormalizedRect(x=0.101, y=0.101, width=0.5, height=0.5),
+            ),
+        }
+    )
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec),
+        probe=make_probe(),
+        inputs=inputs_all,
+        preview=False,
+    )
+    mask = next(s for s in plan.video_steps if isinstance(s, MaskStep))
+    assert mask.rect == PixelRect(32, 24, 65, 49)
+    g = graph_of(compile_plan(plan))
+    assert "crop=66:50:32:24:exact=1,gblur" in g and "overlay=x=32:y=24" in g
+    crop = next(s for s in plan.video_steps if type(s).__name__ == "CropStep")
+    assert f"crop={crop.rect.w}:{crop.rect.h}:{crop.rect.x}:{crop.rect.y}:exact=1" in g
