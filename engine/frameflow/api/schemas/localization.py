@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, StringConstraints
 
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.localization import ProviderRoleField
+from frameflow.domain.types import UUIDStr
 from frameflow.providers.base import AdapterCapabilities
 
 ProviderId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
@@ -46,3 +47,21 @@ class ProviderCredentialPut(ApiModel):
 class ProviderCredentialState(ApiModel):
     provider_id: str
     key_present: bool
+
+
+class TranslateRequest(ApiModel):
+    expected_editor_revision: int
+    segment_ids: list[UUIDStr] | None = None
+    scope: Literal["stale"] | None = None  # exactly one of segment_ids / scope
+    acknowledge_possible_charge: bool = False
+
+
+class VoiceRequest(ApiModel):
+    expected_editor_revision: int
+    segment_ids: list[UUIDStr]  # [] = refit and reassemble only
+    acknowledge_possible_charge: bool = False
+
+
+class LocalizationJobCreated(ApiModel):
+    job_id: str
+    segment_ids: list[str]

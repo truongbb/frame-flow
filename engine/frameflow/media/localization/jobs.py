@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.job_inputs import set_job_input
@@ -14,6 +14,9 @@ from frameflow.domain.localization import LocalizationJobInput, SegmentRef
 from frameflow.domain.source import SourceVideo
 from frameflow.jobs.handlers import register_handler
 from frameflow.jobs.service import create_job
+
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
 
 
 def _create(
@@ -74,3 +77,28 @@ def register_localization_handlers() -> None:
     from frameflow.media.localization.tts_handler import handle_tts
 
     register_handler(JobKind.tts, handle_tts)
+
+
+def install_localization(ctx: AppContext) -> None:
+    """STARTUP_HOOKS entry (R5): default runtime unless one is configured, then handlers.
+
+    A missing FFmpeg is reported by the tts handler (FFMPEG_UNAVAILABLE), not at startup.
+    """
+    from frameflow.media.localization.audio import FfmpegAudioOps
+    from frameflow.media.tools import resolve_ffmpeg_tools
+    from frameflow.providers.registry import default_registry
+    from frameflow.providers.runtime import (
+        LocalizationRuntime,
+        configure_localization_runtime,
+        localization_runtime_configured,
+    )
+
+    if not localization_runtime_configured():
+        configure_localization_runtime(
+            LocalizationRuntime(
+                registry=default_registry(),
+                keystore=ctx.keystore,
+                audio=FfmpegAudioOps(resolve_ffmpeg_tools(ctx.settings)),
+            )
+        )
+    register_localization_handlers()
