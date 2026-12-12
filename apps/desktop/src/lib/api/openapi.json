@@ -661,7 +661,11 @@
           "SOURCE_NOT_READY",
           "SOURCE_HASH_MISMATCH",
           "SEPARATION_OUTPUT_INVALID",
-          "JOB_CANCELLED"
+          "JOB_CANCELLED",
+          "RENDER_FAILED",
+          "RENDER_OUTPUT_INVALID",
+          "ENCODER_UNAVAILABLE",
+          "WORKER_LOCKED"
         ],
         "title": "ErrorCode",
         "type": "string"

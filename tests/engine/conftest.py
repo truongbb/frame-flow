@@ -738,3 +738,76 @@ def downloaded_source(
     src = register_source_file(app_db, project, src, clip, make_artifact=make_artifact)
     save_config(app_db, src.id, mode="asr")
     return src
+
+
+# --- M5: render fixtures ---
+
+
+@pytest.fixture(scope="session")
+def make_media(tmp_path_factory):
+    """Cached lavfi-generated media bytes; tests using it carry @pytest.mark.requires_ffmpeg.
+
+    ``kind``: "quadrants" (red/green/blue/black quadrants), "grid", "tone" (WAV),
+    "silent_video" (no audio) or "rotated" (quadrants with a 90° display matrix).
+    """
+    import os
+    import shutil
+
+    from media_helpers import generate
+
+    exe = ".exe" if os.name == "nt" else ""
+    configured = os.environ.get("FRAMEFLOW_FFMPEG_DIR")
+    ffmpeg = str(Path(configured) / f"ffmpeg{exe}") if configured else shutil.which("ffmpeg")
+    root = tmp_path_factory.mktemp("render-media")
+    cache: dict[tuple[str, float, tuple[int, int], bool], bytes] = {}
+
+    def make(kind, *, seconds, size=(320, 240), audio=True):
+        key = (kind, float(seconds), tuple(size), bool(audio))
+        if key in cache:
+            return cache[key]
+        if not ffmpeg:
+            pytest.skip("FFmpeg not available")
+        w, h = size
+        dest = root / f"{kind}-{seconds}-{w}x{h}-{int(audio)}.{'wav' if kind == 'tone' else 'mp4'}"
+        sine = ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={seconds}"]
+        if kind == "tone":
+            generate(ffmpeg, dest, *sine, "-c:a", "pcm_s16le")
+        else:
+            if kind == "grid":
+                video = f"color=c=white:s={w}x{h}:r=25:d={seconds},drawgrid=w=20:h=20:t=1:c=black"
+            elif kind in ("quadrants", "rotated"):
+                video = (
+                    f"color=c=black:s={w}x{h}:r=25:d={seconds},format=rgb24,"
+                    "geq=r='255*lt(X,W/2)*lt(Y,H/2)':g='255*gte(X,W/2)*lt(Y,H/2)'"
+                    ":b='255*lt(X,W/2)*gte(Y,H/2)'"
+                )
+            elif kind == "silent_video":
+                video = f"testsrc2=size={w}x{h}:rate=25:duration={seconds}"
+            else:
+                raise ValueError(f"unknown media kind {kind!r}")
+            with_audio = audio and kind != "silent_video"
+            plain = dest.with_suffix(".plain.mp4") if kind == "rotated" else dest
+            generate(
+                ffmpeg,
+                plain,
+                "-f",
+                "lavfi",
+                "-i",
+                video,
+                *(sine if with_audio else []),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                *(["-c:a", "aac", "-shortest"] if with_audio else ["-an"]),
+                "-movflags",
+                "+faststart",
+            )
+            if kind == "rotated":
+                generate(
+                    ffmpeg, dest, "-display_rotation:v:0", "90", "-i", str(plain), "-c", "copy"
+                )
+        cache[key] = dest.read_bytes()
+        return cache[key]
+
+    return make
