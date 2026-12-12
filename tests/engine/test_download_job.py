@@ -400,3 +400,62 @@ def test_register_source_handlers_binds_services(source_services):
     clear_handlers()
     register_source_handlers(source_services)
     assert callable(get_handler(JobKind.download))
+
+
+@pytest.mark.parametrize("damage", ["no_tool", "unreadable_cookies"])
+def test_prerequisite_failures_persist_source_failure(
+    app_db,
+    source_services,
+    job_context,
+    url_source,
+    download_job,
+    fake_ytdlp,
+    app_data_dir,
+    keystore,
+    damage,
+):
+    """Review r1: errors outside the source-failure family must not leave 'downloading'."""
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    if damage == "no_tool":
+        app_db.connection().execute("UPDATE tool_installs SET is_active=0")
+        expected = "TOOL_NOT_INSTALLED"
+    else:
+        source_services.credentials.import_cookies(
+            Platform.bilibili,
+            b".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tsess-value-abc123\n",
+        )
+        keystore.delete("source-cookies-key")
+        expected = "CREDENTIAL_UNREADABLE"
+    out = handle_download(job_context(download_job(src)), services=source_services)
+    s = get_source_video(app_db.connection(), src.id)
+    assert out.state == "failed" and out.error_code == expected
+    assert (s.source_status, s.error_code) == ("failed", expected)
+
+
+def test_tool_timeout_persists_network_failure(
+    app_db, source_services, job_context, url_source, download_job, fake_ytdlp, monkeypatch
+):
+    from frameflow.media.sources import ytdlp_adapter
+
+    monkeypatch.setattr(ytdlp_adapter, "INSPECT_TIMEOUT_S", 0.5)
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(src.source_ref, sleep_s=10, info={"id": "BV1GJ411x7h7"})
+    out = handle_download(job_context(download_job(src)), services=source_services)
+    s = get_source_video(app_db.connection(), src.id)
+    assert out.error_code == "SOURCE_NETWORK_ERROR" and s.source_status == "failed"
+
+
+def test_unexpected_error_marks_source_failed_and_reraises(
+    app_db, source_services, job_context, url_source, download_job, monkeypatch
+):
+    from frameflow.media.sources import services as services_module
+
+    def boom(platform, services):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(services_module, "adapter_for", boom)
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    with pytest.raises(RuntimeError):
+        handle_download(job_context(download_job(src)), services=source_services)
+    s = get_source_video(app_db.connection(), src.id)
+    assert (s.source_status, s.error_code) == ("failed", "INTERNAL_ERROR")

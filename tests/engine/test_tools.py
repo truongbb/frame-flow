@@ -276,3 +276,40 @@ def test_github_release_source_rejects_foreign_redirect_and_http(tmp_path):
 def test_parse_sha256sums():
     text = f"{'a' * 64}  yt-dlp_macos\n{'B' * 64} *yt-dlp.exe\ngarbage line\n{'c' * 10}  short\n"
     assert parse_sha256sums(text) == {"yt-dlp_macos": "a" * 64, "yt-dlp.exe": "b" * 64}
+
+
+def test_update_repairs_damaged_install_of_same_published_build(
+    app_db, ytdlp_tool, fake_ytdlp, fake_release_source, job_context, make_job
+):
+    """Review r1: a missing/corrupted copy of the latest version is restored, not rejected."""
+    binary = fake_script_bytes("2026.12.01")
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.11.01")
+    damaged = fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01")
+    ytdlp_tool.absolute_path(damaged).write_text("corrupted")
+    fake_release_source.publish(version="2026.12.01", binary=binary)
+    out = handle_tool_update(
+        update_ctx(job_context, make_job), tool=ytdlp_tool, releases=fake_release_source
+    )
+    conn = app_db.connection()
+    assert out.state == "completed"
+    assert ytdlp_tool.absolute_path(damaged).read_bytes() == binary
+    assert get_active_tool_install(conn, "yt-dlp").id == damaged.id
+    assert len(list_tool_installs(conn, "yt-dlp")) == 2
+
+
+def test_update_rejects_conflicting_build_of_recorded_version(
+    app_db, ytdlp_tool, fake_ytdlp, fake_release_source, job_context, make_job
+):
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.11.01")
+    recorded = fake_ytdlp.install(
+        app_db, ytdlp_tool.app_data_dir, version="2026.12.01", active=False
+    )
+    ytdlp_tool.absolute_path(recorded).write_text("corrupted")
+    fake_release_source.publish(
+        version="2026.12.01", binary=fake_script_bytes("2026.12.01") + b"\n# different build\n"
+    )
+    with pytest.raises(ToolUpdateFailed):
+        handle_tool_update(
+            update_ctx(job_context, make_job), tool=ytdlp_tool, releases=fake_release_source
+        )
+    assert get_active_tool_install(app_db.connection(), "yt-dlp").version == "2026.11.01"

@@ -94,6 +94,16 @@ def split_supported_url(value: str) -> SplitResult:
 def parse_source_input(
     item: SourceInput, *, disabled: frozenset[Platform] = frozenset()
 ) -> SourceReference:
+    try:
+        return _parse(item, disabled)
+    except SourceReferenceInvalid:
+        raise
+    except (ValueError, OSError, UnicodeError):
+        # Any other parser failure is still a per-input rejection, never a batch-wide 500.
+        raise _invalid("The source reference could not be read") from None
+
+
+def _parse(item: SourceInput, disabled: frozenset[Platform]) -> SourceReference:
     if item.kind == "file":
         from frameflow.media.sources.local import parse_local_path
 

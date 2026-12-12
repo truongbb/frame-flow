@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,7 @@ from frameflow.domain.project import Project
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.errors import (
+    AttemptFenceRejected,
     ErrorCode,
     FrameFlowError,
     MediaProbeFailed,
@@ -173,10 +175,10 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
             error_code=None,
             duplicate_of_source_id=None,
         )
-    ref = reference_from_source(source)
-    adapter = adapter_for(Platform(source.platform), services)
     placed: list[Path] = []
     try:
+        ref = reference_from_source(source)
+        adapter = adapter_for(Platform(source.platform), services)
         meta = adapter.inspect(ref, ctx)
         ctx.progress(0.15, "Inspected source")
         ctx.cancel.raise_if_cancelled()
@@ -297,10 +299,43 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
                 source_ids=[source.id],
             )
         raise
-    except BaseException:
+    except AttemptFenceRejected:
+        # Superseded attempt: it must not write anything, including the failure.
         for p in placed:
             p.unlink(missing_ok=True)
         raise
+    except FrameFlowError as exc:
+        # Prerequisites such as a missing yt-dlp/FFmpeg or unreadable cookies.
+        for p in placed:
+            p.unlink(missing_ok=True)
+        return _fail(ctx, source, exc.code, detail=redact(exc.message))
+    except subprocess.TimeoutExpired:
+        for p in placed:
+            p.unlink(missing_ok=True)
+        return _fail(
+            ctx, source, ErrorCode.SOURCE_NETWORK_ERROR, detail="The source tool timed out"
+        )
+    except BaseException:
+        for p in placed:
+            p.unlink(missing_ok=True)
+        _record_unexpected_failure(ctx, source)
+        raise
+
+
+def _record_unexpected_failure(ctx: JobContext, source: SourceVideo) -> None:
+    """Best effort: never leave the source stuck in ``downloading`` after a crash-free error."""
+    try:
+        with ctx.db.transaction() as tx:
+            _fence(ctx, tx.conn)
+            mark_sources_status(
+                tx,
+                from_status=SourceStatus.downloading,
+                to_status=SourceStatus.failed,
+                error_code=ErrorCode.INTERNAL_ERROR,
+                source_ids=[source.id],
+            )
+    except Exception:
+        log.exception("Could not record the download failure")
 
 
 def fail_interrupted_downloads(db: Database) -> list[str]:

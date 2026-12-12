@@ -77,3 +77,17 @@ def test_get_batch_other_project_404(api_client, make_project, make_batch, proje
     other = make_project()
     b = make_batch(project_id=other.id)
     assert api_client.get(f"/batches/{b.id}", headers=project_headers).status_code == 404
+
+
+def test_mixed_batch_with_odd_inputs_keeps_valid_items(api_client, project, project_headers):
+    """Review r1: one malformed item must not abort the batch with a 500."""
+    body = {
+        "inputs": [
+            {"kind": "url", "value": "https://www.bilibili.com/video/BV1GJ411x7h7?p=²"},
+            {"kind": "file", "value": "/tmp/a\u0000b.mp4"},
+            {"kind": "url", "value": "https://www.bilibili.com/video/BV1Q541167Qg"},
+        ]
+    }
+    r = api_client.post(f"/projects/{project.id}/batches", json=body, headers=project_headers)
+    assert r.status_code == 201, r.text
+    assert [i["outcome"] for i in r.json()["items"]] == ["created", "rejected", "created"]

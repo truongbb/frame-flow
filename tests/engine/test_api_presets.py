@@ -157,9 +157,12 @@ def test_delete_preset_keeps_frozen_batch_and_removes_unreferenced_asset_files(
     owner = make_preset()
     asset = make_preset_asset(kind="watermark", content=PNG, ext=".png", preset=owner)
     p = make_preset(watermark_asset_id=asset.id)
-    with prepare_preset_freeze(
-        app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir
-    ) as prepared, app_db.transaction() as tx:
+    with (
+        prepare_preset_freeze(
+            app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+        app_db.transaction() as tx,
+    ):
         batch = create_batch(tx, project=project, input_count=1, prepared=prepared)
     copied = list((project_root / "assets").iterdir())
     assert api_client.delete(f"/presets/{p.id}").status_code == 204

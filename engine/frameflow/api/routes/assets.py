@@ -15,9 +15,9 @@ from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.types import new_id
-from frameflow.errors import ArtifactMissing, NotFound
+from frameflow.errors import ArtifactMissing, NotFound, PathOutsideProject
 from frameflow.media.assets import store_validated_upload
-from frameflow.security.paths import resolve_existing_project_file
+from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
 
 router = APIRouter(tags=["assets"])
 
@@ -56,9 +56,14 @@ def import_asset(
     if project_id != project.id:
         raise NotFound("Project not found")
     artifact_id = new_id()
-    dest, validated = store_validated_upload(
-        file.file, kind, Path(project.root_path) / "assets", artifact_id
-    )
+    root = Path(project.root_path)
+    assets_dir = resolve_project_path(root, "assets")
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    # Re-check after creating it: "assets" must not be a symlink leaving the project.
+    assets_dir = resolve_project_path(root, "assets")
+    if not assets_dir.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
+        raise PathOutsideProject("The project assets folder is outside the project")
+    dest, validated = store_validated_upload(file.file, kind, assets_dir, artifact_id)
     try:
         with ctx.db.transaction() as tx:
             return insert_artifact(

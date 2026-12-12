@@ -182,3 +182,43 @@ def test_reference_from_source_restores_url_platform_id():
     )
     assert r.platform == Platform.bilibili and r.platform_source_id == "BV1GJ411x7h7"
     assert r.local_path is None
+
+
+@pytest.mark.parametrize(
+    "uri,expected",
+    [
+        ("file:///C:/Videos/clip%2520test.mp4", r"C:\Videos\clip%20test.mp4"),
+        ("file:///C:/Th%C6%B0%20m%E1%BB%A5c/a.mp4", r"C:\Thư mục\a.mp4"),
+        ("file://server/share/a%20b.mp4", r"\\server\share\a b.mp4"),
+    ],
+)
+def test_windows_file_uri_decoded_once(uri, expected):
+    """Review r1: url2pathname already percent-decodes on Windows."""
+    from frameflow.media.sources.local import path_from_file_uri
+
+    assert str(path_from_file_uri(uri, windows=True)) == expected
+
+
+def test_posix_file_uri_decoded_once(tmp_path):
+    from frameflow.media.sources.local import path_from_file_uri
+
+    f = tmp_path / "clip%20test.mp4"
+    f.write_bytes(b"\x00" * 8)
+    ref = parse_source_input(SourceInput(kind="file", value=str(f)))
+    assert path_from_file_uri(ref.source_ref, windows=False) == f.resolve()
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        SourceInput(kind="url", value="https://www.bilibili.com/video/BV1GJ411x7h7?p=²"),
+        SourceInput(kind="file", value="/tmp/a\x00b.mp4"),
+    ],
+)
+def test_odd_inputs_never_escape_the_reference_error_contract(item):
+    """Review r1: parser ValueErrors stay per-input (no batch-wide 500)."""
+    try:
+        ref = parse_source_input(item)
+    except SourceReferenceInvalid:
+        return
+    assert ref.platform_source_id == "BV1GJ411x7h7"  # superscript page ignored, page 1

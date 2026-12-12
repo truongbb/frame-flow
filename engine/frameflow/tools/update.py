@@ -122,9 +122,12 @@ def handle_tool_update(
     )
     dest = install_dir / asset
     created_dir = not install_dir.exists()
-    reuse = existing is not None and existing.sha256 == expected and _verified(tool, existing)
-    if existing is not None and not reuse:
+    if existing is not None and existing.sha256 != expected:
         raise ToolUpdateFailed("A different build of this version is already installed")
+    # Same published build: reuse an intact copy, or repair a missing/damaged one in place.
+    reuse = existing is not None and _verified(tool, existing)
+    if existing is not None and tool.absolute_path(existing) != dest:
+        raise ToolUpdateFailed("The installed copy of this version is in an unexpected place")
     registered = False
     try:
         if not reuse:

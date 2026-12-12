@@ -110,3 +110,24 @@ def test_download_symlink_escape_403(
     (project_root / art.path).symlink_to(secret)
     r = api_client.get(f"/artifacts/{art.id}/download", headers=project_headers)
     assert r.status_code == 403 and r.json()["code"] == "PATH_OUTSIDE_PROJECT"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+def test_import_asset_refuses_assets_symlink_leaving_project(
+    api_client, project, project_root, project_headers, tmp_path
+):
+    """Review r1: the upload must not follow an assets symlink outside the project."""
+    outside = tmp_path / "outside-assets"
+    outside.mkdir()
+    assets = project_root / "assets"
+    if assets.exists():
+        assets.rmdir()
+    assets.symlink_to(outside)
+    r = api_client.post(
+        f"/projects/{project.id}/assets",
+        headers=project_headers,
+        data={"kind": "watermark"},
+        files={"file": ("w.png", PNG, "image/png")},
+    )
+    assert r.status_code == 403 and r.json()["code"] == "PATH_OUTSIDE_PROJECT"
+    assert list(outside.iterdir()) == []

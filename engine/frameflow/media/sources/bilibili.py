@@ -34,7 +34,7 @@ def parse_bilibili_url(url: SplitResult) -> SourceReference | None:
     video_id = m.group(1)
     page = 1
     raw_p = parse_qs(url.query).get("p", [])
-    if raw_p and raw_p[0].isdigit() and int(raw_p[0]) > 0:
+    if raw_p and re.fullmatch(r"[0-9]{1,5}", raw_p[0]) and int(raw_p[0]) > 0:
         page = int(raw_p[0])
     ref = f"https://www.bilibili.com/video/{video_id}"
     pid = video_id
