@@ -364,3 +364,19 @@ def make_snapshot_body(project, source_with_active_set, make_artifact):
         return RenderSnapshotBody(**values)
 
     return make
+
+
+@pytest.fixture
+def job_context(app_db, app_data_dir):
+    """Start a job attempt exactly as the worker will and return a real JobContext."""
+    from frameflow.db.repositories.jobs import get_job
+    from jobs_fakes import FakeJobContext
+
+    def start(job):
+        current = get_job(app_db.connection(), job.id)
+        if current.state == JobState.created:
+            with app_db.transaction() as tx:
+                enqueue_job(tx, job.id)
+        return FakeJobContext.start(app_db, job.id, app_data_dir=app_data_dir)
+
+    return start
