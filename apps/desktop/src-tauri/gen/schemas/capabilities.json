@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"FrameFlow main window: native connection and exact artifact grants","local":true,"windows":["main"],"permissions":["core:default","dialog:default","allow-get-sidecar-connection","allow-request-media-url","allow-restart-sidecar"]}}

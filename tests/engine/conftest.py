@@ -1,0 +1,319 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from frameflow.db.connection import Database
+from frameflow.db.migrate import migrate
+from frameflow.db.repositories.artifacts import insert_artifact
+from frameflow.db.repositories.batches import insert_batch
+from frameflow.db.repositories.extractions import insert_extraction
+from frameflow.db.repositories.presets import insert_preset, insert_preset_asset
+from frameflow.db.repositories.projects import insert_project
+from frameflow.db.repositories.segments import insert_segments
+from frameflow.db.repositories.sources import insert_source_video, set_active_extraction
+from frameflow.domain.artifact import Artifact
+from frameflow.domain.batch import Batch
+from frameflow.domain.enums import JobAttemptState, JobState
+from frameflow.domain.extraction import Extraction
+from frameflow.domain.hashing import sha256_bytes, sha256_json
+from frameflow.domain.preset import Preset, PresetAsset, default_preset_value
+from frameflow.domain.project import Project
+from frameflow.domain.segment import Segment, segment_content_hash
+from frameflow.domain.source import SourceVideo
+from frameflow.domain.time import FrozenClock
+from frameflow.domain.types import new_id
+from frameflow.jobs.events import EventPublisher
+from frameflow.jobs.service import (
+    cancel_job,
+    create_job,
+    enqueue_job,
+    start_attempt,
+    transition_job,
+)
+
+
+@pytest.fixture
+def frozen_clock():
+    return FrozenClock(datetime(2026, 12, 11, 8, tzinfo=UTC))
+
+
+@pytest.fixture
+def app_data_dir(tmp_path):
+    p = tmp_path / "app-data"
+    for d in ["logs", "presets", "tmp"]:
+        (p / d).mkdir(parents=True)
+    return p
+
+
+@pytest.fixture
+def publisher(frozen_clock):
+    return EventPublisher(frozen_clock, record=True)
+
+
+@pytest.fixture
+def app_db(app_data_dir, publisher, frozen_clock):
+    db = Database(app_data_dir / "frameflow.db", publisher=publisher, clock=frozen_clock)
+    migrate(db)
+    yield db
+    db.close()
+
+
+@pytest.fixture
+def project_root(tmp_path):
+    p = tmp_path / "Dự án thử"
+    p.mkdir()
+    return p
+
+
+@pytest.fixture
+def project(app_db, project_root):
+    with app_db.transaction() as tx:
+        return insert_project(
+            tx,
+            Project(
+                id=new_id(),
+                name="Project",
+                root_path=str(project_root),
+                created_at=tx.now_iso,
+                updated_at=tx.now_iso,
+            ),
+        )
+
+
+@pytest.fixture
+def make_project(app_db, tmp_path):
+    def make(**overrides):
+        root = tmp_path / new_id()
+        root.mkdir()
+        with app_db.transaction() as tx:
+            return insert_project(
+                tx,
+                Project(
+                    **{
+                        "id": new_id(),
+                        "name": "Project",
+                        "root_path": str(root),
+                        "created_at": tx.now_iso,
+                        "updated_at": tx.now_iso,
+                        **overrides,
+                    }
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def make_preset(app_db):
+    def make(**overrides):
+        asset = overrides.pop("watermark_asset_id", None)
+        values = default_preset_value().model_dump()
+        if asset:
+            from frameflow.domain.enums import WatermarkKind
+            from frameflow.domain.render import Watermark
+            from frameflow.domain.types import NormalizedRect
+
+            values["render_spec_defaults"]["watermarks"] = [
+                Watermark(
+                    id=new_id(),
+                    kind=WatermarkKind.image,
+                    image_artifact_id=asset,
+                    rect=NormalizedRect(x=0, y=0, width=0.2, height=0.2),
+                )
+            ]
+        with app_db.transaction() as tx:
+            return insert_preset(
+                tx,
+                Preset(
+                    **{
+                        **values,
+                        "id": new_id(),
+                        "revision": 1,
+                        "created_at": tx.now_iso,
+                        "updated_at": tx.now_iso,
+                        **overrides,
+                    }
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def make_preset_asset(app_db, app_data_dir, make_preset):
+    def make(*, kind, content, ext, preset=None):
+        preset = preset or make_preset()
+        aid = new_id()
+        rel = f"presets/{preset.id}/assets/{aid}{ext}"
+        p = app_data_dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        with app_db.transaction() as tx:
+            return insert_preset_asset(
+                tx,
+                PresetAsset(
+                    id=aid,
+                    owner_preset_id=preset.id,
+                    kind=kind,
+                    rel_path=rel,
+                    sha256=sha256_bytes(content),
+                    size_bytes=len(content),
+                    created_at=tx.now_iso,
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def make_batch(app_db, project):
+    def make(**overrides):
+        with app_db.transaction() as tx:
+            return insert_batch(
+                tx,
+                Batch(
+                    **{
+                        "id": new_id(),
+                        "project_id": project.id,
+                        "input_count": 1,
+                        "created_at": tx.now_iso,
+                        **overrides,
+                    }
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def make_source_video(app_db, project):
+    def make(**overrides):
+        with app_db.transaction() as tx:
+            return insert_source_video(
+                tx,
+                SourceVideo(
+                    **{
+                        "id": new_id(),
+                        "project_id": project.id,
+                        "platform": "local",
+                        "source_ref": "synthetic",
+                        "created_at": tx.now_iso,
+                        "updated_at": tx.now_iso,
+                        **overrides,
+                    }
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def source_with_active_set(app_db, make_source_video):
+    src = make_source_video(duration_ms=5000)
+    with app_db.transaction() as tx:
+        ext = Extraction(
+            id=new_id(),
+            source_video_id=src.id,
+            mode="embedded",
+            config_revision=1,
+            status="no_content",
+            created_at=tx.now_iso,
+        )
+        insert_extraction(tx, ext)
+        src = set_active_extraction(tx, src.id, ext.id)
+        seg = Segment(
+            id=new_id(),
+            extraction_id=ext.id,
+            source_video_id=src.id,
+            ordinal=0,
+            start_ms=0,
+            end_ms=1000,
+            source_text="你好",
+            content_hash=segment_content_hash("你好", None, 0, 1000, True),
+            updated_at=tx.now_iso,
+        )
+        insert_segments(tx, [seg])
+        return src, seg
+
+
+@pytest.fixture
+def make_artifact(app_db, project):
+    def make(*, kind, rel_path, content, source_video_id=None, project_override=None, **extra):
+        proj = extra.get("project") or project_override or project
+        p = Path(proj.root_path) / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        with app_db.transaction() as tx:
+            return insert_artifact(
+                tx,
+                Artifact(
+                    id=new_id(),
+                    project_id=proj.id,
+                    source_video_id=source_video_id,
+                    kind=kind,
+                    path=rel_path,
+                    sha256=sha256_bytes(content),
+                    size_bytes=len(content),
+                    producer_step="synthetic",
+                    producer_config_hash=sha256_json({}),
+                    created_at=tx.now_iso,
+                ),
+            )
+
+    return make
+
+
+@pytest.fixture
+def make_job(app_db, make_source_video):
+    def make(**overrides):
+        state = JobState(overrides.pop("state", "created"))
+        kind = overrides.pop("kind", "extract")
+        source = (
+            make_source_video() if kind not in ("tool_update", "model_install", "cleanup") else None
+        )
+        defaults = {
+            "kind": kind,
+            "project_id": source.project_id if source else None,
+            "source_video_id": source.id if source else None,
+            "input_snapshot_hash": "a" * 64,
+        }
+        defaults.update(overrides)
+        with app_db.transaction() as tx:
+            job = create_job(tx, **defaults)
+            if state in (
+                JobState.queued,
+                JobState.running,
+                JobState.failed,
+                JobState.completed,
+                JobState.waiting_review,
+            ):
+                job = enqueue_job(tx, job.id)
+            if state in (
+                JobState.running,
+                JobState.failed,
+                JobState.completed,
+                JobState.waiting_review,
+            ):
+                job, _ = start_attempt(tx, job.id)
+            if state in (JobState.failed, JobState.completed, JobState.waiting_review):
+                job = transition_job(
+                    tx,
+                    job.id,
+                    state,
+                    attempt_state=JobAttemptState.failed
+                    if state != "completed"
+                    else JobAttemptState.completed,
+                )
+            if state == JobState.cancelled:
+                job = cancel_job(tx, job.id)
+        return job
+
+    return make
+
+
+@pytest.fixture
+def attempt(app_db, make_job):
+    job = make_job(state="queued")
+    with app_db.transaction() as tx:
+        _, a = start_attempt(tx, job.id)
+    return a

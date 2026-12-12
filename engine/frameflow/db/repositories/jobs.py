@@ -1,0 +1,80 @@
+import sqlite3
+
+from frameflow.db.connection import Transaction
+from frameflow.db.rows import decode, get, insert, select
+from frameflow.domain.enums import JobState
+from frameflow.domain.job import Job, JobAttempt
+from frameflow.errors import AttemptFenceRejected
+
+
+def insert_job(tx: Transaction, job: Job) -> Job:
+    return insert(tx, "jobs", job)
+
+
+def get_job(conn: sqlite3.Connection, job_id: str) -> Job | None:
+    return get(conn, "jobs", Job, "id", job_id)
+
+
+def get_job_visible_to_project(
+    conn: sqlite3.Connection, job_id: str, project_id: str
+) -> Job | None:
+    return decode(
+        Job,
+        conn.execute(
+            "SELECT * FROM jobs WHERE id=? AND (project_id=? OR project_id IS NULL)",
+            (job_id, project_id),
+        ).fetchone(),
+    )
+
+
+def list_jobs(
+    conn: sqlite3.Connection, *, state: JobState | None = None, source_video_id: str | None = None
+) -> list[Job]:
+    q = []
+    args: list[object] = []
+    if state is not None:
+        q.append("state=?")
+        args.append(state)
+    if source_video_id is not None:
+        q.append("source_video_id=?")
+        args.append(source_video_id)
+    return select(conn, "jobs", Job, " AND ".join(q) or "1", args, "queue_position,created_at")
+
+
+def next_queued_job(conn: sqlite3.Connection) -> Job | None:
+    return decode(
+        Job,
+        conn.execute(
+            "SELECT * FROM jobs WHERE state='queued' ORDER BY queue_position LIMIT 1"
+        ).fetchone(),
+    )
+
+
+def insert_job_attempt(tx: Transaction, attempt: JobAttempt) -> JobAttempt:
+    return insert(tx, "job_attempts", attempt)
+
+
+def get_job_attempt(conn: sqlite3.Connection, attempt_id: str) -> JobAttempt | None:
+    return get(conn, "job_attempts", JobAttempt, "id", attempt_id)
+
+
+def list_job_attempts(conn: sqlite3.Connection, job_id: str) -> list[JobAttempt]:
+    return select(conn, "job_attempts", JobAttempt, "job_id=?", (job_id,), "attempt_number")
+
+
+def check_attempt_fence(
+    conn: sqlite3.Connection, *, job_id: str, attempt_id: str, input_snapshot_hash: str
+) -> None:
+    j = get_job(conn, job_id)
+    a = get_job_attempt(conn, attempt_id)
+    if (
+        j is None
+        or a is None
+        or a.job_id != j.id
+        or j.active_attempt_id != attempt_id
+        or j.state != "running"
+        or a.state != "running"
+        or j.input_snapshot_hash != input_snapshot_hash
+        or a.input_snapshot_hash != input_snapshot_hash
+    ):
+        raise AttemptFenceRejected("Attempt is no longer active for these inputs")

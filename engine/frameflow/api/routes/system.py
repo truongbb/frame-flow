@@ -1,0 +1,67 @@
+import os
+
+from fastapi import APIRouter, BackgroundTasks, Request
+
+from frameflow import __version__
+from frameflow.api.capabilities import BackendAvailability, CapabilitiesResponse, probe_capabilities
+from frameflow.api.deps import ContextDep
+from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.schemas.common import ApiModel
+from frameflow.api.version import API_VERSION
+from frameflow.db.migrate import SCHEMA_VERSION
+from frameflow.db.repositories.tool_installs import get_active_tool_install
+
+router = APIRouter(tags=["system"])
+
+
+class HealthResponse(ApiModel):
+    app_version: str
+    api_version: int
+    pid: int
+    schema_version: int
+    ffmpeg_version: str | None
+    ytdlp_version: str | None
+    ocr: BackendAvailability
+    asr: BackendAvailability
+    separation: BackendAvailability
+    selected_encoder: str | None
+    probes_complete: bool = False
+
+
+@router.get("/health", response_model=HealthResponse, responses=ERROR_RESPONSES)
+def health(ctx: ContextDep) -> HealthResponse:
+    probes = ctx.probes
+    fallback = BackendAvailability(status="unavailable", detail="not installed")
+    tool = get_active_tool_install(ctx.db.connection(), "yt-dlp")
+    return HealthResponse(
+        app_version=__version__,
+        api_version=API_VERSION,
+        pid=os.getpid(),
+        schema_version=SCHEMA_VERSION,
+        ffmpeg_version=probes.ffmpeg_version,
+        ytdlp_version=tool.version if tool else None,
+        ocr=probes.backends.get("ocr", fallback),
+        asr=probes.backends.get("asr", fallback),
+        separation=probes.backends.get("separation", fallback),
+        selected_encoder=probes.encoder,
+        probes_complete=probes.complete,
+    )
+
+
+@router.get("/capabilities", response_model=CapabilitiesResponse, responses=ERROR_RESPONSES)
+def capabilities(ctx: ContextDep) -> CapabilitiesResponse:
+    if ctx.probes.capabilities:
+        return ctx.probes.capabilities
+    # Computation is off the ASGI loop and does not block /health.
+    return probe_capabilities(ctx.settings)[0]
+
+
+@router.post("/shutdown", status_code=202, responses=ERROR_RESPONSES)
+def shutdown(request: Request, tasks: BackgroundTasks) -> dict[str, str]:
+    def stop() -> None:
+        server = getattr(request.app.state, "server", None)
+        if server is not None:
+            server.should_exit = True
+
+    tasks.add_task(stop)
+    return {"status": "shutting_down"}

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "frameflow"
+version = "0.1.0"
+description = "Private local video localization desktop engine"
+requires-python = "==3.12.*"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "websockets>=15,<17", "pydantic>=2.10,<3", "psutil>=6,<8"]
+
+[project.optional-dependencies]
+ocr = []
+asr = []
+separation = []
+providers = []
+dev = ["pytest>=8,<10", "pytest-socket", "pytest-timeout", "httpx", "ruff", "mypy", "tzdata", "types-psutil"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["engine/frameflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/engine"]
+addopts = "--allow-hosts=127.0.0.1,::1 --timeout=60 -p no:cacheprovider"
+markers = ["pending_milestone(name): feature test owned by a later milestone; xfail(strict=True)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+strict = true
+files = ["engine/frameflow"]

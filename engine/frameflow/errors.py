@@ -1,0 +1,213 @@
+from enum import StrEnum
+from types import EllipsisType
+from typing import TypedDict, Unpack
+
+
+class ErrorCode(StrEnum):
+    UNAUTHORIZED = "UNAUTHORIZED"
+    ORIGIN_NOT_ALLOWED = "ORIGIN_NOT_ALLOWED"
+    PATH_OUTSIDE_PROJECT = "PATH_OUTSIDE_PROJECT"
+    NOT_FOUND = "NOT_FOUND"
+    ARTIFACT_MISSING = "ARTIFACT_MISSING"
+    VALIDATION_FAILED = "VALIDATION_FAILED"
+    PROJECT_ROOT_INVALID = "PROJECT_ROOT_INVALID"
+    REVISION_CONFLICT = "REVISION_CONFLICT"
+    DEPENDENCIES_STALE = "DEPENDENCIES_STALE"
+    INVALID_STATE_TRANSITION = "INVALID_STATE_TRANSITION"
+    ACKNOWLEDGEMENT_REQUIRED = "ACKNOWLEDGEMENT_REQUIRED"
+    DUPLICATE_SOURCE = "DUPLICATE_SOURCE"
+    DUPLICATE_PROJECT_ROOT = "DUPLICATE_PROJECT_ROOT"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
+    DATABASE_BUSY = "DATABASE_BUSY"
+    STALE_RESULT = "STALE_RESULT"
+    ATTEMPT_FENCED = "ATTEMPT_FENCED"
+    SNAPSHOT_CORRUPT = "SNAPSHOT_CORRUPT"
+    PRESET_ASSET_CORRUPT = "PRESET_ASSET_CORRUPT"
+    SCHEMA_TOO_NEW = "SCHEMA_TOO_NEW"
+    CONFIG_INVALID = "CONFIG_INVALID"
+    SIDECAR_BIND_FAILED = "SIDECAR_BIND_FAILED"
+    SIDECAR_INTERRUPTED = "SIDECAR_INTERRUPTED"
+    SPEND_PRICE_UNKNOWN = "SPEND_PRICE_UNKNOWN"
+    SPEND_CAP_REACHED = "SPEND_CAP_REACHED"
+    SPEND_LIMIT_UNSET = "SPEND_LIMIT_UNSET"
+    PROVIDER_OUTCOME_UNKNOWN = "PROVIDER_OUTCOME_UNKNOWN"
+    SOURCE_AUTH_REQUIRED = "SOURCE_AUTH_REQUIRED"
+    SOURCE_EXTRACTOR_FAILED = "SOURCE_EXTRACTOR_FAILED"
+    SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
+    SOURCE_RATE_LIMITED = "SOURCE_RATE_LIMITED"
+
+
+class FrameFlowError(Exception):
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        *,
+        status_code: int,
+        retryable: bool = False,
+        field_errors: dict[str, list[str]] | None = None,
+        details: dict[str, object] | None = None,
+        diagnostic: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code, self.message, self.status_code = code, message, status_code
+        self.retryable, self.field_errors, self.details, self.diagnostic = (
+            retryable,
+            field_errors or {},
+            details,
+            diagnostic,
+        )
+
+
+class NestedTransactionError(RuntimeError):
+    pass
+
+
+class SubscriptionClosed(Exception):
+    pass
+
+
+class ErrorDiagnosticOptions(TypedDict, total=False):
+    field_errors: dict[str, list[str]] | None
+    details: dict[str, object] | None
+    diagnostic: str | None
+
+
+class ErrorOptions(ErrorDiagnosticOptions, total=False):
+    retryable: bool
+
+
+class Unauthorized(FrameFlowError):
+    def __init__(self, message: str = "Unauthorized", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.UNAUTHORIZED, message, status_code=401, **kwargs)
+
+
+class NotFound(FrameFlowError):
+    def __init__(self, message: str = "NotFound", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.NOT_FOUND, message, status_code=404, **kwargs)
+
+
+class ArtifactMissing(FrameFlowError):
+    def __init__(self, message: str = "ArtifactMissing", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.ARTIFACT_MISSING, message, status_code=404, **kwargs)
+
+
+class PathOutsideProject(FrameFlowError):
+    def __init__(self, message: str = "PathOutsideProject", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.PATH_OUTSIDE_PROJECT, message, status_code=403, **kwargs)
+
+
+class ValidationFailed(FrameFlowError):
+    def __init__(self, message: str = "ValidationFailed", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.VALIDATION_FAILED, message, status_code=422, **kwargs)
+
+
+class ProjectRootInvalid(FrameFlowError):
+    def __init__(self, message: str = "ProjectRootInvalid", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.PROJECT_ROOT_INVALID, message, status_code=422, **kwargs)
+
+
+class DependenciesStale(FrameFlowError):
+    def __init__(self, message: str = "DependenciesStale", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.DEPENDENCIES_STALE, message, status_code=409, **kwargs)
+
+
+class InvalidStateTransition(FrameFlowError):
+    def __init__(
+        self, message: str = "InvalidStateTransition", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.INVALID_STATE_TRANSITION, message, status_code=409, **kwargs)
+
+
+class AcknowledgementRequired(FrameFlowError):
+    def __init__(
+        self, message: str = "AcknowledgementRequired", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.ACKNOWLEDGEMENT_REQUIRED, message, status_code=409, **kwargs)
+
+
+class DuplicateProjectRoot(FrameFlowError):
+    def __init__(
+        self, message: str = "DuplicateProjectRoot", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.DUPLICATE_PROJECT_ROOT, message, status_code=409, **kwargs)
+
+
+class AttemptFenceRejected(FrameFlowError):
+    def __init__(
+        self, message: str = "AttemptFenceRejected", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.ATTEMPT_FENCED, message, status_code=409, **kwargs)
+
+
+class StaleResult(FrameFlowError):
+    def __init__(self, message: str = "StaleResult", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.STALE_RESULT, message, status_code=409, **kwargs)
+
+
+class SnapshotCorrupt(FrameFlowError):
+    def __init__(self, message: str = "SnapshotCorrupt", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.SNAPSHOT_CORRUPT, message, status_code=500, **kwargs)
+
+
+class PresetAssetCorrupt(FrameFlowError):
+    def __init__(self, message: str = "PresetAssetCorrupt", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.PRESET_ASSET_CORRUPT, message, status_code=422, **kwargs)
+
+
+class SchemaTooNew(FrameFlowError):
+    def __init__(self, message: str = "SchemaTooNew", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.SCHEMA_TOO_NEW, message, status_code=500, **kwargs)
+
+
+class ConfigInvalid(FrameFlowError):
+    def __init__(self, message: str = "ConfigInvalid", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.CONFIG_INVALID, message, status_code=500, **kwargs)
+
+
+class DatabaseBusy(FrameFlowError):
+    def __init__(
+        self, message: str = "DatabaseBusy", **kwargs: Unpack[ErrorDiagnosticOptions]
+    ) -> None:
+        super().__init__(
+            ErrorCode.DATABASE_BUSY, message, status_code=503, retryable=True, **kwargs
+        )
+
+
+class SpendPriceUnknown(FrameFlowError):
+    def __init__(self, message: str = "SpendPriceUnknown", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.SPEND_PRICE_UNKNOWN, message, status_code=409, **kwargs)
+
+
+class SpendCapReached(FrameFlowError):
+    def __init__(self, message: str = "SpendCapReached", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.SPEND_CAP_REACHED, message, status_code=409, **kwargs)
+
+
+class SpendLimitUnset(FrameFlowError):
+    def __init__(self, message: str = "SpendLimitUnset", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.SPEND_LIMIT_UNSET, message, status_code=409, **kwargs)
+
+
+class RevisionConflict(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "Revision conflict",
+        *,
+        current_revision: int,
+        current_active_extraction_id: str | None | EllipsisType = ...,
+    ) -> None:
+        details: dict[str, object] = {"current_revision": current_revision}
+        if current_active_extraction_id is not ...:
+            details["current_active_extraction_id"] = current_active_extraction_id
+        super().__init__(ErrorCode.REVISION_CONFLICT, message, status_code=409, details=details)
+
+
+class DuplicateSource(FrameFlowError):
+    def __init__(self, message: str = "Duplicate source", *, existing_source_id: str) -> None:
+        super().__init__(
+            ErrorCode.DUPLICATE_SOURCE,
+            message,
+            status_code=409,
+            details={"existing_source_id": existing_source_id},
+        )
