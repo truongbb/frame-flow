@@ -1,0 +1,181 @@
+from uuid import UUID
+
+
+def _editor_url(source_id: str) -> str:
+    return f"/sources/{source_id}/editor"
+
+
+def _split_command(segment: dict[str, object]) -> dict[str, object]:
+    return {
+        "op": "split",
+        "id": segment["id"],
+        "at_ms": (int(segment["start_ms"]) + int(segment["end_ms"])) // 2,
+        "left": {"draft_id": "draft:left", "source_text": "left", "translated_text": "trái"},
+        "right": {"draft_id": "draft:right", "source_text": "right", "translated_text": "phải"},
+    }
+
+
+def test_editor_api_get_put_preview_and_draft_ass_round_trip(
+    api_client, project_headers, make_active_set
+):
+    active = make_active_set(texts=("one", "two"))
+    source_id = active.source.id
+    editor = api_client.get(_editor_url(source_id), headers=project_headers)
+    assert editor.status_code == 200, editor.text
+    state = editor.json()
+    assert state["source_id"] == source_id and len(state["segments"]) == 2
+
+    saved = api_client.put(
+        _editor_url(source_id),
+        json={
+            "expected_editor_revision": state["editor_revision"],
+            "expected_active_extraction_id": state["active_extraction_id"],
+            "commands": [_split_command(state["segments"][0])],
+            "render_spec": state["render_spec"],
+        },
+        headers=project_headers,
+    )
+    assert saved.status_code == 200, saved.text
+    saved_state = saved.json()["state"]
+    id_map = saved.json()["id_map"]
+    assert {"draft:left", "draft:right"} == set(id_map)
+    assert all(UUID(value).version == 4 for value in id_map.values())
+    assert saved_state["editor_revision"] == state["editor_revision"] + 1
+
+    persisted = api_client.get(_editor_url(source_id), headers=project_headers)
+    assert persisted.status_code == 200
+    persisted_state = persisted.json()
+    assert len(persisted_state["segments"]) == 3
+    assert all(not segment["id"].startswith("draft:") for segment in persisted_state["segments"])
+
+    manifest = api_client.get(f"/sources/{source_id}/preview", headers=project_headers)
+    assert manifest.status_code == 200, manifest.text
+    preview = manifest.json()
+    assert preview["editor_revision"] == persisted_state["editor_revision"]
+    assert preview["subtitle_ass"]
+
+    draft_segments = [
+        {
+            "id": "draft:left",
+            "start_ms": 0,
+            "end_ms": 500,
+            "source_text": "left",
+            "translated_text": "trái",
+        },
+        {
+            "id": "draft:right",
+            "start_ms": 500,
+            "end_ms": 1000,
+            "source_text": "right",
+            "translated_text": "phải",
+        },
+    ]
+    ass_body = {
+        "segments": draft_segments,
+        "subtitle_style": preview["render_spec"]["subtitle_style"],
+        "transform": preview["render_spec"]["transform"],
+    }
+    ass1 = api_client.post(
+        f"/sources/{source_id}/preview/ass", json=ass_body, headers=project_headers
+    )
+    ass2 = api_client.post(
+        f"/sources/{source_id}/preview/ass", json=ass_body, headers=project_headers
+    )
+    assert ass1.status_code == 200 and ass2.status_code == 200
+    assert ass1.json()["ass"] == ass2.json()["ass"]
+    assert ass1.json()["geometry"] == ass2.json()["geometry"]
+
+
+def test_editor_api_invalid_save_rolls_back_revision_and_invalid_ass_is_422(
+    api_client, app_db, project_headers, make_active_set
+):
+    active = make_active_set(texts=("one",))
+    source_id = active.source.id
+    state = api_client.get(_editor_url(source_id), headers=project_headers).json()
+    invalid = api_client.put(
+        _editor_url(source_id),
+        json={
+            "expected_editor_revision": state["editor_revision"],
+            "expected_active_extraction_id": state["active_extraction_id"],
+            "commands": [{"op": "patch", "id": state["segments"][0]["id"], "end_ms": 999999}],
+            "render_spec": state["render_spec"],
+        },
+        headers=project_headers,
+    )
+    assert invalid.status_code == 422
+    after = api_client.get(_editor_url(source_id), headers=project_headers).json()
+    assert after["editor_revision"] == state["editor_revision"]
+    bad_ass = {
+        "segments": [
+            {
+                "id": "same",
+                "start_ms": 0,
+                "end_ms": 500,
+                "source_text": "a",
+                "translated_text": "a",
+            },
+            {
+                "id": "same",
+                "start_ms": 500,
+                "end_ms": 1000,
+                "source_text": "b",
+                "translated_text": "b",
+            },
+        ],
+        "subtitle_style": state["render_spec"]["subtitle_style"],
+        "transform": state["render_spec"]["transform"],
+    }
+    assert (
+        api_client.post(
+            f"/sources/{source_id}/preview/ass", json=bad_ass, headers=project_headers
+        ).status_code
+        == 422
+    )
+    assert app_db.connection().in_transaction is False
+
+
+def test_editor_api_revision_scope_auth_and_origin_guards(
+    api_client, unauthenticated_client, project_headers, make_project, make_active_set
+):
+    active = make_active_set()
+    source_id = active.source.id
+    body = api_client.get(_editor_url(source_id), headers=project_headers).json()
+    stale = api_client.put(
+        _editor_url(source_id),
+        json={
+            "expected_editor_revision": body["editor_revision"] + 1,
+            "expected_active_extraction_id": body["active_extraction_id"],
+            "commands": [],
+            "render_spec": body["render_spec"],
+        },
+        headers=project_headers,
+    )
+    assert stale.status_code == 409 and stale.json()["code"] == "REVISION_CONFLICT"
+    assert (
+        unauthenticated_client.get(_editor_url(source_id), headers=project_headers).status_code
+        == 401
+    )
+    assert (
+        api_client.get(
+            _editor_url(source_id), headers={**project_headers, "Origin": "https://evil.example"}
+        ).status_code
+        == 403
+    )
+    other = make_project()
+    other_headers = {"X-FrameFlow-Project": other.id}
+    for path in (
+        _editor_url(source_id),
+        f"/sources/{source_id}/preview",
+    ):
+        assert api_client.get(path, headers=other_headers).status_code == 404
+    ass_body = {
+        "segments": [],
+        "subtitle_style": body["render_spec"]["subtitle_style"],
+        "transform": body["render_spec"]["transform"],
+    }
+    assert (
+        api_client.post(
+            f"/sources/{source_id}/preview/ass", json=ass_body, headers=other_headers
+        ).status_code
+        == 404
+    )
