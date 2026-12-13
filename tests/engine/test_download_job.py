@@ -378,9 +378,16 @@ def test_second_start_does_not_scrub_live_cookie_file(sidecar_settings, app_data
     live = app_data_dir / "tmp" / "credentials" / "live-invocation.txt"
     live.parent.mkdir(parents=True, exist_ok=True)
     live.write_text("live cookie for a running download")
-    with TestClient(create_app(sidecar_settings), client=("127.0.0.1", 50000)):
-        pass
-    assert live.read_text() == "live cookie for a running download"
+    # M5 now installs recovery: model the first live worker's OS lease.
+    from frameflow.jobs.lock import WorkerLock
+    held = WorkerLock(app_data_dir)
+    held.acquire()
+    try:
+        with TestClient(create_app(sidecar_settings), client=("127.0.0.1", 50000)):
+            pass
+        assert live.read_text() == "live cookie for a running download"
+    finally:
+        held.release()
 
 
 def test_startup_hooks_register_source_handlers(sidecar_settings):
