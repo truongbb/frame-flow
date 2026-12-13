@@ -23,7 +23,7 @@ export function newPresetValue(): PresetValue {
     auto_run_until: "preview_rendered",
     render_spec_defaults: structuredClone(DEFAULT_RENDER_SPEC),
     voice: { provider: "local", model: "default", voice_id: "default" },
-    translation_profile: { provider: "local", model: "default", prompt_revision: 1, glossary: {} },
+    translation_profile: { provider: "local", model: "default", prompt_revision: 1, glossary: {}, speaking_rate_sps: 4.5 },
   };
 }
 

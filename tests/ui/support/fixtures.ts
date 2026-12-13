@@ -34,7 +34,7 @@ function presetValue(o?: DeepPartial<PresetValue>): PresetValue {
       transform: { ...spec.transform, crop_preset: "9:16", target_width: 1080, target_height: 1920 },
     },
     voice: { provider: "tts-test", model: "default", voice_id: "vi-test-1" },
-    translation_profile: { provider: "llm-test", model: "m1", prompt_revision: 1, glossary: { "抖音": "Douyin" } },
+    translation_profile: { provider: "llm-test", model: "m1", prompt_revision: 1, glossary: { "抖音": "Douyin" }, speaking_rate_sps: 4.5 },
     fitting: { max_speed: 1.2, allow_gap_borrow: true, auto_shorten: true },
     separation: "off",
     auto_run_until: "preview_rendered",
