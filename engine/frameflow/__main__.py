@@ -60,14 +60,31 @@ def doctor() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] in ("run", "cleanup"):
+        from frameflow.cli import cleanup_command, run_command
+
+        return (run_command if raw[0] == "run" else cleanup_command)(raw[1:])
     parser = argparse.ArgumentParser(prog="frameflow")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
+    run_parser = sub.add_parser("run")
+    run_parser.add_argument("args", nargs=argparse.REMAINDER)
+    cleanup_parser = sub.add_parser("cleanup")
+    cleanup_parser.add_argument("args", nargs=argparse.REMAINDER)
     migration = sub.add_parser("migrate")
     migration.add_argument("--app-data", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return doctor()
+    if args.command == "run":
+        from frameflow.cli import run_command
+
+        return run_command(args.args)
+    if args.command == "cleanup":
+        from frameflow.cli import cleanup_command
+
+        return cleanup_command(args.args)
     db = Database(args.app_data / "frameflow.db")
     try:
         print(json.dumps({"schema_version": migrate(db)}))

@@ -26,6 +26,11 @@ from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
 from frameflow.jobs.events import EventPublisher
+from frameflow.jobs.runtime import (
+    acquire_worker_and_recover_hook,
+    start_job_worker_hook,
+    stop_job_worker_hook,
+)
 from frameflow.media.localization.jobs import install_localization
 from frameflow.media.render.handlers import install_render_handlers
 from frameflow.media.setup import install_media_services_hook
@@ -34,7 +39,6 @@ from frameflow.media.sources.services import (
     register_source_handlers_hook,
 )
 from frameflow.process_tree import terminate_descendants
-from frameflow.jobs.runtime import acquire_worker_and_recover_hook, start_job_worker_hook, stop_job_worker_hook
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,

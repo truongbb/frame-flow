@@ -1,74 +1,215 @@
+"""Reference-checked retention. Rows remain; files are removed only after commit."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta
 from pathlib import Path
-import shutil
+
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.artifacts import list_artifacts, mark_artifacts_stale
-from frameflow.db.repositories.snapshots import list_render_snapshots
-from frameflow.db.repositories.jobs import list_jobs, list_job_attempts
-from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.extractions import get_extraction
-from frameflow.db.repositories.jobs import get_job
-from frameflow.db.repositories.job_inputs import get_job_input
-from frameflow.domain.enums import ArtifactKind, ArtifactStatus, JobState
-from frameflow.jobs.handlers import HandlerOutcome
-from frameflow.security.paths import resolve_project_path
-from frameflow.jobs.service import create_job, enqueue_job
-from frameflow.domain.hashing import sha256_json
+from frameflow.db.repositories.jobs import list_job_attempts, list_jobs
+from frameflow.db.repositories.projects import get_project
+from frameflow.db.repositories.render_specs import get_render_spec
+from frameflow.db.repositories.segments import list_active_segments
+from frameflow.db.repositories.snapshots import list_render_snapshots
+from frameflow.db.repositories.sources import get_source_video
+from frameflow.db.repositories.voice_tracks import get_voice_track
 from frameflow.domain.enums import JobKind
+from frameflow.domain.hashing import sha256_json
+from frameflow.domain.job import Job
+from frameflow.domain.project import Project
+from frameflow.domain.time import format_utc
+from frameflow.errors import FrameFlowError, NotFound
+from frameflow.jobs.handlers import HandlerOutcome, JobContext
+from frameflow.jobs.service import create_job, enqueue_job
+from frameflow.security.paths import resolve_project_path
+from frameflow.services.render import get_render_job_input
 
-CLEANUP_RETENTION_DAYS=7
+log = logging.getLogger(__name__)
+CLEANUP_RETENTION_DAYS = 7
+
+
 @dataclass(frozen=True)
 class CleanupPlan:
-    artifact_ids:list[str]
-    files:list[str]
+    artifact_ids: list[str]
+    files: list[str]
 
-def pinned_artifact_ids(conn, project_id:str)->set[str]:
-    pinned=set()
-    for row in conn.execute("SELECT body_json FROM render_snapshots WHERE project_id=?",(project_id,)):
-        import json
-        try:
-            body=json.loads(row[0])
-            for key in ("source_artifact","extraction_id","voice_track","assets","voice_artifacts","separation"):
-                val=body.get(key)
-                if isinstance(val,dict):
-                    for x in val.values():
-                        if isinstance(x,dict) and isinstance(x.get("artifact_id"),str): pinned.add(x["artifact_id"])
-                elif isinstance(val,str): pinned.add(val)
-            for seg in body.get("segments",[]):
-                if isinstance(seg,dict) and isinstance(seg.get("voice_artifact_id"),str): pinned.add(seg["voice_artifact_id"])
-        except Exception: pass
+
+def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
+    artifacts = list_artifacts(conn, project_id)
+    pinned = {a.id for a in artifacts if a.kind in ("source", "proxy", "thumbnail", "separation")}
+    jobs = [j for j in list_jobs(conn) if j.project_id == project_id]
+    snapshot_ids = set()
+    previews: dict[str, tuple[str, str]] = {}
+    for job in jobs:
+        inp = get_render_job_input(conn, job.id)
+        if inp and inp.snapshot_id:
+            output = next((a for a in artifacts if a.id == job.output_artifact_id), None)
+            if job.state in ("created", "queued", "running", "waiting_review") or (
+                job.kind == "render" and output is not None and output.status == "ready"
+            ):
+                snapshot_ids.add(inp.snapshot_id)
+            if job.kind == "preview_render" and job.source_video_id:
+                key = (job.created_at, job.id)
+                old = previews.get(job.source_video_id)
+                if old is None or key > old:
+                    previews[job.source_video_id] = key
+    for _, jid in previews.values():
+        inp = get_render_job_input(conn, jid)
+        if inp and inp.snapshot_id:
+            snapshot_ids.add(inp.snapshot_id)
+    for row in conn.execute("SELECT id FROM source_videos WHERE project_id=?", (project_id,)):
+        source = get_source_video(conn, row[0])
+        assert source is not None
+        if source.separation_artifact_ids:
+            pinned.add(source.separation_artifact_ids.background_artifact_id)
+            if source.separation_artifact_ids.vocals_artifact_id:
+                pinned.add(source.separation_artifact_ids.vocals_artifact_id)
+        extraction = (
+            get_extraction(conn, source.active_extraction_id)
+            if source.active_extraction_id
+            else None
+        )
+        if extraction:
+            if extraction.result_artifact_id:
+                pinned.add(extraction.result_artifact_id)
+            for seg in list_active_segments(conn, extraction.id):
+                pinned.update(
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT artifact_id FROM voice_artifacts WHERE segment_id=? AND status='ready'",
+                        (seg.id,),
+                    )
+                )
+        spec = get_render_spec(conn, source.id)
+        if spec:
+            if spec.value.subtitle_style.font_artifact_id:
+                pinned.add(spec.value.subtitle_style.font_artifact_id)
+            pinned.update(w.image_artifact_id for w in spec.value.watermarks if w.image_artifact_id)
+        track = get_voice_track(conn, source.id)
+        if track:
+            pinned.add(track.artifact_id)
+        ready_tracks = [
+            a
+            for a in artifacts
+            if a.source_video_id == source.id and a.kind == "voice_track" and a.status == "ready"
+        ]
+        if ready_tracks:
+            pinned.add(max(ready_tracks, key=lambda a: (a.created_at, a.id)).id)
+        for snapshot in list_render_snapshots(conn, source.id):
+            if snapshot.id in snapshot_ids:
+                body = snapshot.body
+                pinned.add(body.source_artifact.artifact_id)
+                pinned.update(
+                    a.artifact_id for a in [*body.voice_artifacts, *body.assets, *body.separation]
+                )
+                if body.voice_track:
+                    pinned.add(body.voice_track.artifact_id)
+    for job in jobs:
+        if job.kind == "extract" and job.state == "waiting_review" and job.output_artifact_id:
+            pinned.add(job.output_artifact_id)
+    # Replacement extraction results are referenced by domain rows before review completion.
+    pinned.update(
+        r[0]
+        for r in conn.execute(
+            "SELECT e.result_artifact_id FROM extractions e JOIN source_videos s ON s.id=e.source_video_id WHERE s.project_id=? AND e.status='complete' AND e.result_artifact_id IS NOT NULL AND EXISTS (SELECT 1 FROM jobs j WHERE j.source_video_id=s.id AND j.kind='extract' AND j.state='waiting_review')",
+            (project_id,),
+        )
+    )
     return pinned
 
-def plan_cleanup(tx:Transaction, project, *, now:datetime)->CleanupPlan:
-    cutoff=(now - timedelta(days=CLEANUP_RETENTION_DAYS)).isoformat().replace("+00:00","Z")
-    pinned=pinned_artifact_ids(tx.conn, project.id)
-    deletable=[a for a in list_artifacts(tx.conn, project.id) if a.id not in pinned and a.status==ArtifactStatus.ready and a.created_at < cutoff and (a.kind==ArtifactKind.voice_track or (a.kind==ArtifactKind.render and a.producer_step=="preview_render"))]
-    mark_artifacts_stale(tx,[a.id for a in deletable])
-    return CleanupPlan([a.id for a in deletable],[a.path for a in deletable])
 
-def cleanup_handler(ctx):
-    from frameflow.db.repositories.projects import get_project
-    project=get_project(ctx.db.connection(), ctx.job.project_id or "")
-    if project is None: return HandlerOutcome("failed", error_code="NOT_FOUND", error_detail="Project not found")
+def _scratch_files(conn: sqlite3.Connection, project: Project, cutoff: str) -> list[str]:
+    root = Path(project.root_path)
+    files = []
+    for job in list_jobs(conn):
+        if job.project_id != project.id or job.state not in ("completed", "failed", "cancelled"):
+            continue
+        for attempt in list_job_attempts(conn, job.id):
+            if (
+                attempt.id == job.active_attempt_id
+                or not attempt.finished_at
+                or attempt.finished_at >= cutoff
+            ):
+                continue
+            try:
+                work = resolve_project_path(root, attempt.work_path)
+            except (FrameFlowError, OSError):
+                continue
+            # No symlinked directory, even one pointing within the project, is traversed.
+            if any(
+                p.is_symlink()
+                for p in [work, *work.parents]
+                if p != root and p.is_relative_to(root)
+            ):
+                continue
+            if work.is_dir():
+                import os
+
+                for directory, dirs, names in os.walk(work, followlinks=False):
+                    dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
+                    for name in names:
+                        files.append((Path(directory) / name).relative_to(root).as_posix())
+    return files
+
+
+def plan_cleanup(tx: Transaction, project: Project, *, now: datetime) -> CleanupPlan:
+    cutoff = format_utc(now - timedelta(days=CLEANUP_RETENTION_DAYS))
+    artifacts = list_artifacts(tx.conn, project.id)
+    pinned = pinned_artifact_ids(tx.conn, project.id)
+    candidates = [
+        a
+        for a in artifacts
+        if a.id not in pinned
+        and a.created_at < cutoff
+        and (
+            a.kind == "voice_track" or (a.kind == "render" and a.producer_step == "preview_render")
+        )
+        and a.path.split("/", 1)[0] not in ("sources", "outputs", "assets", "snapshots")
+    ]
+    registered = {a.path for a in artifacts}
+    scratch = [p for p in _scratch_files(tx.conn, project, cutoff) if p not in registered]
+    mark_artifacts_stale(tx, [a.id for a in candidates])
+    return CleanupPlan([a.id for a in candidates], [a.path for a in candidates] + scratch)
+
+
+def _delete(project: Project, files: list[str]) -> None:
+    root = Path(project.root_path)
+    for rel in files:
+        try:
+            p = resolve_project_path(root, rel)
+            if p.is_file() or p.is_symlink():
+                p.unlink(missing_ok=True)
+        except (FrameFlowError, OSError):
+            log.warning("Cleanup could not delete a planned file")
+
+
+def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
+    project = get_project(ctx.db.connection(), ctx.job.project_id or "")
+    if project is None:
+        raise NotFound("Project not found")
     with ctx.db.transaction() as tx:
-        plan=plan_cleanup(tx, project, now=tx.now)
+        plan = plan_cleanup(tx, project, now=tx.now)
         tx.after_commit(lambda: _delete(project, plan.files))
     return HandlerOutcome("completed")
 
-def _delete(project, files):
-    root=Path(project.root_path)
-    for rel in files:
-        try:
-            p=resolve_project_path(root, rel)
-            if p.is_symlink(): p.unlink()
-            elif p.is_file(): p.unlink()
-        except Exception: pass
 
-def enqueue_cleanup_if_due(tx:Transaction, project_id:str):
-    row=tx.conn.execute("SELECT 1 FROM jobs WHERE project_id=? AND kind='cleanup' AND state IN ('queued','running')",(project_id,)).fetchone()
-    if row: return None
-    recent=tx.conn.execute("SELECT 1 FROM jobs WHERE project_id=? AND kind='cleanup' AND state='completed' AND finished_at >= datetime('now','-1 day')",(project_id,)).fetchone()
-    if recent: return None
-    j=create_job(tx,kind=JobKind.cleanup,project_id=project_id,source_video_id=None,input_snapshot_hash=sha256_json({"cleanup":project_id}))
-    return enqueue_job(tx,j.id)
+def enqueue_cleanup_if_due(tx: Transaction, project_id: str) -> Job | None:
+    cutoff = format_utc(tx.now - timedelta(days=1))
+    if tx.conn.execute(
+        "SELECT 1 FROM jobs WHERE project_id=? AND kind='cleanup' AND (state IN ('created','queued','running') OR (state='completed' AND finished_at>=?))",
+        (project_id, cutoff),
+    ).fetchone():
+        return None
+    job = create_job(
+        tx,
+        kind=JobKind.cleanup,
+        project_id=project_id,
+        source_video_id=None,
+        input_snapshot_hash=sha256_json({"cleanup": project_id}),
+    )
+    return enqueue_job(tx, job.id)

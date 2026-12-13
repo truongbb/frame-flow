@@ -1,28 +1,91 @@
+"""Sidecar and CLI share lock ownership, recovery and worker lifecycle."""
+
 import logging
+from pathlib import Path
+from uuid import uuid4
+
 from frameflow.api.context import AppContext
+from frameflow.db.reconcile import reconcile_project_artifacts
+from frameflow.db.repositories.jobs import list_job_attempts, list_jobs
+from frameflow.db.repositories.projects import get_project, list_projects
+from frameflow.domain.enums import JobState
+from frameflow.errors import FrameFlowError
+from frameflow.jobs import handlers
+from frameflow.jobs.cleanup import enqueue_cleanup_if_due
 from frameflow.jobs.lock import WorkerLock, WorkerLocked
 from frameflow.jobs.recovery import recover_on_startup
 from frameflow.jobs.worker import JobWorker
-from frameflow.jobs import handlers
+from frameflow.security.paths import resolve_project_path
 
 log = logging.getLogger(__name__)
 
+
 def acquire_worker_and_recover_hook(ctx: AppContext) -> None:
-    try: lock = WorkerLock(ctx.settings.app_data_dir); lock.acquire()
+    lock = WorkerLock(ctx.settings.app_data_dir)
+    try:
+        lock.acquire()
     except WorkerLocked:
+        log.info("Another worker owns the queue")
         return
     ctx.worker_lock = lock
-    for hook in list(handlers.RECOVERY_HOOKS):
-        try: hook(ctx)
-        except Exception: log.exception("Recovery hook failed")
-    try: recover_on_startup(ctx.db)
-    except Exception: log.exception("Job recovery failed")
+    try:
+        interrupted = [
+            (job, list_job_attempts(ctx.db.connection(), job.id))
+            for job in list_jobs(ctx.db.connection(), state=JobState.running)
+        ]
+        for hook in list(handlers.RECOVERY_HOOKS):
+            try:
+                hook(ctx)
+            except Exception:
+                log.exception("Recovery hook failed diagnostic_id=%s", uuid4())
+        recover_on_startup(ctx.db)
+        for job, attempts in interrupted:
+            project = get_project(ctx.db.connection(), job.project_id) if job.project_id else None
+            root = Path(project.root_path) if project else ctx.settings.app_data_dir
+            for attempt in attempts:
+                if attempt.id != job.active_attempt_id:
+                    continue
+                try:
+                    work = resolve_project_path(root, attempt.work_path)
+                    if work.is_symlink():
+                        continue
+                    import os
+
+                    for directory, dirs, names in os.walk(work, followlinks=False):
+                        dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
+                        for name in names:
+                            if ".partial." in name:
+                                path = Path(directory) / name
+                                resolve_project_path(
+                                    root, path.relative_to(root).as_posix()
+                                ).unlink(missing_ok=True)
+                except (FrameFlowError, OSError):
+                    log.warning("Could not remove interrupted partial output")
+        for project in list_projects(ctx.db.connection()):
+            reconcile_project_artifacts(ctx.db, project)
+            with ctx.db.transaction() as tx:
+                enqueue_cleanup_if_due(tx, project.id)
+    except BaseException:
+        lock.release()
+        ctx.worker_lock = None
+        raise
+
 
 def start_job_worker_hook(ctx: AppContext) -> None:
     if ctx.settings.run_job_worker and ctx.worker_lock is not None:
         ctx.worker = JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
         ctx.worker.start()
 
+
 def stop_job_worker_hook(ctx: AppContext) -> None:
-    if ctx.worker is not None: ctx.worker.stop(); ctx.worker = None
-    if ctx.worker_lock is not None: ctx.worker_lock.release(); ctx.worker_lock = None
+    if ctx.worker is not None:
+        if hasattr(ctx.worker, "stop"):
+            ctx.worker.stop()
+        if getattr(ctx.worker, "_thread", None) is None:
+            ctx.worker = None
+        else:
+            log.error("Worker did not stop before shutdown; retaining worker lock")
+            return
+    if ctx.worker_lock is not None:
+        ctx.worker_lock.release()
+        ctx.worker_lock = None

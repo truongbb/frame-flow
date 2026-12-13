@@ -116,7 +116,10 @@ class JobWorker:
         self._wake.set()
         if self._thread is not None:
             self._thread.join(timeout_s)
-            self._thread = None
+            # Keep the handle while a handler is still alive.  The sidecar must
+            # retain its process lock until the worker has actually exited.
+            if not self._thread.is_alive():
+                self._thread = None
 
     def _loop(self) -> None:
         while not self._stopping:
