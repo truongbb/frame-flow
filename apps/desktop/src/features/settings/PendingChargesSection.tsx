@@ -18,9 +18,10 @@ async function scanOutcomeUnknown(api: ApiLike, projectId: string): Promise<{ ro
   let cursor: string | null = null;
   let seen = 0;
   do {
-    const page = await listSources(api, projectId, { cursor, limit: PAGE });
-    seen += page.items.length;
-    rows.push(...page.items.filter((s) => s.review.reasons.includes(REASON) && s.review.job_id));
+    const page = await listSources(api, projectId, { cursor, limit: Math.min(PAGE, SCAN_LIMIT - seen) });
+    const remaining = SCAN_LIMIT - seen;
+    seen += Math.min(page.items.length, remaining);
+    rows.push(...page.items.slice(0, remaining).filter((s) => s.review.reasons.includes(REASON) && s.review.job_id));
     cursor = page.next_cursor;
   } while (cursor && seen < SCAN_LIMIT);
   return { rows, truncated: cursor !== null };

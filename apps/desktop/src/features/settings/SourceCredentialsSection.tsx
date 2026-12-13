@@ -73,7 +73,7 @@ export function SourceCredentialsSection() {
   const generation = useGeneration();
   const res = useResource(() => listSourceCredentials(api), [api, generation]);
   const views = [...(res.data ?? [])].sort((a, b) => ORDER.indexOf(a.platform) - ORDER.indexOf(b.platform));
-  const replace = (v: SourceCredentialView) => res.setData((res.data ?? []).map((x) => (x.platform === v.platform ? v : x)));
+  const replace = (v: SourceCredentialView) => res.setData((current) => (current ?? []).map((x) => (x.platform === v.platform ? v : x)));
   return <section className="settings-section" id="settings-cookies" aria-labelledby="settings-cookies-title">
     <h2 id="settings-cookies-title">Source cookies</h2>
     <p className="muted">Some videos need a signed-in session. Export cookies.txt from your browser and import it here; the file is stored locally and its contents are never shown.</p>

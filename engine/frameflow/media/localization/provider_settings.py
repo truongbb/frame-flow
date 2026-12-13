@@ -66,11 +66,14 @@ def provider_settings_view(ctx: AppContext) -> ProviderSettingsResponse:
                 usage_today=spend_usage(conn, config.provider_id, day_start),
             )
         )
-    return ProviderSettingsResponse(providers=views)
+    return ProviderSettingsResponse(
+        providers=views,
+        adapters={spec.adapter: spec.capabilities for spec in runtime.registry.adapters()},
+    )
 
 
 def replace_provider_settings(ctx: AppContext, body: ProviderSettingsPut) -> list[str]:
-    """Validate every item, then replace configs and spend limits in one transaction."""
+    """Replace visible configs and spend limits, retaining unavailable adapters omitted by GET."""
     runtime = current_localization_runtime()
     errors: dict[str, list[str]] = {}
     specs: dict[str, AdapterSpec] = {}
@@ -99,6 +102,22 @@ def replace_provider_settings(ctx: AppContext, body: ProviderSettingsPut) -> lis
     if errors:
         raise ValidationFailed("Check the provider settings", field_errors=errors)
     with ctx.db.transaction() as tx:
+        # GET cannot represent these rows. Read them under the same transaction so a save
+        # cannot delete their config, spend limit or key, or reuse a hidden provider ID.
+        hidden: list[ProviderConfig] = []
+        for config in list_provider_configs(tx.conn):
+            try:
+                runtime.registry.get(config.adapter)
+            except KeyError:
+                hidden.append(config)
+        hidden_ids = {config.provider_id for config in hidden}
+        for i, item in enumerate(body.providers):
+            if item.provider_id in hidden_ids:
+                errors.setdefault(f"providers.{i}.provider_id", []).append(
+                    "Provider ID is reserved by an unavailable adapter"
+                )
+        if errors:
+            raise ValidationFailed("Check the provider settings", field_errors=errors)
         configs = [
             ProviderConfig(
                 provider_id=item.provider_id,
@@ -109,7 +128,7 @@ def replace_provider_settings(ctx: AppContext, body: ProviderSettingsPut) -> lis
                 updated_at=tx.now_iso,
             )
             for item in body.providers
-        ]
+        ] + hidden
         removed = replace_provider_configs(tx, configs)
         for item in body.providers:
             if item.daily_cap is None:

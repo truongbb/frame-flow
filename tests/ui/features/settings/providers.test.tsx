@@ -141,6 +141,43 @@ describe("providers settings", () => {
     await user.click(screen.getByRole("button", { name: "Save provider settings" }));
     await waitFor(() => expect(lastPut(api, "/settings/providers")).toEqual({ providers: [expect.objectContaining({ provider_id: "llm-test" })] }));
   });
+
+  it("shows required adapter options for a new Azure TTS provider", async () => {
+    const api = settingsApi().on("GET", "/settings/providers", {
+      providers: [], adapters: { azure_tts: { ...fx.providers().providers[1].capabilities, option_keys: ["region"] } },
+    }).on("PUT", "/settings/providers", { providers: [] });
+    const { user } = renderApp({ route: ROUTE, api });
+    await user.click(await screen.findByRole("button", { name: "Add provider" }));
+    const row = screen.getByRole("group", { name: "New provider 1" });
+    await user.type(within(row).getByLabelText("Provider ID"), "azure-voice");
+    await user.selectOptions(within(row).getByLabelText("Role"), "tts");
+    await user.type(within(row).getByLabelText("Adapter"), "azure_tts");
+    expect(within(row).getByLabelText("region")).toBeVisible();
+    await user.type(within(row).getByLabelText("region"), "southeastasia");
+    await user.click(screen.getByRole("button", { name: "Save provider settings" }));
+    expect(lastPut(api, "/settings/providers")).toEqual({ providers: [expect.objectContaining({ options: { region: "southeastasia" } })] });
+  });
+
+  it("blocks provider edits while a save is pending", async () => {
+    const api = settingsApi();
+    const pending = api.defer("PUT", "/settings/providers");
+    const { user } = renderApp({ route: ROUTE, api });
+    const group = await card("llm-test");
+    const model = within(group).getByLabelText("Model");
+    await user.clear(model);
+    await user.type(model, "draft-model");
+    await user.click(screen.getByRole("button", { name: "Save provider settings" }));
+    expect(model).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add provider" })).toBeDisabled();
+    expect(within(group).getByRole("button", { name: "Remove provider" })).toBeDisabled();
+    expect(within(group).getByLabelText("API key for llm-test")).toBeDisabled();
+    expect(within(group).getByRole("button", { name: "Delete key" })).toBeDisabled();
+    await user.type(model, "-lost-edit");
+    expect(model).toHaveValue("draft-model");
+    pending.resolve(fx.providers({ providers: [fx.providerView({ model: "draft-model" }), fx.providers().providers[1]] }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save provider settings" })).toBeEnabled());
+    expect(within(await card("llm-test")).getByLabelText("Model")).toHaveValue("draft-model");
+  });
 });
 
 describe("provider-form", () => {

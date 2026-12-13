@@ -52,6 +52,21 @@ describe("source cookies", () => {
     await waitFor(() => expect(within(block).getByText("No cookies imported")).toBeVisible());
     expect(api.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/settings/source-credentials/bilibili"]);
   });
+
+  it("keeps concurrent cookie imports from overwriting each other", async () => {
+    const api = settingsApi();
+    const first = api.defer("PUT", "/settings/source-credentials/bilibili");
+    const second = api.defer("PUT", "/settings/source-credentials/douyin");
+    const { user } = renderApp({ route: ROUTE, api });
+    const bilibili = await group("Cookies Bilibili");
+    const douyin = await group("Cookies Douyin");
+    await user.upload(within(bilibili).getByLabelText("Import cookies.txt for Bilibili"), new File(["b"], "b.txt"));
+    await user.upload(within(douyin).getByLabelText("Import cookies.txt for Douyin"), new File(["d"], "d.txt"));
+    first.resolve(fx.credential({ platform: "bilibili", present: true, status: "working" }));
+    second.resolve(fx.credential({ platform: "douyin", present: true, status: "working" }));
+    await waitFor(() => expect(within(bilibili).getByText("Working")).toBeVisible());
+    expect(within(douyin).getByText("Working")).toBeVisible();
+  });
 });
 
 describe("yt-dlp", () => {

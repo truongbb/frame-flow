@@ -41,4 +41,21 @@ describe("pending provider charges", () => {
     expect(within(section).getByText("Open a project to review its pending provider requests.")).toBeVisible();
     expect(api.calls.some((c) => c.path.includes("/sources"))).toBe(false);
   });
+
+  it("checks exactly the first 500 sources and reports truncation", async () => {
+    useProjectStore.setState({ current: fx.project(), status: "ready", error: null });
+    const page = (count: number) => ({ items: Array.from({ length: count }, (_, i) => fx.sourceSummary({ source: { id: `s${i}`, source_ref: `ref-${i}` } })), next_cursor: "next" });
+    const api = settingsApi()
+      .on("GET", "/projects/p1/sources?limit=200", page(200))
+      .on("GET", "/projects/p1/sources?cursor=next&limit=200", page(200))
+      .on("GET", "/projects/p1/sources?cursor=next&limit=100", { items: Array.from({ length: 100 }, (_, i) => fx.sourceSummary({ source: { id: `s${400 + i}`, source_ref: `ref-${400 + i}` } })), next_cursor: "more" });
+    renderApp({ route: ROUTE, api });
+    const section = await screen.findByRole("region", { name: SECTION });
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/sources?cursor=next&limit=100")).toBe(true));
+    const scans = api.calls.filter((c) => c.path.startsWith("/projects/p1/sources")).map((c) => c.path);
+    expect(scans).toContain("/projects/p1/sources?limit=200");
+    expect(scans).toContain("/projects/p1/sources?cursor=next&limit=200");
+    expect(scans).toContain("/projects/p1/sources?cursor=next&limit=100");
+    expect(within(section).getByText("Only the first 500 videos of this project were checked.")).toBeVisible();
+  });
 });

@@ -26,7 +26,7 @@ function LabeledField({ label, help, errors, children }: { label: string; help?:
 }
 
 /** Write-only key form. The typed key lives only in this input and is cleared as soon as it is submitted. */
-function ProviderKeyForm({ providerId, keyPresent, onKeyState }: { providerId: string; keyPresent: boolean; onKeyState(present: boolean): void }) {
+function ProviderKeyForm({ providerId, keyPresent, disabled, onKeyState }: { providerId: string; keyPresent: boolean; disabled: boolean; onKeyState(present: boolean): void }) {
   const api = useApi();
   const id = useId();
   const [draft, setDraft] = useState("");
@@ -37,7 +37,7 @@ function ProviderKeyForm({ providerId, keyPresent, onKeyState }: { providerId: s
     e.preventDefault();
     const value = draft;
     setDraft("");
-    if (value === "" || busy) return;
+    if (value === "" || busy || disabled) return;
     setBusy(true); setError(null);
     try { onKeyState((await putProviderKey(api, providerId, value)).key_present); }
     catch (err) { setError(toApiError(err)); }
@@ -53,10 +53,10 @@ function ProviderKeyForm({ providerId, keyPresent, onKeyState }: { providerId: s
     <div className="field">
       <label className="form-label" htmlFor={id}>API key for {providerId}</label>
       <div className="inline-controls">
-        <input id={id} className="form-input" type="password" autoComplete="off" spellCheck={false} value={draft} disabled={busy}
+        <input id={id} className="form-input" type="password" autoComplete="off" spellCheck={false} value={draft} disabled={busy || disabled}
           placeholder={keyPresent ? "Enter a new key to replace the stored one" : "Paste the provider key"} onChange={(e) => setDraft(e.target.value)} />
-        <button type="submit" className="button primary small" disabled={busy || draft === ""}>Save key</button>
-        {keyPresent && <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirm(true)}>Delete key</button>}
+        <button type="submit" className="button primary small" disabled={busy || disabled || draft === ""}>Save key</button>
+        {keyPresent && <button type="button" className="button secondary small" disabled={busy || disabled} onClick={() => setConfirm(true)}>Delete key</button>}
       </div>
       <p className="field-help">Stored in the system keychain. FrameFlow never shows a saved key again.</p>
     </div>
@@ -148,8 +148,8 @@ export function ProvidersSection() {
       {form.rows.map((row, i) => {
         const key = form.keys[i];
         const view = row.view;
-        const caps = view?.capabilities ?? null;
-        const unit = view?.billing_unit ?? null;
+        const caps = view?.capabilities ?? res.data?.adapters?.[row.adapter.trim()] ?? null;
+        const unit = view?.billing_unit ?? caps?.billing_unit ?? null;
         const name = view ? `Provider ${view.provider_id}` : `New provider ${i + 1}`;
         return <div key={key} role="group" aria-label={name} className={`provider-card${view ? "" : " is-new"}`}>
           <div className="provider-card-head">
@@ -158,46 +158,46 @@ export function ProvidersSection() {
               {view && <><span className="chip">{ROLE_LABEL[view.role]}</span><span className="chip mono">{view.adapter}</span>
                 <span className={`chip ${view.key_present ? "chip-ok" : "chip-warn"}`}>{view.key_present ? "Key saved" : "No key"}</span></>}
             </div>
-            <button type="button" className="text-button danger-text" onClick={() => (view ? setConfirmRemove(key) : removeRow(key))}>Remove provider</button>
+            <button type="button" className="text-button danger-text" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))}>Remove provider</button>
           </div>
           {!view && <div className="field-grid">
             <LabeledField label="Provider ID" help="Lowercase letters, digits, - or _" errors={errorsFor(i, "provider_id", row.provider_id)}>
-              {(id, d) => <input id={id} className="form-input" value={row.provider_id} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { provider_id: e.target.value }, "provider_id")} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.provider_id} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { provider_id: e.target.value }, "provider_id")} />}
             </LabeledField>
             <LabeledField label="Role" errors={errorsFor(i, "role", row.role)}>
-              {(id, d) => <select id={id} className="form-input" value={row.role} aria-describedby={d} onChange={(e) => edit(i, { role: e.target.value as ProviderRow["role"] }, "role")}>
+              {(id, d) => <select disabled={saving} id={id} className="form-input" value={row.role} aria-describedby={d} onChange={(e) => edit(i, { role: e.target.value as ProviderRow["role"] }, "role")}>
                 <option value="translation">Translation</option><option value="tts">Voice (TTS)</option></select>}
             </LabeledField>
             <LabeledField label="Adapter" help="The adapter name; the engine checks it when you save" errors={errorsFor(i, "adapter", row.adapter)}>
-              {(id, d) => <input id={id} className="form-input mono" value={row.adapter} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { adapter: e.target.value }, "adapter")} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input mono" value={row.adapter} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { adapter: e.target.value, options: {} }, "adapter")} />}
             </LabeledField>
           </div>}
           <div className="field-grid">
             <LabeledField label="Model" errors={errorsFor(i, "model", row.model)}>
-              {(id, d) => <input id={id} className="form-input" value={row.model} placeholder={caps?.default_model ?? "Adapter default"} aria-describedby={d} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.model} placeholder={caps?.default_model ?? "Adapter default"} aria-describedby={d} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
             </LabeledField>
             {(caps?.option_keys ?? []).map((opt) => <LabeledField key={opt} label={opt} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
-              {(id, d) => <input id={id} className="form-input" value={row.options[opt] ?? ""} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.options[opt] ?? ""} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
             </LabeledField>)}
             <LabeledField label={unit ? `Price per ${unit}` : "Price per billing unit"} help={`In the ${MONEY}`} errors={errorsFor(i, "unit_price", row.unit_price)}>
-              {(id, d) => <input id={id} className="form-input" inputMode="decimal" value={row.unit_price} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { unit_price: e.target.value }, "unit_price")} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input" inputMode="decimal" value={row.unit_price} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { unit_price: e.target.value }, "unit_price")} />}
             </LabeledField>
             <LabeledField label={`Daily cap (${MONEY})`} errors={errorsFor(i, "daily_cap", row.daily_cap)}>
-              {(id, d) => <input id={id} className="form-input" inputMode="decimal" value={row.daily_cap} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { daily_cap: e.target.value }, "daily_cap")} />}
+              {(id, d) => <input disabled={saving} id={id} className="form-input" inputMode="decimal" value={row.daily_cap} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { daily_cap: e.target.value }, "daily_cap")} />}
             </LabeledField>
           </div>
           <div className="provider-meta">
             {view && <span>Reserved/used today: {formatAmount(view.usage_today)} ({MONEY})</span>}
             {row.daily_cap.trim() === "" && <p className="warn-text" role="note">No daily cap: requests to this provider are refused until you set one.</p>}
           </div>
-          {view && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
+          {view && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} disabled={saving} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
         </div>;
       })}
     </div>
     {adopted && <>
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
       <div className="section-actions">
-        <button type="button" className="button secondary" onClick={addRow}>Add provider</button>
+        <button type="button" className="button secondary" disabled={saving} onClick={addRow}>Add provider</button>
         <span className="spacer" />
         {invalid && <span className="field-error">Fix the highlighted fields to save</span>}
         {saved && !dirty && <span className="ok-text">Saved</span>}

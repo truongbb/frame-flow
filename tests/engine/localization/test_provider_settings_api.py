@@ -54,6 +54,57 @@ def test_put_then_get_providers_round_trip(api_client, project_headers):
     assert list(v) == ["llm-test", "tts-test"]
 
 
+def test_settings_include_adapters_before_any_provider_exists(
+    api_client, project_headers, localization_runtime
+):
+    from frameflow.providers.tts_azure import AZURE_ADAPTER_SPEC
+
+    localization_runtime.registry.register(AZURE_ADAPTER_SPEC)
+    response = api_client.get("/settings/providers", headers=project_headers)
+    assert response.status_code == 200
+    assert response.json()["providers"] == []
+    assert response.json()["adapters"]["azure_tts"]["option_keys"] == ["region"]
+
+
+def test_save_preserves_unavailable_providers_and_their_spend_and_key(
+    api_client, project_headers, app_db, keystore
+):
+    assert (
+        api_client.put("/settings/providers", json=BODY, headers=project_headers).status_code == 200
+    )
+    keystore.set("provider:tts-test", "k")
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE provider_settings SET adapter='unavailable' WHERE provider_id='tts-test'"
+        )
+    hidden_config = get_provider_config(app_db.connection(), "tts-test")
+    hidden_limit = get_spend_limit(app_db.connection(), "tts-test")
+    assert list(_get(api_client, project_headers)) == ["llm-test"]
+    result = api_client.put(
+        "/settings/providers",
+        json={"providers": [dict(BODY["providers"][0], model="new-model")]},
+        headers=project_headers,
+    )
+    assert result.status_code == 200
+    assert get_provider_config(app_db.connection(), "tts-test") == hidden_config
+    assert get_spend_limit(app_db.connection(), "tts-test") == hidden_limit
+    assert keystore.get("provider:tts-test") == "k"
+
+
+def test_save_rejects_reusing_an_unavailable_provider_id(api_client, project_headers, app_db):
+    assert (
+        api_client.put("/settings/providers", json=BODY, headers=project_headers).status_code == 200
+    )
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE provider_settings SET adapter='unavailable' WHERE provider_id='tts-test'"
+        )
+    result = api_client.put("/settings/providers", json=BODY, headers=project_headers)
+    assert result.status_code == 422
+    assert "providers.1.provider_id" in result.json()["field_errors"]
+    assert get_provider_config(app_db.connection(), "tts-test").adapter == "unavailable"
+
+
 @pytest.mark.parametrize(
     "patch,field",
     [
