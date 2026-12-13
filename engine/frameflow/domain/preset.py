@@ -42,13 +42,13 @@ class ExtractionDefaults(DomainModel):
 
 
 class VoiceSettings(DomainModel):
-    provider: str = "local"
+    provider: str = "f5"
     model: str = "default"
     voice_id: str = "default"
 
 
 class TranslationProfile(DomainModel):
-    provider: str = "local"
+    provider: str = "ollama"
     model: str = "default"
     prompt_revision: PositiveMs = 1
     glossary: dict[str, str] = Field(default_factory=dict)

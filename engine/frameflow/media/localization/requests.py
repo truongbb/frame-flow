@@ -10,6 +10,7 @@ from frameflow.api.schemas.localization import (
     VoiceRequest,
 )
 from frameflow.db.repositories.localization import (
+    effective_provider_id,
     get_provider_config,
     list_unresolved_requests_for_source,
 )
@@ -31,7 +32,7 @@ from frameflow.errors import (
 from frameflow.jobs.service import enqueue_job
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
 from frameflow.providers.errors import ProviderNotConfigured
-from frameflow.providers.runtime import adapter_spec_for, read_provider_key
+from frameflow.providers.runtime import adapter_spec_for, read_provider_key, require_available
 
 if TYPE_CHECKING:
     import sqlite3
@@ -52,16 +53,22 @@ def _check_provider(
     settings = source.localization_settings
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
-    provider_id = (
+    stored = (
         settings.translation_profile.provider
         if role == ProviderRole.translation
         else settings.voice.provider
     )
+    provider_id = effective_provider_id(conn, stored, role)
     config = get_provider_config(conn, provider_id)
     if config is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="unknown_provider")
-    adapter_spec_for(config, role)
-    if require_key and read_provider_key(provider_id) is None:
+    spec = adapter_spec_for(config, role)
+    if not require_key:
+        return  # refit-only: no provider call can happen
+    if not spec.capabilities.requires_key:
+        # Keyless local adapters (R2-2): readiness instead of a keychain entry.
+        require_available(spec, config)
+    elif read_provider_key(provider_id) is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="key_missing")
 
 

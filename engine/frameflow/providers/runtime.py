@@ -9,8 +9,9 @@ from typing import cast
 
 import httpx
 
-from frameflow.db.repositories.localization import get_provider_config
+from frameflow.db.repositories.localization import get_effective_provider_config
 from frameflow.domain.localization import ProviderConfig, ProviderRole
+from frameflow.errors import ErrorCode, LocalModelMissing, LocalProviderUnavailable
 from frameflow.logging.redaction import register_secret
 from frameflow.media.localization.audio import AudioOps
 from frameflow.providers.base import Translator, TTSProvider
@@ -88,8 +89,26 @@ def read_provider_key(provider_id: str) -> str | None:
     return secret or None
 
 
+def require_available(spec: AdapterSpec, config: ProviderConfig) -> None:
+    """Keyless local adapters: raise the user-actionable error when not ready."""
+    if spec.availability is None:
+        return
+    state = spec.availability(config)
+    if state.available:
+        return
+    details: dict[str, object] = {"provider_id": config.provider_id, "adapter": config.adapter}
+    if state.reason == ErrorCode.LOCAL_MODEL_MISSING:
+        raise LocalModelMissing(state.detail or "The local model is not installed", details=details)
+    raise LocalProviderUnavailable(
+        state.detail or "The local provider is not available", details=details
+    )
+
+
 def _build(config: ProviderConfig, role: ProviderRole) -> Translator | TTSProvider:
     spec = adapter_spec_for(config, role)
+    if not spec.capabilities.requires_key:
+        # Keyless local adapters: the keychain is never read.
+        return spec.build(config, "", current_localization_runtime().http_timeout)
     secret = read_provider_key(config.provider_id)
     if secret is None:
         raise ProviderNotConfigured(provider_id=config.provider_id, reason="key_missing")
@@ -105,8 +124,8 @@ def build_tts_for_config(config: ProviderConfig) -> TTSProvider:
     return cast(TTSProvider, _build(config, ProviderRole.tts))
 
 
-def _config(conn: sqlite3.Connection, provider_id: str) -> ProviderConfig:
-    config = get_provider_config(conn, provider_id)
+def _config(conn: sqlite3.Connection, provider_id: str, role: ProviderRole) -> ProviderConfig:
+    config = get_effective_provider_config(conn, provider_id, role)
     if config is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="unknown_provider")
     return config
@@ -115,10 +134,10 @@ def _config(conn: sqlite3.Connection, provider_id: str) -> ProviderConfig:
 def build_translator(
     conn: sqlite3.Connection, provider_id: str
 ) -> tuple[ProviderConfig, Translator]:
-    config = _config(conn, provider_id)
+    config = _config(conn, provider_id, ProviderRole.translation)
     return config, build_translator_for_config(config)
 
 
 def build_tts(conn: sqlite3.Connection, provider_id: str) -> tuple[ProviderConfig, TTSProvider]:
-    config = _config(conn, provider_id)
+    config = _config(conn, provider_id, ProviderRole.tts)
     return config, build_tts_for_config(config)

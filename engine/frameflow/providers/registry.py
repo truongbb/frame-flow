@@ -8,11 +8,17 @@ from dataclasses import dataclass
 import httpx
 
 from frameflow.domain.localization import ProviderConfig
-from frameflow.providers.base import AdapterCapabilities, Translator, TTSProvider
+from frameflow.providers.base import (
+    AdapterCapabilities,
+    ProviderAvailability,
+    Translator,
+    TTSProvider,
+)
 
 AdapterBuilder = Callable[[ProviderConfig, str, httpx.Timeout], Translator | TTSProvider]
 # Returns field errors keyed by option name (empty when valid).
 OptionValidator = Callable[[Mapping[str, str]], dict[str, list[str]]]
+AvailabilityCheck = Callable[[ProviderConfig], ProviderAvailability]
 
 
 @dataclass(frozen=True)
@@ -21,6 +27,8 @@ class AdapterSpec:
     capabilities: AdapterCapabilities
     build: AdapterBuilder  # (config, secret, timeout)
     validate_options: OptionValidator | None = None
+    # Keyless local adapters report readiness instead of a key (R2-2).
+    availability: AvailabilityCheck | None = None
 
 
 class ProviderRegistry:

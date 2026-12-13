@@ -9,13 +9,14 @@ from frameflow.db.repositories.artifacts import get_artifact
 from frameflow.db.repositories.localization import (
     find_ready_artifact,
     find_voice_artifact,
-    get_provider_config,
+    get_effective_provider_config,
 )
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.voice_tracks import get_voice_track
 from frameflow.domain.artifact import Artifact, VoiceArtifact
 from frameflow.domain.enums import ArtifactStatus, VoiceArtifactStatus
+from frameflow.domain.localization import ProviderRole
 from frameflow.domain.segment import Segment
 from frameflow.domain.voice_track import voice_track_config_hash
 from frameflow.errors import NotFound
@@ -60,7 +61,11 @@ def check_voice_dependencies(
     )
     enabled = [s for s in active if s.voice_enabled]
     settings = source.localization_settings
-    config = get_provider_config(conn, settings.voice.provider) if settings else None
+    config = (
+        get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
+        if settings
+        else None
+    )
     if settings is None or config is None:
         return VoiceDependencyReport(source.id, missing_segment_ids=[s.id for s in enabled])
     duration = source_duration_ms(source.duration_ms, active)

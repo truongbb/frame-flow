@@ -740,10 +740,25 @@ export interface components {
             billing_unit: string;
             /** Default Model */
             default_model: string | null;
+            /**
+             * Local
+             * @default false
+             */
+            local: boolean;
             /** Max Segments Per Request */
             max_segments_per_request: number | null;
             /** Option Keys */
             option_keys: string[];
+            /**
+             * Requires Key
+             * @default true
+             */
+            requires_key: boolean;
+            /**
+             * Requires Reference
+             * @default false
+             */
+            requires_reference: boolean;
             role: components["schemas"]["ProviderRole"];
             /** Supports Idempotency Key */
             supports_idempotency_key: boolean;
@@ -778,7 +793,7 @@ export interface components {
          * ArtifactKind
          * @enum {string}
          */
-        ArtifactKind: "source" | "proxy" | "thumbnail" | "vocals" | "background" | "extraction" | "translation" | "voice" | "voice_track" | "subtitle" | "watermark" | "font" | "snapshot" | "render" | "manifest";
+        ArtifactKind: "source" | "proxy" | "thumbnail" | "vocals" | "background" | "extraction" | "translation" | "voice" | "voice_track" | "subtitle" | "watermark" | "font" | "snapshot" | "render" | "manifest" | "voice_reference";
         /**
          * ArtifactStatus
          * @enum {string}
@@ -1171,7 +1186,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -1857,12 +1872,14 @@ export interface components {
             sha256: string;
             /** Size Bytes */
             size_bytes: number;
+            /** Transcript */
+            transcript?: string | null;
         };
         /**
          * PresetAssetKind
          * @enum {string}
          */
-        PresetAssetKind: "watermark" | "font";
+        PresetAssetKind: "watermark" | "font" | "voice_reference";
         /** PresetUpdate */
         PresetUpdate: {
             /** Expected Revision */
@@ -2010,6 +2027,18 @@ export interface components {
             /** Root Path */
             root_path: string;
         };
+        /**
+         * ProviderAvailability
+         * @description Cheap readiness of a keyless local adapter (never imports torch on an API thread).
+         */
+        ProviderAvailability: {
+            /** Available */
+            available: boolean;
+            /** Detail */
+            detail?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
         /** ProviderCredentialPut */
         ProviderCredentialPut: {
             /**
@@ -2066,6 +2095,7 @@ export interface components {
         ProviderSettingsView: {
             /** Adapter */
             adapter: string;
+            availability?: components["schemas"]["ProviderAvailability"] | null;
             /** Billing Unit */
             billing_unit: string;
             capabilities: components["schemas"]["AdapterCapabilities"];
@@ -2528,7 +2558,7 @@ export interface components {
             prompt_revision: number;
             /**
              * Provider
-             * @default local
+             * @default ollama
              */
             provider: string;
             /**
@@ -2572,7 +2602,7 @@ export interface components {
             model: string;
             /**
              * Provider
-             * @default local
+             * @default f5
              */
             provider: string;
             /**

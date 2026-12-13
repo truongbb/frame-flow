@@ -87,6 +87,19 @@ class AdapterCapabilities(DomainModel):
     default_model: str | None
     voices: list[VoiceOption]
     max_segments_per_request: int | None
+    # Local adapters never leave the machine (loopback at most) and never bill.
+    local: bool = False
+    requires_key: bool = True
+    # Voice adapters that clone a user-supplied reference voice (with its transcript).
+    requires_reference: bool = False
+
+
+class ProviderAvailability(DomainModel):
+    """Cheap readiness of a keyless local adapter (never imports torch on an API thread)."""
+
+    available: bool
+    reason: str | None = None  # stable code such as LOCAL_PROVIDER_UNAVAILABLE
+    detail: str | None = None
 
 
 class Translator(Protocol):

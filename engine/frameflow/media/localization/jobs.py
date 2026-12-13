@@ -102,3 +102,6 @@ def install_localization(ctx: AppContext) -> None:
             )
         )
     register_localization_handlers()
+    from frameflow.media.localization.provider_settings import seed_default_providers
+
+    seed_default_providers(ctx.db)

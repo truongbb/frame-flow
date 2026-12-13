@@ -13,6 +13,7 @@ from frameflow.api.schemas.localization import (
 from frameflow.db.repositories.localization import (
     delete_spend_limit,
     get_provider_config,
+    insert_provider_config_if_missing,
     list_provider_configs,
     replace_provider_configs,
 )
@@ -21,13 +22,52 @@ from frameflow.db.repositories.spend_limits import get_spend_limit, put_spend_li
 from frameflow.domain.localization import ProviderConfig
 from frameflow.domain.provider import SpendLimit
 from frameflow.domain.time import local_day_start_utc
-from frameflow.errors import NotFound, ValidationFailed
+from frameflow.errors import ErrorCode, FrameFlowError, NotFound, ValidationFailed
 from frameflow.logging.redaction import register_secret
+from frameflow.providers.base import ProviderAvailability
 from frameflow.providers.registry import AdapterSpec
 from frameflow.providers.runtime import current_localization_runtime, provider_key_name
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
+    from frameflow.db.connection import Database
+
+OLLAMA_ADAPTER = "ollama_local"
+F5_ADAPTER = "f5_local"
+DEFAULT_OLLAMA_MODEL = "qwen3:8b"
+DEFAULT_F5_MODEL = "f5-tts-vi-vivoice"
+
+
+def seed_default_providers(db: Database) -> list[str]:
+    """Insert each missing default local provider by ID; existing rows are never touched."""
+    from frameflow.domain.localization import (
+        DEFAULT_TRANSLATION_PROVIDER_ID,
+        DEFAULT_TTS_PROVIDER_ID,
+        ProviderRole,
+    )
+
+    seeded: list[str] = []
+    with db.transaction() as tx:
+        for provider_id, role, adapter, model in (
+            (
+                DEFAULT_TRANSLATION_PROVIDER_ID,
+                ProviderRole.translation,
+                OLLAMA_ADAPTER,
+                DEFAULT_OLLAMA_MODEL,
+            ),
+            (DEFAULT_TTS_PROVIDER_ID, ProviderRole.tts, F5_ADAPTER, DEFAULT_F5_MODEL),
+        ):
+            config = ProviderConfig(
+                provider_id=provider_id,
+                role=role,
+                adapter=adapter,
+                model=model,
+                options={},
+                updated_at=tx.now_iso,
+            )
+            if insert_provider_config_if_missing(tx, config):
+                seeded.append(provider_id)
+    return seeded
 
 
 def _key_present(provider_id: str) -> bool:
@@ -40,6 +80,17 @@ def _key_present(provider_id: str) -> bool:
     return bool(value)
 
 
+def _availability(spec: AdapterSpec, config: ProviderConfig) -> ProviderAvailability | None:
+    if spec.availability is None:
+        return None
+    try:
+        return spec.availability(config)
+    except Exception:  # noqa: BLE001 - a failing probe reads as unavailable
+        return ProviderAvailability(
+            available=False, reason=ErrorCode.LOCAL_PROVIDER_UNAVAILABLE, detail="Probe failed"
+        )
+
+
 def provider_settings_view(ctx: AppContext) -> ProviderSettingsResponse:
     runtime = current_localization_runtime()
     conn = ctx.db.connection()
@@ -50,7 +101,8 @@ def provider_settings_view(ctx: AppContext) -> ProviderSettingsResponse:
             spec = runtime.registry.get(config.adapter)
         except KeyError:
             continue  # adapter no longer available; settings stay stored but are not offered
-        limit = get_spend_limit(conn, config.provider_id)
+        keyless = not spec.capabilities.requires_key
+        limit = None if spec.capabilities.local else get_spend_limit(conn, config.provider_id)
         views.append(
             ProviderSettingsView(
                 provider_id=config.provider_id,
@@ -61,9 +113,10 @@ def provider_settings_view(ctx: AppContext) -> ProviderSettingsResponse:
                 unit_price=limit.unit_price if limit else None,
                 daily_cap=limit.daily_cap if limit else None,
                 billing_unit=spec.capabilities.billing_unit,
-                key_present=_key_present(config.provider_id),
+                key_present=False if keyless else _key_present(config.provider_id),
                 capabilities=spec.capabilities,
                 usage_today=spend_usage(conn, config.provider_id, day_start),
+                availability=_availability(spec, config),
             )
         )
     return ProviderSettingsResponse(
@@ -96,6 +149,13 @@ def replace_provider_settings(ctx: AppContext, body: ProviderSettingsPut) -> lis
         unknown = sorted(set(item.options) - set(spec.capabilities.option_keys))
         for key in unknown:
             errors.setdefault(f"{path}.options.{key}", []).append("Unknown option")
+        if spec.capabilities.local:
+            # Local adapters never bill: no price, no cap, no SpendLimit row.
+            for name in ("unit_price", "daily_cap"):
+                if getattr(item, name) is not None:
+                    errors.setdefault(f"{path}.{name}", []).append(
+                        "Local providers have no price or cap"
+                    )
         if not unknown and spec.validate_options is not None:
             for key, messages in spec.validate_options(item.options).items():
                 errors.setdefault(f"{path}.options.{key}", []).extend(messages)
@@ -152,8 +212,20 @@ def replace_provider_settings(ctx: AppContext, body: ProviderSettingsPut) -> lis
 
 
 def _require_provider(ctx: AppContext, provider_id: str) -> None:
-    if get_provider_config(ctx.db.connection(), provider_id) is None:
+    config = get_provider_config(ctx.db.connection(), provider_id)
+    if config is None:
         raise NotFound("Provider not found")
+    try:
+        spec = current_localization_runtime().registry.get(config.adapter)
+    except KeyError:
+        return
+    if not spec.capabilities.requires_key:
+        raise FrameFlowError(
+            ErrorCode.VALIDATION_FAILED,
+            "This provider runs locally and uses no key",
+            status_code=409,
+            details={"provider_id": provider_id, "reason": "keyless_adapter"},
+        )
 
 
 def put_provider_credential(

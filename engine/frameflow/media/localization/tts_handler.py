@@ -22,10 +22,10 @@ from frameflow.db.repositories.artifacts import insert_artifact, mark_artifacts_
 from frameflow.db.repositories.localization import (
     find_ready_artifact,
     find_voice_artifact,
+    get_effective_provider_config,
     get_localization_promotion,
     get_localization_run,
     get_or_create_localization_run,
-    get_provider_config,
     get_translation_cache,
     put_localization_promotion,
     put_translation_cache,
@@ -154,11 +154,13 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     settings = source.localization_settings
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
-    voice_config = get_provider_config(conn, settings.voice.provider)
+    voice_config = get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
     if voice_config is None:
         raise ProviderNotConfigured(provider_id=settings.voice.provider, reason="unknown_provider")
     adapter_spec_for(voice_config, ProviderRole.tts)
-    translation_config = get_provider_config(conn, settings.translation_profile.provider)
+    translation_config = get_effective_provider_config(
+        conn, settings.translation_profile.provider, ProviderRole.translation
+    )
     if source.active_extraction_id is None:
         raise DependenciesStale(
             "The source has no active segments", details={"affected_ids": [source.id]}

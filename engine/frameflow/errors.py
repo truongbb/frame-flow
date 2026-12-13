@@ -78,6 +78,11 @@ class ErrorCode(StrEnum):
     ENCODER_UNAVAILABLE = "ENCODER_UNAVAILABLE"
     WORKER_LOCKED = "WORKER_LOCKED"
     PROJECT_BUSY = "PROJECT_BUSY"
+    # Local providers: Ollama translation, F5-TTS voice
+    LOCAL_PROVIDER_UNAVAILABLE = "LOCAL_PROVIDER_UNAVAILABLE"
+    LOCAL_MODEL_MISSING = "LOCAL_MODEL_MISSING"
+    TTS_LOCAL_OOM = "TTS_LOCAL_OOM"
+    TTS_LOCAL_FAILED = "TTS_LOCAL_FAILED"
 
 
 class FrameFlowError(Exception):
@@ -477,3 +482,37 @@ class EncoderUnavailable(FrameFlowError):
 class WorkerLocked(FrameFlowError):
     def __init__(self, message: str = "Another FrameFlow worker is using this app data") -> None:
         super().__init__(ErrorCode.WORKER_LOCKED, message, status_code=409)
+
+
+# --- Local providers ---
+
+
+class LocalProviderUnavailable(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "The local provider is not available",
+        **kwargs: Unpack[ErrorDiagnosticOptions],
+    ) -> None:
+        super().__init__(ErrorCode.LOCAL_PROVIDER_UNAVAILABLE, message, status_code=503, **kwargs)
+
+
+class LocalModelMissing(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "The local model is not installed",
+        **kwargs: Unpack[ErrorDiagnosticOptions],
+    ) -> None:
+        super().__init__(ErrorCode.LOCAL_MODEL_MISSING, message, status_code=409, **kwargs)
+
+
+class TtsLocalOom(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "Local voice generation ran out of memory; close other apps and retry",
+    ) -> None:
+        super().__init__(ErrorCode.TTS_LOCAL_OOM, message, status_code=503)
+
+
+class TtsLocalFailed(FrameFlowError):
+    def __init__(self, message: str = "Local voice generation failed") -> None:
+        super().__init__(ErrorCode.TTS_LOCAL_FAILED, message, status_code=500)

@@ -19,9 +19,9 @@ from frameflow.db.connection import Transaction
 from frameflow.db.editor_revision import attach_segment_result
 from frameflow.db.repositories.artifacts import insert_artifact
 from frameflow.db.repositories.localization import (
+    get_effective_provider_config,
     get_localization_promotion,
     get_or_create_localization_run,
-    get_provider_config,
     get_translation_cache,
     put_localization_promotion,
     put_translation_cache,
@@ -111,7 +111,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
     profile = settings.translation_profile
-    config = get_provider_config(conn, profile.provider)
+    config = get_effective_provider_config(conn, profile.provider, ProviderRole.translation)
     if config is None:
         raise ProviderNotConfigured(provider_id=profile.provider, reason="unknown_provider")
     spec = adapter_spec_for(config, ProviderRole.translation)

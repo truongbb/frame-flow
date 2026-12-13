@@ -25,6 +25,9 @@ NEEDS_USER_ACTION_CODES: frozenset[ErrorCode] = frozenset(
         ErrorCode.ENCODER_UNAVAILABLE,
         ErrorCode.FFMPEG_UNAVAILABLE,
         ErrorCode.MODEL_NOT_INSTALLED,
+        ErrorCode.LOCAL_PROVIDER_UNAVAILABLE,
+        ErrorCode.LOCAL_MODEL_MISSING,
+        ErrorCode.TTS_LOCAL_OOM,
     }
 )
 

@@ -31,6 +31,20 @@ class ProviderConfig(DomainModel):
 
 DEFAULT_MODEL_SENTINEL = "default"
 
+# Free local providers seeded at startup by ID (never overwriting an existing row).
+DEFAULT_TRANSLATION_PROVIDER_ID = "ollama"
+DEFAULT_TTS_PROVIDER_ID = "f5"
+# The pre-local default that never resolved to a provider row (R3 legacy placeholder).
+LEGACY_PROVIDER_PLACEHOLDER = "local"
+
+
+def default_provider_id(role: ProviderRole) -> str:
+    return (
+        DEFAULT_TRANSLATION_PROVIDER_ID
+        if role == ProviderRole.translation
+        else DEFAULT_TTS_PROVIDER_ID
+    )
+
 
 def effective_model(selected: str | None, config_model: str | None) -> str | None:
     """A source/preset model selection wins over the provider-level default model."""
