@@ -1025,7 +1025,8 @@
           "CPU_ENCODER_FALLBACK",
           "CUDA_UNAVAILABLE",
           "CREDENTIALS_DIR_NOT_PRIVATE",
-          "RUNTIME_NOT_UTF8"
+          "RUNTIME_NOT_UTF8",
+          "LOCAL_PROVIDER_UNAVAILABLE"
         ],
         "title": "DiagnosticCode",
         "type": "string"
@@ -1049,7 +1050,9 @@
               "gpu",
               "storage",
               "security",
-              "runtime"
+              "runtime",
+              "translation",
+              "tts"
             ],
             "title": "Area",
             "type": "string"

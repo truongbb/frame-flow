@@ -1093,7 +1093,7 @@ export interface components {
          * DiagnosticCode
          * @enum {string}
          */
-        DiagnosticCode: "FFMPEG_MISSING" | "FFPROBE_MISSING" | "FFMPEG_INTEGRITY_FAILED" | "YTDLP_MISSING" | "BACKEND_UNAVAILABLE" | "NO_MODELS_INSTALLED" | "MODELS_DIR_UNWRITABLE" | "DISK_SPACE_LOW" | "ENCODER_UNAVAILABLE" | "CPU_ENCODER_FALLBACK" | "CUDA_UNAVAILABLE" | "CREDENTIALS_DIR_NOT_PRIVATE" | "RUNTIME_NOT_UTF8";
+        DiagnosticCode: "FFMPEG_MISSING" | "FFPROBE_MISSING" | "FFMPEG_INTEGRITY_FAILED" | "YTDLP_MISSING" | "BACKEND_UNAVAILABLE" | "NO_MODELS_INSTALLED" | "MODELS_DIR_UNWRITABLE" | "DISK_SPACE_LOW" | "ENCODER_UNAVAILABLE" | "CPU_ENCODER_FALLBACK" | "CUDA_UNAVAILABLE" | "CREDENTIALS_DIR_NOT_PRIVATE" | "RUNTIME_NOT_UTF8" | "LOCAL_PROVIDER_UNAVAILABLE";
         /** DiagnosticIssue */
         DiagnosticIssue: {
             /** Action */
@@ -1102,7 +1102,7 @@ export interface components {
              * Area
              * @enum {string}
              */
-            area: "ffmpeg" | "yt-dlp" | "ocr" | "asr" | "separation" | "models" | "encoder" | "gpu" | "storage" | "security" | "runtime";
+            area: "ffmpeg" | "yt-dlp" | "ocr" | "asr" | "separation" | "models" | "encoder" | "gpu" | "storage" | "security" | "runtime" | "translation" | "tts";
             code: components["schemas"]["DiagnosticCode"];
             /**
              * Severity

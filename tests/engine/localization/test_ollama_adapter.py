@@ -325,6 +325,14 @@ def test_real_ollama_translates_one_chunk(
             ],
         )
     src, segs = localized_source([(0, 2000, "馒头刚蒸好"), (2500, 4500, "吃饭了")])
+    from frameflow.db.repositories.sources import get_source_video, set_localization_settings
+
+    with app_db.transaction() as tx:
+        settings = get_source_video(tx.conn, src.id).localization_settings
+        profile = settings.translation_profile.model_copy(update={"model": "default"})
+        set_localization_settings(
+            tx, src.id, settings.model_copy(update={"translation_profile": profile})
+        )
     job = new_translate_job(app_db, src, refs(segs))
     outcome = run_job(job.id)
     assert outcome.state == "completed", outcome

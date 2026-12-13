@@ -1,4 +1,5 @@
 """Native runtime build pipeline, gated by the recorded Phase-0 mechanism."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,7 +21,7 @@ from pins import TARGETS, load_pins, stage_artifact
 
 Mechanism = Literal["pyinstaller", "pbs-uv"]
 RUNTIME_MANIFEST_SCHEMA_VERSION = 1
-ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers"}
+ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers", "tts-local"}
 
 
 class BuildConfigUndecided(ValueError):
@@ -50,11 +51,15 @@ def load_build_config(path: Path) -> BuildConfig:
     mechanism = runtime.get("mechanism")
     decision = runtime.get("decision_ref", "")
     if mechanism == "undecided" or not isinstance(decision, str) or not decision.strip():
-        raise BuildConfigUndecided("Record Packaging mechanism in docs/phase-1-feasibility-results.md and copy the exact line to decision_ref")
+        raise BuildConfigUndecided(
+            "Record Packaging mechanism in docs/phase-1-feasibility-results.md and copy the exact line to decision_ref"
+        )
     if mechanism not in {"pyinstaller", "pbs-uv"}:
         raise ValueError(f"Unknown mechanism: {mechanism!r}")
     if decision.strip() != f"Packaging mechanism: {mechanism}":
-        raise BuildConfigUndecided("decision_ref must be the exact Packaging mechanism line from docs/phase-1-feasibility-results.md")
+        raise BuildConfigUndecided(
+            "decision_ref must be the exact Packaging mechanism line from docs/phase-1-feasibility-results.md"
+        )
     extras = runtime.get("extras", [])
     if not isinstance(extras, list) or any(not isinstance(extra, str) for extra in extras):
         raise ValueError("extras must be a list of strings")
@@ -83,11 +88,17 @@ def check_requirements_hashed(requirements_text: str) -> list[str]:
     bad = []
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith(("#", "--index-url ", "--extra-index-url ", "--find-links ")):
+        if not line or line.startswith(
+            ("#", "--index-url ", "--extra-index-url ", "--find-links ")
+        ):
             continue
         hashes = re.findall(r"--hash=sha256:([0-9a-f]{64})(?=\s|$)", line)
         requirement = re.split(r"\s+--hash=", line)[0].strip()
-        if not hashes or "==" not in requirement or requirement.startswith(("-", "http:", "https:", "file:")):
+        if (
+            not hashes
+            or "==" not in requirement
+            or requirement.startswith(("-", "http:", "https:", "file:"))
+        ):
             bad.append(requirement)
     return bad
 
@@ -103,7 +114,17 @@ def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict
         executable = "runtime/python/python.exe" if windows else "runtime/python/bin/python3"
         sidecar = [executable, "-I", "-X", "utf8", "-m", "frameflow.sidecar"]
         cli = [*sidecar[:-1], "frameflow"]
-    return {"schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION, "mechanism": config.mechanism, "target": target, "app_version": app_version, "sidecar_argv": sidecar, "cli_argv": cli, "ffmpeg_dir": "ffmpeg", "bundled_tools_dir": "tools", "env": {"FRAMEFLOW_RUNTIME_MECHANISM": config.mechanism}}
+    return {
+        "schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION,
+        "mechanism": config.mechanism,
+        "target": target,
+        "app_version": app_version,
+        "sidecar_argv": sidecar,
+        "cli_argv": cli,
+        "ffmpeg_dir": "ffmpeg",
+        "bundled_tools_dir": "tools",
+        "env": {"FRAMEFLOW_RUNTIME_MECHANISM": config.mechanism},
+    }
 
 
 MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
@@ -122,9 +143,22 @@ def adhoc_sign_unsigned_macho(root: Path, *, run=subprocess.run) -> list[Path]:
         with path.open("rb") as f:
             if f.read(4) not in MACHO_MAGICS:
                 continue
-        if run(["codesign", "--verify", "--strict", str(path)], check=False, capture_output=True, text=True).returncode == 0:
+        if (
+            run(
+                ["codesign", "--verify", "--strict", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).returncode
+            == 0
+        ):
             continue
-        run(["codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True, text=True)
+        run(
+            ["codesign", "--force", "--sign", "-", str(path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         signed.append(path)
     return signed
 
@@ -135,47 +169,110 @@ def _run(args: list[str], repo_root: Path, *, env: Mapping[str, str] | None = No
 
 def verify_wheel_resources(wheel: Path, repo_root: Path) -> None:
     package = repo_root / "engine/frameflow"
-    expected = {p.relative_to(repo_root / "engine").as_posix() for p in (package / "db/migrations").glob("*.sql")}
-    expected |= {"frameflow/media/render/fonts/NotoSans-Regular.ttf", "frameflow/media/render/fonts/OFL.txt"}
+    expected = {
+        p.relative_to(repo_root / "engine").as_posix()
+        for p in (package / "db/migrations").glob("*.sql")
+    }
+    expected |= {
+        "frameflow/media/render/fonts/NotoSans-Regular.ttf",
+        "frameflow/media/render/fonts/OFL.txt",
+    }
     with zipfile.ZipFile(wheel) as archive:
         missing = expected - set(archive.namelist())
         if missing:
             raise ValueError(f"Wheel missing package resources: {sorted(missing)}")
 
 
-def build_runtime(config: BuildConfig, target: str, *, repo_root: Path, resources_dir: Path, build_dir: Path) -> Path:
+def build_runtime(
+    config: BuildConfig, target: str, *, repo_root: Path, resources_dir: Path, build_dir: Path
+) -> Path:
     if target != host_target():
         raise CrossTargetRefused(f"Target {target} does not match build host {host_target()}")
     if config.mechanism not in {"pyinstaller", "pbs-uv"}:
         raise BuildConfigUndecided("Record the Phase-0 packaging mechanism first")
     ledger = (repo_root / "docs/phase-1-feasibility-results.md").read_text(encoding="utf-8")
     if config.decision_ref not in ledger.splitlines():
-        raise BuildConfigUndecided("decision_ref is not recorded in docs/phase-1-feasibility-results.md")
-    repo_root, resources_dir, build_dir = repo_root.resolve(), resources_dir.resolve(), build_dir.resolve()
-    if resources_dir == repo_root or build_dir == repo_root or not resources_dir.is_relative_to(repo_root) or not build_dir.is_relative_to(repo_root) or resources_dir.is_relative_to(build_dir) or build_dir.is_relative_to(resources_dir):
-        raise ValueError("Build and resources directories must be separate descendants of the repository")
-    pins = load_pins(repo_root / "packaging/pins", target, names=("ffmpeg", "yt-dlp", "python-runtime") if config.mechanism == "pbs-uv" else ("ffmpeg", "yt-dlp"))
+        raise BuildConfigUndecided(
+            "decision_ref is not recorded in docs/phase-1-feasibility-results.md"
+        )
+    repo_root, resources_dir, build_dir = (
+        repo_root.resolve(),
+        resources_dir.resolve(),
+        build_dir.resolve(),
+    )
+    if (
+        resources_dir == repo_root
+        or build_dir == repo_root
+        or not resources_dir.is_relative_to(repo_root)
+        or not build_dir.is_relative_to(repo_root)
+        or resources_dir.is_relative_to(build_dir)
+        or build_dir.is_relative_to(resources_dir)
+    ):
+        raise ValueError(
+            "Build and resources directories must be separate descendants of the repository"
+        )
+    pins = load_pins(
+        repo_root / "packaging/pins",
+        target,
+        names=("ffmpeg", "yt-dlp", "python-runtime")
+        if config.mechanism == "pbs-uv"
+        else ("ffmpeg", "yt-dlp"),
+    )
     pyinstaller_reqs = repo_root / "packaging/pyinstaller/requirements-pyinstaller.txt"
-    if config.mechanism == "pyinstaller" and check_requirements_hashed(pyinstaller_reqs.read_text()):
-        raise BuildConfigUndecided("PyInstaller requirements must be hash-pinned from the Phase-0 decision")
+    if config.mechanism == "pyinstaller" and check_requirements_hashed(
+        pyinstaller_reqs.read_text()
+    ):
+        raise BuildConfigUndecided(
+            "PyInstaller requirements must be hash-pinned from the Phase-0 decision"
+        )
     runtime = resources_dir / "runtime"
     shutil.rmtree(runtime, ignore_errors=True)
     runtime.mkdir(parents=True)
     build_dir.mkdir(parents=True, exist_ok=True)
     requirements = build_dir / "requirements.lock.txt"
-    _run(["uv", "export", "--frozen", "--no-dev", "--no-emit-project", *[arg for extra in config.extras for arg in ("--extra", extra)], "--format", "requirements-txt", "-o", str(requirements)], repo_root)
+    _run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--no-dev",
+            "--no-emit-project",
+            *[arg for extra in config.extras for arg in ("--extra", extra)],
+            "--format",
+            "requirements-txt",
+            "-o",
+            str(requirements),
+        ],
+        repo_root,
+    )
     bad = check_requirements_hashed(requirements.read_text(encoding="utf-8"))
     if bad:
         raise ValueError(f"Unhashed runtime requirements: {bad}")
     windows = target == "x86_64-pc-windows-msvc"
     if config.mechanism == "pbs-uv":
-        stage_artifact(next(p for p in pins if p.name == "python-runtime"), cache_dir=build_dir / "cache", resources_dir=resources_dir)
+        stage_artifact(
+            next(p for p in pins if p.name == "python-runtime"),
+            cache_dir=build_dir / "cache",
+            resources_dir=resources_dir,
+        )
         python = runtime / ("python/python.exe" if windows else "python/bin/python3")
     else:
         venv = build_dir / "venv"
         _run(["uv", "venv", str(venv), "--python", "3.12"], repo_root)
         python = venv / ("Scripts/python.exe" if windows else "bin/python")
-    install = ["uv", "pip", "install", "--python", str(python), "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(requirements)]
+    install = [
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        str(python),
+        "--require-hashes",
+        "--no-deps",
+        "--only-binary",
+        ":all:",
+        "-r",
+        str(requirements),
+    ]
     if config.mechanism == "pbs-uv":
         install.extend(("--compile-bytecode", "--no-cache"))
     else:
@@ -189,24 +286,76 @@ def build_runtime(config: BuildConfig, target: str, *, repo_root: Path, resource
     if len(wheels) != 1:
         raise ValueError("Expected exactly one newly built FrameFlow wheel")
     verify_wheel_resources(wheels[0], repo_root)
-    _run(["uv", "pip", "install", "--python", str(python), "--no-deps", *(["--compile-bytecode"] if config.mechanism == "pbs-uv" else []), str(wheels[0])], repo_root)
+    _run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(python),
+            "--no-deps",
+            *(["--compile-bytecode"] if config.mechanism == "pbs-uv" else []),
+            str(wheels[0]),
+        ],
+        repo_root,
+    )
     packages = collect_package_notices(python)
     if config.mechanism == "pyinstaller":
         env = dict(os.environ, FRAMEFLOW_BUILD_EXTRAS=json.dumps(config.extras))
-        _run([str(python), "-m", "PyInstaller", str(repo_root / "packaging/pyinstaller/frameflow-sidecar.spec"), "--distpath", str(runtime), "--workpath", str(build_dir / "pyi-work"), "--noconfirm"], repo_root, env=env)
-    executable = resources_dir / cast(list[str], runtime_manifest(config, target, "0.1.0")["sidecar_argv"])[0]
+        _run(
+            [
+                str(python),
+                "-m",
+                "PyInstaller",
+                str(repo_root / "packaging/pyinstaller/frameflow-sidecar.spec"),
+                "--distpath",
+                str(runtime),
+                "--workpath",
+                str(build_dir / "pyi-work"),
+                "--noconfirm",
+            ],
+            repo_root,
+            env=env,
+        )
+    executable = (
+        resources_dir
+        / cast(list[str], runtime_manifest(config, target, "0.1.0")["sidecar_argv"])[0]
+    )
     if not executable.is_file():
         raise ValueError("Runtime build did not produce the manifest executable")
     ffmpeg = resources_dir / "ffmpeg" / ("ffmpeg.exe" if windows else "ffmpeg")
-    version = subprocess.run([str(ffmpeg), "-version"], check=True, capture_output=True, text=True).stdout
-    binary_notices = [BinaryNotice(p.name if p.name != "ffmpeg" else "FFmpeg", p.version, p.license, p.source_url, version if p.name == "ffmpeg" else "") for p in pins]
-    binary_notices.append(BinaryNotice("Python", "3.12", "PSF-2.0", "https://www.python.org/", "Runtime interpreter version is pinned in uv.lock or python-runtime.json"))
-    (resources_dir / "THIRD_PARTY_NOTICES.txt").write_text(render_notices(packages, binary_notices), encoding="utf-8")
+    version = subprocess.run(
+        [str(ffmpeg), "-version"], check=True, capture_output=True, text=True
+    ).stdout
+    binary_notices = [
+        BinaryNotice(
+            p.name if p.name != "ffmpeg" else "FFmpeg",
+            p.version,
+            p.license,
+            p.source_url,
+            version if p.name == "ffmpeg" else "",
+        )
+        for p in pins
+    ]
+    binary_notices.append(
+        BinaryNotice(
+            "Python",
+            "3.12",
+            "PSF-2.0",
+            "https://www.python.org/",
+            "Runtime interpreter version is pinned in uv.lock or python-runtime.json",
+        )
+    )
+    (resources_dir / "THIRD_PARTY_NOTICES.txt").write_text(
+        render_notices(packages, binary_notices), encoding="utf-8"
+    )
     if not windows:
         adhoc_sign_unsigned_macho(resources_dir)
     manifest = runtime / "manifest.json"
     app_version = tomllib.loads((repo_root / "pyproject.toml").read_text())["project"]["version"]
-    manifest.write_text(json.dumps(runtime_manifest(config, target, app_version), indent=2) + "\n", encoding="utf-8")
+    manifest.write_text(
+        json.dumps(runtime_manifest(config, target, app_version), indent=2) + "\n", encoding="utf-8"
+    )
     return manifest
 
 
@@ -217,7 +366,15 @@ def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     try:
         config = load_build_config(repo / "packaging/build-config.toml")
-        print(build_runtime(config, args.target, repo_root=repo, resources_dir=repo / "apps/desktop/src-tauri/resources", build_dir=repo / "packaging/build" / args.target))
+        print(
+            build_runtime(
+                config,
+                args.target,
+                repo_root=repo,
+                resources_dir=repo / "apps/desktop/src-tauri/resources",
+                build_dir=repo / "packaging/build" / args.target,
+            )
+        )
         return 0
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"{exc}\n")

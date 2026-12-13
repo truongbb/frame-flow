@@ -140,3 +140,26 @@ def test_adhoc_sign_signs_only_unsigned_macho(tmp_path: Path):
     assert ["codesign", "--force", "--sign", "-", str(unsigned)] in calls
     assert not any(str(text) in c for c in calls)
     assert not any(c[:2] == ["codesign", "--force"] and c[-1] == str(signed) for c in calls)
+
+
+def test_repository_build_config_bundles_the_local_voice_extra():
+    root = Path(__file__).resolve().parents[2]
+    config = load_build_config(root / "packaging" / "build-config.toml")
+    import build_runtime
+
+    assert "tts-local" in config.extras and "tts-local" in build_runtime.ALLOWED_EXTRAS
+
+
+def test_local_voice_extra_overrides_unused_upstream_dependencies():
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    extra = project["project"]["optional-dependencies"]["tts-local"]
+    assert "f5-tts==1.2.0" in extra
+    overrides = project["tool"]["uv"]["override-dependencies"]
+    removed = {o.split(";")[0].strip() for o in overrides if "python_version < '3'" in o}
+    assert removed == {"gradio", "bitsandbytes", "torchcodec", "transformers-stream-generator"}
+    lock = (root / "uv.lock").read_text(encoding="utf-8")
+    for name in removed:
+        assert f'[[package]]\nname = "{name}"' not in lock
