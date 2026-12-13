@@ -12,7 +12,7 @@ Integration branch: `feat/phase1-integration`. Local implementation and integrat
 
 ## Verification evidence
 
-`work/coordination/codex-final-check.log` records 1,188 engine tests passed, one skipped and one expected failure; 73 packaging tests passed; 223 UI tests passed; native 18 unit and 11 lifecycle tests passed. Ruff, mypy, generated API checks and TypeScript checks passed. ESLint reports warnings but no errors. This log predates final native review repairs; those require their own checks and an integrated rerun.
+`work/coordination/codex-final-integrated.log` records 1,188 engine tests passed, one skipped and one expected failure; 73 packaging tests passed; 226 UI tests passed; native 19 unit and 11 lifecycle tests passed. Ruff, mypy, generated API checks and TypeScript checks passed. ESLint reports warnings but no errors. Rust clippy with `-D warnings` also passed.
 
 Production UI build succeeded after configuring Vite's worker format as ES modules. Editor API integration tests exercise authenticated GET → split/save → persisted IDs → preview/ASS, rollback, revision conflicts and scope/authentication guards. These checks establish local code behavior, not installed WebView, Windows GPU or provider quality acceptance.
 
