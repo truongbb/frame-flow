@@ -69,3 +69,23 @@ def test_verify_accepts_ffmpeg_split_across_two_archives(tmp_path):
     assert verify_resources(resources, "aarch64-apple-darwin", pins) == []
     (resources / "ffmpeg/ffprobe").write_bytes(b"tampered")
     assert any("ffmpeg/ffprobe" in p for p in verify_resources(resources, "aarch64-apple-darwin", pins))
+
+
+def test_python_cookie_modules_are_allowed_but_cookie_credentials_are_not(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    for module in (
+        "runtime/python/lib/python3.12/http/cookies.py",
+        "runtime/python/lib/python3.12/http/__pycache__/cookies.cpython-312.pyc",
+        "runtime/python/lib/python3.12/site-packages/pip/_vendor/requests/cookies.py",
+    ):
+        (resources / module).parent.mkdir(parents=True, exist_ok=True)
+        (resources / module).write_bytes(b"# stdlib module")
+    assert verify_resources(resources, "aarch64-apple-darwin", pins) == []
+    for secret in ("tools/cookies.txt", "credentials/bilibili.cookies.enc"):
+        (resources / secret).parent.mkdir(parents=True, exist_ok=True)
+        (resources / secret).write_bytes(b"secret")
+    problems = verify_resources(resources, "aarch64-apple-darwin", pins)
+    assert {p for p in problems if p.startswith("forbidden file")} == {
+        "forbidden file: tools/cookies.txt",
+        "forbidden file: credentials/bilibili.cookies.enc",
+    }

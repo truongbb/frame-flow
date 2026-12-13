@@ -24,6 +24,19 @@ from pins import TARGETS, PinsInvalid, load_pins
 
 WINDOWS_MAX_REL_PATH = 160
 FORBIDDEN_GLOBS = ("*.db", "*.db-wal", "*cookies*", ".env", ".env.*", "*.sqlite")
+# Python source/bytecode named like a credential (the standard library's http/cookies.py,
+# vendored requests/cookies.py) ships in every python-build-standalone runtime; the
+# cookie rule targets credential files such as cookies.txt or *.cookies.enc.
+CODE_SUFFIXES = (".py", ".pyc", ".pyi")
+
+
+def _forbidden(name: str, rel: str) -> bool:
+    for pattern in FORBIDDEN_GLOBS:
+        if pattern == "*cookies*" and name.endswith(CODE_SUFFIXES):
+            continue
+        if fnmatch(name, pattern) or fnmatch(rel, pattern):
+            return True
+    return False
 
 
 def _sha(path: Path) -> str:
@@ -114,7 +127,7 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
         if not path.is_file():
             continue
         rel = path.relative_to(resources).as_posix()
-        if any(fnmatch(path.name, pattern) or fnmatch(rel, pattern) for pattern in FORBIDDEN_GLOBS):
+        if _forbidden(path.name, rel):
             problems.append(f"forbidden file: {rel}")
         if target.startswith("x86_64-pc-windows") and len(rel) > WINDOWS_MAX_REL_PATH:
             problems.append(f"relative path exceeds {WINDOWS_MAX_REL_PATH}: {rel}")
