@@ -129,7 +129,7 @@ def build_runtime(config: BuildConfig, target: str, *, repo_root: Path, resource
     if config.decision_ref not in ledger.splitlines():
         raise BuildConfigUndecided("decision_ref is not recorded in docs/phase-1-feasibility-results.md")
     repo_root, resources_dir, build_dir = repo_root.resolve(), resources_dir.resolve(), build_dir.resolve()
-    if resources_dir == repo_root or not resources_dir.is_relative_to(repo_root) or not build_dir.is_relative_to(repo_root):
+    if resources_dir == repo_root or build_dir == repo_root or not resources_dir.is_relative_to(repo_root) or not build_dir.is_relative_to(repo_root) or resources_dir.is_relative_to(build_dir) or build_dir.is_relative_to(resources_dir):
         raise ValueError("Build and resources directories must be separate descendants of the repository")
     pins = load_pins(repo_root / "packaging/pins", target, names=("ffmpeg", "yt-dlp", "python-runtime") if config.mechanism == "pbs-uv" else ("ffmpeg", "yt-dlp"))
     pyinstaller_reqs = repo_root / "packaging/pyinstaller/requirements-pyinstaller.txt"

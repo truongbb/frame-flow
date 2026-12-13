@@ -27,6 +27,7 @@ def good_tree(tmp_path: Path, target: str):
     python.parent.mkdir(parents=True)
     python.write_bytes(b"python")
     python.chmod(0o755)
+    (pins / "python-runtime.json").write_text(json.dumps({"name":"python-runtime","version":"1","license":"PSF-2.0","source_url":"https://example/python","targets":{target:{"url":"https://example/python","sha256":"a"*64,"kind":"archive","extract_all_to":"runtime","files":[{"dest":python.relative_to(resources).as_posix(),"archive_member":"python","sha256":digest(python)}]}}}))
     (resources / "runtime/manifest.json").write_text(json.dumps(runtime_manifest(config,target,"1")))
     (resources / "ffmpeg/PINS.json").write_text(json.dumps({"version":"1", "ffmpeg":{"sha256":digest(ff)}, "ffprobe":{"sha256":digest(fp)}}))
     (resources / "tools/yt-dlp.json").write_text(json.dumps({"version":"1", "sha256":digest(yt)}))
@@ -44,3 +45,15 @@ def test_verify_good_tree_and_hash_mismatch(tmp_path):
 def test_scrubbed_env_drops_python_path(tmp_path):
     env=scrubbed_env({"PATH":"/bad","PYTHONPATH":"/x","HOME":"/Users/u"},target="aarch64-apple-darwin",resources=tmp_path,app_data=tmp_path/"ad",models_dir=tmp_path/"m",token="t"*43)
     assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" and "PYTHONPATH" not in env
+
+
+def test_pbs_verifies_tampered_python_runtime(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    pin = pins / "python-runtime.json"
+    python = resources / "runtime/python/bin/python3"
+    digest = hashlib.sha256(python.read_bytes()).hexdigest()
+    pin.write_text(json.dumps({"name": "python-runtime", "version": "1", "license": "PSF-2.0", "source_url": "https://example/python", "targets": {"aarch64-apple-darwin": {"url": "https://example/python", "sha256": "a" * 64, "kind": "archive", "extract_all_to": "runtime", "files": [{"dest": "runtime/python/bin/python3", "archive_member": "python", "sha256": digest}]}}}))
+    (resources / "runtime/python/bin/python3").write_bytes(b"tampered")
+    from verify_bundle import verify_resources
+    problems = verify_resources(resources, "aarch64-apple-darwin", pins)
+    assert any("runtime/python/bin/python3" in problem and "sha256" in problem for problem in problems)
