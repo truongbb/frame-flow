@@ -30,7 +30,7 @@ frameflow = "frameflow.__main__:main"
 # Engines are pinned from the Phase-0 ledger once selected; OpenCV/NumPy drive OCR sampling.
 ocr = ["opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "rapidocr-onnxruntime>=1.4,<2"]
 asr = ["faster-whisper>=1.1,<2"]
-separation = ["torch>=2.5,<3", "torchaudio>=2.5,<3"]
+separation = ["torch>=2.5,<3", "torchaudio>=2.5,<3", "numpy>=1.26,<3"]
 providers = []
 dev = [
     "pytest>=8,<10",

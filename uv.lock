@@ -388,6 +388,7 @@ ocr = [
     { name = "rapidocr-onnxruntime" },
 ]
 separation = [
+    { name = "numpy" },
     { name = "torch" },
     { name = "torchaudio" },
 ]
@@ -405,6 +406,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'" },
     { name = "numpy", marker = "extra == 'dev'", specifier = ">=1.26,<3" },
     { name = "numpy", marker = "extra == 'ocr'", specifier = ">=1.26,<3" },
+    { name = "numpy", marker = "extra == 'separation'", specifier = ">=1.26,<3" },
     { name = "opencv-python-headless", marker = "extra == 'dev'", specifier = ">=4.10,<5" },
     { name = "opencv-python-headless", marker = "extra == 'ocr'", specifier = ">=4.10,<5" },
     { name = "pillow", specifier = ">=11,<13" },

@@ -6,14 +6,50 @@ the production model file and pins are not yet in the catalog.
 
 from __future__ import annotations
 
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from frameflow.jobs.handlers import CancelToken
 from frameflow.media.extraction.backends import DevicePreference, UsedModel
 from frameflow.media.models.catalog import ModelSpec
+
+if TYPE_CHECKING:
+    import numpy as np
+
+
+def read_wav_pcm16(path: Path) -> tuple[np.ndarray, int]:
+    """(float32 [channels, frames] in [-1, 1), rate) from a PCM16 WAV.
+
+    Stdlib + NumPy only: torchaudio 2.9+ load/save route through TorchCodec, which the
+    runtime does not ship. The engine always extracts pcm_s16le before separation.
+    """
+    import numpy as np
+
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ValueError(f"{path.name}: expected 16-bit PCM, got {8 * w.getsampwidth()}-bit")
+        channels, rate = w.getnchannels(), w.getframerate()
+        frames = w.readframes(w.getnframes())
+    samples = np.frombuffer(frames, dtype="<i2").reshape(-1, channels).T
+    return (samples.astype(np.float32) / 32768.0), rate
+
+
+def write_wav_pcm16(path: Path, audio: np.ndarray, rate: int) -> None:
+    """Write float audio ([channels, frames] or [frames]) as PCM16, clipping to [-1, 1]."""
+    import numpy as np
+
+    data = np.asarray(audio, dtype=np.float32)
+    if data.ndim == 1:
+        data = data[np.newaxis, :]
+    pcm = np.round(np.clip(data, -1.0, 1.0).T * 32767.0).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(data.shape[0])
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(np.ascontiguousarray(pcm).tobytes())
 
 
 @dataclass(frozen=True)
@@ -68,7 +104,8 @@ class TorchaudioHDemucsBackend:
         import torchaudio  # type: ignore[import-not-found]
 
         torch = self._torch
-        audio, rate = torchaudio.load(str(wav))
+        samples, rate = read_wav_pcm16(wav)
+        audio = torch.from_numpy(samples)
         if audio.shape[0] == 1:
             audio = audio.repeat(2, 1)
         target = self.SAMPLE_RATE
@@ -89,8 +126,8 @@ class TorchaudioHDemucsBackend:
         background = stems.sum(0) - vocals
         out_dir.mkdir(parents=True, exist_ok=True)
         result = SeparatedStems(out_dir / "vocals.wav", out_dir / "background.wav")
-        torchaudio.save(str(result.vocals), vocals, target)
-        torchaudio.save(str(result.background), background, target)
+        write_wav_pcm16(result.vocals, vocals.numpy(), target)
+        write_wav_pcm16(result.background, background.numpy(), target)
         return result
 
 
