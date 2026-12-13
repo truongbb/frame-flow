@@ -60,10 +60,7 @@ def test_preview_and_dependencies_follow_current_source_and_proxy_paths(
             "UPDATE artifacts SET created_at='2026-12-01T00:00:00.000Z' WHERE id IN (?,?)",
             (old_source.id, old_proxy.id),
         )
-    with patch("frameflow.services.editor.preview.build_preview_ass", return_value="ass"):
-        manifest = build_preview_manifest(
-            app_db.connection(), project=project, source_id=s.source.id
-        )
+    manifest = build_preview_manifest(app_db.connection(), project=project, source_id=s.source.id)
     assert manifest.source_media.artifact_id == current_source.id
     assert manifest.proxy_media.artifact_id == current_proxy.id
     assert manifest.playback.artifact_id == current_proxy.id
@@ -71,10 +68,7 @@ def test_preview_and_dependencies_follow_current_source_and_proxy_paths(
 
     with app_db.transaction() as tx:
         mark_artifacts_stale(tx, [current_source.id, current_proxy.id])
-    with patch("frameflow.services.editor.preview.build_preview_ass", return_value="ass"):
-        missing = build_preview_manifest(
-            app_db.connection(), project=project, source_id=s.source.id
-        )
+    missing = build_preview_manifest(app_db.connection(), project=project, source_id=s.source.id)
     assert missing.source_media is None and missing.proxy_media is None
     assert missing.playback is None and missing.dependencies.media == "missing"
     state = load_editor_state(app_db.connection(), project=project, source_id=s.source.id)
@@ -116,10 +110,7 @@ def test_preview_exposes_only_ready_project_font(
         )
         if availability == "stale":
             mark_artifacts_stale(tx, [font.id])
-    with patch("frameflow.services.editor.preview.build_preview_ass", return_value="ass"):
-        manifest = build_preview_manifest(
-            app_db.connection(), project=project, source_id=s.source.id
-        )
+    manifest = build_preview_manifest(app_db.connection(), project=project, source_id=s.source.id)
     assert any(ref.artifact_id == font.id for ref in manifest.fonts) is (availability == "ready")
 
 

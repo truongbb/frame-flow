@@ -10,14 +10,28 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
+from typing import Protocol
 
-from frameflow.domain.render import SnapshotSegment, SubtitleStyle
+from frameflow.domain.render import SubtitleStyle
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
 
 WORD_JOINER = "⁠"
 _HEX_COLOR = re.compile(r"^#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$")
 _NEWLINES = re.compile(r"\r\n|\r|\n")
 _BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
+
+
+class SubtitleCue(Protocol):
+    """The read-only cue fields shared by persisted snapshots and draft previews."""
+
+    @property
+    def start_ms(self) -> int: ...
+
+    @property
+    def end_ms(self) -> int: ...
+
+    @property
+    def translated_text(self) -> str | None: ...
 
 
 def _round_half_up(value: Fraction) -> int:
@@ -41,7 +55,7 @@ def ass_color(css: str, *, opacity: float = 1.0) -> str:
     return f"&H{aa:02X}{rgb[4:6]}{rgb[2:4]}{rgb[0:2]}"
 
 
-def _cues(segments: Sequence[SnapshotSegment]) -> Iterator[tuple[SnapshotSegment, str]]:
+def _cues(segments: Sequence[SubtitleCue]) -> Iterator[tuple[SubtitleCue, str]]:
     for seg in segments:
         text = seg.translated_text
         if text is None or not text.strip():
@@ -81,7 +95,7 @@ def _num(value: float) -> str:
 
 
 def serialize_ass(
-    segments: Sequence[SnapshotSegment],
+    segments: Sequence[SubtitleCue],
     style: SubtitleStyle,
     *,
     play_res: tuple[int, int],
@@ -124,7 +138,7 @@ def serialize_ass(
     return "\n".join(lines) + "\n"
 
 
-def _output_span(seg: SnapshotSegment, speed: float) -> tuple[int, int]:
+def _output_span(seg: SubtitleCue, speed: float) -> tuple[int, int]:
     start = to_output_ms(seg.start_ms, speed)
     return start, max(start + 1, to_output_ms(seg.end_ms, speed))
 
@@ -136,7 +150,7 @@ def _clock(ms: int, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{milli:03d}"
 
 
-def serialize_srt(segments: Sequence[SnapshotSegment], *, speed: float) -> str:
+def serialize_srt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
     """SubRip cues in output time (source time / speed), numbered from 1."""
     blocks = []
     for index, (seg, text) in enumerate(_cues(segments), start=1):
@@ -151,7 +165,7 @@ def _escape_vtt(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def serialize_vtt(segments: Sequence[SnapshotSegment], *, speed: float) -> str:
+def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
     """WebVTT cues in output time; markup characters (and so ``-->``) are escaped."""
     blocks = ["WEBVTT\n"]
     for seg, text in _cues(segments):

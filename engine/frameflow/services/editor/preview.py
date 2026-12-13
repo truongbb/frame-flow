@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, cast
 from uuid import UUID, uuid5
 
@@ -20,7 +21,7 @@ from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.project import Project
-from frameflow.domain.render import SnapshotSegment, SubtitleStyle, default_render_spec_value
+from frameflow.domain.render import SubtitleStyle, default_render_spec_value
 from frameflow.domain.segment import Segment, segment_content_hash
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.media.render import (
@@ -32,6 +33,20 @@ from frameflow.media.render import (
 from frameflow.services.editor.state import compute_dependencies
 
 PREVIEW_ID_NAMESPACE = UUID("ad788777-134a-54ec-b7e4-cc0df74dc4f0")
+
+
+@dataclass(frozen=True)
+class PreviewCue:
+    """Transient preview cue; deterministic UUID5 IDs are not persisted snapshot UUID4s."""
+
+    id: str
+    ordinal: int
+    start_ms: int
+    end_ms: int
+    source_text: str
+    translated_text: str | None
+    voice_enabled: bool
+    content_hash: str
 
 
 def to_preview_geometry(g: RenderGeometry) -> PreviewGeometry:
@@ -54,7 +69,7 @@ def build_preview_ass(
         seen.add(s.id)
         sid = str(uuid5(PREVIEW_ID_NAMESPACE, "preview:" + s.id))
         rows.append(
-            SnapshotSegment(
+            PreviewCue(
                 id=sid,
                 ordinal=i,
                 start_ms=s.start_ms,
