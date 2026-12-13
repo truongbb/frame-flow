@@ -1,4 +1,8 @@
+import json
 import shutil
+import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -183,6 +187,70 @@ def test_cli_relocation_exit_codes(app_db, project, make_artifact, tmp_path, app
     assert json.loads(capsys.readouterr().out)["missing_ids"] == [art.id]
     assert main([*args[:-1], "relative"]) == 2
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+def test_cli_relocation_rejects_missing_database_without_creating_one(tmp_path):
+    app_data = tmp_path / "new-app-data"
+    new_root = tmp_path / "new-root"
+    app_data.mkdir()
+    new_root.mkdir()
+    result = run_relocation_cli(app_data, new_root)
+    assert result.returncode == 2
+    assert "error" in json.loads(result.stdout)
+    assert not result.stderr
+    assert not (app_data / "frameflow.db").exists()
+
+
+@pytest.mark.parametrize("kind", ["corrupt", "empty", "older", "newer", "foreign"])
+def test_cli_relocation_rejects_invalid_database_without_rewriting_it(tmp_path, kind):
+    from frameflow.db.connection import Database
+    from frameflow.db.migrate import SCHEMA_VERSION, migrate
+
+    app_data = tmp_path / "bad-app-data"
+    new_root = tmp_path / "new-root"
+    app_data.mkdir()
+    new_root.mkdir()
+    db_path = app_data / "frameflow.db"
+    if kind == "corrupt":
+        db_path.write_bytes(b"not a sqlite database")
+    elif kind in {"empty", "foreign"}:
+        with sqlite3.connect(db_path) as conn:
+            if kind == "foreign":
+                conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                conn.execute("CREATE TABLE projects (id TEXT)")
+    else:
+        db = Database(db_path)
+        migrate(db, target=SCHEMA_VERSION - 1 if kind == "older" else None)
+        if kind == "newer":
+            db.connection().execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+        db.close()
+    original = db_path.read_bytes()
+    result = run_relocation_cli(app_data, new_root)
+    assert result.returncode == 2
+    assert "error" in json.loads(result.stdout)
+    assert not result.stderr
+    assert db_path.read_bytes() == original
+
+
+def run_relocation_cli(app_data, new_root):
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "frameflow",
+            "relocate-project",
+            "--app-data",
+            str(app_data),
+            "--project-id",
+            "missing",
+            "--new-root",
+            str(new_root),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).parents[2],
+    )
 
 
 def test_duplicate_root_created_during_hash_check_is_classified(

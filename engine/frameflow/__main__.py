@@ -2,12 +2,13 @@ import argparse
 import json
 import os
 import secrets
+import sqlite3
 import sys
 from pathlib import Path
 
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.db.connection import Database
-from frameflow.db.migrate import migrate
+from frameflow.db.migrate import SCHEMA_VERSION, migrate
 from frameflow.errors import FrameFlowError
 
 
@@ -60,6 +61,38 @@ def doctor() -> int:
     return 1 if any(i.severity == "error" for i in issues) else 0
 
 
+def _validate_relocation_database(app_data: Path) -> Path:
+    """Validate an existing, current app database without creating or migrating it."""
+    db_path = app_data / "frameflow.db"
+    if not db_path.is_file():
+        raise ValueError("App data database is missing")
+    uri = f"{db_path.resolve(strict=True).as_uri()}?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if version != SCHEMA_VERSION:
+                raise ValueError(
+                    f"App data database schema version {version} is not supported (expected {SCHEMA_VERSION})"
+                )
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("App data database is corrupt")
+            # Validate the tables/columns consumed by relocation even if a foreign
+            # SQLite file happens to carry the same user_version.
+            conn.execute(
+                "SELECT id, name, root_path, created_at, updated_at, schema_version FROM projects LIMIT 0"
+            )
+            conn.execute(
+                "SELECT id, project_id, status, path, sha256, size_bytes FROM artifacts LIMIT 0"
+            )
+            conn.execute("SELECT id, project_id, state FROM jobs LIMIT 0")
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError) as exc:
+        raise ValueError("App data database is unreadable or corrupt") from exc
+    return db_path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frameflow")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -77,7 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "relocate-project":
         from frameflow.services.relocate import relocate_project
 
-        db = Database(args.app_data / "frameflow.db")
+        try:
+            db_path = _validate_relocation_database(args.app_data)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 2
+        db = Database(db_path)
         try:
             report = relocate_project(
                 db,
@@ -88,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(report.__dict__))
             return 0 if report.updated else 1
-        except (FrameFlowError, OSError) as exc:
+        except (FrameFlowError, OSError, sqlite3.Error, ValueError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 2
         finally:
