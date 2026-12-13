@@ -174,6 +174,11 @@ class JobWorker:
         token = CancelToken()
         with self._current_lock:
             self._current = (job.id, attempt.id, token)
+            # stop() may have won the claim/publication race while no current
+            # token was visible. Publish the cancellation under the same lock
+            # so a stopping worker never starts a fresh handler.
+            if self._stopping:
+                token.cancel()
         try:
             return self._dispatch(job, attempt, token)
         finally:

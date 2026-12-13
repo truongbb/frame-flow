@@ -251,6 +251,15 @@ def test_missing_source_artifact_and_extraction_block(app_db, project, render_re
     assert r.source.id in _stale_ids(app_db, project, r.source)
 
 
+def test_source_path_does_not_fall_back_to_another_ready_download(
+    app_db, project, render_ready_source
+):
+    r = render_ready_source
+    with app_db.transaction() as tx:
+        update_source_video(tx, r.source.id, source_path="sources/current-missing.mp4")
+    assert r.source.id in _stale_ids(app_db, project, r.source)
+
+
 def test_bundled_font_copied_once_per_project(app_db, make_project, bundled_test_font):
     p = make_project()
     a = ensure_bundled_font_artifact(app_db, p)

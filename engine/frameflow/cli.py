@@ -132,6 +132,7 @@ def run_command(
     args = parser.parse_args(list(argv))
     ctx = build_cli_context(args.app_data or _app_data())
     worker = None
+    source_ids: set[str] = set()
     try:
         if not _startup(ctx):
             return 3
@@ -165,6 +166,7 @@ def run_command(
         worker = (worker_factory or default_worker_factory)(ctx)
         ctx.worker = worker
         sources = list_sources_by_batch(ctx.db.connection(), intake.batch.id)
+        source_ids = {source.id for source in sources}
 
         def done() -> bool:
             return not any(
@@ -211,8 +213,19 @@ def run_command(
                     )
         return 1 if failed else 0
     except KeyboardInterrupt:
-        if worker and worker.current_job_id:
-            jid = worker.current_job_id
+        # A synchronous worker clears its published token while unwinding the
+        # interrupted handler. Its durable running attempt still needs closing.
+        interrupted = [
+            j.id
+            for j in list_jobs(ctx.db.connection(), state=JobState.running)
+            if j.source_video_id in source_ids
+        ]
+        jid = (
+            worker.current_job_id
+            if worker and worker.current_job_id
+            else next(iter(interrupted), None)
+        )
+        if worker and jid:
             with ctx.db.transaction() as tx:
                 cancel_job(tx, jid)
                 tx.after_commit(lambda: worker.request_cancel(jid))

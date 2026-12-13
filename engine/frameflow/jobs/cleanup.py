@@ -62,6 +62,9 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
         inp = get_render_job_input(conn, jid)
         if inp and inp.snapshot_id:
             snapshot_ids.add(inp.snapshot_id)
+        latest = next(j for j in jobs if j.id == jid)
+        if latest.output_artifact_id:
+            pinned.add(latest.output_artifact_id)
     for row in conn.execute("SELECT id FROM source_videos WHERE project_id=?", (project_id,)):
         source = get_source_video(conn, row[0])
         assert source is not None

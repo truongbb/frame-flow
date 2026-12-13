@@ -318,6 +318,19 @@ def test_cancel_after_claim_before_token_publication_does_not_invoke_handler(
     assert spy == [b.id] and _job(app_db, b.id).state == "completed"
 
 
+def test_stop_after_claim_before_token_publication_skips_handler(
+    app_db, worker, fake_handlers, make_job
+):
+    called = []
+    fake_handlers["extract"] = lambda ctx: called.append(ctx.job.id) or HandlerOutcome("completed")
+    job = make_job(state="queued")
+    worker._on_claimed = lambda job, attempt: worker.stop(timeout_s=0)
+    assert worker.run_once() is True
+    assert called == [] and worker.current_job_id is None
+    # No fabricated terminal outcome: startup recovery owns the interrupted attempt.
+    assert _job(app_db, job.id).state == "running"
+
+
 def test_cancel_after_token_publication_before_handler_is_seen(
     app_db, worker, fake_handlers, make_job
 ):

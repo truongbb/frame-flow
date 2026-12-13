@@ -196,6 +196,7 @@ def _source_artifact(
         for a in ready:
             if a.path == source_path:
                 return a
+        return None
     return max(ready, key=lambda a: (a.created_at, a.id)) if ready else None
 
 
