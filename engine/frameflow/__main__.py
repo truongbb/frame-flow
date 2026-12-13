@@ -95,6 +95,23 @@ def _validate_relocation_database(app_data: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
+    from frameflow.bundle_env import configure_bundle_environment
+
+    def option_path(name: str) -> Path | None:
+        for index, value in enumerate(raw):
+            if value == name and index + 1 < len(raw):
+                return Path(raw[index + 1])
+            if value.startswith(name + "="):
+                return Path(value.split("=", 1)[1])
+        return None
+
+    try:
+        configure_bundle_environment(
+            app_data=option_path("--app-data"), models_dir=option_path("--models-dir")
+        )
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
     if raw and raw[0] == "acceptance":
         from frameflow.acceptance.cli import main as acceptance_main
 

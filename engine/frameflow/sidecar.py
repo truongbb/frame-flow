@@ -71,6 +71,12 @@ def bind_loopback_socket(port: int) -> socket.socket:
 
 def main() -> int:
     try:
+        from frameflow.bundle_env import configure_bundle_environment
+
+        try:
+            configure_bundle_environment()
+        except ValueError as exc:
+            raise ConfigInvalid("Invalid bundled runtime resources") from exc
         settings = SidecarSettings.from_env()
         register_secret(settings.api_token)
         configure_logging(settings.app_data_dir, settings.log_level)
