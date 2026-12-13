@@ -151,8 +151,8 @@ def scrub_credential_tmp(app_data_dir: Path) -> int:
     return removed
 
 
-def _write_private(path: Path, data: bytes) -> None:
-    """O_CREAT|O_EXCL owner-only write, then atomic replace."""
+def _stage_private(path: Path, data: bytes) -> Path:
+    """O_CREAT|O_EXCL owner-only write of a sibling temp file; the caller publishes it."""
     tmp = path.with_name(f".{path.name}.{new_id()}.tmp")
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
     try:
@@ -160,9 +160,10 @@ def _write_private(path: Path, data: bytes) -> None:
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
-        os.replace(tmp, path)
-    finally:
+    except BaseException:
         tmp.unlink(missing_ok=True)
+        raise
+    return tmp
 
 
 class CredentialStore:
@@ -212,18 +213,26 @@ class CredentialStore:
             blob = (
                 MAGIC + nonce + AESGCM(key).encrypt(nonce, jar.text.encode(), self._aad(platform))
             )
-            _write_private(self.app_data_dir / rel, blob)
-            with self.db.transaction() as tx:
-                return upsert_source_credential(
-                    tx,
-                    SourceCredential(
-                        platform=platform,
-                        kind=CredentialKind.cookies_txt,
-                        encrypted_path=rel,
-                        imported_at=tx.now_iso,
-                        status=CredentialStatus.unverified,
-                    ),
-                )
+            target = self.app_data_dir / rel
+            staged = _stage_private(target, blob)
+            try:
+                with self.db.transaction() as tx:
+                    credential = upsert_source_credential(
+                        tx,
+                        SourceCredential(
+                            platform=platform,
+                            kind=CredentialKind.cookies_txt,
+                            encrypted_path=rel,
+                            imported_at=tx.now_iso,
+                            status=CredentialStatus.unverified,
+                        ),
+                    )
+                    # Publish the blob only once the metadata write succeeded, as the
+                    # transaction's last step: a failed import keeps the previous file.
+                    os.replace(staged, target)
+            finally:
+                staged.unlink(missing_ok=True)
+            return credential
 
     def delete(self, platform: Platform) -> bool:
         platform = Platform(platform)

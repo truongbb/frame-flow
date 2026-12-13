@@ -213,3 +213,35 @@ def test_delete_removes_file_and_row(store, app_data_dir):
     assert store.delete(Platform.bilibili) is True
     assert not (app_data_dir / cred.encrypted_path).exists()
     assert store.delete(Platform.bilibili) is False
+
+
+def _failing_upsert(monkeypatch):
+    from frameflow.media.sources import credentials as module
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("metadata write failed")
+
+    monkeypatch.setattr(module, "upsert_source_credential", boom)
+
+
+def test_failed_first_import_leaves_no_encrypted_file(store, app_data_dir, monkeypatch, app_db):
+    _failing_upsert(monkeypatch)
+    with pytest.raises(RuntimeError):
+        store.import_cookies(Platform.bilibili, COOKIES.encode())
+    assert get_source_credential(app_db.connection(), Platform.bilibili) is None
+    assert not (app_data_dir / "credentials" / "bilibili.cookies.enc").exists()
+    leftovers = [p.name for p in (app_data_dir / "credentials").iterdir() if p.suffix == ".tmp"]
+    assert leftovers == []
+
+
+def test_failed_replacement_import_keeps_previous_cookies(store, app_data_dir, monkeypatch, app_db):
+    store.import_cookies(Platform.bilibili, COOKIES.encode())
+    path = app_data_dir / "credentials" / "bilibili.cookies.enc"
+    before = path.read_bytes()
+    replacement = ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tnew-value-999000\n"
+    _failing_upsert(monkeypatch)
+    with pytest.raises(RuntimeError):
+        store.import_cookies(Platform.bilibili, replacement.encode())
+    assert path.read_bytes() == before
+    with store.temporary_cookie_file(Platform.bilibili) as tmp:
+        assert "sess-value-abc123" in tmp.path.read_text()
