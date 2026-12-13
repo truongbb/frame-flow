@@ -112,3 +112,10 @@ select.form-input{appearance:auto}
 .wm-text{display:grid;place-items:center;width:100%;height:100%;font-size:11px;color:#1F3D27;pointer-events:none;overflow:hidden}
 .wm-outline{display:grid;place-items:center;width:100%;height:100%;font-size:10px;color:var(--ok);border:1px dashed var(--ok);pointer-events:none}
 .back-button{display:inline-block;margin-bottom:18px}
+.paste-box{min-height:96px;resize:vertical;font-family:inherit}
+.intake-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.intake-table th{text-align:left;font-size:11px;color:var(--muted-strong);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border)}
+.intake-table td{padding:8px;border-bottom:1px solid #F0EDF4;vertical-align:middle}
+.intake-table tr.has-error td{background:#FDF7F6}
+.intake-value{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-strong)}
+.ok-text{color:var(--ok)}

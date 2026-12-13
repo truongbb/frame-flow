@@ -1,5 +1,5 @@
 import type { ApiLike } from "@/lib/api/api-like";
-import type { SourceDetail, SourcePage } from "@/lib/api/types";
+import type { BatchCreate, BatchCreateResponse, SourceDetail, SourcePage } from "@/lib/api/types";
 
 const enc = encodeURIComponent;
 /** GET /projects/{id}/sources?[cursor=…&]limit=50[&batch_id=…]; limit default 50 (owner range 1..200). */
@@ -12,4 +12,9 @@ export function listSources(api: ApiLike, projectId: string, opts?: { cursor?: s
 }
 export function getSource(api: ApiLike, projectId: string, sourceId: string): Promise<SourceDetail> {
   return api.get<SourceDetail>(`/sources/${enc(sourceId)}`, { projectId });
+}
+
+/** POST /projects/{projectId}/batches with the project header. */
+export function createBatch(api: ApiLike, projectId: string, body: BatchCreate): Promise<BatchCreateResponse> {
+  return api.post<BatchCreateResponse>(`/projects/${enc(projectId)}/batches`, body, { projectId });
 }
