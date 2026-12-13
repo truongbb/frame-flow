@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from typing import TextIO
 
-from frameflow.errors import WorkerLocked
+from frameflow.errors import WorkerLocked as WorkerLocked
 
 
 class WorkerLock:
