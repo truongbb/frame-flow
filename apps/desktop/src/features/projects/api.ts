@@ -1,0 +1,6 @@
+import type { ApiLike } from "@/lib/api/api-like";
+import type { Project, ProjectCreate } from "@/lib/api/types";
+
+export function listProjects(api: ApiLike): Promise<Project[]> { return api.get<Project[]>("/projects"); }
+export function getProject(api: ApiLike, id: string): Promise<Project> { return api.get<Project>(`/projects/${encodeURIComponent(id)}`); }
+export function createProject(api: ApiLike, body: ProjectCreate): Promise<Project> { return api.post<Project>("/projects", body); }

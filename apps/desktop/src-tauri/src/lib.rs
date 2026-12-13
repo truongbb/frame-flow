@@ -18,7 +18,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_sidecar_connection,
             commands::request_media_url,
-            commands::restart_sidecar
+            commands::restart_sidecar,
+            commands::reveal_in_folder
         ])
         .setup(|app| {
             let config = SidecarConfig::from_environment(app.path().app_data_dir()?)

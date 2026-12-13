@@ -40,6 +40,30 @@ pub fn validate_grant(project_root: &Path, file_path: &Path) -> Result<PathBuf, 
     Ok(file)
 }
 
+/// Resolves a project-relative folder or file for "reveal in folder". Rejects absolute paths, any `..`, prefix or root
+/// component and backslash-separated input; the canonical target must exist and stay inside the canonical root.
+/// An empty `rel_path` means the project root itself.
+pub fn validate_reveal_target(project_root: &Path, rel_path: &str) -> Result<PathBuf, ScopeError> {
+    use std::path::Component;
+    if rel_path.contains('\\') || rel_path.contains('\0') {
+        return Err(ScopeError::OutsideRoot);
+    }
+    let rel = Path::new(rel_path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(ScopeError::OutsideRoot);
+    }
+    let root = canonical(project_root)?;
+    let target = canonical(&root.join(rel))?;
+    if !target.starts_with(&root) {
+        return Err(ScopeError::OutsideRoot);
+    }
+    Ok(target)
+}
+
 pub fn grant_file(
     scope: &tauri::scope::fs::Scope,
     project_root: &Path,
@@ -93,6 +117,58 @@ mod tests {
         assert!(matches!(
             validate_grant(root.path(), outside.path()),
             Err(ScopeError::OutsideRoot)
+        ));
+    }
+    #[test]
+    fn reveal_accepts_root_and_nested_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(validate_reveal_target(dir.path(), "").unwrap(), root);
+        std::fs::create_dir_all(dir.path().join("outputs/s1")).unwrap();
+        assert_eq!(
+            validate_reveal_target(dir.path(), "outputs/s1").unwrap(),
+            root.join("outputs/s1")
+        );
+        std::fs::write(dir.path().join("outputs/s1/final.mp4"), b"v").unwrap();
+        assert!(validate_reveal_target(dir.path(), "outputs/s1/final.mp4").is_ok());
+    }
+    #[test]
+    fn reveal_rejects_parent_and_absolute_components() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("outputs")).unwrap();
+        for bad in ["../x", "/etc", "outputs/../../x", "outputs/..", "C:\\x", "outputs\\..\\..\\x"] {
+            assert!(
+                matches!(
+                    validate_reveal_target(dir.path(), bad),
+                    Err(ScopeError::OutsideRoot)
+                ),
+                "{bad} must be rejected"
+            );
+        }
+    }
+    #[test]
+    fn reveal_rejects_symlink_escape() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("outputs")).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(outside.path(), root.path().join("outputs/link"));
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(outside.path(), root.path().join("outputs/link"));
+        if linked.is_err() {
+            return; // symlink creation not permitted on this machine
+        }
+        assert!(matches!(
+            validate_reveal_target(root.path(), "outputs/link"),
+            Err(ScopeError::OutsideRoot)
+        ));
+    }
+    #[test]
+    fn reveal_rejects_missing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            validate_reveal_target(dir.path(), "outputs/nope"),
+            Err(ScopeError::Missing)
         ));
     }
     #[cfg(unix)]
