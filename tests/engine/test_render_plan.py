@@ -1,0 +1,919 @@
+import shutil
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from frameflow.domain.render import (
+    Mask,
+    OutputSettings,
+    SnapshotSegment,
+    Watermark,
+    default_render_spec_value,
+)
+from frameflow.domain.types import NormalizedRect, new_id
+from frameflow.media.probe import AudioStreamInfo, MediaProbe, VideoStreamInfo, probe_media
+from frameflow.media.render import RenderGeometry, resolve_render_geometry, serialize_ass
+from frameflow.media.render.encoder import EncoderChoice
+from frameflow.media.render.geometry import (
+    PixelRect,
+    crop_to_pixels,
+    output_rect_to_pixels,
+    rect_to_pixels,
+)
+from frameflow.media.render.plan import (
+    MaskStep,
+    PreviewScaleStep,
+    RenderInputs,
+    ScalePadStep,
+    SubtitleStep,
+    WatermarkTextStep,
+    build_render_plan,
+    compile_ffmpeg_argv,
+    plan_step_names,
+)
+from media_helpers import plain_run
+
+OUT = OutputSettings()
+X264 = EncoderChoice("libx264", False)
+IMAGE_WM = "11111111-1111-4111-8111-111111111111"
+TEXT_WM = "22222222-2222-4222-8222-222222222222"
+HOSTILE_TEXT = "a:b\\c\"d %{pts} 'e' [f];g"
+
+
+def segment(i, start, end, vi):
+    return SnapshotSegment(
+        id=new_id(),
+        ordinal=i,
+        start_ms=start,
+        end_ms=end,
+        source_text="你好",
+        translated_text=vi,
+        voice_enabled=True,
+        content_hash="0" * 64,
+    )
+
+
+def make_probe(width=320, height=240, *, rotation=0, duration_ms=10_000, audio=True):
+    return MediaProbe(
+        format_names=("mov", "mp4", "m4a", "3gp", "3g2", "mj2"),
+        duration_ms=duration_ms,
+        video=VideoStreamInfo(0, "h264", "yuv420p", width, height, rotation, 25.0),
+        audio=(AudioStreamInfo(1, "aac", 48_000, 2),) if audio else (),
+        subtitle_stream_count=0,
+    )
+
+
+def transform(**update):
+    return default_render_spec_value().transform.model_copy(update=update)
+
+
+def spec_all_features(**audio_update):
+    spec = default_render_spec_value()
+    return spec.model_copy(
+        update={
+            "masks": [
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.1, y=0.1, width=0.2, height=0.2),
+                    mode="blur",
+                    blur_radius=12,
+                ),
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.5, y=0.5, width=0.25, height=0.25),
+                    mode="solid",
+                    fill_rgba="#00FF0080",
+                ),
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.0, y=0.0, width=0.1, height=0.1),
+                    mode="solid",
+                    fill_rgba="#000000FF",
+                    enabled=False,
+                ),
+            ],
+            "watermarks": [
+                Watermark(
+                    id=IMAGE_WM,
+                    kind="image",
+                    image_artifact_id=new_id(),
+                    rect=NormalizedRect(x=0.05, y=0.05, width=0.3, height=0.1),
+                    opacity=0.7,
+                ),
+                Watermark(
+                    id=TEXT_WM,
+                    kind="text",
+                    text=HOSTILE_TEXT,
+                    rect=NormalizedRect(x=0.1, y=0.85, width=0.8, height=0.08),
+                    opacity=0.5,
+                ),
+                Watermark(
+                    id=new_id(),
+                    kind="text",
+                    text="off",
+                    enabled=False,
+                    rect=NormalizedRect(x=0.0, y=0.0, width=0.5, height=0.1),
+                ),
+            ],
+            "transform": transform(
+                crop_preset="9:16", mirror=True, speed=2.0, target_width=180, target_height=320
+            ),
+            "audio": spec.audio.model_copy(update=audio_update),
+        }
+    )
+
+
+@pytest.fixture
+def snapshot_body_all_features(make_snapshot_body):
+    return make_snapshot_body(
+        render_spec=spec_all_features(),
+        segments=[segment(0, 0, 1500, "Xin chào"), segment(1, 2000, 3500, "Tạm biệt")],
+    )
+
+
+@pytest.fixture
+def probe_320x240():
+    return make_probe()
+
+
+def make_inputs(**update):
+    values = {
+        "source": "source.mp4",
+        "voice_track": "voice.wav",
+        "background": None,
+        "vocals": None,
+        "watermark_images": {IMAGE_WM: "wm-0.png"},
+        "ass_name": "subs.ass",
+        "fonts_dir": "fonts",
+        "font_file": "fonts/font-0.ttf",
+        "watermark_text_files": {TEXT_WM: "wm-text-0.txt"},
+    }
+    values.update(update)
+    return RenderInputs(**values)
+
+
+@pytest.fixture
+def inputs_all():
+    return make_inputs()
+
+
+def graph_of(argv):
+    return argv[argv.index("-filter_complex") + 1]
+
+
+def compile_plan(plan, **kw):
+    args = {
+        "ffmpeg": Path("ffmpeg"),
+        "encoder": X264,
+        "output": OUT,
+        "output_name": "render.partial.mp4",
+        "progress_name": "progress.txt",
+    }
+    args.update(kw)
+    return compile_ffmpeg_argv(plan, **args)
+
+
+# --- geometry ---
+
+
+def test_rect_to_pixels_rounds_outward_and_clips():
+    assert rect_to_pixels(NormalizedRect(x=0.101, y=0.0, width=0.2, height=0.5), 100, 100) == (
+        PixelRect(10, 0, 21, 50)
+    )
+    assert rect_to_pixels(NormalizedRect(x=0.9, y=0.9, width=0.1, height=0.1), 100, 100) == (
+        PixelRect(90, 90, 10, 10)
+    )
+
+
+def test_resolve_render_geometry_crop_scale_pad():
+    t = transform(
+        crop_preset="custom",
+        crop_rect=NormalizedRect(x=0.0, y=0.0, width=0.5, height=1.0),
+        target_width=180,
+        target_height=320,
+    )
+    g = resolve_render_geometry(320, 240, t)
+    assert (g.crop_x, g.crop_y, g.crop_width, g.crop_height) == (0, 0, 160, 240)
+    assert (g.output_width, g.output_height) == (180, 320)
+    assert g.content_width % 2 == 0 and g.content_height % 2 == 0
+    assert g.content_x == (180 - g.content_width) // 2
+    assert g.content_y == (320 - g.content_height) // 2
+    assert (g.content_width, g.content_height) == (180, 270)
+
+
+def test_resolve_render_geometry_preview_caps_longest_side():
+    t = transform(target_width=1080, target_height=1920)
+    g = resolve_render_geometry(1920, 1080, t, preview=True)
+    assert (g.output_width, g.output_height) == (360, 640)
+    final = resolve_render_geometry(1920, 1080, t)
+    assert (final.output_width, final.output_height) == (1080, 1920)
+    small = resolve_render_geometry(320, 240, transform(), preview=True)
+    assert (small.output_width, small.output_height) == (320, 240)
+
+
+def test_default_geometry_uses_even_source_dimensions():
+    g = resolve_render_geometry(321, 241, transform())
+    assert (g.crop_x, g.crop_y, g.crop_width, g.crop_height) == (0, 0, 320, 240)
+    assert (g.output_width, g.output_height) == (320, 240)
+    assert (g.content_x, g.content_y, g.content_width, g.content_height) == (0, 0, 320, 240)
+
+
+def test_named_9_16_crop_1920x1080_is_centered_608x1080():
+    g = resolve_render_geometry(1920, 1080, transform(crop_preset="9:16"))
+    assert (g.crop_x, g.crop_y, g.crop_width, g.crop_height) == (656, 0, 608, 1080)
+    assert (g.output_width, g.output_height) == (608, 1080)
+
+
+@pytest.mark.parametrize(
+    "preset,src,crop",
+    [
+        ("16:9", (1080, 1920), (0, 656, 1080, 608)),
+        ("1:1", (1920, 1080), (420, 0, 1080, 1080)),
+        ("4:5", (1920, 1080), (528, 0, 864, 1080)),
+    ],
+)
+def test_named_crops_are_centered_and_even(preset, src, crop):
+    g = resolve_render_geometry(*src, transform(crop_preset=preset))
+    assert (g.crop_x, g.crop_y, g.crop_width, g.crop_height) == crop
+
+
+def test_crop_rect_ignored_unless_custom():
+    t = transform(
+        crop_preset="original", crop_rect=NormalizedRect(x=0.0, y=0.0, width=0.5, height=0.5)
+    )
+    g = resolve_render_geometry(320, 240, t)
+    assert (g.crop_width, g.crop_height) == (320, 240)
+
+
+def test_crop_is_even():
+    px = crop_to_pixels(NormalizedRect(x=0.0, y=0.0, width=0.333, height=0.5), 320, 240)
+    assert px.w % 2 == 0 and px.h % 2 == 0 and px.w == 108
+    edge = crop_to_pixels(NormalizedRect(x=0.6, y=0.0, width=0.4, height=1.0), 321, 241)
+    assert edge.x + edge.w <= 321 and edge.w % 2 == 0 and edge.h % 2 == 0
+    assert crop_to_pixels(None, 321, 241) == PixelRect(0, 0, 320, 240)
+
+
+def test_output_rect_to_pixels_is_in_output_space():
+    assert output_rect_to_pixels(NormalizedRect(x=0.5, y=0.5, width=0.5, height=0.5), 180, 320) == (
+        PixelRect(90, 160, 90, 160)
+    )
+
+
+def test_render_geometry_is_reexported_for_m7():
+    from frameflow.media import render
+
+    assert render.RenderGeometry is RenderGeometry
+    assert render.resolve_render_geometry is resolve_render_geometry
+
+
+# --- plan ---
+
+
+def test_filter_order_is_fixed(snapshot_body_all_features, probe_320x240, inputs_all):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    assert plan_step_names(plan) == [
+        "orientation",
+        "mask",
+        "mask",
+        "crop",
+        "mirror",
+        "scale_pad",
+        "subtitles",
+        "watermark_image",
+        "watermark_text",
+        "speed",
+    ]
+    assert (plan.encoded_width, plan.encoded_height) == (180, 320)
+    assert (plan.geometry.output_width, plan.geometry.output_height) == (180, 320)
+
+
+def test_disabled_masks_and_watermarks_are_dropped(
+    snapshot_body_all_features, probe_320x240, inputs_all
+):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    masks = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+    assert [m.mode for m in masks] == ["blur", "solid"]
+    assert masks[0] == MaskStep(PixelRect(32, 24, 64, 48), "blur", 12.0, None)
+    assert [s for s in plan.video_steps if isinstance(s, WatermarkTextStep)] == [
+        WatermarkTextStep("wm-text-0.txt", "fonts/font-0.ttf", PixelRect(18, 272, 144, 26), 0.5)
+    ]
+    assert len(plan.input_args) == 3  # source, voice, one image watermark
+
+
+def test_plain_plan_has_no_optional_steps(make_snapshot_body, probe_320x240, inputs_all):
+    body = make_snapshot_body(segments=[segment(0, 0, 1000, None)])
+    plan = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=False)
+    assert plan_step_names(plan) == ["orientation", "scale_pad"]
+    g = graph_of(compile_plan(plan))
+    assert "setpts=PTS/" not in g and "atempo" not in g and "subtitles" not in g
+
+
+def test_compiled_graph_orders_filters_and_applies_speed_once(
+    snapshot_body_all_features, probe_320x240, inputs_all
+):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    argv = compile_plan(plan)
+    g = graph_of(argv)
+    position = 0
+    for token in (
+        "gblur",
+        "drawbox",
+        "crop=136:240:92:0",
+        "hflip",
+        "scale=",
+        "pad=",
+        "subtitles=",
+        "eof_action=pass",
+        "drawtext=",
+        "setpts=PTS/2",
+    ):
+        found = g.find(token, position)
+        assert found >= position, token
+        position = found
+    assert g.count("setpts=PTS/") == 1 and g.count("atempo=2") == 1
+    assert "-n" in argv and "-y" not in argv and argv[-1] == "render.partial.mp4"
+    assert argv[argv.index("-progress") + 1] == "progress.txt"
+    assert g.endswith("[aout]") and "[vout]" in g
+
+
+def test_compiled_argv_shape(snapshot_body_all_features, probe_320x240, inputs_all):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    argv = compile_plan(plan)
+    assert argv[:6] == ["ffmpeg", "-hide_banner", "-nostdin", "-n", "-progress", "progress.txt"]
+    assert argv[6:12] == ["-i", "source.mp4", "-i", "voice.wav", "-loop", "1"]
+    assert argv[argv.index("-map") : argv.index("-map") + 4] == ["-map", "[vout]", "-map", "[aout]"]
+    tail = [
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+        "render.partial.mp4",
+    ]
+    assert argv[-len(tail) :] == tail
+
+
+def test_graph_contains_no_absolute_path_or_user_text(make_snapshot_body, probe_320x240):
+    root = "/Users/someone/Dự án thử"
+    body = make_snapshot_body(
+        render_spec=spec_all_features(), segments=[segment(0, 0, 1000, "{\\b1}x: 'y'")]
+    )
+    plan = build_render_plan(body, probe=probe_320x240, inputs=make_inputs(), preview=False)
+    argv = compile_plan(plan)
+    g = graph_of(argv)
+    assert root not in " ".join(argv) and "Dự án" not in g
+    assert HOSTILE_TEXT not in g and "%{pts}" not in g and "{\\b1}" not in g
+    assert "expansion=none" in g
+
+
+def test_compile_rejects_unsafe_relative_name(
+    snapshot_body_all_features, probe_320x240, inputs_all
+):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    with pytest.raises(ValueError):
+        compile_plan(replace(plan, video_steps=[SubtitleStep("a:b.ass", "fonts")]))
+    for bad in ("/abs/out.mp4", "../out.mp4", "-y", "out put.mp4", "x'.mp4"):
+        with pytest.raises(ValueError):
+            compile_plan(plan, output_name=bad)
+    with pytest.raises(ValueError):
+        compile_plan(plan, progress_name="a;b")
+    bad_input = build_render_plan(
+        snapshot_body_all_features,
+        probe=probe_320x240,
+        inputs=make_inputs(source="Dự án/source.mp4"),
+        preview=False,
+    )
+    with pytest.raises(ValueError):
+        compile_plan(bad_input)
+    with pytest.raises(ValueError):
+        compile_plan(
+            replace(
+                plan,
+                video_steps=[
+                    WatermarkTextStep("t.txt", "C:\\fonts\\a.ttf", PixelRect(0, 0, 10, 10), 1.0)
+                ],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "mode,roles",
+    [
+        ("original", ["original", "voice"]),
+        ("background_only", ["background", "voice"]),
+        ("background_plus_vocals", ["background", "vocals", "voice"]),
+    ],
+)
+def test_audio_sources_by_music_mode(make_snapshot_body, probe_320x240, mode, roles):
+    body = make_snapshot_body(
+        render_spec=spec_all_features(
+            music_mode=mode, original_volume=0.8, vocals_volume=0.2, voice_volume=1.5
+        )
+    )
+    inputs = make_inputs(background="background.wav", vocals="vocals.wav")
+    plan = build_render_plan(body, probe=probe_320x240, inputs=inputs, preview=False)
+    assert [a.role for a in plan.audio_sources] == roles
+    volumes = {a.role: a.volume for a in plan.audio_sources}
+    assert volumes["voice"] == 1.5 and volumes.get("vocals", 0.2) == 0.2
+    assert volumes.get("original", volumes.get("background")) == 0.8
+    named = {a.role: plan.input_args[a.input_index][-1] for a in plan.audio_sources}
+    assert named["voice"] == "voice.wav"
+    assert named.get("background", "background.wav") == "background.wav"
+    g = graph_of(compile_plan(plan))
+    assert f"amix=inputs={len(roles)}:normalize=0:duration=first" in g
+    assert g.count("apad,atrim=duration=10.000") == len(roles)
+
+
+def test_separated_mode_without_stem_is_rejected(make_snapshot_body, probe_320x240):
+    body = make_snapshot_body(render_spec=spec_all_features(music_mode="background_plus_vocals"))
+    with pytest.raises(ValueError):
+        build_render_plan(
+            body,
+            probe=probe_320x240,
+            inputs=make_inputs(background="background.wav"),
+            preview=False,
+        )
+
+
+def test_no_source_audio_uses_silence_input(make_snapshot_body):
+    body = make_snapshot_body(render_spec=spec_all_features())
+    plan = build_render_plan(
+        body, probe=make_probe(audio=False), inputs=make_inputs(), preview=False
+    )
+    assert [a.role for a in plan.audio_sources] == ["silence", "voice"]
+    argv = compile_plan(plan)
+    assert "anullsrc=r=48000:cl=stereo" in argv
+    assert argv[
+        argv.index("anullsrc=r=48000:cl=stereo") - 3 : argv.index("anullsrc=r=48000:cl=stereo") - 1
+    ] == ["-t", "10.000"]
+
+
+def test_no_voice_track_mixes_only_music(make_snapshot_body, probe_320x240):
+    body = make_snapshot_body(render_spec=spec_all_features())
+    plan = build_render_plan(
+        body, probe=probe_320x240, inputs=make_inputs(voice_track=None), preview=False
+    )
+    assert [a.role for a in plan.audio_sources] == ["original"]
+    assert "amix=inputs=1" in graph_of(compile_plan(plan))
+
+
+def test_expected_duration_divides_by_speed(snapshot_body_all_features, probe_320x240, inputs_all):
+    plan = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    assert (plan.source_duration_ms, plan.expected_duration_ms, plan.speed) == (10_000, 5_000, 2.0)
+
+
+def test_rotated_source_uses_display_dims_for_masks(make_snapshot_body, inputs_all):
+    spec = default_render_spec_value().model_copy(
+        update={
+            "masks": [
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.0, y=0.0, width=0.5, height=1.0),
+                    mode="solid",
+                    fill_rgba="#000000FF",
+                )
+            ]
+        }
+    )
+    body = make_snapshot_body(render_spec=spec)
+    plan = build_render_plan(
+        body, probe=make_probe(320, 240, rotation=90), inputs=inputs_all, preview=False
+    )
+    mask = next(s for s in plan.video_steps if isinstance(s, MaskStep))
+    assert mask.rect == PixelRect(0, 0, 120, 320)
+    assert (plan.geometry.output_width, plan.geometry.output_height) == (240, 320)
+    assert "-noautorotate" not in compile_plan(plan)
+
+
+def test_preview_uses_full_resolution_ass_then_downscales_without_rewrap(
+    make_snapshot_body, probe_320x240, inputs_all
+):
+    spec = spec_all_features().model_copy(
+        update={"transform": transform(target_width=1080, target_height=1920, speed=2.0)}
+    )
+    body = make_snapshot_body(render_spec=spec, segments=[segment(0, 0, 1000, "Xin chào")])
+    final = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=False)
+    preview = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=True)
+    names = plan_step_names(preview)
+    assert names == [*plan_step_names(final)[:-1], "preview_scale", "speed"]
+    assert preview.geometry == final.geometry
+    assert (preview.encoded_width, preview.encoded_height) == (360, 640)
+    scale_pad = next(s for s in preview.video_steps if isinstance(s, ScalePadStep))
+    assert (scale_pad.geometry.output_width, scale_pad.geometry.output_height) == (1080, 1920)
+    assert next(s for s in preview.video_steps if isinstance(s, PreviewScaleStep)) == (
+        PreviewScaleStep(360, 640)
+    )
+    # The ASS for a preview is the final-resolution script (same play_res as the final render).
+    play_res = (final.geometry.output_width, final.geometry.output_height)
+    assert "PlayResX: 1080\nPlayResY: 1920" in serialize_ass(
+        body.segments, spec.subtitle_style, play_res=play_res
+    )
+    argv = compile_plan(preview)
+    g = graph_of(argv)
+    assert g.index("drawtext=") < g.index("scale=360:640") < g.index("setpts=PTS/")
+    assert argv[argv.index("-b:a") + 1] == "96k" and "veryfast" in argv
+
+
+def test_preview_without_reduction_has_no_extra_step(
+    snapshot_body_all_features, probe_320x240, inputs_all
+):
+    final = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    preview = build_render_plan(
+        snapshot_body_all_features, probe=probe_320x240, inputs=inputs_all, preview=True
+    )
+    assert plan_step_names(preview) == plan_step_names(final)
+
+
+# --- real FFmpeg ---
+
+
+def _system_test_font():
+    """A machine font used only by this test (never committed or bundled)."""
+    for path in (
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+    ):
+        if Path(path).is_file():
+            return Path(path)
+    return None
+
+
+def _run_render(
+    ffmpeg_tools,
+    work,
+    body,
+    *,
+    preview,
+    make_media,
+    kind="quadrants",
+    encoder=X264,
+    output=OUT,
+    require_text=False,
+):
+    """Materialize test inputs in ``work`` and run the compiled plan with real FFmpeg.
+
+    Builds without libass/libfreetype (or hosts without a usable test font) render
+    the rest of the graph; ``require_text`` turns that into an explicit skip.
+    """
+    from frameflow.media.render import missing_render_filters
+    from media_helpers import generate
+
+    missing = set(missing_render_filters(ffmpeg_tools))
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    (work / "source.mp4").write_bytes(make_media(kind, seconds=2.0))
+    (work / "voice.wav").write_bytes(make_media("tone", seconds=2.0))
+    generate(
+        str(ffmpeg), work / "wm-0.png", "-f", "lavfi", "-i", "color=c=red:s=64x32", "-frames:v", "1"
+    )
+    (work / "fonts").mkdir()
+    font = _system_test_font()
+    if require_text and (missing & {"subtitles", "drawtext"} or font is None):
+        pytest.skip(f"FFmpeg build lacks {sorted(missing)} or no test font is available")
+    watermarks = list(body.render_spec.watermarks)
+    if font is not None and "drawtext" not in missing:
+        shutil.copyfile(font, work / "fonts" / "font-0.ttf")
+        (work / "wm-text-0.txt").write_text(HOSTILE_TEXT, encoding="utf-8")
+    else:
+        watermarks = [w for w in watermarks if str(w.kind) != "text"]
+    segments = body.segments
+    if "subtitles" in missing:
+        segments = [s.model_copy(update={"translated_text": None}) for s in segments]
+    body = body.model_copy(
+        update={
+            "segments": segments,
+            "render_spec": body.render_spec.model_copy(update={"watermarks": watermarks}),
+        }
+    )
+    probe = probe_media(ffprobe, work / "source.mp4", plain_run)
+    plan = build_render_plan(body, probe=probe, inputs=make_inputs(), preview=preview)
+    final = resolve_render_geometry(
+        probe.display_width, probe.display_height, body.render_spec.transform
+    )
+    (work / "subs.ass").write_text(
+        serialize_ass(
+            body.segments,
+            body.render_spec.subtitle_style,
+            play_res=(final.output_width, final.output_height),
+        ),
+        encoding="utf-8",
+    )
+    argv = compile_ffmpeg_argv(
+        plan,
+        ffmpeg=ffmpeg,
+        encoder=encoder,
+        output=output,
+        output_name="render.partial.mp4",
+        progress_name="progress.txt",
+    )
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+
+    cp = run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=50, cwd=work)
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    result = probe_media(ffprobe, work / "render.partial.mp4", plain_run)
+    return plan, result
+
+
+@pytest.mark.requires_ffmpeg
+def test_all_features_plan_renders_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    body = make_snapshot_body(
+        render_spec=spec_all_features(), segments=[segment(0, 0, 900, "Xin chào {\\b1}: 'x'")]
+    )
+    plan, result = _run_render(ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media)
+    assert (result.video.width, result.video.height) == (180, 320)
+    assert result.video.codec_name == "h264" and result.audio[0].codec_name == "aac"
+    assert plan.expected_duration_ms == 1000
+    assert abs(result.duration_ms - plan.expected_duration_ms) <= max(100, 2 * 1000 // 25)
+    assert (tmp_path / "progress.txt").is_file()
+    names = plan_step_names(plan)
+    assert names[:6] == ["orientation", "mask", "mask", "crop", "mirror", "scale_pad"]
+    assert names[-1] == "speed" and "watermark_image" in names
+
+
+@pytest.mark.requires_ffmpeg
+def test_subtitles_and_text_watermark_render_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    body = make_snapshot_body(
+        render_spec=spec_all_features(),
+        segments=[segment(0, 0, 900, 'Xin chào {\\b1}: "x" C:\\path\ndòng 2')],
+    )
+    plan, result = _run_render(
+        ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media, require_text=True
+    )
+    assert "subtitles" in plan_step_names(plan) and "watermark_text" in plan_step_names(plan)
+    assert (result.video.width, result.video.height) == (180, 320)
+
+
+@pytest.mark.requires_ffmpeg
+def test_balanced_final_cpu_args_encode_successfully(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    body = make_snapshot_body(render_spec=default_render_spec_value())
+    assert OUT.quality_preset == "balanced"
+    _, result = _run_render(ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media)
+    assert (result.video.width, result.video.height) == (320, 240)
+    assert abs(result.duration_ms - 2000) <= 100
+
+
+@pytest.mark.requires_ffmpeg
+def test_preview_plan_renders_reduced_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    spec = spec_all_features().model_copy(
+        update={
+            "transform": transform(
+                crop_preset="9:16", target_width=720, target_height=1280, speed=1.5
+            )
+        }
+    )
+    body = make_snapshot_body(render_spec=spec, segments=[segment(0, 0, 900, "Xin chào")])
+    plan, result = _run_render(ffmpeg_tools, tmp_path, body, preview=True, make_media=make_media)
+    assert (result.video.width, result.video.height) == (360, 640)
+    assert abs(result.duration_ms - plan.expected_duration_ms) <= 100
+
+
+@pytest.mark.requires_ffmpeg
+def test_rotated_source_renders_in_display_orientation(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    spec = default_render_spec_value().model_copy(
+        update={
+            "masks": [
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.0, y=0.0, width=0.5, height=1.0),
+                    mode="solid",
+                    fill_rgba="#000000FF",
+                )
+            ]
+        }
+    )
+    body = make_snapshot_body(render_spec=spec)
+    _, result = _run_render(
+        ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media, kind="rotated"
+    )
+    assert (result.video.width, result.video.height, result.video.rotation) == (240, 320, 0)
+
+
+@pytest.mark.requires_ffmpeg
+@pytest.mark.skipif(sys.platform != "darwin", reason="VideoToolbox is macOS-only")
+def test_videotoolbox_args_render_when_available(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("FRAMEFLOW_RENDER_ENCODER", raising=False)
+    from frameflow.errors import EncoderUnavailable
+    from frameflow.media.render.encoder import select_encoder
+
+    try:
+        choice = select_encoder(ffmpeg_tools, tmp_path / "probe", candidates=("h264_videotoolbox",))
+    except EncoderUnavailable:
+        pytest.skip("VideoToolbox encoder not usable on this host")
+    body = make_snapshot_body(render_spec=default_render_spec_value())
+    work = tmp_path / "work"
+    work.mkdir()
+    _, result = _run_render(
+        ffmpeg_tools, work, body, preview=False, make_media=make_media, encoder=choice
+    )
+    assert result.video.codec_name == "h264"
+
+
+def test_crops_are_exact_and_blur_region_is_even_aligned(make_snapshot_body, inputs_all):
+    spec = default_render_spec_value().model_copy(
+        update={
+            "masks": [
+                Mask(
+                    id=new_id(),
+                    rect=NormalizedRect(x=0.101, y=0.101, width=0.2, height=0.2),
+                    mode="blur",
+                    blur_radius=4,
+                )
+            ],
+            "transform": transform(
+                crop_preset="custom",
+                crop_rect=NormalizedRect(x=0.101, y=0.101, width=0.5, height=0.5),
+            ),
+        }
+    )
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec),
+        probe=make_probe(),
+        inputs=inputs_all,
+        preview=False,
+    )
+    mask = next(s for s in plan.video_steps if isinstance(s, MaskStep))
+    assert mask.rect == PixelRect(32, 24, 65, 49)
+    g = graph_of(compile_plan(plan))
+    assert "crop=66:50:32:24:exact=1,gblur" in g and "overlay=x=32:y=24" in g
+    crop = next(s for s in plan.video_steps if type(s).__name__ == "CropStep")
+    assert f"crop={crop.rect.w}:{crop.rect.h}:{crop.rect.x}:{crop.rect.y}:exact=1" in g
+
+
+def test_graph_uses_probe_selected_video_and_audio_streams(make_snapshot_body, inputs_all):
+    probe = MediaProbe(
+        format_names=("mov",),
+        duration_ms=6_000,
+        video=VideoStreamInfo(1, "h264", "yuv420p", 320, 240, 0, 25.0),  # stream 0 = cover art
+        audio=(AudioStreamInfo(2, "aac", 48_000, 2, source_start_ms=2_000),),
+        subtitle_stream_count=0,
+    )
+    plan = build_render_plan(make_snapshot_body(), probe=probe, inputs=inputs_all, preview=False)
+    g = graph_of(compile_plan(plan))
+    assert g.startswith("[0:1]setpts=PTS-STARTPTS") and "[0:v:0]" not in g
+    assert "[0:2]asetpts=PTS-STARTPTS,adelay=2000:all=1,aformat=" in g
+    assert "[1:a:0]asetpts=PTS-STARTPTS,aformat=" in g  # voice track
+    early = replace(probe, audio=(AudioStreamInfo(2, "aac", 48_000, 2, source_start_ms=-250),))
+    plan = build_render_plan(make_snapshot_body(), probe=early, inputs=inputs_all, preview=False)
+    assert "[0:2]asetpts=PTS-STARTPTS,atrim=start=0.250,asetpts=PTS-STARTPTS,aformat=" in graph_of(
+        compile_plan(plan)
+    )
+
+
+@pytest.mark.requires_ffmpeg
+def test_late_source_audio_is_aligned_to_source_time(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    from media_helpers import generate
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    generate(
+        str(ffmpeg),
+        tmp_path / "source.mp4",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25:duration=3",
+        "-itsoffset",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=2",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+    )
+    probe = probe_media(ffprobe, tmp_path / "source.mp4", plain_run)
+    assert probe.audio[0].source_start_ms >= 900
+    (tmp_path / "voice.wav").write_bytes(make_media("tone", seconds=3.0))
+    plan = build_render_plan(make_snapshot_body(), probe=probe, inputs=make_inputs(), preview=False)
+    argv = compile_plan(plan, ffmpeg=ffmpeg)
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+
+    cp = run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=50, cwd=tmp_path)
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    out = probe_media(ffprobe, tmp_path / "render.partial.mp4", plain_run)
+    assert abs(out.duration_ms - 3_000) <= 100
+    assert abs(out.audio[0].source_start_ms) <= 50
+    assert out.audio[0].duration_ms is None or abs(out.audio[0].duration_ms - 3_000) <= 100
+
+
+@pytest.mark.requires_ffmpeg
+def test_early_source_audio_preroll_is_trimmed_when_another_stream_starts_first(
+    ffmpeg_tools, make_snapshot_body, tmp_path
+):
+    """Selected audio at 0.5 s, video at 1 s, another audio stream at 0 s.
+
+    The selected track carries a tone only during its 0.5 s pre-roll, so a correct
+    render (pre-roll removed) is silent; a timestamp-based trim leaves the tone in.
+    """
+    import re
+
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+    from media_helpers import generate
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    generate(
+        str(ffmpeg),
+        tmp_path / "source.mp4",
+        "-itsoffset",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25:duration=2",
+        "-itsoffset",
+        "0.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=0.5,apad=whole_dur=2.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=stereo:d=3",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "mov",
+    )
+    probe = probe_media(ffprobe, tmp_path / "source.mp4", plain_run)
+    assert -600 <= probe.audio[0].source_start_ms <= -400
+    plan = build_render_plan(
+        make_snapshot_body(), probe=probe, inputs=make_inputs(voice_track=None), preview=False
+    )
+    cp = run_cancellable_subprocess(
+        compile_plan(plan, ffmpeg=ffmpeg), cancel=CancelToken(), timeout_s=50, cwd=tmp_path
+    )
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    stats = run_cancellable_subprocess(
+        [
+            str(ffmpeg),
+            "-hide_banner",
+            "-nostdin",
+            "-i",
+            str(tmp_path / "render.partial.mp4"),
+            "-map",
+            "0:a",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        cancel=CancelToken(),
+        timeout_s=30,
+    ).stderr.decode("utf-8", "replace")
+    max_volume = float(re.search(r"max_volume: (-?[0-9.]+|-inf) dB", stats).group(1))
+    assert max_volume < -40, stats[-800:]

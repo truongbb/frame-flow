@@ -72,6 +72,11 @@ class ErrorCode(StrEnum):
     TRANSLATION_RESPONSE_INVALID = "TRANSLATION_RESPONSE_INVALID"
     TTS_AUDIO_INVALID = "TTS_AUDIO_INVALID"
     TTS_OVERFLOW = "TTS_OVERFLOW"
+    # M5: render and worker
+    RENDER_FAILED = "RENDER_FAILED"
+    RENDER_OUTPUT_INVALID = "RENDER_OUTPUT_INVALID"
+    ENCODER_UNAVAILABLE = "ENCODER_UNAVAILABLE"
+    WORKER_LOCKED = "WORKER_LOCKED"
 
 
 class FrameFlowError(Exception):
@@ -443,3 +448,26 @@ class SourceHashMismatch(FrameFlowError):
 class SeparationOutputInvalid(FrameFlowError):
     def __init__(self, message: str = "Separation produced invalid stems") -> None:
         super().__init__(ErrorCode.SEPARATION_OUTPUT_INVALID, message, status_code=500)
+
+
+# --- M5: render and worker ---
+
+
+class RenderFailed(FrameFlowError):
+    def __init__(self, message: str = "Rendering failed") -> None:
+        super().__init__(ErrorCode.RENDER_FAILED, message, status_code=500)
+
+
+class RenderOutputInvalid(FrameFlowError):
+    def __init__(self, message: str = "The rendered output failed validation") -> None:
+        super().__init__(ErrorCode.RENDER_OUTPUT_INVALID, message, status_code=500)
+
+
+class EncoderUnavailable(FrameFlowError):
+    def __init__(self, message: str = "No working video encoder is available") -> None:
+        super().__init__(ErrorCode.ENCODER_UNAVAILABLE, message, status_code=503)
+
+
+class WorkerLocked(FrameFlowError):
+    def __init__(self, message: str = "Another FrameFlow worker is using this app data") -> None:
+        super().__init__(ErrorCode.WORKER_LOCKED, message, status_code=409)

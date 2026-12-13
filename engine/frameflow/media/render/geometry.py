@@ -1,0 +1,171 @@
+"""Pixel geometry for rendering: normalized rects to pixels, crop, scale and pad.
+
+Source-space rects (masks, crop) are normalized to the orientation-correct
+source display frame; watermark rects to the final output frame. All math is
+exact (``Fraction``) so the same inputs always give the same pixels.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from fractions import Fraction
+
+from frameflow.domain.render import Transform
+from frameflow.domain.types import NormalizedRect
+
+PREVIEW_MAX_SIDE = 640
+
+_RATIOS: dict[str, tuple[int, int]] = {
+    "9:16": (9, 16),
+    "16:9": (16, 9),
+    "1:1": (1, 1),
+    "4:5": (4, 5),
+}
+
+
+@dataclass(frozen=True)
+class PixelRect:
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+@dataclass(frozen=True)
+class RenderGeometry:
+    source_width: int
+    source_height: int
+    crop_x: int
+    crop_y: int
+    crop_width: int
+    crop_height: int
+    output_width: int
+    output_height: int
+    content_x: int
+    content_y: int
+    content_width: int
+    content_height: int
+
+
+def _f(value: float) -> Fraction:
+    # Decimal-string conversion keeps 0.1 as 1/10 instead of its binary approximation.
+    return Fraction(repr(value))
+
+
+def _floor_even(value: Fraction | int) -> int:
+    return 2 * math.floor(Fraction(value) / 2)
+
+
+def _round_even(value: Fraction) -> int:
+    """Nearest even integer, halves upward."""
+    return 2 * math.floor(value / 2 + Fraction(1, 2))
+
+
+def rect_to_pixels(rect: NormalizedRect, frame_w: int, frame_h: int) -> PixelRect | None:
+    """Outward rounding (floor left/top, ceil right/bottom), intersected with the frame."""
+    x0 = max(0, math.floor(_f(rect.x) * frame_w))
+    y0 = max(0, math.floor(_f(rect.y) * frame_h))
+    x1 = min(frame_w, math.ceil((_f(rect.x) + _f(rect.width)) * frame_w))
+    y1 = min(frame_h, math.ceil((_f(rect.y) + _f(rect.height)) * frame_h))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return PixelRect(x0, y0, x1 - x0, y1 - y0)
+
+
+def _even_span(start: int, size: int, limit: int) -> tuple[int, int]:
+    """Make ``size`` even by growing outward when possible, else shrinking."""
+    if size % 2 == 0:
+        return start, size
+    if start + size < limit:
+        return start, size + 1
+    if start > 0:
+        return start - 1, size + 1
+    return start, max(2, size - 1)
+
+
+def crop_to_pixels(rect: NormalizedRect | None, frame_w: int, frame_h: int) -> PixelRect:
+    """Source crop in pixels with even width/height; None -> the full (even) frame."""
+    full = PixelRect(0, 0, _floor_even(frame_w), _floor_even(frame_h))
+    if rect is None:
+        return full
+    px = rect_to_pixels(rect, frame_w, frame_h)
+    if px is None:
+        return full
+    x, w = _even_span(px.x, px.w, frame_w)
+    y, h = _even_span(px.y, px.h, frame_h)
+    return PixelRect(x, y, w, h)
+
+
+def output_rect_to_pixels(rect: NormalizedRect, out_w: int, out_h: int) -> PixelRect:
+    """A watermark rect in output pixels (outward rounding, at least 1x1)."""
+    px = rect_to_pixels(rect, out_w, out_h)
+    if px is None:
+        x = min(out_w - 1, math.floor(_f(rect.x) * out_w))
+        y = min(out_h - 1, math.floor(_f(rect.y) * out_h))
+        return PixelRect(x, y, 1, 1)
+    return px
+
+
+def _ratio_crop(source_w: int, source_h: int, rw: int, rh: int) -> PixelRect:
+    max_w, max_h = _floor_even(source_w), _floor_even(source_h)
+    ratio = Fraction(rw, rh)
+    if Fraction(source_w, source_h) > ratio:
+        ideal_w, ideal_h = source_h * ratio, Fraction(source_h)
+    else:
+        ideal_w, ideal_h = Fraction(source_w), source_w / ratio
+    w = max(2, min(max_w, _round_even(ideal_w)))
+    h = max(2, min(max_h, _round_even(ideal_h)))
+    return PixelRect((source_w - w) // 2, (source_h - h) // 2, w, h)
+
+
+def _resolve_crop(source_w: int, source_h: int, transform: Transform) -> PixelRect:
+    preset = str(transform.crop_preset)
+    if preset == "custom":
+        return crop_to_pixels(transform.crop_rect, source_w, source_h)
+    if preset in _RATIOS:
+        return _ratio_crop(source_w, source_h, *_RATIOS[preset])
+    return crop_to_pixels(None, source_w, source_h)
+
+
+def _fit(crop_w: int, crop_h: int, out_w: int, out_h: int) -> tuple[int, int, int, int]:
+    scale = min(Fraction(out_w, crop_w), Fraction(out_h, crop_h))
+    w = max(2, min(out_w, _floor_even(crop_w * scale)))
+    h = max(2, min(out_h, _floor_even(crop_h * scale)))
+    return (out_w - w) // 2, (out_h - h) // 2, w, h
+
+
+def resolve_render_geometry(
+    source_width: int, source_height: int, transform: Transform, *, preview: bool = False
+) -> RenderGeometry:
+    """Crop (source px), output size and the scaled content box inside the padded output.
+
+    ``source_width``/``source_height`` are the display (rotation-applied) dimensions.
+    ``preview=True`` shrinks the output proportionally to a longest side of at most
+    640 px (for UI and preview encoding only; composition uses the final geometry).
+    """
+    if source_width < 2 or source_height < 2:
+        raise ValueError("Source frame is too small to render")
+    crop = _resolve_crop(source_width, source_height, transform)
+    if transform.target_width is not None and transform.target_height is not None:
+        out_w, out_h = transform.target_width, transform.target_height
+    else:
+        out_w, out_h = crop.w, crop.h
+    if preview and max(out_w, out_h) > PREVIEW_MAX_SIDE:
+        factor = Fraction(PREVIEW_MAX_SIDE, max(out_w, out_h))
+        out_w, out_h = max(2, _floor_even(out_w * factor)), max(2, _floor_even(out_h * factor))
+    cx, cy, cw, ch = _fit(crop.w, crop.h, out_w, out_h)
+    return RenderGeometry(
+        source_width=source_width,
+        source_height=source_height,
+        crop_x=crop.x,
+        crop_y=crop.y,
+        crop_width=crop.w,
+        crop_height=crop.h,
+        output_width=out_w,
+        output_height=out_h,
+        content_x=cx,
+        content_y=cy,
+        content_width=cw,
+        content_height=ch,
+    )

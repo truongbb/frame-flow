@@ -732,7 +732,11 @@
           "PROVIDER_REQUEST_FAILED",
           "TRANSLATION_RESPONSE_INVALID",
           "TTS_AUDIO_INVALID",
-          "TTS_OVERFLOW"
+          "TTS_OVERFLOW",
+          "RENDER_FAILED",
+          "RENDER_OUTPUT_INVALID",
+          "ENCODER_UNAVAILABLE",
+          "WORKER_LOCKED"
         ],
         "title": "ErrorCode",
         "type": "string"
