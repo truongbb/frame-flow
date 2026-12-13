@@ -139,4 +139,5 @@ def annotate_thresholds(*, platform: str, peak_tree_rss_bytes: int, installed_ra
 
     memory_limit = 8 * 1024**3 if platform == "mac" else installed_ram_bytes * 0.6 if platform == "windows" else 0
     render_values = [per_kind_ms[key] for key in ("render", "preview_render") if key in per_kind_ms]
-    return {"peak_memory": compare(peak_tree_rss_bytes, memory_limit), "free_disk": "not measured" if min_free_disk_bytes < 0 else "within" if min_free_disk_bytes >= 20 * 1024**3 else "exceeds", "asr_speed": compare(per_kind_ms.get("asr"), source_duration_ms * 2), "ocr_speed": compare(per_kind_ms.get("ocr"), source_duration_ms * 3), "render_speed": compare(sum(render_values) if render_values else None, source_duration_ms * 2)}
+    asr_ms = per_kind_ms.get("asr", per_kind_ms.get("extract"))
+    return {"peak_memory": compare(peak_tree_rss_bytes, memory_limit), "free_disk": "not measured" if min_free_disk_bytes < 0 else "within" if min_free_disk_bytes >= 20 * 1024**3 else "exceeds", "asr_speed": compare(asr_ms, source_duration_ms * 2), "ocr_speed": compare(per_kind_ms.get("ocr"), source_duration_ms * 3), "render_speed": compare(sum(render_values) if render_values else None, source_duration_ms * 2)}
