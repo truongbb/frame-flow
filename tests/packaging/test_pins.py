@@ -237,7 +237,9 @@ def test_download_verified_refuses_plain_http_and_unpinned(tmp_path, url, digest
 # ------------------------------------------------------------------------ extract_members
 
 
-@pytest.mark.parametrize("name", ["../evil", "/abs/evil", "a/../../evil", "C:\\evil"])
+@pytest.mark.parametrize(
+    "name", ["../evil", "/abs/evil", "a/../../evil", "C:\\evil", "./C:/evil", "a/./D:x", "a/b:ads"]
+)
 def test_extract_members_rejects_traversal_and_symlink(tmp_path, name):
     arc = make_tar(tmp_path, {name: b"x"})
     with pytest.raises(UnsafeArchiveMember):

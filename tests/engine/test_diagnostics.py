@@ -246,3 +246,32 @@ def test_doctor_exits_1_when_an_error_issue_exists(tmp_path):
     body = json.loads(out.stdout)
     assert "FFMPEG_MISSING" in [i["code"] for i in body["issues"]]
     assert body["models_dir"] == str(tmp_path / "app" / "models")
+
+
+def test_encoder_rules_wait_for_a_registered_encoder_probe():
+    # No render milestone registered an encoder probe: None means "not probed", not "none works".
+    assert collect_issues(inputs(selected_encoder=None, encoder_probed=False)) == []
+    assert collect_issues(inputs(selected_encoder="libx264", encoder_probed=False)) == []
+
+
+def test_gather_reports_whether_an_encoder_probe_is_registered(app_context):
+    assert gather_diagnostic_inputs(app_context).encoder_probed is False
+    app_context.probes.set_selected_encoder_probe(lambda: "libx264")
+    assert gather_diagnostic_inputs(app_context).encoder_probed is True
+
+
+def test_doctor_does_not_report_unprobed_encoder(tmp_path):
+    env = {
+        **os.environ,
+        "FRAMEFLOW_APP_DATA": str(tmp_path / "app"),
+        "PYTHONPATH": str(REPO / "engine"),
+    }
+    out = subprocess.run(
+        [sys.executable, "-m", "frameflow", "doctor"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert "ENCODER_UNAVAILABLE" not in [i["code"] for i in json.loads(out.stdout)["issues"]]

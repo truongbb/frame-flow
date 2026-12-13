@@ -241,11 +241,15 @@ def download_verified(
 def _safe_name(name: str) -> str:
     """Normalised relative member name, or UnsafeArchiveMember."""
     normalised = name.replace("\\", "/")
-    if not normalised or normalised.startswith("/") or _DRIVE.match(normalised):
+    if not normalised or normalised.startswith("/"):
         raise UnsafeArchiveMember(f"absolute archive member {name!r}")
     parts = [p for p in normalised.split("/") if p not in ("", ".")]
     if not parts or ".." in parts:
         raise UnsafeArchiveMember(f"archive member {name!r} escapes its root")
+    # Checked after normalising, so "./C:/x" cannot become a drive-qualified path, and on
+    # every segment, because Windows treats a colon (drive or alternate stream) specially.
+    if any(":" in p for p in parts):
+        raise UnsafeArchiveMember(f"archive member {name!r} names a drive or stream")
     return "/".join(parts)
 
 

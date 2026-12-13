@@ -87,6 +87,9 @@ class DiagnosticInputs:
     # so a request during startup never reports a missing encoder or backend that is
     # simply not probed yet.
     probes_complete: bool = True
+    # Additive (M8 deviation): no encoder probe is registered until the render milestone
+    # wires one; selected_encoder None then means "not probed", not "nothing works".
+    encoder_probed: bool = True
 
 
 _FFMPEG_ACTION = (
@@ -221,7 +224,7 @@ def _probe_issues(inputs: DiagnosticInputs) -> list[DiagnosticIssue]:
                 _BACKEND_ACTION,
             )
         )
-    if inputs.selected_encoder is None:
+    if inputs.encoder_probed and inputs.selected_encoder is None:
         issues.append(
             _issue(
                 DiagnosticCode.ENCODER_UNAVAILABLE,
@@ -231,7 +234,7 @@ def _probe_issues(inputs: DiagnosticInputs) -> list[DiagnosticIssue]:
                 "Reinstall FrameFlow; then open Diagnostics and copy the report.",
             )
         )
-    elif inputs.selected_encoder == "libx264":
+    elif inputs.encoder_probed and inputs.selected_encoder == "libx264":
         issues.append(
             _issue(
                 DiagnosticCode.CPU_ENCODER_FALLBACK,
@@ -331,4 +334,5 @@ def gather_diagnostic_inputs(ctx: AppContext) -> DiagnosticInputs:
         cuda_status=caps.cuda.status if caps else "unverified",
         credentials_dir_mode=credentials_dir_mode(settings.app_data_dir),
         probes_complete=probes.complete,
+        encoder_probed=probes.selected_encoder_probe is not None,
     )
