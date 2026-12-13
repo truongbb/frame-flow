@@ -37,3 +37,18 @@ def get_project(conn: Connection, project_id: str) -> Project | None:
 
 def list_projects(conn: Connection) -> list[Project]:
     return select(conn, "projects", Project)
+
+
+def update_project_root(tx: Transaction, project_id: str, root_path: str) -> Project:
+    try:
+        row = tx.conn.execute(
+            "UPDATE projects SET root_path=?, updated_at=? WHERE id=? RETURNING *",
+            (root_path, tx.now_iso, project_id),
+        ).fetchone()
+    except sqlite3.IntegrityError as exc:
+        if tx.conn.execute(
+            "SELECT 1 FROM projects WHERE root_path=? AND id<>?", (root_path, project_id)
+        ).fetchone():
+            raise DuplicateProjectRoot("Project folder already registered") from exc
+        raise
+    return require(Project.model_validate(dict(row)) if row else None)
