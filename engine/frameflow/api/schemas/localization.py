@@ -38,6 +38,7 @@ class ProviderSettingsView(ProviderSettingsItem):
 
 class ProviderSettingsResponse(ApiModel):
     providers: list[ProviderSettingsView]
+    adapters: dict[str, AdapterCapabilities] = Field(default_factory=dict)
 
 
 class ProviderCredentialPut(ApiModel):

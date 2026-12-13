@@ -71,6 +71,12 @@ export type ProviderSettingsView = S["ProviderSettingsView"];
 export type ProviderSettingsItem = S["ProviderSettingsItem"];
 export type AdapterCapabilities = S["AdapterCapabilities"];
 export type VoiceOption = S["VoiceOption"];
+export type ProviderSettingsPut = S["ProviderSettingsPut"];
+export type ProviderCredentialState = S["ProviderCredentialState"];
+export type ProviderCredentialPut = S["ProviderCredentialPut"];
+export type ProviderRole = S["ProviderRole"];
+export type CredentialStatus = S["CredentialStatus"];
+export type BackendAvailability = S["BackendAvailability"];
 
 import type { JobView } from "./pending-owner-types";
 // error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.

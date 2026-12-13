@@ -1464,6 +1464,10 @@ export interface components {
         };
         /** ProviderSettingsResponse */
         ProviderSettingsResponse: {
+            /** Adapters */
+            adapters?: {
+                [key: string]: components["schemas"]["AdapterCapabilities"];
+            };
             /** Providers */
             providers: components["schemas"]["ProviderSettingsView"][];
         };

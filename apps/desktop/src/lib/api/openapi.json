@@ -2691,6 +2691,13 @@
       "ProviderSettingsResponse": {
         "additionalProperties": false,
         "properties": {
+          "adapters": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AdapterCapabilities"
+            },
+            "title": "Adapters",
+            "type": "object"
+          },
           "providers": {
             "items": {
               "$ref": "#/components/schemas/ProviderSettingsView"

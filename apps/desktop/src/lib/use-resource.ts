@@ -7,7 +7,8 @@ export function toApiError(e: unknown): ApiError {
 }
 
 interface ResourceState<T> { data: T | undefined; error: ApiError | null; loading: boolean }
-export interface Resource<T> extends ResourceState<T> { reload(): Promise<void>; setData(d: T): void }
+type ResourceUpdate<T> = T | ((previous: T | undefined) => T);
+export interface Resource<T> extends ResourceState<T> { reload(): Promise<void>; setData(d: ResourceUpdate<T>): void }
 
 /**
  * Loads data and ignores every result that is no longer current. An epoch is bumped before each load, on every deps
@@ -36,6 +37,9 @@ export function useResource<T>(load: () => Promise<T>, deps: unknown[]): Resourc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => () => { mounted.current = false; epoch.current++; }, []);
-  const setData = useCallback((data: T) => { epoch.current++; setState({ data, error: null, loading: false }); }, []);
+  const setData = useCallback((data: ResourceUpdate<T>) => {
+    epoch.current++;
+    setState((s) => ({ data: typeof data === "function" ? (data as (prev: T | undefined) => T)(s.data) : data, error: null, loading: false }));
+  }, []);
   return { ...state, reload: run, setData };
 }
