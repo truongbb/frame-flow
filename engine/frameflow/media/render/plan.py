@@ -404,11 +404,16 @@ def _video_graph(plan: RenderPlan) -> list[str]:
 
 
 def _align_audio(start_offset_ms: int) -> str:
-    """Move an audio stream onto source time (same rule as ``media/audio.py``)."""
+    """Move an audio stream onto source time (source zero = the selected video start)."""
     if start_offset_ms > 0:
         return f"asetpts=PTS-STARTPTS,adelay={start_offset_ms}:all=1"
     if start_offset_ms < 0:
-        return f"atrim=start={abs(start_offset_ms) / 1000:.3f},asetpts=PTS-STARTPTS"
+        # atrim works on timestamps: rebase first so the pre-roll is measured from
+        # the stream's first sample, then rebase the trimmed result again.
+        return (
+            f"asetpts=PTS-STARTPTS,atrim=start={abs(start_offset_ms) / 1000:.3f},"
+            "asetpts=PTS-STARTPTS"
+        )
     return "asetpts=PTS-STARTPTS"
 
 

@@ -786,7 +786,9 @@ def test_graph_uses_probe_selected_video_and_audio_streams(make_snapshot_body, i
     assert "[1:a:0]asetpts=PTS-STARTPTS,aformat=" in g  # voice track
     early = replace(probe, audio=(AudioStreamInfo(2, "aac", 48_000, 2, source_start_ms=-250),))
     plan = build_render_plan(make_snapshot_body(), probe=early, inputs=inputs_all, preview=False)
-    assert "[0:2]atrim=start=0.250,asetpts=PTS-STARTPTS,aformat=" in graph_of(compile_plan(plan))
+    assert "[0:2]asetpts=PTS-STARTPTS,atrim=start=0.250,asetpts=PTS-STARTPTS,aformat=" in graph_of(
+        compile_plan(plan)
+    )
 
 
 @pytest.mark.requires_ffmpeg
@@ -834,3 +836,84 @@ def test_late_source_audio_is_aligned_to_source_time(
     assert abs(out.duration_ms - 3_000) <= 100
     assert abs(out.audio[0].source_start_ms) <= 50
     assert out.audio[0].duration_ms is None or abs(out.audio[0].duration_ms - 3_000) <= 100
+
+
+@pytest.mark.requires_ffmpeg
+def test_early_source_audio_preroll_is_trimmed_when_another_stream_starts_first(
+    ffmpeg_tools, make_snapshot_body, tmp_path
+):
+    """Selected audio at 0.5 s, video at 1 s, another audio stream at 0 s.
+
+    The selected track carries a tone only during its 0.5 s pre-roll, so a correct
+    render (pre-roll removed) is silent; a timestamp-based trim leaves the tone in.
+    """
+    import re
+
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+    from media_helpers import generate
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    generate(
+        str(ffmpeg),
+        tmp_path / "source.mp4",
+        "-itsoffset",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25:duration=2",
+        "-itsoffset",
+        "0.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=0.5,apad=whole_dur=2.5",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=stereo:d=3",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "mov",
+    )
+    probe = probe_media(ffprobe, tmp_path / "source.mp4", plain_run)
+    assert -600 <= probe.audio[0].source_start_ms <= -400
+    plan = build_render_plan(
+        make_snapshot_body(), probe=probe, inputs=make_inputs(voice_track=None), preview=False
+    )
+    cp = run_cancellable_subprocess(
+        compile_plan(plan, ffmpeg=ffmpeg), cancel=CancelToken(), timeout_s=50, cwd=tmp_path
+    )
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    stats = run_cancellable_subprocess(
+        [
+            str(ffmpeg),
+            "-hide_banner",
+            "-nostdin",
+            "-i",
+            str(tmp_path / "render.partial.mp4"),
+            "-map",
+            "0:a",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        cancel=CancelToken(),
+        timeout_s=30,
+    ).stderr.decode("utf-8", "replace")
+    max_volume = float(re.search(r"max_volume: (-?[0-9.]+|-inf) dB", stats).group(1))
+    assert max_volume < -40, stats[-800:]
