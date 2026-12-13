@@ -1,0 +1,8 @@
+<Configuration>
+  <Networking>Enable</Networking>
+  <vGPU>Disable</vGPU>
+  <MappedFolders>
+    <MappedFolder><HostFolder>C:\FrameFlowDrop</HostFolder><SandboxFolder>C:\FrameFlowDrop</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>C:\FrameFlowEvidence</HostFolder><SandboxFolder>C:\FrameFlowEvidence</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+  </MappedFolders>
+</Configuration>
