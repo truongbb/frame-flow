@@ -5,6 +5,7 @@ import { createFakeSidecar } from "../support/fake-sidecar";
 import { createMockApi } from "../support/mock-api";
 import { useConnectionStore } from "@/lib/connection-store";
 import { paths } from "@/app/routes";
+import { fixtureEditorState, fixturePreview } from "../features/editor/fixtures";
 
 describe("sidecar gate", () => {
   it("shows the starting overlay, then the app when ready", async () => {
@@ -75,11 +76,12 @@ describe("sidecar gate", () => {
     expect(sidecar.restartCalls).toBe(1);
     expect(createApi).not.toHaveBeenCalled();
   });
-  it("registers the editor route as a placeholder", async () => {
+  it("registers the editor route and loads its state", async () => {
     useConnectionStore.getState().reset();
     const api = createMockApi().on("GET", "/projects/p1", { id: "p1", name: "Alpha", root_path: "/x", schema_version: 1, created_at: "", updated_at: "" });
+    api.on("GET", "/sources/s1/editor", fixtureEditorState({project_id:"p1",source_id:"s1"})).on("GET", "/sources/s1/preview", fixturePreview());
     renderApp({ route: paths.editor("p1", "s1"), api });
-    expect(await screen.findByText("Editor is not available yet")).toBeVisible();
+    expect(await screen.findByRole("listbox", {name:"Subtitles"})).toBeVisible();
   });
   it("marks the active navigation link", async () => {
     useConnectionStore.getState().reset();

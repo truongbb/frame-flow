@@ -1,4 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNative } from "@/app/providers";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
@@ -9,39 +17,343 @@ import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
 import { useMediaUrl } from "./useMediaUrl";
 import { AvSync, previewVolume } from "./sync";
 
-export interface VideoCanvasHandle { seek(ms:number):void; play():void; pause():void; currentMs():number; toggle():void }
-export interface VideoCanvasProps { projectId:string; manifest:PreviewManifest; draft:EditorDraft; ass:string|null; geometry:PreviewGeometry|null; mode:StageMode; renderedArtifactId:string|null; selectedOverlayId:string|null; onSelectOverlay(id:string|null):void; onMaskChange(m:components["schemas"]["Mask"],key:string):void; onWatermarkChange(w:components["schemas"]["Watermark"],key:string):void; onTime(ms:number):void; createRenderer?:CreateSubtitleRenderer }
-export const VideoCanvas = forwardRef<VideoCanvasHandle,VideoCanvasProps>(function VideoCanvas(props,ref) {
-  const {projectId,manifest,draft,ass,geometry,mode,renderedArtifactId,onTime,createRenderer}=props;
-  const native=useNative(); const video=useRef<HTMLVideoElement>(null); const voice=useRef<HTMLAudioElement>(null); const background=useRef<HTMLAudioElement>(null); const vocals=useRef<HTMLAudioElement>(null);
-  const [videoEl,setVideoEl]=useState<HTMLVideoElement|null>(null); const bindVideo=useCallback((el:HTMLVideoElement|null)=>{video.current=el;setVideoEl(el);},[]);
-  const [fallback,setFallback]=useState<{key:string;proxy:boolean;failed:boolean}>({key:"",proxy:false,failed:false});
-  const initialId=renderedArtifactId ?? manifest.playback?.artifact_id ?? null; const mediaKey=`${projectId}:${initialId}`;
-  const usingProxy=fallback.key===mediaKey&&fallback.proxy; const failed=fallback.key===mediaKey&&fallback.failed;
-  const artifactId=usingProxy ? manifest.proxy_media?.artifact_id ?? null : initialId;
-  const media=useMediaUrl(projectId,artifactId); const voiceMedia=useMediaUrl(projectId,renderedArtifactId?null:manifest.voice_track.artifact_id??null);
-  const stemMode=!renderedArtifactId&&draft.render_spec.audio.music_mode!=="original";
-  const bgMedia=useMediaUrl(projectId,stemMode?manifest.separation?.background_artifact_id??null:null);
-  const vocalsMedia=useMediaUrl(projectId,stemMode&&draft.render_spec.audio.music_mode==="background_plus_vocals"?manifest.separation?.vocals_artifact_id??null:null);
-  const [fonts,setFonts]=useState<Record<string,string>>({});
-  const fontKey=JSON.stringify(manifest.fonts);
-  useEffect(()=>{let active=true;void Promise.all(manifest.fonts.map(async(f)=>[f.family.toLowerCase(),f.bundled_file?`/fonts/${encodeURIComponent(f.bundled_file)}`:f.artifact_id?await native.requestMediaUrl(projectId,f.artifact_id):""] as const)).then((pairs)=>{if(active)setFonts(Object.fromEntries(pairs.filter(([,url])=>url)));});return()=>{active=false;};},[native,projectId,fontKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useImperativeHandle(ref,()=>({seek(ms){if(video.current)video.current.currentTime=ms/1000;},play(){void video.current?.play().catch(()=>undefined);},pause(){video.current?.pause();},toggle(){const v=video.current;if(v){if(v.paused)void v.play().catch(()=>undefined);else v.pause();}},currentMs(){return (video.current?.currentTime??0)*1000;}}),[]);
-  useEffect(()=>{if(!videoEl)return;const sync=new AvSync(videoEl);const offs=[voice.current,background.current,vocals.current].filter((a):a is HTMLAudioElement=>a!==null).map((a)=>sync.addSlave(a));return()=>{offs.forEach((off)=>off());sync.dispose();};},[videoEl,voiceMedia.url,bgMedia.url,vocalsMedia.url]);
-  // Media element properties are intentionally synchronized imperatively.
-  // eslint-disable-next-line react-hooks/immutability
-  useEffect(()=>{if(!videoEl)return;videoEl.playbackRate=renderedArtifactId?1:draft.render_spec.transform.speed;videoEl.preservesPitch=true;videoEl.muted=stemMode;videoEl.volume=previewVolume(draft.render_spec.audio.original_volume);if(voice.current)voice.current.volume=previewVolume(draft.render_spec.audio.voice_volume);if(background.current)background.current.volume=previewVolume(draft.render_spec.audio.original_volume);if(vocals.current)vocals.current.volume=previewVolume(draft.render_spec.audio.vocals_volume);},[videoEl,renderedArtifactId,draft.render_spec.transform.speed,draft.render_spec.audio,stemMode]);
-  const retried=useRef<string|null>(null); const remembered=useRef(0);
-  const onError=async()=>{const v=video.current;if(!v)return;remembered.current=v.currentTime;if(retried.current!==artifactId){retried.current=artifactId;const url=await media.renew();if(url){v.src=url;v.load();return;}}if(!renderedArtifactId&&!usingProxy&&manifest.proxy_media?.artifact_id&&manifest.proxy_media.artifact_id!==artifactId)setFallback({key:mediaKey,proxy:true,failed:false});else setFallback({key:mediaKey,proxy:usingProxy,failed:true});};
-  const layout=useMemo(()=>geometry?computeStageLayout(geometry,draft.render_spec.transform.mirror,{width:640,height:360},mode):null,[geometry,draft.render_spec.transform.mirror,mode]);
-  if(!layout||!geometry)return <div className="video-canvas"><p className="muted">Preview geometry unavailable.</p></div>;
-  const overlays={layout,geometry,projectId,masks:draft.render_spec.masks,watermarks:draft.render_spec.watermarks,selectedId:props.selectedOverlayId,onSelect:props.onSelectOverlay,onMaskChange:props.onMaskChange,onWatermarkChange:props.onWatermarkChange};
-  return <div className="video-canvas" style={{position:"relative",width:640,height:360,background:"#191721"}}>
-    {!initialId&&<p className="muted">Media missing</p>}
-    <video ref={bindVideo} src={media.url??undefined} controls playsInline aria-label="Video preview" onError={()=>void onError()} onTimeUpdate={(e)=>onTime(e.currentTarget.currentTime*1000)} onLoadedMetadata={(e)=>{if(remembered.current)e.currentTarget.currentTime=remembered.current;}} style={{position:"absolute",left:layout.video.x,top:layout.video.y,width:layout.video.width,height:layout.video.height,objectFit:"fill",transform:!renderedArtifactId&&draft.render_spec.transform.mirror?"scaleX(-1)":undefined,clipPath:mode==="output"&&!renderedArtifactId?`inset(${(layout.content.y-layout.video.y)/layout.video.height*100}% ${(layout.video.x+layout.video.width-layout.content.x-layout.content.width)/layout.video.width*100}% ${(layout.video.y+layout.video.height-layout.content.y-layout.content.height)/layout.video.height*100}% ${(layout.content.x-layout.video.x)/layout.video.width*100}%)`:undefined}}/>
-    {failed&&<p role="alert">This video cannot play in the preview; a proxy is required</p>}
-    {!renderedArtifactId&&<><SourceOverlay {...overlays}/>{mode==="output"&&<><SubtitleLayer ass={ass} fonts={fonts} fallbackFont={draft.render_spec.subtitle_style.font_family} video={videoEl} box={layout.stage} createRenderer={createRenderer}/><OutputOverlay {...overlays}/></>}
-      {voiceMedia.url&&<audio aria-label="Vietnamese voice" ref={voice} src={voiceMedia.url}/>} {bgMedia.url&&<audio aria-label="Background audio" ref={background} src={bgMedia.url}/>} {vocalsMedia.url&&<audio aria-label="Original vocals" ref={vocals} src={vocalsMedia.url}/>}
-      {!manifest.voice_track.artifact_id&&<span className="chip" style={{position:"absolute",bottom:4}}>Voice preview unavailable</span>}{manifest.voice_track.state==="stale"&&<span className="chip">Voice (stale)</span>}</>}
-  </div>;
-});
+export interface VideoCanvasHandle {
+  seek(ms: number): void;
+  play(): void;
+  pause(): void;
+  currentMs(): number;
+  toggle(): void;
+}
+export interface VideoCanvasProps {
+  projectId: string;
+  manifest: PreviewManifest;
+  draft: EditorDraft;
+  ass: string | null;
+  geometry: PreviewGeometry | null;
+  mode: StageMode;
+  renderedArtifactId: string | null;
+  selectedOverlayId: string | null;
+  onSelectOverlay(id: string | null): void;
+  onMaskChange(m: components["schemas"]["Mask"], key: string): void;
+  onWatermarkChange(w: components["schemas"]["Watermark"], key: string): void;
+  onTime(ms: number): void;
+  createRenderer?: CreateSubtitleRenderer;
+}
+export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
+  function VideoCanvas(props, ref) {
+    const {
+      projectId,
+      manifest,
+      draft,
+      ass,
+      geometry,
+      mode,
+      renderedArtifactId,
+      onTime,
+      createRenderer,
+    } = props;
+    const native = useNative();
+    const video = useRef<HTMLVideoElement>(null);
+    const voice = useRef<HTMLAudioElement>(null);
+    const background = useRef<HTMLAudioElement>(null);
+    const vocals = useRef<HTMLAudioElement>(null);
+    const container = useRef<HTMLDivElement>(null);
+    const [size, setSize] = useState({ width: 640, height: 360 });
+    useEffect(() => {
+      const el = container.current;
+      if (!el || !globalThis.ResizeObserver) return;
+      const observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width;
+        if (width && width > 0)
+          setSize({
+            width,
+            height: Math.max(240, Math.min(540, (width * 9) / 16)),
+          });
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, []);
+    const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+    const bindVideo = useCallback((el: HTMLVideoElement | null) => {
+      video.current = el;
+      setVideoEl(el);
+    }, []);
+    const [fallback, setFallback] = useState<{
+      key: string;
+      proxy: boolean;
+      failed: boolean;
+    }>({ key: "", proxy: false, failed: false });
+    const initialId =
+      renderedArtifactId ?? manifest.playback?.artifact_id ?? null;
+    const mediaKey = `${projectId}:${initialId}`;
+    const usingProxy = fallback.key === mediaKey && fallback.proxy;
+    const failed = fallback.key === mediaKey && fallback.failed;
+    const artifactId = usingProxy
+      ? (manifest.proxy_media?.artifact_id ?? null)
+      : initialId;
+    const media = useMediaUrl(projectId, artifactId);
+    const voiceMedia = useMediaUrl(
+      projectId,
+      renderedArtifactId ? null : (manifest.voice_track.artifact_id ?? null),
+    );
+    const stemMode =
+      !renderedArtifactId && draft.render_spec.audio.music_mode !== "original";
+    const bgMedia = useMediaUrl(
+      projectId,
+      stemMode ? (manifest.separation?.background_artifact_id ?? null) : null,
+    );
+    const vocalsMedia = useMediaUrl(
+      projectId,
+      stemMode &&
+        draft.render_spec.audio.music_mode === "background_plus_vocals"
+        ? (manifest.separation?.vocals_artifact_id ?? null)
+        : null,
+    );
+    const [fonts, setFonts] = useState<Record<string, string>>({});
+    const fontKey = JSON.stringify(manifest.fonts);
+    useEffect(() => {
+      let active = true;
+      void Promise.all(
+        manifest.fonts.map(
+          async (f) =>
+            [
+              f.family.toLowerCase(),
+              f.bundled_file
+                ? `/fonts/${encodeURIComponent(f.bundled_file)}`
+                : f.artifact_id
+                  ? await native.requestMediaUrl(projectId, f.artifact_id)
+                  : "",
+            ] as const,
+        ),
+      ).then((pairs) => {
+        if (active)
+          setFonts(Object.fromEntries(pairs.filter(([, url]) => url)));
+      });
+      return () => {
+        active = false;
+      };
+    }, [native, projectId, fontKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    useImperativeHandle(
+      ref,
+      () => ({
+        seek(ms) {
+          if (video.current) video.current.currentTime = ms / 1000;
+        },
+        play() {
+          void video.current?.play().catch(() => undefined);
+        },
+        pause() {
+          video.current?.pause();
+        },
+        toggle() {
+          const v = video.current;
+          if (v) {
+            if (v.paused) void v.play().catch(() => undefined);
+            else v.pause();
+          }
+        },
+        currentMs() {
+          return (video.current?.currentTime ?? 0) * 1000;
+        },
+      }),
+      [],
+    );
+    useEffect(() => {
+      if (!videoEl) return;
+      const sync = new AvSync(videoEl);
+      const offs = [voice.current, background.current, vocals.current]
+        .filter((a): a is HTMLAudioElement => a !== null)
+        .map((a) => sync.addSlave(a));
+      return () => {
+        offs.forEach((off) => off());
+        sync.dispose();
+      };
+    }, [videoEl, voiceMedia.url, bgMedia.url, vocalsMedia.url]);
+    // Media element properties are intentionally synchronized imperatively.
+    // eslint-disable-next-line react-hooks/immutability
+    useEffect(() => {
+      if (!videoEl) return;
+      videoEl.playbackRate = renderedArtifactId
+        ? 1
+        : draft.render_spec.transform.speed;
+      videoEl.preservesPitch = true;
+      videoEl.muted = stemMode;
+      videoEl.volume = previewVolume(draft.render_spec.audio.original_volume);
+      if (voice.current)
+        voice.current.volume = previewVolume(
+          draft.render_spec.audio.voice_volume,
+        );
+      if (background.current)
+        background.current.volume = previewVolume(
+          draft.render_spec.audio.original_volume,
+        );
+      if (vocals.current)
+        vocals.current.volume = previewVolume(
+          draft.render_spec.audio.vocals_volume,
+        );
+    }, [
+      videoEl,
+      renderedArtifactId,
+      draft.render_spec.transform.speed,
+      draft.render_spec.audio,
+      stemMode,
+    ]);
+    const retried = useRef<string | null>(null);
+    const remembered = useRef(0);
+    const onError = async () => {
+      const v = video.current;
+      if (!v) return;
+      remembered.current = v.currentTime;
+      if (retried.current !== artifactId) {
+        retried.current = artifactId;
+        const url = await media.renew();
+        if (url) {
+          v.src = url;
+          v.load();
+          return;
+        }
+      }
+      if (
+        !renderedArtifactId &&
+        !usingProxy &&
+        manifest.proxy_media?.artifact_id &&
+        manifest.proxy_media.artifact_id !== artifactId
+      )
+        setFallback({ key: mediaKey, proxy: true, failed: false });
+      else setFallback({ key: mediaKey, proxy: usingProxy, failed: true });
+    };
+    const layout = useMemo(
+      () =>
+        geometry
+          ? computeStageLayout(
+              geometry,
+              !!(!renderedArtifactId && draft.render_spec.transform.mirror),
+              size,
+              renderedArtifactId ? "output" : mode,
+            )
+          : null,
+      [
+        geometry,
+        draft.render_spec.transform.mirror,
+        mode,
+        renderedArtifactId,
+        size,
+      ],
+    );
+    if (!layout || !geometry)
+      return (
+        <div className="video-canvas">
+          <p className="muted">Preview geometry unavailable.</p>
+        </div>
+      );
+    const overlays = {
+      layout,
+      geometry,
+      projectId,
+      masks: draft.render_spec.masks,
+      watermarks: draft.render_spec.watermarks,
+      selectedId: props.selectedOverlayId,
+      onSelect: props.onSelectOverlay,
+      onMaskChange: props.onMaskChange,
+      onWatermarkChange: props.onWatermarkChange,
+    };
+    return (
+      <div
+        ref={container}
+        className="video-canvas"
+        style={{
+          position: "relative",
+          width: "100%",
+          height: size.height,
+          background: "#191721",
+        }}
+      >
+        {!initialId && <p className="muted">Media missing</p>}
+        <video
+          ref={bindVideo}
+          src={media.url ?? undefined}
+          controls
+          playsInline
+          aria-label="Video preview"
+          onError={() => void onError()}
+          onTimeUpdate={(e) => onTime(e.currentTarget.currentTime * 1000)}
+          onLoadedMetadata={(e) => {
+            if (remembered.current)
+              e.currentTarget.currentTime = remembered.current;
+          }}
+          style={{
+            position: "absolute",
+            left: layout.video.x,
+            top: layout.video.y,
+            width: layout.video.width,
+            height: layout.video.height,
+            objectFit: "fill",
+            transform:
+              !renderedArtifactId && draft.render_spec.transform.mirror
+                ? "scaleX(-1)"
+                : undefined,
+            clipPath:
+              mode === "output" && !renderedArtifactId
+                ? `inset(${((layout.content.y - layout.video.y) / layout.video.height) * 100}% ${((layout.video.x + layout.video.width - layout.content.x - layout.content.width) / layout.video.width) * 100}% ${((layout.video.y + layout.video.height - layout.content.y - layout.content.height) / layout.video.height) * 100}% ${((layout.content.x - layout.video.x) / layout.video.width) * 100}%)`
+                : undefined,
+          }}
+        />
+        {failed && (
+          <p role="alert">
+            This video cannot play in the preview; a proxy is required
+          </p>
+        )}
+        {!renderedArtifactId && (
+          <>
+            <SourceOverlay {...overlays} />
+            {mode === "output" && (
+              <>
+                <SubtitleLayer
+                  ass={ass}
+                  fonts={fonts}
+                  fallbackFont={draft.render_spec.subtitle_style.font_family}
+                  video={videoEl}
+                  box={layout.stage}
+                  createRenderer={createRenderer}
+                />
+                <OutputOverlay {...overlays} />
+              </>
+            )}
+            {voiceMedia.url && (
+              <audio
+                aria-label="Vietnamese voice"
+                ref={voice}
+                src={voiceMedia.url}
+              />
+            )}{" "}
+            {bgMedia.url && (
+              <audio
+                aria-label="Background audio"
+                ref={background}
+                src={bgMedia.url}
+              />
+            )}{" "}
+            {vocalsMedia.url && (
+              <audio
+                aria-label="Original vocals"
+                ref={vocals}
+                src={vocalsMedia.url}
+              />
+            )}
+            {!manifest.voice_track.artifact_id && (
+              <span
+                className="chip"
+                style={{ position: "absolute", bottom: 4 }}
+              >
+                Voice preview unavailable
+              </span>
+            )}
+            {manifest.voice_track.state === "stale" && (
+              <span className="chip">Voice (stale)</span>
+            )}
+          </>
+        )}
+      </div>
+    );
+  },
+);
