@@ -143,3 +143,40 @@ def test_missing_fitted_file_replaces_voice_pointer(
         ).id
         == after.voice_artifacts[segs[0].id].artifact_id
     )
+
+
+def test_legacy_tts_checkpoint_with_bare_ids_never_synthesizes(
+    app_db, localized_source, configured_providers, fake_tts, run_job
+):
+    import json
+
+    from frameflow.db.repositories.localization import (
+        get_or_create_localization_run,
+        get_provider_config,
+    )
+
+    src, segs = localized_source([(1000, 3000, "一")], duration_ms=4000)
+    set_translations(app_db, segs, ["một hai"])
+    job = new_tts_job(app_db, src)
+    s = get_source_video(app_db.connection(), src.id)
+    with app_db.transaction() as tx:
+        get_or_create_localization_run(
+            tx,
+            job_id=job.id,
+            resolved={
+                "kind": "tts",
+                "source_video_id": src.id,
+                "active_extraction_id": s.active_extraction_id,
+                "settings": json.loads(s.localization_settings.model_dump_json()),
+                "voice_config": json.loads(
+                    get_provider_config(tx.conn, "tts-test").model_dump_json()
+                ),
+                "translation_config": json.loads(
+                    get_provider_config(tx.conn, "llm-test").model_dump_json()
+                ),
+                "synth_ids": [segs[0].id],
+                "skipped_ids": [],
+            },
+        )
+    out = run_job(job.id)
+    assert out.error_code == "DEPENDENCIES_STALE" and fake_tts.calls == []

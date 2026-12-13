@@ -209,8 +209,14 @@ def _freeze(ctx: JobContext) -> TtsRun:
         settings=LocalizationSettings.model_validate_json(json.dumps(data["settings"])),
         voice_config=ProviderConfig.model_validate_json(json.dumps(data["voice_config"])),
         translation_config=ProviderConfig.model_validate_json(json.dumps(tc)) if tc else None,
-        synth_ids=frozenset(t["segment_id"] for t in data["synth_ids"]),
-        synth_hashes={t["segment_id"]: t["content_hash"] for t in data["synth_ids"]},
+        synth_ids=frozenset(
+            t if isinstance(t, str) else t["segment_id"] for t in data["synth_ids"]
+        ),
+        # Checkpoints written before content hashes were frozen hold bare IDs: without a
+        # frozen hash nothing is authorized for paid synthesis (cached audio still refits).
+        synth_hashes={
+            t["segment_id"]: t["content_hash"] for t in data["synth_ids"] if isinstance(t, dict)
+        },
         skipped_ids=list(data["skipped_ids"]),
     )
 
