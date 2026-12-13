@@ -26,7 +26,7 @@ from frameflow.domain.time import format_utc
 from frameflow.errors import FrameFlowError, NotFound
 from frameflow.jobs.handlers import HandlerOutcome, JobContext
 from frameflow.jobs.service import create_job, enqueue_job
-from frameflow.security.paths import resolve_project_path
+from frameflow.security.paths import normalize_rel_path, resolve_project_path
 from frameflow.services.render import get_render_job_input
 
 log = logging.getLogger(__name__)
@@ -43,8 +43,15 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
     artifacts = list_artifacts(conn, project_id)
     pinned = {a.id for a in artifacts if a.kind in ("source", "proxy", "thumbnail", "separation")}
     jobs = [j for j in list_jobs(conn) if j.project_id == project_id]
+    job_rowids = {
+        row[1]: row[0]
+        for row in conn.execute(
+            "SELECT rowid, id FROM jobs WHERE project_id=? AND kind='preview_render'",
+            (project_id,),
+        )
+    }
     snapshot_ids = set()
-    previews: dict[str, tuple[str, str]] = {}
+    previews: dict[str, tuple[tuple[str, int], str]] = {}
     for job in jobs:
         inp = get_render_job_input(conn, job.id)
         if inp and inp.snapshot_id:
@@ -54,10 +61,10 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
             ):
                 snapshot_ids.add(inp.snapshot_id)
             if job.kind == "preview_render" and job.source_video_id:
-                key = (job.created_at, job.id)
+                key = (job.created_at, job_rowids.get(job.id, -1))
                 old = previews.get(job.source_video_id)
-                if old is None or key > old:
-                    previews[job.source_video_id] = key
+                if old is None or key > old[0]:
+                    previews[job.source_video_id] = (key, job.id)
     for _, jid in previews.values():
         inp = get_render_job_input(conn, jid)
         if inp and inp.snapshot_id:
@@ -126,9 +133,9 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
     return pinned
 
 
-def _scratch_files(conn: sqlite3.Connection, project: Project, cutoff: str) -> list[str]:
-    root = Path(project.root_path)
-    files = []
+def _terminal_work_paths(conn: sqlite3.Connection, project: Project, cutoff: str) -> list[str]:
+    """Return eligible attempt work directories using only database state."""
+    paths: list[str] = []
     for job in list_jobs(conn):
         if job.project_id != project.id or job.state not in ("completed", "failed", "cancelled"):
             continue
@@ -139,28 +146,70 @@ def _scratch_files(conn: sqlite3.Connection, project: Project, cutoff: str) -> l
                 or attempt.finished_at >= cutoff
             ):
                 continue
-            try:
-                work = resolve_project_path(root, attempt.work_path)
-            except (FrameFlowError, OSError):
-                continue
-            # No symlinked directory, even one pointing within the project, is traversed.
-            if any(
-                p.is_symlink()
-                for p in [work, *work.parents]
-                if p != root and p.is_relative_to(root)
-            ):
-                continue
-            if work.is_dir():
-                import os
+            paths.append(attempt.work_path)
+    return paths
 
-                for directory, dirs, names in os.walk(work, followlinks=False):
-                    dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
-                    for name in names:
-                        files.append((Path(directory) / name).relative_to(root).as_posix())
+
+def _scan_scratch_files(project: Project, work_paths: list[str]) -> list[str]:
+    """Walk eligible work directories without holding a database transaction."""
+    root = Path(project.root_path)
+    files = []
+    import os
+
+    for work_path in work_paths:
+        try:
+            work = resolve_project_path(root, work_path)
+        except (FrameFlowError, OSError):
+            continue
+        # No symlinked directory, even one pointing within the project, is traversed.
+        if any(
+            p.is_symlink() for p in [work, *work.parents] if p != root and p.is_relative_to(root)
+        ):
+            continue
+        if work.is_dir():
+            for directory, dirs, names in os.walk(work, followlinks=False):
+                dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
+                for name in names:
+                    files.append((Path(directory) / name).relative_to(root).as_posix())
     return files
 
 
-def plan_cleanup(tx: Transaction, project: Project, *, now: datetime) -> CleanupPlan:
+def _valid_scanned_scratch(
+    conn: sqlite3.Connection,
+    project: Project,
+    cutoff: str,
+    scanned: list[str],
+    registered: set[str],
+) -> list[str]:
+    """Recheck attempt ownership/state after the filesystem scan completed."""
+    work_paths = _terminal_work_paths(conn, project, cutoff)
+    valid: list[str] = []
+    for rel in scanned:
+        try:
+            normalized = normalize_rel_path(rel)
+        except FrameFlowError:
+            continue
+        if normalized in registered:
+            continue
+        if any(
+            normalized == work or normalized.startswith(work.rstrip("/") + "/")
+            for work in work_paths
+        ):
+            valid.append(normalized)
+    return valid
+
+
+def plan_cleanup(
+    tx: Transaction,
+    project: Project,
+    *,
+    now: datetime,
+    scanned_scratch: list[str] | None = None,
+) -> CleanupPlan:
+    current = get_project(tx.conn, project.id)
+    if current is None or current.root_path != project.root_path:
+        # A scan of one root must never authorize deletion in a relocated root.
+        return CleanupPlan([], [])
     cutoff = format_utc(now - timedelta(days=CLEANUP_RETENTION_DAYS))
     artifacts = list_artifacts(tx.conn, project.id)
     pinned = pinned_artifact_ids(tx.conn, project.id)
@@ -175,7 +224,10 @@ def plan_cleanup(tx: Transaction, project: Project, *, now: datetime) -> Cleanup
         and a.path.split("/", 1)[0] not in ("sources", "outputs", "assets", "snapshots")
     ]
     registered = {a.path for a in artifacts}
-    scratch = [p for p in _scratch_files(tx.conn, project, cutoff) if p not in registered]
+    # The filesystem scan is deliberately performed by cleanup_handler before
+    # opening this write transaction.  Recheck all DB references here because
+    # artifacts/jobs may have been added while the scan was in progress.
+    scratch = _valid_scanned_scratch(tx.conn, project, cutoff, scanned_scratch or [], registered)
     mark_artifacts_stale(tx, [a.id for a in candidates])
     return CleanupPlan([a.id for a in candidates], [a.path for a in candidates] + scratch)
 
@@ -195,8 +247,13 @@ def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     project = get_project(ctx.db.connection(), ctx.job.project_id or "")
     if project is None:
         raise NotFound("Project not found")
+    now = ctx.db.clock.now()
+    cutoff = format_utc(now - timedelta(days=CLEANUP_RETENTION_DAYS))
+    with ctx.db.read() as conn:
+        work_paths = _terminal_work_paths(conn, project, cutoff)
+    scanned_scratch = _scan_scratch_files(project, work_paths)
     with ctx.db.transaction() as tx:
-        plan = plan_cleanup(tx, project, now=tx.now)
+        plan = plan_cleanup(tx, project, now=now, scanned_scratch=scanned_scratch)
         tx.after_commit(lambda: _delete(project, plan.files))
     return HandlerOutcome("completed")
 
