@@ -1,0 +1,20 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { components } from "@/lib/api/schema";
+import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
+import type { EditorDraft } from "../model";
+import { computeStageLayout, type StageMode } from "./geometry";
+import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
+import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
+import { useMediaUrl } from "./useMediaUrl";
+import { AvSync } from "./sync";
+export interface VideoCanvasHandle { seek(ms:number):void; play():void; pause():void; currentMs():number }
+export interface VideoCanvasProps { projectId:string; manifest:PreviewManifest; draft:EditorDraft; ass:string|null; geometry:PreviewGeometry|null; mode:StageMode; renderedArtifactId:string|null; selectedOverlayId:string|null; onSelectOverlay(id:string|null):void; onMaskChange(m:components["schemas"]["Mask"],key:string):void; onWatermarkChange(w:components["schemas"]["Watermark"],key:string):void; onTime(ms:number):void; createRenderer?:CreateSubtitleRenderer }
+export const VideoCanvas = forwardRef<VideoCanvasHandle,VideoCanvasProps>(function VideoCanvas({projectId,manifest,draft,ass,geometry,mode,renderedArtifactId,selectedOverlayId,onSelectOverlay,onMaskChange,onWatermarkChange,onTime,createRenderer},ref){
+  const video=useRef<HTMLVideoElement>(null); const voice=useRef<HTMLAudioElement>(null); const [failed,setFailed]=useState(false); const media=useMediaUrl(projectId,renderedArtifactId ?? manifest.playback?.artifact_id ?? manifest.proxy_media?.artifact_id ?? null); const voiceMedia=useMediaUrl(projectId,manifest.voice_track.artifact_id ?? null); const selectedMedia = media.url;
+  useImperativeHandle(ref,()=>({seek(ms){if(video.current)video.current.currentTime=ms/1000;},play(){void video.current?.play();},pause(){video.current?.pause();},currentMs(){return (video.current?.currentTime??0)*1000;}}),[]);
+  useEffect(()=>{const v=video.current;if(!v)return;const tick=()=>onTime(v.currentTime*1000);v.addEventListener("timeupdate",tick);v.addEventListener("error",()=>setFailed(true));return()=>{v.removeEventListener("timeupdate",tick);};},[onTime,selectedMedia]);
+  useEffect(()=>{const v=video.current,a=voice.current;if(!v||!a)return;const s=new AvSync(v);const off=s.addSlave(a);return()=>{off();s.dispose();};},[selectedMedia]);
+  if(!geometry)return <div className="video-canvas"><p className="muted">Preview geometry unavailable.</p></div>;
+  const layout=computeStageLayout(geometry,draft.render_spec.transform.mirror,{width:640,height:360},mode);
+  return <div className="video-canvas" style={{position:"relative",width:640,height:360}}><div style={{position:"absolute",left:layout.stage.x,top:layout.stage.y,width:layout.stage.width,height:layout.stage.height,overflow:"hidden"}}><video ref={video} src={selectedMedia??undefined} controls playsInline style={{width:"100%",height:"100%",objectFit:"contain",transform:draft.render_spec.transform.mirror?"scaleX(-1)":undefined,display:failed?"none":undefined}} onLoadedMetadata={(e)=>{e.currentTarget.playbackRate=draft.render_spec.transform.speed}} />{failed&&<p role="alert">This video cannot play in the preview; a proxy is required</p>}{ass&&<SubtitleLayer ass={ass} fonts={{}} fallbackFont={draft.render_spec.subtitle_style.font_family} video={video.current} box={{x:0,y:0,width:layout.stage.width,height:layout.stage.height}} createRenderer={createRenderer}/>}<SourceOverlay layout={layout} geometry={geometry} masks={draft.render_spec.masks} watermarks={draft.render_spec.watermarks} selectedId={selectedOverlayId} onSelect={onSelectOverlay} onMaskChange={onMaskChange} onWatermarkChange={onWatermarkChange}/><OutputOverlay layout={layout} watermarks={draft.render_spec.watermarks} selectedId={selectedOverlayId} onSelect={onSelectOverlay} onWatermarkChange={onWatermarkChange}/></div>{manifest.voice_track.artifact_id&&<audio ref={voice} src={voiceMedia.url??undefined} />} {!manifest.voice_track.artifact_id&&<span role="status">Voice preview unavailable</span>}</div>;
+});

@@ -11,6 +11,7 @@ import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
+import { EditorRoute } from "@/features/editor/EditorPage";
 
 export { paths } from "./paths";
 
@@ -36,7 +37,7 @@ export function projectChildRoutes(): ReactNode {
     <Route path="batches/new" element={<BatchIntakePage />} />
     <Route path="batches/:batchId" element={<BatchReviewPage />} />
     <Route path="sources/:sourceId/extraction" element={<ExtractionSetupPage />} />
-    <Route path="sources/:sourceId/editor" element={<EditorRoutePlaceholder />} />
+    <Route path="sources/:sourceId/editor" element={<EditorRoute />} />
   </>;
 }
 function ProjectRoutes() {

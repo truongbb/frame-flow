@@ -2,3 +2,4 @@ packages:
   - apps/desktop
 allowBuilds:
   esbuild: true
+  lfa-ponyfill: false
