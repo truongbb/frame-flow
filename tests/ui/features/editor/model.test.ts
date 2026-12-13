@@ -1,27 +1,63 @@
 import { expect, it } from "vitest";
 import {
-  DraftError, createSegment, deleteSegment, draftFromState, insertLineBreak, isDirty, mergeSegments, migrateDraft,
-  patchSegment, proposeSplitText, remapId, removeMask, serializeDraft, setLocalization, splitSegment, toSaveRequest,
-  updateAudio, updateSubtitleStyle, updateTransform, upsertMask, validateDraft,
+  DraftError,
+  createSegment,
+  deleteSegment,
+  draftFromState,
+  insertLineBreak,
+  isDirty,
+  mergeSegments,
+  migrateDraft,
+  patchSegment,
+  proposeSplitText,
+  remapId,
+  removeMask,
+  serializeDraft,
+  setLocalization,
+  splitSegment,
+  toSaveRequest,
+  updateAudio,
+  updateSubtitleStyle,
+  updateTransform,
+  upsertMask,
+  validateDraft,
 } from "@/features/editor/model";
 import { fixtureEditorState } from "./fixtures";
 
 const state = fixtureEditorState(); // 3 segments a(0-1000) b(1000-2000) c(2500-3500), editor_revision 4
 const p = { source_text: "x", translated_text: null };
-const MASK = { id: "00000000-0000-4000-8000-000000000001", rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, mode: "solid" as const, fill_rgba: "#000000FF", blur_radius: null, enabled: true };
+const MASK = {
+  id: "00000000-0000-4000-8000-000000000001",
+  rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+  mode: "solid" as const,
+  fill_rgba: "#000000FF",
+  blur_radius: null,
+  enabled: true,
+};
 
 it("round-trips through serialize/migrate", () => {
   const d = patchSegment(draftFromState(state), "a", { translated_text: "x" });
   expect(migrateDraft(JSON.parse(serializeDraft(d)))).toEqual(d);
 });
 it("rejects unknown schema versions", () => {
-  expect(migrateDraft({ ...JSON.parse(serializeDraft(draftFromState(state))), schema_version: 2 })).toBeNull();
+  expect(
+    migrateDraft({
+      ...JSON.parse(serializeDraft(draftFromState(state))),
+      schema_version: 2,
+    }),
+  ).toBeNull();
   expect(migrateDraft({ foo: 1 })).toBeNull();
   expect(migrateDraft(null)).toBeNull();
-  expect(migrateDraft({ ...JSON.parse(serializeDraft(draftFromState(state))), commands: "x" })).toBeNull();
+  expect(
+    migrateDraft({
+      ...JSON.parse(serializeDraft(draftFromState(state))),
+      commands: "x",
+    }),
+  ).toBeNull();
 });
 it("updates immutably and shares unchanged branches", () => {
-  const d0 = draftFromState(state); const d1 = updateTransform(d0, { mirror: true });
+  const d0 = draftFromState(state);
+  const d1 = updateTransform(d0, { mirror: true });
   expect(d0.render_spec.transform.mirror).toBe(false);
   expect(d1.render_spec.transform.mirror).toBe(true);
   expect(d1.render_spec.subtitle_style).toBe(d0.render_spec.subtitle_style);
@@ -35,21 +71,31 @@ it("returns the same draft for a no-op update", () => {
 });
 it("coalesces same-field typing but preserves a later timing command", () => {
   let d = draftFromState(state);
-  d = patchSegment(d, "a", { translated_text: "x" }); d = patchSegment(d, "a", { translated_text: "xy" }); d = patchSegment(d, "a", { end_ms: 900 });
-  expect(d.commands).toEqual([{ op: "patch", id: "a", translated_text: "xy" }, { op: "patch", id: "a", end_ms: 900 }]);
+  d = patchSegment(d, "a", { translated_text: "x" });
+  d = patchSegment(d, "a", { translated_text: "xy" });
+  d = patchSegment(d, "a", { end_ms: 900 });
+  expect(d.commands).toEqual([
+    { op: "patch", id: "a", translated_text: "xy" },
+    { op: "patch", id: "a", end_ms: 900 },
+  ]);
 });
 it("never coalesces across semantic classes or review commands", () => {
   let d = draftFromState(state);
-  d = patchSegment(d, "a", { translated_text: "x" }); d = patchSegment(d, "a", { source_text: "改" });
+  d = patchSegment(d, "a", { translated_text: "x" });
+  d = patchSegment(d, "a", { source_text: "改" });
   expect(d.commands).toHaveLength(2);
   expect(d.segments[0].translation_status).toBe("stale"); // translation edit -> source edit stays stale
-  d = patchSegment(d, "b", { review_status: "approved" }); d = patchSegment(d, "b", { review_status: "needs_review" });
+  d = patchSegment(d, "b", { review_status: "approved" });
+  d = patchSegment(d, "b", { review_status: "needs_review" });
   expect(d.commands).toHaveLength(4);
 });
 it("predicts server statuses", () => {
   let d = draftFromState(state);
   d = patchSegment(d, "a", { translated_text: "x" });
-  expect([d.segments[0].translation_status, d.segments[0].review_status]).toEqual(["complete", "edited"]);
+  expect([
+    d.segments[0].translation_status,
+    d.segments[0].review_status,
+  ]).toEqual(["complete", "edited"]);
   d = patchSegment(d, "b", { translated_text: null });
   expect(d.segments[1].translation_status).toBe("pending");
   d = patchSegment(d, "c", { review_status: "approved" });
@@ -59,16 +105,35 @@ it("predicts server statuses", () => {
   expect(d.segments[2].translation_status).toBe("complete");
 });
 it("emits split with explicit text partitions and two draft ids", () => {
-  const { draft, leftId, rightId } = splitSegment(draftFromState(state), "a", 400, { source_text: "前", translated_text: "t" }, { source_text: "后", translated_text: null });
-  expect(draft.commands.at(-1)).toEqual({ op: "split", id: "a", at_ms: 400,
-    left: { draft_id: leftId, source_text: "前", translated_text: "t" }, right: { draft_id: rightId, source_text: "后", translated_text: null } });
+  const { draft, leftId, rightId } = splitSegment(
+    draftFromState(state),
+    "a",
+    400,
+    { source_text: "前", translated_text: "t" },
+    { source_text: "后", translated_text: null },
+  );
+  expect(draft.commands.at(-1)).toEqual({
+    op: "split",
+    id: "a",
+    at_ms: 400,
+    left: { draft_id: leftId, source_text: "前", translated_text: "t" },
+    right: { draft_id: rightId, source_text: "后", translated_text: null },
+  });
   expect(draft.segments.map((s) => s.id)).toEqual([leftId, rightId, "b", "c"]);
-  expect(draft.segments.slice(0, 2).map((s) => s.translation_status)).toEqual(["complete", "pending"]);
-  expect(leftId).toMatch(/^draft:\d+$/); expect(leftId).not.toBe(rightId);
+  expect(draft.segments.slice(0, 2).map((s) => s.translation_status)).toEqual([
+    "complete",
+    "pending",
+  ]);
+  expect(leftId).toMatch(/^draft:\d+$/);
+  expect(leftId).not.toBe(rightId);
 });
 it("refuses a split outside the interval and a non-adjacent merge", () => {
-  expect(() => splitSegment(draftFromState(state), "a", 1000, p, p)).toThrow(DraftError);
-  expect(() => splitSegment(draftFromState(state), "a", 0, p, p)).toThrow(/at_ms/);
+  expect(() => splitSegment(draftFromState(state), "a", 1000, p, p)).toThrow(
+    DraftError,
+  );
+  expect(() => splitSegment(draftFromState(state), "a", 0, p, p)).toThrow(
+    /at_ms/,
+  );
   expect(() => mergeSegments(draftFromState(state), ["a", "c"])).toThrow(/ids/);
   expect(() => mergeSegments(draftFromState(state), ["b", "a"])).toThrow(/ids/);
   expect(() => mergeSegments(draftFromState(state), ["a"])).toThrow(/ids/);
@@ -77,15 +142,47 @@ it("refuses a split outside the interval and a non-adjacent merge", () => {
 it("merges adjacent segments joining texts", () => {
   const { draft, id } = mergeSegments(draftFromState(state), ["a", "b"]);
   const m = draft.segments.find((s) => s.id === id)!;
-  expect([m.start_ms, m.end_ms, m.source_text, m.translated_text]).toEqual([0, 2000, "甲乙", "một hai"]);
-  expect(draft.commands.at(-1)).toEqual({ op: "merge", ids: ["a", "b"], draft_id: id, source_text: "甲乙", translated_text: "một hai" });
-  const allNull = mergeSegments(patchSegment(patchSegment(draftFromState(state), "a", { translated_text: null }), "b", { translated_text: null }), ["a", "b"]);
+  expect([m.start_ms, m.end_ms, m.source_text, m.translated_text]).toEqual([
+    0,
+    2000,
+    "甲乙",
+    "một hai",
+  ]);
+  expect(draft.commands.at(-1)).toEqual({
+    op: "merge",
+    ids: ["a", "b"],
+    draft_id: id,
+    source_text: "甲乙",
+    translated_text: "một hai",
+  });
+  const allNull = mergeSegments(
+    patchSegment(
+      patchSegment(draftFromState(state), "a", { translated_text: null }),
+      "b",
+      { translated_text: null },
+    ),
+    ["a", "b"],
+  );
   expect(allNull.draft.segments[0].translated_text).toBeNull();
 });
 it("creates and deletes segments through the command log", () => {
-  const { draft, id } = createSegment(draftFromState(state), { start_ms: 2100, end_ms: 2400, source_text: "新" });
+  const { draft, id } = createSegment(draftFromState(state), {
+    start_ms: 2100,
+    end_ms: 2400,
+    source_text: "新",
+  });
   expect(draft.segments.map((s) => s.id)).toEqual(["a", "b", id, "c"]);
-  expect(draft.commands).toEqual([{ op: "create", draft_id: id, start_ms: 2100, end_ms: 2400, source_text: "新", translated_text: null, voice_enabled: true }]);
+  expect(draft.commands).toEqual([
+    {
+      op: "create",
+      draft_id: id,
+      start_ms: 2100,
+      end_ms: 2400,
+      source_text: "新",
+      translated_text: null,
+      voice_enabled: true,
+    },
+  ]);
   const deleted = deleteSegment(draft, id);
   expect(deleted.segments.map((s) => s.id)).toEqual(["a", "b", "c"]);
   expect(deleted.commands.at(-1)).toEqual({ op: "delete", id });
@@ -93,69 +190,134 @@ it("creates and deletes segments through the command log", () => {
 it("validateDraft reports overlap with server keys", () => {
   const d = patchSegment(draftFromState(state), "b", { start_ms: 900 });
   expect(validateDraft(d)).toHaveProperty(["segments[b].start_ms"]);
-  expect(validateDraft(patchSegment(draftFromState(state), "c", { end_ms: 20000 }))).toHaveProperty(["segments[c].end_ms"]);
-  expect(validateDraft(patchSegment(draftFromState(state), "a", { end_ms: 0 }))).toHaveProperty(["segments[a].end_ms"]);
+  expect(
+    validateDraft(patchSegment(draftFromState(state), "c", { end_ms: 20000 })),
+  ).toHaveProperty(["segments[c].end_ms"]);
+  expect(
+    validateDraft(patchSegment(draftFromState(state), "a", { end_ms: 0 })),
+  ).toHaveProperty(["segments[a].end_ms"]);
   expect(validateDraft(draftFromState(state))).toEqual({});
 });
 it("toSaveRequest carries revision, extraction, commands, full render spec and only dirty localization", () => {
-  const r = toSaveRequest(updateAudio(draftFromState(state), { voice_volume: 1.5 }));
-  expect(r).toMatchObject({ expected_editor_revision: 4, expected_active_extraction_id: "ext-1", commands: [], render_spec: { audio: { voice_volume: 1.5 } } });
+  const r = toSaveRequest(
+    updateAudio(draftFromState(state), { voice_volume: 1.5 }),
+  );
+  expect(r).toMatchObject({
+    expected_editor_revision: 4,
+    expected_active_extraction_id: "ext-1",
+    commands: [],
+    render_spec: { audio: { voice_volume: 1.5 } },
+  });
   expect("localization_settings" in r).toBe(false);
-  const loc = { ...state.localization_settings!, voice: { ...state.localization_settings!.voice, voice_id: "vi-2" } };
+  const loc = {
+    ...state.localization_settings!,
+    voice: { ...state.localization_settings!.voice, voice_id: "vi-2" },
+  };
   const withLoc = setLocalization(draftFromState(state), loc);
   expect(withLoc.localization_dirty).toBe(true);
   expect(toSaveRequest(withLoc).localization_settings).toEqual(loc);
-  expect(setLocalization(withLoc, state.localization_settings!).localization_dirty).toBe(false);
+  expect(
+    setLocalization(withLoc, state.localization_settings!).localization_dirty,
+  ).toBe(false);
 });
 it("keeps original audio and Vietnamese voice volumes independent", () => {
-  const d = updateAudio(updateAudio(draftFromState(state), { original_volume: 0.3 }), { voice_volume: 1.8 });
-  expect([d.render_spec.audio.original_volume, d.render_spec.audio.voice_volume]).toEqual([0.3, 1.8]);
+  const d = updateAudio(
+    updateAudio(draftFromState(state), { original_volume: 0.3 }),
+    { voice_volume: 1.8 },
+  );
+  expect([
+    d.render_spec.audio.original_volume,
+    d.render_spec.audio.voice_volume,
+  ]).toEqual([0.3, 1.8]);
 });
 it("tracks dirtiness for segments, render spec and localization", () => {
   const d0 = draftFromState(state);
   expect(isDirty(d0)).toBe(false);
   expect(isDirty(updateSubtitleStyle(d0, { font_size_px: 60 }))).toBe(true);
-  expect(isDirty(updateSubtitleStyle(updateSubtitleStyle(d0, { font_size_px: 60 }), { font_size_px: 48 }))).toBe(false);
+  expect(
+    isDirty(
+      updateSubtitleStyle(updateSubtitleStyle(d0, { font_size_px: 60 }), {
+        font_size_px: 48,
+      }),
+    ),
+  ).toBe(false);
   expect(isDirty(removeMask(upsertMask(d0, MASK), MASK.id))).toBe(false);
-  expect(upsertMask(upsertMask(d0, MASK), { ...MASK, enabled: false }).render_spec.masks).toEqual([{ ...MASK, enabled: false }]);
+  expect(
+    upsertMask(upsertMask(d0, MASK), { ...MASK, enabled: false }).render_spec
+      .masks,
+  ).toEqual([{ ...MASK, enabled: false }]);
 });
 it("proposeSplitText prefers whitespace and falls back to character index", () => {
-  expect(proposeSplitText("xin chào bạn nhé", 0.5)).toEqual(["xin chào", "bạn nhé"]);
+  expect(proposeSplitText("xin chào bạn nhé", 0.5)).toEqual([
+    "xin chào",
+    "bạn nhé",
+  ]);
   expect(proposeSplitText("你好世界", 0.5)).toEqual(["你好", "世界"]);
 });
-it("insertLineBreak inserts \\n at the caret", () => { expect(insertLineBreak("ab", 1)).toBe("a\nb"); });
+it("insertLineBreak inserts \\n at the caret", () => {
+  expect(insertLineBreak("ab", 1)).toBe("a\nb");
+});
 it("remapId follows the server id map", () => {
   expect(remapId("draft:1", { "draft:1": "uuid" })).toBe("uuid");
   expect(remapId("a", { "draft:1": "uuid" })).toBe("a");
 });
 it("sorts timing edits before adjacency, overlap validation, split and merge", () => {
-  const moved = patchSegment(draftFromState(state), "a", { start_ms: 4000, end_ms: 5000 });
+  const moved = patchSegment(draftFromState(state), "a", {
+    start_ms: 4000,
+    end_ms: 5000,
+  });
   expect(moved.segments.map((s) => s.id)).toEqual(["b", "c", "a"]);
   expect(validateDraft(moved)).toEqual({});
   expect(() => mergeSegments(moved, ["a", "b"])).toThrow(/ids/);
   expect(mergeSegments(moved, ["c", "a"]).draft.segments).toHaveLength(2);
-  const overlapping = patchSegment(draftFromState(state), "a", { start_ms: 3000, end_ms: 4000 });
+  const overlapping = patchSegment(draftFromState(state), "a", {
+    start_ms: 3000,
+    end_ms: 4000,
+  });
   expect(validateDraft(overlapping)).toHaveProperty(["segments[a].start_ms"]);
 });
 it("retains the status-sensitive source edit when typing returns to its original value", () => {
   let d = patchSegment(draftFromState(state), "a", { source_text: "changed" });
   d = patchSegment(d, "a", { source_text: "甲" });
-  expect(d.commands).toEqual([{ op: "patch", id: "a", source_text: "changed" }, { op: "patch", id: "a", source_text: "甲" }]);
+  expect(d.commands).toEqual([
+    { op: "patch", id: "a", source_text: "changed" },
+    { op: "patch", id: "a", source_text: "甲" },
+  ]);
   expect(d.segments[0].translation_status).toBe("stale");
 });
 it("validates text limits as Unicode code points", () => {
-  const d = patchSegment(draftFromState(state), "a", { source_text: "😀".repeat(2000), translated_text: "😀".repeat(2000) });
+  const d = patchSegment(draftFromState(state), "a", {
+    source_text: "😀".repeat(2000),
+    translated_text: "😀".repeat(2000),
+  });
   expect(validateDraft(d)).toEqual({});
-  expect(validateDraft(patchSegment(d, "a", { source_text: "😀".repeat(2001) }))).toHaveProperty(["segments[a].source_text"]);
+  expect(
+    validateDraft(patchSegment(d, "a", { source_text: "😀".repeat(2001) })),
+  ).toHaveProperty(["segments[a].source_text"]);
 });
 it.each([
-  (d: Record<string, unknown>) => { d.base = {}; },
-  (d: Record<string, unknown>) => { d.segments = [{}]; },
-  (d: Record<string, unknown>) => { d.commands = [{op: "nope"}]; },
-  (d: Record<string, unknown>) => { d.commands = [{op: "patch", id:"a", start_ms:"bad"}]; },
-  (d: Record<string, unknown>) => { d.render_spec = {...state.render_spec, audio:null}; },
-  (d: Record<string, unknown>) => { d.localization_settings = {voice:{}}; },
+  (d: Record<string, unknown>) => {
+    d.base = {};
+  },
+  (d: Record<string, unknown>) => {
+    d.segments = [{}];
+  },
+  (d: Record<string, unknown>) => {
+    d.commands = [{ op: "nope" }];
+  },
+  (d: Record<string, unknown>) => {
+    d.commands = [{ op: "patch", id: "a", start_ms: "bad" }];
+  },
+  (d: Record<string, unknown>) => {
+    d.render_spec = { ...state.render_spec, audio: null };
+  },
+  (d: Record<string, unknown>) => {
+    d.localization_settings = { voice: {} };
+  },
 ])("quarantines malformed v1 draft structures", (corrupt) => {
-  const d: Record<string,unknown> = JSON.parse(serializeDraft(draftFromState(state)));
-  corrupt(d); expect(migrateDraft(d)).toBeNull();
+  const d: Record<string, unknown> = JSON.parse(
+    serializeDraft(draftFromState(state)),
+  );
+  corrupt(d);
+  expect(migrateDraft(d)).toBeNull();
 });

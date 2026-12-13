@@ -81,6 +81,6 @@ describe("library", () => {
     const { user, location } = renderApp({ route: "/projects/p1", api: apiWith([fx.sourceSummary({ source: { id: "s2" } })]) });
     await user.click(await screen.findByRole("link", { name: "Open in editor" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/sources/s2/editor"));
-    expect(await screen.findByText("Editor is not available yet")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("Editor is not available yet")).toBeNull());
   });
 });

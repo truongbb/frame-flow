@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createEditorStore } from "@/features/editor/store";
+import {
+  SubtitleTimeline,
+  formatTimecode,
+  parseTimecode,
+  virtualRange,
+} from "@/features/editor/SubtitleTimeline";
+import { fixtureEditorState, fixturePreview, fixtureSegment } from "./fixtures";
+import type { EditorPersistence } from "@/features/editor/project-persistence";
+async function storeWith(count = 3) {
+  const state = fixtureEditorState({
+    segments: Array.from({ length: count }, (_, i) =>
+      fixtureSegment(
+        `s${i}`,
+        i,
+        i * 1000,
+        (i + 1) * 1000,
+        `source${i}`,
+        `text${i}`,
+      ),
+    ),
+  });
+  const p: EditorPersistence = {
+    load: async () => state,
+    loadPreview: async () => fixturePreview(state),
+    save: vi.fn(),
+    stash: vi.fn(),
+    readStash: () => null,
+    clearStash: vi.fn(),
+    readUnsupportedStash: () => null,
+    clearUnsupportedStash: vi.fn(),
+  };
+  const store = createEditorStore({
+    persistence: p,
+    sourceId: state.source_id,
+  });
+  await store.getState().load();
+  return store;
+}
+describe("subtitle timeline", () => {
+  it("virtualizes 5000 segments and keyboard seeks to the new selection", async () => {
+    const store = await storeWith(5000);
+    const seek = vi.fn();
+    render(
+      <SubtitleTimeline
+        store={store}
+        currentMs={0}
+        follow={false}
+        onSeek={seek}
+      />,
+    );
+    expect(screen.getAllByRole("option").length).toBeLessThanOrEqual(20);
+    const list = screen.getByRole("listbox");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(list).toHaveAttribute("aria-activedescendant", "subtitle-s2");
+    expect(seek).toHaveBeenLastCalledWith(2000);
+    store.getState().dispose();
+  });
+  it("formats timecodes and rejects invalid clock values", () => {
+    expect(formatTimecode(61005)).toBe("01:01.005");
+    expect(formatTimecode(3600000)).toBe("1:00:00.000");
+    expect(parseTimecode("01:01.005")).toBe(61005);
+    expect(parseTimecode("1:61")).toBeNull();
+    expect(virtualRange(56000, 560, 56, 5000)).toEqual({
+      start: 995,
+      end: 1015,
+    });
+  });
+});
