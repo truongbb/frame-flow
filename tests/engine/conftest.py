@@ -856,3 +856,42 @@ def render_ready_source(app_db, project, make_media, bundled_test_font, render_s
     return build_render_ready_source(
         app_db, project, make_media("quadrants", seconds=4), spec_value=render_spec_value
     )
+
+
+class FakeMonotonic:
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_monotonic():
+    return FakeMonotonic()
+
+
+@pytest.fixture
+def fake_handlers():
+    from frameflow.domain.enums import JobKind
+    from frameflow.jobs.handlers import HandlerOutcome
+
+    return {kind: (lambda ctx: HandlerOutcome("completed")) for kind in JobKind}
+
+
+@pytest.fixture
+def worker(app_db, app_data_dir, fake_handlers, fake_monotonic, frozen_clock):
+    from frameflow.jobs.worker import JobWorker
+
+    w = JobWorker(
+        app_db,
+        app_data_dir=app_data_dir,
+        resolve_handler=fake_handlers.__getitem__,
+        clock=frozen_clock,
+        monotonic=fake_monotonic,
+    )
+    yield w
+    w.stop(timeout_s=5)
