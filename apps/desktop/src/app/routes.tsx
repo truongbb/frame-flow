@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { AppShell } from "./AppShell";
-import { EngineGate, RestartEngineButton } from "./SidecarGate";
+import { EngineGate } from "./SidecarGate";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
@@ -12,18 +12,12 @@ import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
 import { EditorRoute } from "@/features/editor/EditorPage";
+import { DiagnosticsPage } from "@/features/diagnostics/DiagnosticsPage";
 
 export { paths } from "./paths";
 
 function NotBuilt({ title }: { title: string }) {
   return <div className="page-heading"><div><div className="eyebrow">COMING SOON</div><h1>{title}</h1><p>This screen is not available yet.</p></div></div>;
-}
-/** Temporary; M8 replaces it. Mounted outside the engine gate, so it never calls useApi. */
-function DiagnosticsPlaceholder() {
-  return <>
-    <div className="page-heading"><div><div className="eyebrow">TROUBLESHOOTING</div><h1>Diagnostics</h1><p>Diagnostic reports will be available in a later version.</p></div></div>
-    <section className="settings-section"><h2>Local engine</h2><p className="muted">If the engine stopped, you can restart it here.</p><RestartEngineButton className="button secondary" /></section>
-  </>;
 }
 
 /** Project-scoped routes, rendered under `/projects/:projectId/*`. */
@@ -62,7 +56,7 @@ export function AppRouter({ router = "hash", initialEntries, onLocationChange }:
     <LocationReporter onChange={onLocationChange} />
     <AppShell>
       <Routes>
-        <Route path="/diagnostics" element={<DiagnosticsPlaceholder />} />
+        <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<EngineGate><GatedRoutes /></EngineGate>} />
       </Routes>
     </AppShell>

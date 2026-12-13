@@ -1,4 +1,8 @@
 use crate::process_tree::{self, ProcessTree};
+use crate::{
+    desktop_settings::{default_models_dir, DesktopSettings},
+    runtime_manifest::{load_runtime_manifest, resolve_argv},
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -81,6 +85,7 @@ pub struct SidecarConfig {
     pub startup_timeout: Duration,
     /// Extra environment is primarily useful for deterministic lifecycle fixtures.
     pub environment: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
 }
 
 impl SidecarConfig {
@@ -108,6 +113,60 @@ impl SidecarConfig {
             allowed_origins,
             startup_timeout: Duration::from_secs(30),
             environment: Vec::new(),
+            env_remove: Vec::new(),
+        })
+    }
+    pub fn bundled(
+        resource_dir: PathBuf,
+        app_data: PathBuf,
+        local_data: PathBuf,
+        settings: &DesktopSettings,
+    ) -> Result<Self, String> {
+        let m =
+            load_runtime_manifest(&resource_dir).map_err(|e| format!("runtime manifest: {e}"))?;
+        let argv = resolve_argv(&resource_dir, &m.sidecar_argv);
+        let ffmpeg = resource_dir.join(&m.ffmpeg_dir);
+        let tools = resource_dir.join(&m.bundled_tools_dir);
+        let models = settings
+            .models_dir
+            .clone()
+            .unwrap_or_else(|| default_models_dir(&local_data));
+        let mut environment = m.env.into_iter().collect::<Vec<_>>();
+        environment.extend([
+            (
+                String::from("FRAMEFLOW_FFMPEG_DIR"),
+                ffmpeg.to_string_lossy().into_owned(),
+            ),
+            (
+                String::from("FRAMEFLOW_BUNDLED_TOOLS_DIR"),
+                tools.to_string_lossy().into_owned(),
+            ),
+            (
+                String::from("FRAMEFLOW_MODELS_DIR"),
+                models.to_string_lossy().into_owned(),
+            ),
+        ]);
+        Ok(Self {
+            command: argv,
+            app_data,
+            allowed_origins: vec![
+                "tauri://localhost".into(),
+                "http://tauri.localhost".into(),
+                "https://tauri.localhost".into(),
+            ],
+            startup_timeout: Duration::from_secs(30),
+            environment,
+            env_remove: [
+                "PYTHONPATH",
+                "PYTHONHOME",
+                "PYTHONSTARTUP",
+                "PYTHONUSERBASE",
+                "VIRTUAL_ENV",
+                "CONDA_PREFIX",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         })
     }
 }
@@ -118,7 +177,7 @@ struct ManagedProcess {
     tree: ProcessTree,
 }
 struct Inner {
-    config: SidecarConfig,
+    config: Mutex<SidecarConfig>,
     state: Mutex<SidecarState>,
     connection: Mutex<Option<SidecarConnection>>,
     process: Mutex<Option<ManagedProcess>>,
@@ -147,7 +206,7 @@ impl SidecarManager {
     pub fn new(config: SidecarConfig) -> Self {
         Self {
             inner: Arc::new(Inner {
-                config,
+                config: Mutex::new(config),
                 state: Mutex::new(SidecarState::Starting),
                 connection: Mutex::new(None),
                 process: Mutex::new(None),
@@ -205,12 +264,15 @@ impl SidecarManager {
 
     pub async fn start(&self) -> SidecarState {
         let _operation = self.inner.operation.lock().await;
+        self.start_locked().await
+    }
+    async fn start_locked(&self) -> SidecarState {
         if self.inner.process.lock().unwrap().is_some() {
             return self.state();
         }
         self.set_state(SidecarState::Starting);
         self.inner.stderr.lock().unwrap().clear();
-        if self.inner.config.command.is_empty() {
+        if self.inner.config.lock().unwrap().command.is_empty() {
             return self.unavailable("sidecar not bundled", None);
         }
         for attempt in 0..2 {
@@ -247,9 +309,12 @@ impl SidecarManager {
     }
 
     async fn launch(&self) -> Result<ReadyInfo, LaunchError> {
-        let config = &self.inner.config;
+        let config = self.inner.config.lock().unwrap().clone();
         let token = generate_token().map_err(LaunchError::fatal)?;
         let mut command = Command::new(&config.command[0]);
+        for key in &config.env_remove {
+            command.env_remove(key);
+        }
         command
             .args(&config.command[1..])
             .envs(config.environment.iter().cloned())
@@ -459,6 +524,9 @@ impl SidecarManager {
 
     pub async fn shutdown(&self) {
         let _operation = self.inner.operation.lock().await;
+        self.shutdown_locked().await;
+    }
+    async fn shutdown_locked(&self) {
         self.set_state(SidecarState::ShuttingDown);
         let connection = self.inner.connection.lock().unwrap().take();
         if let Some(connection) = connection {
@@ -485,8 +553,20 @@ impl SidecarManager {
     }
 
     pub async fn restart(&self) -> SidecarState {
-        self.shutdown().await;
-        self.start().await
+        let config = self.config();
+        self.restart_with(config).await
+    }
+    pub async fn restart_with(&self, config: SidecarConfig) -> SidecarState {
+        let _operation = self.inner.operation.lock().await;
+        self.shutdown_locked().await;
+        *self.inner.config.lock().unwrap() = config;
+        self.start_locked().await
+    }
+    pub fn config(&self) -> SidecarConfig {
+        self.inner.config.lock().unwrap().clone()
+    }
+    pub fn set_unavailable(&self, reason: String) {
+        self.unavailable(reason, None);
     }
 }
 

@@ -345,6 +345,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Read the models folder setting.",
+          "type": "string",
+          "const": "allow-get-models-dir",
+          "markdownDescription": "Read the models folder setting."
+        },
+        {
           "description": "Read the in-memory sidecar connection.",
           "type": "string",
           "const": "allow-get-sidecar-connection",
@@ -367,6 +373,12 @@
           "type": "string",
           "const": "allow-reveal-in-folder",
           "markdownDescription": "Open a folder inside a project root in the system file manager."
+        },
+        {
+          "description": "Change the models folder and restart the engine.",
+          "type": "string",
+          "const": "allow-set-models-dir",
+          "markdownDescription": "Change the models folder and restart the engine."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

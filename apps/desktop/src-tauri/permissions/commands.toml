@@ -17,3 +17,13 @@ commands.allow = ["restart_sidecar"]
 identifier = "allow-reveal-in-folder"
 description = "Open a folder inside a project root in the system file manager."
 commands.allow = ["reveal_in_folder"]
+
+[[permission]]
+identifier = "allow-get-models-dir"
+description = "Read the models folder setting."
+commands.allow = ["get_models_dir"]
+
+[[permission]]
+identifier = "allow-set-models-dir"
+description = "Change the models folder and restart the engine."
+commands.allow = ["set_models_dir"]

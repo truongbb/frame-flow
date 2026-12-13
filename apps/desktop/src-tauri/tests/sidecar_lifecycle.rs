@@ -19,6 +19,7 @@ fn fixture(name: &str, args: &[&str]) -> (SidecarManager, tempfile::TempDir) {
         allowed_origins: vec!["tauri://localhost".into()],
         startup_timeout: Duration::from_secs(5),
         environment: vec![],
+        env_remove: vec![],
     };
     (SidecarManager::new(config), dir)
 }
@@ -144,6 +145,7 @@ async fn busy_port_retries_once_then_unavailable() {
                 marker.to_string_lossy().into(),
             ),
         ],
+        env_remove: vec![],
     };
     let manager = SidecarManager::new(config);
     assert!(
