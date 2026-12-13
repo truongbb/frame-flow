@@ -1,0 +1,31 @@
+export const DRIFT_THRESHOLD_MS = 80;
+export const DRIFT_CHECK_INTERVAL_MS = 250;
+export interface MediaLike {
+  currentTime:number; playbackRate:number; paused:boolean; preservesPitch:boolean; volume:number; muted:boolean;
+  play():Promise<void>; pause():void; addEventListener(type:string,cb:()=>void):void; removeEventListener(type:string,cb:()=>void):void;
+}
+export class AvSync {
+  private readonly slaves = new Set<MediaLike>();
+  private readonly cleanups: (()=>void)[] = [];
+  private readonly timer: ReturnType<typeof setInterval>;
+  private readonly clear: typeof clearInterval;
+  constructor(private readonly master:MediaLike, opts:{setInterval?:typeof setInterval;clearInterval?:typeof clearInterval}={}) {
+    const set = opts.setInterval ?? setInterval;
+    this.clear = opts.clearInterval ?? clearInterval;
+    this.timer = set(() => { if (!master.paused) this.check(); }, DRIFT_CHECK_INTERVAL_MS);
+    const on = (type:string, cb:()=>void) => { master.addEventListener(type,cb); this.cleanups.push(() => master.removeEventListener(type,cb)); };
+    const syncTime = () => { for (const s of this.slaves) s.currentTime = master.currentTime; };
+    on("play", () => { syncTime(); for (const s of this.slaves) void s.play().catch(() => undefined); });
+    on("playing", () => { syncTime(); for (const s of this.slaves) void s.play().catch(() => undefined); });
+    on("pause", () => { for (const s of this.slaves) s.pause(); });
+    on("seeking", () => { for (const s of this.slaves) s.pause(); });
+    on("seeked", () => { syncTime(); if (!master.paused) for (const s of this.slaves) void s.play().catch(() => undefined); });
+    on("waiting", () => { for (const s of this.slaves) s.pause(); });
+    on("ratechange", () => this.setRate(master.playbackRate));
+  }
+  addSlave(el:MediaLike):()=>void { this.slaves.add(el); el.playbackRate=this.master.playbackRate; el.preservesPitch=true; return () => this.slaves.delete(el); }
+  setRate(rate:number):void { this.master.playbackRate=rate; this.master.preservesPitch=true; for (const s of this.slaves) { s.playbackRate=rate; s.preservesPitch=true; } }
+  check():void { for (const s of this.slaves) if (Math.abs(s.currentTime-this.master.currentTime)*1000 > DRIFT_THRESHOLD_MS) s.currentTime=this.master.currentTime; }
+  dispose():void { for (const fn of this.cleanups) fn(); this.clear(this.timer); this.slaves.clear(); }
+}
+export function previewVolume(v:number):number { return Math.max(0,Math.min(1,v)); }

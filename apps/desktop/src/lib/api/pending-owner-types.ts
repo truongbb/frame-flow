@@ -85,3 +85,10 @@ export interface EditorState {
   localization_settings: S["LocalizationSettings"] | null; dependencies: DependencyStatus; assets: AssetRef[];
 }
 export interface EditorSaveResponse { state: EditorState; id_map: Record<string, string> }
+// TODO(M7 Task 6): replace with generated PreviewGeometry when preview routes land.
+export interface PreviewGeometry {
+  source_width: number; source_height: number;
+  crop_x: number; crop_y: number; crop_width: number; crop_height: number;
+  output_width: number; output_height: number;
+  content_x: number; content_y: number; content_width: number; content_height: number;
+}

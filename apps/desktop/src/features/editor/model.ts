@@ -94,7 +94,7 @@ function findSegment(d: EditorDraft, id: string, field = "id"): DraftSegment {
   return s;
 }
 const withSegments = (d: EditorDraft, segments: DraftSegment[], command: SegmentCommand, extra: Partial<EditorDraft> = {}): EditorDraft =>
-  ({ ...d, ...extra, segments: segments.sort(byStart), commands: [...d.commands, command] });
+  ({ ...d, ...extra, segments: [...segments].sort(byStart), commands: [...d.commands, command] });
 
 // --- segment operations ---------------------------------------------------------------------
 
@@ -129,10 +129,17 @@ export function patchSegment(d: EditorDraft, id: string, patch: SegmentPatch): E
   if (keys.length === 0) return d;
   const segments = d.segments.map((x) => (x.id === id ? applyPatch(x, changed) : x));
   const last = d.commands.at(-1);
-  if (last && last.op === "patch" && last.id === id && coalescible(keys) && deepEqual(patchKeys(last), keys)) {
-    return { ...d, segments, commands: [...d.commands.slice(0, -1), { ...last, ...changed }] };
+  // A changed-then-restored patch still changes review/translation provenance. Keep both
+  // commands when collapsing would turn the run into a server-side no-op.
+  const beforeLast = s.committed ? { ...s.committed } as Record<string, unknown> : null;
+  if (beforeLast) for (const c of d.commands.slice(0, -1)) {
+    if (c.op === "patch" && c.id === id) Object.assign(beforeLast, c);
   }
-  return { ...d, segments, commands: [...d.commands, { op: "patch", id, ...changed }] };
+  const reverting = beforeLast === null || keys.some((key) => changed[key] === beforeLast[key]);
+  if (last && last.op === "patch" && last.id === id && !reverting && coalescible(keys) && deepEqual(patchKeys(last), keys)) {
+    return { ...d, segments: [...segments].sort(byStart), commands: [...d.commands.slice(0, -1), { ...last, ...changed }] };
+  }
+  return { ...d, segments: [...segments].sort(byStart), commands: [...d.commands, { op: "patch", id, ...changed }] };
 }
 
 function nextId(d: EditorDraft, offset = 0): string { return `draft:${d.next_draft_seq + offset}`; }
@@ -239,8 +246,8 @@ export function validateDraft(d: EditorDraft): Record<string, string[]> {
     if (!Number.isInteger(s.end_ms) || s.end_ms <= s.start_ms) add(`segments[${s.id}].end_ms`, "End must be after start");
     if (prev && s.start_ms < prev.end_ms) add(`segments[${s.id}].start_ms`, "Segments overlap");
     if (d.base.duration_ms !== null && s.end_ms > d.base.duration_ms) add(`segments[${s.id}].end_ms`, "Exceeds source duration");
-    if (s.source_text.length > MAX_TEXT) add(`segments[${s.id}].source_text`, "Too long");
-    if ((s.translated_text ?? "").length > MAX_TEXT) add(`segments[${s.id}].translated_text`, "Too long");
+    if (Array.from(s.source_text).length > MAX_TEXT) add(`segments[${s.id}].source_text`, "Too long");
+    if (Array.from(s.translated_text ?? "").length > MAX_TEXT) add(`segments[${s.id}].translated_text`, "Too long");
     prev = s;
   }
   return errors;
@@ -258,18 +265,74 @@ export function toSaveRequest(d: EditorDraft): EditorSaveRequest {
 export function serializeDraft(d: EditorDraft): string { return JSON.stringify(d); }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v:unknown):boolean => typeof v === "string";
+const num = (v:unknown):boolean => typeof v === "number" && Number.isFinite(v);
+const int = (v:unknown):boolean => num(v) && Number.isInteger(v);
+const bool = (v:unknown):boolean => typeof v === "boolean";
+const nullable = (f:(v:unknown)=>boolean) => (v:unknown):boolean => v === null || f(v);
+const array = (f:(v:unknown)=>boolean) => (v:unknown):boolean => Array.isArray(v) && v.every(f);
+const oneOf = (...values:string[]) => (v:unknown):boolean => typeof v === "string" && values.includes(v);
+type Shape = Record<string,(v:unknown)=>boolean>;
+const shape = (s:Shape) => (v:unknown):boolean => isObj(v) && Object.entries(s).every(([k,f]) => f(v[k]));
+const translation = oneOf("pending","complete","stale","context_stale","failed");
+const review = oneOf("untouched","edited","needs_review","approved");
+const rect = shape({x:num,y:num,width:num,height:num});
+const segmentFields:Shape = {id:str,start_ms:int,end_ms:int,source_text:str,translated_text:nullable(str),voice_enabled:bool,translation_status:translation,review_status:review};
+const voice = shape({state:oneOf("ready","stale","failed","missing","disabled"),voice_artifact_id:nullable(str),artifact_id:nullable(str),duration_ms:nullable(num)});
+const committed = shape({...segmentFields,ordinal:int,content_hash:str,source_confidence:nullable(num),voice});
+const draftSegment = shape({...segmentFields,committed:nullable(committed)});
+const textPart = shape({draft_id:str,source_text:str,translated_text:nullable(str)});
+const optionalFields = (v:Record<string,unknown>, fields:Shape) => Object.entries(fields).every(([k,f]) => !(k in v) || f(v[k]));
+function validCommand(v:unknown):boolean {
+  if (!isObj(v)) return false;
+  const fields:Record<string,Shape> = {
+    patch:{op:oneOf("patch"),id:str,start_ms:int,end_ms:int,source_text:str,translated_text:nullable(str),voice_enabled:bool,review_status:review},
+    create:{op:oneOf("create"),draft_id:str,start_ms:int,end_ms:int,source_text:str,translated_text:nullable(str),voice_enabled:bool},
+    delete:{op:oneOf("delete"),id:str},
+    split:{op:oneOf("split"),id:str,at_ms:int,left:textPart,right:textPart},
+    merge:{op:oneOf("merge"),ids:array(str),draft_id:str,source_text:str,translated_text:nullable(str)},
+  };
+  if (typeof v.op !== "string" || !(v.op in fields)) return false;
+  const f = fields[v.op];
+  if (Object.keys(v).some((k) => !(k in f)) || !optionalFields(v,f)) return false;
+  if (v.op === "patch") return str(v.id) && Object.keys(v).some((k) => k !== "op" && k !== "id");
+  if (v.op === "create") return shape({draft_id:str,start_ms:int,end_ms:int,source_text:str})(v);
+  return shape(f)(v);
+}
+const validSpec = shape({
+  subtitle_style:shape({font_artifact_id:nullable(str),font_family:str,font_size_px:num,primary_color:str,outline_color:str,outline_px:num,shadow_px:num,alignment:int,margin_left_px:num,margin_right_px:num,margin_vertical_px:num}),
+  masks:array((v) => isObj(v) && shape({id:str,rect,mode:oneOf("blur","solid"),enabled:bool})(v) && optionalFields(v,{blur_radius:nullable(num),fill_rgba:nullable(str)})),
+  watermarks:array((v) => isObj(v) && shape({id:str,rect,kind:oneOf("text","image"),opacity:num,enabled:bool})(v) && optionalFields(v,{text:nullable(str),image_artifact_id:nullable(str)})),
+  transform:shape({crop_preset:oneOf("original","9:16","16:9","1:1","4:5","custom"),crop_rect:nullable(rect),target_width:nullable(num),target_height:nullable(num),mirror:bool,speed:num}),
+  audio:shape({original_volume:num,voice_volume:num,music_mode:oneOf("original","background_only","background_plus_vocals"),vocals_volume:num}),
+  output:shape({container:oneOf("mp4"),video_codec:str,audio_codec:str,video_bitrate_kbps:nullable(num),quality_preset:oneOf("fast","balanced","quality")}),
+});
+const validLocalization = nullable(shape({
+  voice:shape({provider:str,model:str,voice_id:str}),
+  translation_profile:shape({provider:str,model:str,prompt_revision:int,glossary:(v)=>isObj(v)&&Object.values(v).every(str),speaking_rate_sps:num}),
+  fitting:shape({max_speed:num,allow_gap_borrow:bool,auto_shorten:bool}),
+}));
+const outputState = shape({state:oneOf("none","current","stale"),job_id:nullable(str),job_state:nullable(str),snapshot_id:nullable(str),editor_revision:nullable(int),artifact_id:nullable(str)});
+const dependencies = shape({
+  media:oneOf("ready","missing"),translation_pending:array(str),translation_stale:array(str),translation_context_stale:array(str),translation_failed:array(str),voice_missing:array(str),voice_stale:array(str),voice_failed:array(str),needs_review:array(str),
+  voice_track:shape({state:oneOf("current","stale","missing"),artifact_id:nullable(str)}),separation:oneOf("not_needed","ready","missing"),render:outputState,preview_render:outputState,
+});
+const validState = shape({
+  project_id:str,source_id:str,editor_revision:int,active_extraction_id:nullable(str),
+  extraction:nullable(shape({id:str,mode:str,status:str})),duration_ms:nullable(num),width:nullable(num),height:nullable(num),frame_rate:nullable(num),
+  segments:array(committed),render_spec:validSpec,render_spec_revision:nullable(int),localization_settings:validLocalization,dependencies,
+  assets:array(shape({artifact_id:str,kind:oneOf("watermark","font"),sha256:str,size_bytes:num,file_name:str,created_at:str})),
+});
 
 /** Only schema_version 1 is accepted; anything malformed yields null (never a partial draft). */
 export function migrateDraft(raw: unknown): EditorDraft | null {
   if (!isObj(raw) || raw.schema_version !== EDITOR_DRAFT_SCHEMA_VERSION) return null;
   const ok =
-    typeof raw.project_id === "string" && typeof raw.source_id === "string" && isObj(raw.base) &&
-    typeof raw.expected_editor_revision === "number" &&
+    typeof raw.project_id === "string" && typeof raw.source_id === "string" && validState(raw.base) &&
+    int(raw.expected_editor_revision) && Number(raw.expected_editor_revision) >= 1 &&
     (raw.expected_active_extraction_id === null || typeof raw.expected_active_extraction_id === "string") &&
-    Array.isArray(raw.segments) && raw.segments.every(isObj) && Array.isArray(raw.commands) && raw.commands.every(isObj) &&
-    isObj(raw.render_spec) && ["subtitle_style", "masks", "watermarks", "transform", "audio", "output"].every((k) => k in (raw.render_spec as object)) &&
-    (raw.localization_settings === null || isObj(raw.localization_settings)) &&
-    typeof raw.localization_dirty === "boolean" && Number.isInteger(raw.next_draft_seq);
+    Array.isArray(raw.segments) && raw.segments.every(draftSegment) && Array.isArray(raw.commands) && raw.commands.every(validCommand) && validSpec(raw.render_spec) && validLocalization(raw.localization_settings) &&
+    typeof raw.localization_dirty === "boolean" && Number.isInteger(raw.next_draft_seq) && Number(raw.next_draft_seq) >= 1;
   return ok ? (raw as unknown as EditorDraft) : null;
 }
 

@@ -128,3 +128,34 @@ it("remapId follows the server id map", () => {
   expect(remapId("draft:1", { "draft:1": "uuid" })).toBe("uuid");
   expect(remapId("a", { "draft:1": "uuid" })).toBe("a");
 });
+it("sorts timing edits before adjacency, overlap validation, split and merge", () => {
+  const moved = patchSegment(draftFromState(state), "a", { start_ms: 4000, end_ms: 5000 });
+  expect(moved.segments.map((s) => s.id)).toEqual(["b", "c", "a"]);
+  expect(validateDraft(moved)).toEqual({});
+  expect(() => mergeSegments(moved, ["a", "b"])).toThrow(/ids/);
+  expect(mergeSegments(moved, ["c", "a"]).draft.segments).toHaveLength(2);
+  const overlapping = patchSegment(draftFromState(state), "a", { start_ms: 3000, end_ms: 4000 });
+  expect(validateDraft(overlapping)).toHaveProperty(["segments[a].start_ms"]);
+});
+it("retains the status-sensitive source edit when typing returns to its original value", () => {
+  let d = patchSegment(draftFromState(state), "a", { source_text: "changed" });
+  d = patchSegment(d, "a", { source_text: "甲" });
+  expect(d.commands).toEqual([{ op: "patch", id: "a", source_text: "changed" }, { op: "patch", id: "a", source_text: "甲" }]);
+  expect(d.segments[0].translation_status).toBe("stale");
+});
+it("validates text limits as Unicode code points", () => {
+  const d = patchSegment(draftFromState(state), "a", { source_text: "😀".repeat(2000), translated_text: "😀".repeat(2000) });
+  expect(validateDraft(d)).toEqual({});
+  expect(validateDraft(patchSegment(d, "a", { source_text: "😀".repeat(2001) }))).toHaveProperty(["segments[a].source_text"]);
+});
+it.each([
+  (d: Record<string, unknown>) => { d.base = {}; },
+  (d: Record<string, unknown>) => { d.segments = [{}]; },
+  (d: Record<string, unknown>) => { d.commands = [{op: "nope"}]; },
+  (d: Record<string, unknown>) => { d.commands = [{op: "patch", id:"a", start_ms:"bad"}]; },
+  (d: Record<string, unknown>) => { d.render_spec = {...state.render_spec, audio:null}; },
+  (d: Record<string, unknown>) => { d.localization_settings = {voice:{}}; },
+])("quarantines malformed v1 draft structures", (corrupt) => {
+  const d: Record<string,unknown> = JSON.parse(serializeDraft(draftFromState(state)));
+  corrupt(d); expect(migrateDraft(d)).toBeNull();
+});
