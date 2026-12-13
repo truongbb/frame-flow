@@ -38,9 +38,9 @@ export function useMediaUrl(
     }
   }, [native, projectId, artifactId, key]);
   // URL resolution synchronizes an external artifact service, with epoch-guarded async state.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => {
     mounted.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void renew();
     return () => {
       epoch.current++;

@@ -83,18 +83,16 @@ export function OverlayInspector({
           className="button secondary"
           onClick={() => {
             const id = crypto.randomUUID();
-            store
-              .getState()
-              .apply((d) =>
-                upsertMask(d, {
-                  id,
-                  rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.12 },
-                  mode: "blur",
-                  fill_rgba: null,
-                  blur_radius: 20,
-                  enabled: true,
-                }),
-              );
+            store.getState().apply((d) =>
+              upsertMask(d, {
+                id,
+                rect: { x: 0.1, y: 0.8, width: 0.8, height: 0.12 },
+                mode: "blur",
+                fill_rgba: null,
+                blur_radius: 20,
+                enabled: true,
+              }),
+            );
             store.getState().select({ overlayId: id });
           }}
         >
@@ -276,22 +274,20 @@ export function OverlayInspector({
           onChange={(e) => {
             const preset = e.target
               .value as typeof draft.render_spec.transform.crop_preset;
-            store
-              .getState()
-              .apply((d) =>
-                updateTransform(d, {
-                  crop_preset: preset,
-                  crop_rect:
-                    preset === "custom"
-                      ? (d.render_spec.transform.crop_rect ?? {
-                          x: 0,
-                          y: 0,
-                          width: 1,
-                          height: 1,
-                        })
-                      : null,
-                }),
-              );
+            store.getState().apply((d) =>
+              updateTransform(d, {
+                crop_preset: preset,
+                crop_rect:
+                  preset === "custom"
+                    ? (d.render_spec.transform.crop_rect ?? {
+                        x: 0,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                      })
+                    : null,
+              }),
+            );
             onModeChange(preset === "custom" ? "source" : "output");
           }}
         >

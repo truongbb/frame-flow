@@ -9,7 +9,7 @@ import {
 } from "@/features/jobs/sync-context";
 import { createEditorPersistence } from "./project-persistence";
 import { createEditorStore } from "./store";
-import { isDirty, upsertMask, upsertWatermark } from "./model";
+import { deleteSegment, isDirty, upsertMask, upsertWatermark } from "./model";
 import { VideoCanvas, type VideoCanvasHandle } from "./preview/VideoCanvas";
 import type { StageMode } from "./preview/geometry";
 import { useDraftAss } from "./preview/useDraftAss";
@@ -58,6 +58,8 @@ export function EditorPage({
     "subtitles",
   );
   const [currentMs, setCurrentMs] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [follow, setFollow] = useState(false);
   const [mode, setMode] = useState<StageMode>("output");
   const [renderedArtifactId, setRenderedArtifactId] = useState<string | null>(
     null,
@@ -83,7 +85,9 @@ export function EditorPage({
     void store
       .getState()
       .save()
-      .catch(() => undefined);
+      .catch((e) =>
+        setSaveError(e instanceof Error ? e.message : "Save failed"),
+      );
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -102,6 +106,15 @@ export function EditorPage({
       } else if (e.code === "Space" && !input) {
         e.preventDefault();
         player.current?.toggle();
+      } else if (
+        e.key === "Delete" &&
+        (e.target as HTMLElement)?.closest('[role="listbox"]')
+      ) {
+        const id = store.getState().selection.segmentId;
+        if (id) {
+          e.preventDefault();
+          store.getState().apply((d) => deleteSegment(d, id));
+        }
       }
     };
     document.addEventListener("keydown", key);
@@ -116,7 +129,7 @@ export function EditorPage({
       />
     );
   return (
-    <main className="editor-page">
+    <div className="editor-page">
       <div
         role="toolbar"
         aria-label="Editor actions"
@@ -153,12 +166,35 @@ export function EditorPage({
           This source changed in the background. Your edits are kept.
         </p>
       )}
+      {saveError && (
+        <p role="alert" className="field-error">
+          {saveError}
+        </p>
+      )}
+      {Object.entries(state.fieldErrors).map(([field, errors]) => (
+        <p className="field-error" role="alert" key={field}>
+          {field}: {errors.join("; ")}
+        </p>
+      ))}
+      {state.unsupportedStash && (
+        <p role="alert">
+          A saved draft could not be restored. Copy your changes before
+          discarding it.
+        </p>
+      )}
       {state.conflict && (
         <div role="dialog" aria-label="Source changed">
           <p>Your edits are kept. The source has a newer revision.</p>
           <button
             type="button"
-            onClick={() => void store.getState().reloadDiscardingDraft()}
+            onClick={() => {
+              if (
+                window.confirm(
+                  "Discard your changes and reload the latest version?",
+                )
+              )
+                void store.getState().reloadDiscardingDraft();
+            }}
           >
             Reload latest (discards my changes)
           </button>
@@ -239,9 +275,17 @@ export function EditorPage({
       <SubtitleTimeline
         store={store}
         currentMs={currentMs}
-        follow={false}
+        follow={follow}
         onSeek={(ms) => player.current?.seek(ms)}
       />
+      <label>
+        <input
+          type="checkbox"
+          checked={follow}
+          onChange={(e) => setFollow(e.target.checked)}
+        />
+        Follow playhead
+      </label>
       <div role="tablist" aria-label="Editor panels">
         {(["subtitles", "overlays", "audio"] as const).map((t) => (
           <button
@@ -257,6 +301,7 @@ export function EditorPage({
       </div>
       {tab === "subtitles" && (
         <SubtitleInspector
+          key={state.selection.segmentId}
           store={store}
           api={api}
           projectId={projectId}
@@ -274,6 +319,6 @@ export function EditorPage({
         />
       )}{" "}
       {tab === "audio" && <AudioInspector store={store} />}
-    </main>
+    </div>
   );
 }

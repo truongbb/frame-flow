@@ -170,9 +170,9 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       };
     }, [videoEl, voiceMedia.url, bgMedia.url, vocalsMedia.url]);
     // Media element properties are intentionally synchronized imperatively.
-    // eslint-disable-next-line react-hooks/immutability
     useEffect(() => {
       if (!videoEl) return;
+      // eslint-disable-next-line react-hooks/immutability
       videoEl.playbackRate = renderedArtifactId
         ? 1
         : draft.render_spec.transform.speed;
