@@ -29,22 +29,4 @@ export interface RenderReadyResponse {
   results: { source_id: string; snapshot_id: string | null; job_id: string | null; error_code: string | null; affected_ids: string[] }[];
 }
 
-// TODO(M4): replace with generated type — M4 plan, settings routes (GET /settings/providers). Used read-only by the
-// preset editor's provider/voice pickers until Task 12 (settings) lands.
-export interface VoiceOption { voice_id: string; label: string; gender: string | null }
-// TODO(M4): replace with generated type.
-export interface AdapterCapabilities {
-  role: "translation" | "tts"; billing_unit: string; supports_idempotency_key: boolean;
-  option_keys: string[]; default_model: string | null; voices: VoiceOption[]; max_segments_per_request: number | null;
-}
-// TODO(M4): replace with generated type.
-export interface ProviderSettingsItem {
-  provider_id: string; role: "translation" | "tts"; adapter: string; model: string | null;
-  options: Record<string, string>; unit_price: number | null; daily_cap: number | null;
-}
-// TODO(M4): replace with generated type.
-export interface ProviderSettingsView extends ProviderSettingsItem {
-  billing_unit: string; key_present: boolean; capabilities: AdapterCapabilities; usage_today: number;
-}
-// TODO(M4): replace with generated type.
-export interface ProviderSettingsResponse { providers: ProviderSettingsView[] }
+// M4 provider settings types are generated now (schema.d.ts); they are aliased in types.ts.

@@ -61,11 +61,16 @@ export type AutoRunUntil = S["AutoRunUntil"];
 export type SeparationPolicy = S["SeparationPolicy"];
 export type CropPreset = S["CropPreset"];
 
-// Owner schemas not generated yet at base 32e7d2c (see pending-owner-types.ts; each is marked TODO(M4)/TODO(M5)).
+// Owner schemas not generated yet (see pending-owner-types.ts; each is marked TODO(M5)).
 export type {
   JobView, RetryRequest, BatchStartResponse, RenderReadyRequest, RenderReadyResponse,
-  ProviderSettingsResponse, ProviderSettingsView, ProviderSettingsItem, AdapterCapabilities, VoiceOption,
 } from "./pending-owner-types";
+// M4 provider settings (generated).
+export type ProviderSettingsResponse = S["ProviderSettingsResponse"];
+export type ProviderSettingsView = S["ProviderSettingsView"];
+export type ProviderSettingsItem = S["ProviderSettingsItem"];
+export type AdapterCapabilities = S["AdapterCapabilities"];
+export type VoiceOption = S["VoiceOption"];
 
 import type { JobView } from "./pending-owner-types";
 // error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.
