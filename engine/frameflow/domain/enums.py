@@ -104,6 +104,7 @@ class ArtifactKind(StrEnum):
     snapshot = "snapshot"
     render = "render"
     manifest = "manifest"
+    voice_reference = "voice_reference"
 
 
 ArtifactKindField = Annotated[ArtifactKind, Field(strict=False)]
@@ -245,6 +246,7 @@ CropPresetField = Annotated[CropPreset, Field(strict=False)]
 class PresetAssetKind(StrEnum):
     watermark = "watermark"
     font = "font"
+    voice_reference = "voice_reference"
 
 
 PresetAssetKindField = Annotated[PresetAssetKind, Field(strict=False)]

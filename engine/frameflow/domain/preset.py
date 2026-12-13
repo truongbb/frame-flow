@@ -94,6 +94,8 @@ class PresetAsset(DomainModel):
     sha256: Sha256Hex
     size_bytes: Ms
     created_at: UtcTimestamp
+    # Required (1-500 characters) for voice_reference assets, null for every other kind.
+    transcript: str | None = None
 
 
 def default_preset_value() -> PresetValue:
