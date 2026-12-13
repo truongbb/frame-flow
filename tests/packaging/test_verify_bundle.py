@@ -1,0 +1,46 @@
+import hashlib
+import json
+from pathlib import Path
+
+from build_runtime import BuildConfig, TargetConfig, runtime_manifest
+from verify_bundle import scrubbed_env, verify_resources
+
+
+def good_tree(tmp_path: Path, target: str):
+    resources, pins = tmp_path / "resources", tmp_path / "pins"
+    (resources / "runtime/sidecar").mkdir(parents=True)
+    (resources / "ffmpeg").mkdir(); (resources / "tools").mkdir(); pins.mkdir()
+    sidecar = resources / "runtime/sidecar" / ("frameflow-sidecar.exe" if target.startswith("x86") else "frameflow-sidecar")
+    sidecar.write_bytes(b"sidecar")
+    if not target.startswith("x86"): sidecar.chmod(0o755)
+    ff = resources / "ffmpeg/ffmpeg"; fp = resources / "ffmpeg/ffprobe"; yt = resources / "tools/yt-dlp_macos"
+    for p in (ff, fp, yt): p.write_bytes(p.name.encode())
+    def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+    ext = ".exe" if target.startswith("x86") else ""
+    if ext:
+        ff = resources / "ffmpeg/ffmpeg.exe"; fp = resources / "ffmpeg/ffprobe.exe"; yt = resources / "tools/yt-dlp.exe"
+        for p in (ff, fp, yt): p.write_bytes(p.name.encode())
+    (pins / "ffmpeg.json").write_text(json.dumps({"name":"ffmpeg","version":"1","license":"GPL","source_url":"https://example/ff","targets":{target:{"url":"https://example/ff","sha256":"a"*64,"kind":"archive","files":[{"dest":f"ffmpeg/ffmpeg{ext}","archive_member":"x","sha256":digest(ff)},{"dest":f"ffmpeg/ffprobe{ext}","archive_member":"y","sha256":digest(fp)}]}}}))
+    (pins / "yt-dlp.json").write_text(json.dumps({"name":"yt-dlp","version":"1","license":"Unlicense","source_url":"https://example/yt","targets":{target:{"url":"https://example/yt","sha256":"a"*64,"kind":"file","files":[{"dest":f"tools/yt-dlp{ext if ext else '_macos'}","sha256":digest(yt)}]}}}))
+    config=BuildConfig("pbs-uv","Packaging mechanism: pbs-uv",(),{target:TargetConfig()})
+    python = resources / ("runtime/python/python.exe" if target.startswith("x86") else "runtime/python/bin/python3")
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"python")
+    python.chmod(0o755)
+    (resources / "runtime/manifest.json").write_text(json.dumps(runtime_manifest(config,target,"1")))
+    (resources / "ffmpeg/PINS.json").write_text(json.dumps({"version":"1", "ffmpeg":{"sha256":digest(ff)}, "ffprobe":{"sha256":digest(fp)}}))
+    (resources / "tools/yt-dlp.json").write_text(json.dumps({"version":"1", "sha256":digest(yt)}))
+    (resources / "THIRD_PARTY_NOTICES.txt").write_text("FFmpeg yt-dlp Python configuration:")
+    return resources,pins
+
+
+def test_verify_good_tree_and_hash_mismatch(tmp_path):
+    resources,pins=good_tree(tmp_path,"aarch64-apple-darwin")
+    assert verify_resources(resources,"aarch64-apple-darwin",pins) == []
+    (resources/"ffmpeg/ffmpeg").write_bytes(b"tampered")
+    assert any("ffmpeg/ffmpeg" in p and "sha256" in p for p in verify_resources(resources,"aarch64-apple-darwin",pins))
+
+
+def test_scrubbed_env_drops_python_path(tmp_path):
+    env=scrubbed_env({"PATH":"/bad","PYTHONPATH":"/x","HOME":"/Users/u"},target="aarch64-apple-darwin",resources=tmp_path,app_data=tmp_path/"ad",models_dir=tmp_path/"m",token="t"*43)
+    assert env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin" and "PYTHONPATH" not in env

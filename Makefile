@@ -35,3 +35,14 @@ packaging-test:
 	uv run --extra dev pytest tests/packaging
 fetch-pins:
 	uv run python packaging/scripts/fetch_pinned.py --target $(TARGET)
+
+MECHANISM = $(shell uv run python -c 'import tomllib; print(tomllib.load(open("packaging/build-config.toml", "rb"))["runtime"]["mechanism"])')
+.PHONY: bundle-runtime bundle verify-bundle
+bundle-runtime:
+	uv run python -c 'import sys; sys.path.insert(0,"packaging/scripts"); from pathlib import Path; from build_runtime import load_build_config; load_build_config(Path("packaging/build-config.toml"))'
+	uv run python packaging/scripts/fetch_pinned.py --target $(TARGET) $(if $(filter pbs-uv,$(MECHANISM)),--with-python)
+	uv run python packaging/scripts/build_runtime.py --target $(TARGET)
+bundle: bundle-runtime
+	pnpm --filter desktop tauri build --target $(TARGET)
+verify-bundle:
+	uv run python packaging/scripts/verify_bundle.py --target $(TARGET) --resources "$(RESOURCES)" --pins packaging/pins
