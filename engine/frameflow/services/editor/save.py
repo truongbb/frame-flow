@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from frameflow.api.schemas.editor import EditorSaveRequest, EditorSaveResponse
@@ -22,6 +23,7 @@ from frameflow.db.repositories.sources import (
 from frameflow.db.repositories.voice import list_voice_artifacts, set_voice_artifact_status
 from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus, VoiceArtifactStatus
+from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.project import Project
 from frameflow.domain.render import RenderSpec, RenderSpecValue
 from frameflow.domain.types import new_id
@@ -58,6 +60,69 @@ def validate_render_spec_assets(
         raise ValidationFailed("Invalid render assets", field_errors=errors)
 
 
+def _frozen_references(conn: sqlite3.Connection, project_id: str) -> set[tuple[str, str, str]]:
+    """(artifact_id, sha256, transcript) triples frozen by batch intake in this project."""
+    known: set[tuple[str, str, str]] = set()
+    rows = [
+        r[0]
+        for r in conn.execute(
+            "SELECT localization_settings_json FROM source_videos WHERE project_id=? "
+            "AND localization_settings_json IS NOT NULL",
+            (project_id,),
+        )
+    ] + [
+        r[0]
+        for r in conn.execute(
+            "SELECT applied_preset_json FROM batches WHERE project_id=? "
+            "AND applied_preset_json IS NOT NULL",
+            (project_id,),
+        )
+    ]
+    for raw in rows:
+        voice = json.loads(raw).get("voice") or {}
+        triple = (
+            voice.get("reference_artifact_id"),
+            voice.get("reference_sha256"),
+            voice.get("reference_text"),
+        )
+        if all(isinstance(v, str) for v in triple):
+            known.add(triple)  # type: ignore[arg-type]
+    return known
+
+
+def validate_voice_reference(
+    conn: sqlite3.Connection, *, project_id: str, settings: LocalizationSettings
+) -> None:
+    """An edited voice may only name a project reference copy with its frozen hash and text."""
+    voice = settings.voice
+    errors: dict[str, list[str]] = {}
+    if voice.reference_asset_id is not None:
+        errors["localization_settings.voice.reference_asset_id"] = [
+            "Sources use the project copy made at batch intake"
+        ]
+    if voice.reference_artifact_id is not None:
+        a = get_artifact_for_project(conn, voice.reference_artifact_id, project_id)
+        if (
+            a is None
+            or a.kind != ArtifactKind.voice_reference
+            or a.status != ArtifactStatus.ready
+            or a.sha256 != voice.reference_sha256
+        ):
+            errors["localization_settings.voice.reference_artifact_id"] = [
+                "Reference voice is missing, not ready or changed"
+            ]
+        elif (
+            voice.reference_artifact_id,
+            voice.reference_sha256,
+            voice.reference_text,
+        ) not in _frozen_references(conn, project_id):
+            errors["localization_settings.voice.reference_text"] = [
+                "The transcript does not match the frozen reference voice"
+            ]
+    if errors:
+        raise ValidationFailed("Invalid reference voice", field_errors=errors)
+
+
 def save_editor_draft(
     db: Database, *, project: Project, source_id: str, request: EditorSaveRequest
 ) -> EditorSaveResponse:
@@ -89,6 +154,13 @@ def save_editor_draft(
             now_iso=tx.now_iso,
         )
         validate_render_spec_assets(tx.conn, project_id=project.id, spec=request.render_spec)
+        if (
+            request.localization_settings is not None
+            and request.localization_settings != source.localization_settings
+        ):
+            validate_voice_reference(
+                tx.conn, project_id=project.id, settings=request.localization_settings
+            )
         plan = plan_invalidations(
             active,
             result,

@@ -977,7 +977,9 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "watermark" | "font";
+            kind: "watermark" | "font" | "voice_reference";
+            /** Transcript */
+            transcript?: string | null;
         };
         /** CapabilitiesResponse */
         CapabilitiesResponse: {

@@ -1,0 +1,226 @@
+"""Reference voices: upload validation (FFmpeg), freeze/remap at intake, retention, editor save."""
+
+from __future__ import annotations
+
+import io
+import math
+import wave
+
+import pytest
+from conftest import png_bytes
+from frameflow.db.repositories.artifacts import get_artifact_for_project
+from frameflow.db.repositories.presets import get_preset_asset
+from frameflow.db.repositories.sources import get_source_video
+from frameflow.domain.hashing import sha256_bytes
+from frameflow.domain.preset import default_preset_value
+from frameflow.domain.types import new_id
+from frameflow.jobs.cleanup import pinned_artifact_ids
+
+pytestmark = pytest.mark.requires_ffmpeg
+
+BV = "https://www.bilibili.com/video/BV1GJ411x7h7"
+TRANSCRIPT = "Xin chào, đây là giọng mẫu."
+
+
+def wav_bytes(seconds: float, *, rate: int = 44100, channels: int = 2) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        frames = bytearray()
+        for i in range(int(seconds * rate)):
+            v = int(8000 * math.sin(2 * math.pi * 220 * i / rate))
+            frames += v.to_bytes(2, "little", signed=True) * channels
+        w.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
+def _preset(api_client) -> dict:
+    r = api_client.post("/presets", json=default_preset_value().model_dump(mode="json"))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _upload(
+    api_client, preset_id, data, *, kind="voice_reference", transcript=TRANSCRIPT, ext="wav"
+):
+    form = {"kind": kind}
+    if transcript is not None:
+        form["transcript"] = transcript
+    return api_client.post(
+        f"/presets/{preset_id}/assets", data=form, files={"file": (f"ref.{ext}", data)}
+    )
+
+
+def test_upload_normalizes_to_24k_mono_and_keeps_the_transcript(api_client, app_data_dir):
+    preset = _preset(api_client)
+    r = _upload(api_client, preset["id"], wav_bytes(4.0), transcript=f"  {TRANSCRIPT} ")
+    assert r.status_code == 201, r.text
+    asset = r.json()
+    assert asset["kind"] == "voice_reference" and asset["transcript"] == TRANSCRIPT
+    assert asset["rel_path"].endswith(".wav")
+    stored = (app_data_dir / asset["rel_path"]).read_bytes()
+    assert sha256_bytes(stored) == asset["sha256"] and len(stored) == asset["size_bytes"]
+    with wave.open(io.BytesIO(stored)) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (24000, 1, 2)
+        assert abs(w.getnframes() / 24000 - 4.0) < 0.05  # no trimming
+    content = api_client.get(f"/presets/{preset['id']}/assets/{asset['id']}/content")
+    assert content.status_code == 200 and content.headers["content-type"] == "audio/wav"
+    assert content.content == stored
+
+
+@pytest.mark.parametrize(
+    ("data", "transcript", "field"),
+    [
+        (wav_bytes(1.0), TRANSCRIPT, "file"),  # too short
+        (wav_bytes(16.5, rate=8000, channels=1), TRANSCRIPT, "file"),  # too long
+        (png_bytes(), TRANSCRIPT, "file"),  # no audio
+        (b"not audio at all", TRANSCRIPT, "file"),
+        (wav_bytes(4.0), None, "transcript"),
+        (wav_bytes(4.0), "   ", "transcript"),
+        (wav_bytes(4.0), "x" * 501, "transcript"),
+    ],
+)
+def test_upload_validation(api_client, app_data_dir, data, transcript, field):
+    preset = _preset(api_client)
+    r = _upload(api_client, preset["id"], data, transcript=transcript)
+    assert r.status_code == 422, r.text
+    assert field in r.json()["field_errors"]
+    assert not any((app_data_dir / "presets" / preset["id"] / "assets").glob("*.wav"))
+
+
+def test_watermark_upload_rejects_a_transcript(api_client):
+    preset = _preset(api_client)
+    r = _upload(api_client, preset["id"], png_bytes(), kind="watermark", ext="png")
+    assert r.status_code == 422 and "transcript" in r.json()["field_errors"]
+
+
+def test_preset_references_must_be_voice_reference_assets(api_client):
+    preset = _preset(api_client)
+    wm = _upload(
+        api_client, preset["id"], png_bytes(), kind="watermark", transcript=None, ext="png"
+    )
+    value = default_preset_value().model_dump(mode="json")
+    value["voice"]["reference_asset_id"] = wm.json()["id"]
+    r = api_client.put(f"/presets/{preset['id']}", json={"expected_revision": 1, "value": value})
+    assert r.status_code == 422 and "body.voice.reference_asset_id" in r.json()["field_errors"]
+    value["voice"]["reference_asset_id"] = None
+    value["voice"].update(
+        reference_artifact_id=new_id(), reference_sha256="0" * 64, reference_text="x"
+    )
+    r = api_client.put(f"/presets/{preset['id']}", json={"expected_revision": 1, "value": value})
+    assert r.status_code == 422 and "body.voice.reference_artifact_id" in r.json()["field_errors"]
+
+
+def _preset_with_reference(api_client) -> tuple[dict, dict]:
+    preset = _preset(api_client)
+    asset = _upload(api_client, preset["id"], wav_bytes(4.0)).json()
+    value = default_preset_value().model_dump(mode="json")
+    value["voice"]["reference_asset_id"] = asset["id"]
+    r = api_client.put(f"/presets/{preset['id']}", json={"expected_revision": 1, "value": value})
+    assert r.status_code == 200, r.text
+    assert r.json()["voice"]["reference_asset_id"] == asset["id"]
+    return r.json(), asset
+
+
+def test_batch_intake_freezes_the_reference_into_the_project(
+    api_client, project, project_headers, app_db, project_root, app_data_dir
+):
+    _intake(api_client, project, project_headers, app_db, project_root, app_data_dir)
+
+
+def _intake(api_client, project, project_headers, app_db, project_root, app_data_dir):
+    preset, asset = _preset_with_reference(api_client)
+    r = api_client.post(
+        f"/projects/{project.id}/batches",
+        json={"inputs": [{"kind": "url", "value": BV}], "preset_id": preset["id"]},
+        headers=project_headers,
+    )
+    assert r.status_code == 201, r.text
+    applied = r.json()["batch"]["applied_preset"]["voice"]
+    assert applied["reference_asset_id"] is None
+    artifact_id = applied["reference_artifact_id"]
+    assert applied["reference_sha256"] == asset["sha256"]
+    assert applied["reference_text"] == TRANSCRIPT
+    source_id = r.json()["items"][0]["source_id"]
+    source = get_source_video(app_db.connection(), source_id)
+    voice = source.localization_settings.voice
+    assert (voice.reference_artifact_id, voice.reference_sha256, voice.reference_text) == (
+        artifact_id,
+        asset["sha256"],
+        TRANSCRIPT,
+    )
+    artifact = get_artifact_for_project(app_db.connection(), artifact_id, project.id)
+    assert artifact.kind == "voice_reference" and artifact.sha256 == asset["sha256"]
+    assert sha256_bytes((project_root / artifact.path).read_bytes()) == asset["sha256"]
+    assert artifact_id in pinned_artifact_ids(app_db.connection(), project.id)
+    # Content of the project copy is served to this project only.
+    dl = api_client.get(f"/artifacts/{artifact_id}/download", headers=project_headers)
+    assert dl.status_code == 200 and dl.headers["content-type"] == "audio/wav"
+    # Deleting the owning preset frees the library file, never the project copy.
+    assert api_client.delete(f"/presets/{preset['id']}").status_code == 204
+    assert get_preset_asset(app_db.connection(), asset["id"]) is None
+    assert not (app_data_dir / asset["rel_path"]).exists()
+    assert (project_root / artifact.path).is_file()
+    return source_id, voice
+
+
+def test_shared_reference_survives_deleting_one_preset(api_client, app_db, app_data_dir):
+    preset, asset = _preset_with_reference(api_client)
+    other = _preset(api_client)
+    value = default_preset_value().model_dump(mode="json")
+    value["voice"]["reference_asset_id"] = asset["id"]
+    assert api_client.put(
+        f"/presets/{other['id']}", json={"expected_revision": 1, "value": value}
+    ).is_success
+    assert api_client.delete(f"/presets/{preset['id']}").status_code == 204
+    assert get_preset_asset(app_db.connection(), asset["id"]) is not None
+    assert (app_data_dir / asset["rel_path"]).is_file()
+    content = api_client.get(f"/presets/{other['id']}/assets/{asset['id']}/content")
+    assert content.status_code == 200
+
+
+def _editor_put(api_client, headers, source_id, settings):
+    state = api_client.get(f"/sources/{source_id}/editor", headers=headers).json()
+    return api_client.put(
+        f"/sources/{source_id}/editor",
+        json={
+            "expected_editor_revision": state["editor_revision"],
+            "expected_active_extraction_id": state["active_extraction_id"],
+            "commands": [],
+            "render_spec": state["render_spec"],
+            "localization_settings": settings,
+        },
+        headers=headers,
+    )
+
+
+def test_editor_save_validates_the_reference(
+    api_client, project, project_headers, app_db, project_root, app_data_dir
+):
+    source_id, _voice = _intake(
+        api_client, project, project_headers, app_db, project_root, app_data_dir
+    )
+    settings = get_source_video(app_db.connection(), source_id).localization_settings
+    base = settings.model_dump(mode="json")
+
+    def with_voice(**update):
+        data = {**base, "voice": {**base["voice"], **update}}
+        return _editor_put(api_client, project_headers, source_id, data)
+
+    r = with_voice(reference_text="Một câu khác")
+    assert r.status_code == 422
+    assert "localization_settings.voice.reference_text" in r.json()["field_errors"]
+    r = with_voice(reference_sha256="f" * 64)
+    assert r.status_code == 422
+    r = with_voice(reference_artifact_id=new_id())
+    assert r.status_code == 422
+    r = with_voice(reference_asset_id=new_id())
+    assert r.status_code == 422
+    # Changing something else while keeping the frozen reference is accepted.
+    r = with_voice(voice_id="reference")
+    assert r.status_code == 200, r.text
+    # Removing the reference is allowed (synthesis enqueue will then ask for one).
+    r = with_voice(reference_artifact_id=None, reference_sha256=None, reference_text=None)
+    assert r.status_code == 200, r.text

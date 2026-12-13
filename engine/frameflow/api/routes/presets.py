@@ -26,6 +26,8 @@ from frameflow.domain.preset import Preset, PresetAsset, PresetValue
 from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.assets import store_validated_upload
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.media.voice_reference import store_reference_upload
 from frameflow.services.presets import preset_asset_file
 
 router = APIRouter(tags=["presets"])
@@ -37,6 +39,7 @@ MEDIA_TYPES = {
     ".ttf": "font/ttf",
     ".otf": "font/otf",
     ".ttc": "font/collection",
+    ".wav": "audio/wav",
 }
 
 
@@ -58,6 +61,15 @@ def _validate_asset_refs(tx: Transaction, value: PresetValue) -> None:
             errors[f"body.render_spec_defaults.watermarks.{i}.image_artifact_id"] = [
                 "Unknown watermark image"
             ]
+    voice = value.voice
+    if voice.reference_asset_id is not None:
+        asset = get_preset_asset(tx.conn, voice.reference_asset_id)
+        if asset is None or asset.kind != "voice_reference":
+            errors["body.voice.reference_asset_id"] = ["Unknown reference voice"]
+    for name in ("reference_artifact_id", "reference_sha256", "reference_text"):
+        if getattr(voice, name) is not None:
+            # Project copies are made at batch intake; a preset names only its library asset.
+            errors[f"body.voice.{name}"] = ["Set by batch intake; use reference_asset_id"]
     if errors:
         raise ValidationFailed("Unknown preset asset", field_errors=errors)
 
@@ -67,6 +79,8 @@ def _referenced(preset: Preset) -> set[str]:
     refs = {w.image_artifact_id for w in spec.watermarks if w.image_artifact_id}
     if spec.subtitle_style.font_artifact_id:
         refs.add(spec.subtitle_style.font_artifact_id)
+    if preset.voice.reference_asset_id:
+        refs.add(preset.voice.reference_asset_id)
     return refs
 
 
@@ -134,14 +148,22 @@ def remove_preset(preset_id: str, ctx: ContextDep) -> Response:
 )
 def upload_preset_asset(
     preset_id: str,
-    kind: Annotated[Literal["watermark", "font"], Form()],
+    kind: Annotated[Literal["watermark", "font", "voice_reference"], Form()],
     file: Annotated[UploadFile, File()],
     ctx: ContextDep,
+    transcript: Annotated[str | None, Form(max_length=2000)] = None,
 ) -> PresetAsset:
     if get_preset(ctx.db.connection(), preset_id) is None:
         raise NotFound("Preset not found")
     asset_id = new_id()
     directory = ctx.settings.app_data_dir / "presets" / preset_id / "assets"
+    if kind == "voice_reference":
+        return _upload_reference(ctx, preset_id, asset_id, file, transcript, directory)
+    if transcript is not None:
+        raise ValidationFailed(
+            "Only reference voices take a transcript",
+            field_errors={"transcript": ["Only for kind voice_reference"]},
+        )
     dest, validated = store_validated_upload(file.file, kind, directory, asset_id)
     try:
         with ctx.db.transaction() as tx:
@@ -161,6 +183,40 @@ def upload_preset_asset(
             )
     except BaseException:
         dest.unlink(missing_ok=True)
+        raise
+
+
+def _upload_reference(
+    ctx: ContextDep,
+    preset_id: str,
+    asset_id: str,
+    file: UploadFile,
+    transcript: str | None,
+    directory: Path,
+) -> PresetAsset:
+    """Reference voice: FFmpeg probe (3-15 s), stored as 24 kHz mono PCM16 WAV + transcript."""
+    stored = store_reference_upload(
+        file.file, transcript, directory, asset_id, resolve_ffmpeg_tools(ctx.settings)
+    )
+    try:
+        with ctx.db.transaction() as tx:
+            if get_preset(tx.conn, preset_id) is None:
+                raise NotFound("Preset not found")
+            return insert_preset_asset(
+                tx,
+                PresetAsset(
+                    id=asset_id,
+                    owner_preset_id=preset_id,
+                    kind=PresetAssetKind.voice_reference,
+                    rel_path=f"presets/{preset_id}/assets/{asset_id}.wav",
+                    sha256=stored.sha256,
+                    size_bytes=stored.size_bytes,
+                    created_at=tx.now_iso,
+                    transcript=stored.transcript,
+                ),
+            )
+    except BaseException:
+        stored.path.unlink(missing_ok=True)
         raise
 
 

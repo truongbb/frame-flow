@@ -544,3 +544,21 @@ def test_real_f5_one_sentence_offline(tmp_path):  # pragma: no cover - opt-in
     data = engine.encode([engine.infer_chunk("Bánh bao to vừa hấp xong.", reference, speed=0.65)])
     with wave.open(io.BytesIO(data)) as w:
         assert w.getframerate() == 24000 and w.getnframes() > 0
+
+
+def test_voice_enqueue_needs_the_frozen_reference(
+    api_client, project_headers, app_db, f5_source, localized_source, keystore
+):
+    src, segs = f5_source([(0, 3000, "一")])
+    body = {"expected_editor_revision": src.editor_revision, "segment_ids": [segs[0].id]}
+    r = api_client.post(f"/sources/{src.id}/voice", json=body, headers=project_headers)
+    assert r.status_code == 202, r.text  # keyless: empty keystore is fine
+    bare, bare_segs = localized_source([(0, 3000, "二")])  # settings without a reference
+    body = {"expected_editor_revision": bare.editor_revision, "segment_ids": [bare_segs[0].id]}
+    r = api_client.post(f"/sources/{bare.id}/voice", json=body, headers=project_headers)
+    assert r.status_code == 422
+    assert "localization_settings.voice.reference_artifact_id" in r.json()["field_errors"]
+    # Refit-only needs no reference.
+    body["segment_ids"] = []
+    r = api_client.post(f"/sources/{bare.id}/voice", json=body, headers=project_headers)
+    assert r.status_code == 202, r.text

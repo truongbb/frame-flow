@@ -86,6 +86,8 @@ def prepare_preset_freeze(
         refs.extend(
             (w.image_artifact_id, "watermark") for w in value.watermarks if w.image_artifact_id
         )
+        if preset.voice.reference_asset_id:
+            refs.append((preset.voice.reference_asset_id, "voice_reference"))
         assets = []
         seen = set()
         for aid, kind in refs:
@@ -93,7 +95,11 @@ def prepare_preset_freeze(
             if asset is None or asset.kind != kind:
                 raise ValidationFailed(
                     "Unknown or incorrect preset asset",
-                    field_errors={"render_spec_defaults": ["unknown preset asset or wrong kind"]},
+                    field_errors={
+                        "voice" if kind == "voice_reference" else "render_spec_defaults": [
+                            "unknown preset asset or wrong kind"
+                        ]
+                    },
                 )
             if aid not in seen:
                 assets.append(asset)
@@ -158,11 +164,25 @@ def prepare_preset_freeze(
             else w
             for w in spec.watermarks
         ]
+        voice = preset.voice
+        if voice.reference_asset_id is not None:
+            # The project copy replaces the library asset: synthesis never reads the preset
+            # library, and the source carries the copy, its hash and its transcript.
+            asset = next(a for a in assets if a.id == voice.reference_asset_id)
+            voice = voice.model_copy(
+                update={
+                    "reference_asset_id": None,
+                    "reference_artifact_id": remap[asset.id],
+                    "reference_sha256": asset.sha256,
+                    "reference_text": asset.transcript,
+                }
+            )
         frozen = preset.model_copy(
             update={
                 "render_spec_defaults": spec.model_copy(
                     update={"subtitle_style": style, "watermarks": watermarks}
-                )
+                ),
+                "voice": voice,
             },
             deep=True,
         )

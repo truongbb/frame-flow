@@ -700,10 +700,23 @@
           "kind": {
             "enum": [
               "watermark",
-              "font"
+              "font",
+              "voice_reference"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
           }
         },
         "required": [
