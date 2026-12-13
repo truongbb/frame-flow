@@ -34,7 +34,7 @@ def parse_report(markdown: str) -> list[ReportRow]:
     rows: list[ReportRow] = []
     header = False
     separator = False
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.startswith("## "):
             break
         if not line.strip():
@@ -43,8 +43,17 @@ def parse_report(markdown: str) -> list[ReportRow]:
             raise ValueError("Unexpected text in Acceptance items table")
         cells = _cells(line)
         if not header:
-            if [c.lower() for c in cells] != ["item", "platform", "status", "result", "evidence", "notes"]:
-                raise ValueError("Acceptance table columns must be Item, Platform, Status, Result, Evidence, Notes")
+            if [c.lower() for c in cells] != [
+                "item",
+                "platform",
+                "status",
+                "result",
+                "evidence",
+                "notes",
+            ]:
+                raise ValueError(
+                    "Acceptance table columns must be Item, Platform, Status, Result, Evidence, Notes"
+                )
             header = True
         elif not separator:
             if len(cells) != 6 or not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
@@ -67,7 +76,9 @@ def _evidence_paths(value: str) -> list[str]:
     return links or [part.strip().strip("`") for part in value.split(";") if part.strip()]
 
 
-def check_report(rows: Sequence[ReportRow], items: Sequence[AcceptanceItem], *, evidence_root: Path | None = None) -> list[str]:
+def check_report(
+    rows: Sequence[ReportRow], items: Sequence[AcceptanceItem], *, evidence_root: Path | None = None
+) -> list[str]:
     expected = {(item.id, platform) for item in items for platform in item.platforms}
     counts = Counter((r.item_id, r.platform) for r in rows)
     problems: list[str] = []
@@ -107,21 +118,42 @@ def check_report(rows: Sequence[ReportRow], items: Sequence[AcceptanceItem], *, 
                     problems.append(f"{label}: evidence missing or outside evidence root: {value}")
     for row in rows:
         if row.item_id == "ACC-30" and row.status == "observed" and row.result == "meets":
-            required_ids = {"ACC-01", "ACC-07", "ACC-08", "ACC-13", "PKG-03"}
-            required = [
-                (r.item_id, r.platform)
-                for r in rows
-                if r.item_id in required_ids
-                and r.item_id != "ACC-30"
-                and r.platform in {row.platform, "any"}
-                and (r.status != "observed" or r.result != "meets")
-            ]
-            if required:
-                problems.append(f"ACC-30/{row.platform}: composite result has unmet or unverified prerequisites")
+
+            def meets(item_id: str, platform: str = row.platform) -> bool:
+                return any(
+                    candidate.item_id == item_id
+                    and candidate.platform in {platform, "any"}
+                    and candidate.status == "observed"
+                    and candidate.result == "meets"
+                    for candidate in rows
+                )
+
+            fixed = ("ACC-07", "ACC-08", "ACC-13", "PKG-03")
+            missing = [item_id for item_id in fixed if not meets(item_id)]
+            if not (meets("ACC-01") or (meets("ACC-02") and meets("ACC-03"))):
+                missing.append("ACC-01 or ACC-02+ACC-03")
+            if missing:
+                problems.append(
+                    f"ACC-30/{row.platform}: composite result has unmet or unverified prerequisites: "
+                    + ", ".join(missing)
+                )
     return problems
 
 
 def render_report_skeleton(items: Sequence[AcceptanceItem]) -> str:
-    lines = ["# FrameFlow Phase 1 acceptance report", "", "Use observed / partially verified / blocked / unverified. Result records meets / does not meet / n/a. Automated tests do not establish manual acceptance.", "", "## Acceptance items", "", "| Item | Platform | Status | Result | Evidence | Notes |", "| --- | --- | --- | --- | --- | --- |"]
-    lines.extend(f"| {item.id} | {platform} | unverified | n/a | | not run |" for item in items for platform in item.platforms)
+    lines = [
+        "# FrameFlow Phase 1 acceptance report",
+        "",
+        "Use observed / partially verified / blocked / unverified. Result records meets / does not meet / n/a. Automated tests do not establish manual acceptance.",
+        "",
+        "## Acceptance items",
+        "",
+        "| Item | Platform | Status | Result | Evidence | Notes |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    lines.extend(
+        f"| {item.id} | {platform} | unverified | n/a | | not run |"
+        for item in items
+        for platform in item.platforms
+    )
     return "\n".join(lines) + "\n"
