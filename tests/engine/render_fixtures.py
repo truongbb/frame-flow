@@ -270,6 +270,7 @@ def build_render_ready_source(
     spec_value: RenderSpecValue | None = None,
     ext: str = "mp4",
     with_voices: bool = True,
+    batch_id: str | None = None,
 ) -> RenderReadySource:
     source_id = new_id()
     rel = f"sources/{source_id}/source.{ext}"
@@ -280,10 +281,10 @@ def build_render_ready_source(
             SourceVideo(
                 id=source_id,
                 project_id=project.id,
+                batch_id=batch_id,
                 platform="local",
                 source_ref=f"synthetic-{source_id}",
                 source_path=rel,
-                source_hash=sha256_bytes(media),
                 duration_ms=duration_ms,
                 source_status="downloaded",
                 created_at=tx.now_iso,
