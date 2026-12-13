@@ -115,3 +115,28 @@ def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monke
     assert any("--require-hashes" in command for command in commands)
     assert any("--no-deps" in command and any(str(value).endswith(".whl") for value in command) for command in commands)
     assert "FFmpeg" in (resources / "THIRD_PARTY_NOTICES.txt").read_text()
+
+
+def test_adhoc_sign_signs_only_unsigned_macho(tmp_path: Path):
+    """Wheels ship some universal .so files without a signature; codesign them ad hoc."""
+    import subprocess
+
+    from build_runtime import adhoc_sign_unsigned_macho
+
+    signed = tmp_path / "a/signed.so"
+    unsigned = tmp_path / "b/unsigned.so"
+    text = tmp_path / "c/readme.txt"
+    for path, data in ((signed, b"\xcf\xfa\xed\xfe..."), (unsigned, b"\xca\xfe\xba\xbe..."), (text, b"hello")):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        ok = not (args[:2] == ["codesign", "--verify"] and args[-1] == str(unsigned))
+        return subprocess.CompletedProcess(args, 0 if ok else 1, "", "")
+
+    assert adhoc_sign_unsigned_macho(tmp_path, run=run) == [unsigned]
+    assert ["codesign", "--force", "--sign", "-", str(unsigned)] in calls
+    assert not any(str(text) in c for c in calls)
+    assert not any(c[:2] == ["codesign", "--force"] and c[-1] == str(signed) for c in calls)

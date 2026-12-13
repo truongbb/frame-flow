@@ -77,8 +77,13 @@ class PinnedArtifact:
     extract_all_to: str | None = None
 
 
+USER_AGENT = "FrameFlow-build/1.0"
+
+
 def _urlopen(url: str) -> BinaryIO:
-    return cast(BinaryIO, urllib.request.urlopen(url, timeout=120))
+    # A generic agent: some pinned hosts answer urllib's default "Python-urllib" with 403.
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    return cast(BinaryIO, urllib.request.urlopen(request, timeout=120))
 
 
 # ---------------------------------------------------------------------------- loading

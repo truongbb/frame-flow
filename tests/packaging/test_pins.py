@@ -701,3 +701,22 @@ def test_committed_pins_are_real_for_both_targets():
         dests = {f.dest for a in artifacts for f in a.files}
         exe = ".exe" if target == WIN else ""
         assert {f"ffmpeg/ffmpeg{exe}", f"ffmpeg/ffprobe{exe}"} <= dests
+
+
+def test_default_opener_sends_a_generic_user_agent(monkeypatch):
+    """Some pinned hosts refuse urllib's default agent (HTTP 403)."""
+    import urllib.request
+
+    import pins
+
+    seen = {}
+
+    def fake_urlopen(request, timeout):
+        seen["ua"] = request.get_header("User-agent")
+        seen["url"] = request.full_url
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    pins._urlopen("https://example.invalid/ffmpeg.zip")
+    assert seen["url"] == "https://example.invalid/ffmpeg.zip"
+    assert seen["ua"] and not seen["ua"].startswith("Python-urllib")

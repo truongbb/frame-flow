@@ -43,6 +43,6 @@ bundle-runtime:
 	uv run python packaging/scripts/fetch_pinned.py --target $(TARGET) $(if $(filter pbs-uv,$(MECHANISM)),--with-python)
 	uv run python packaging/scripts/build_runtime.py --target $(TARGET)
 bundle: bundle-runtime
-	pnpm --filter desktop tauri build --target $(TARGET)
+	pnpm --filter desktop tauri build --target $(TARGET) --config src-tauri/tauri.bundle.conf.json
 verify-bundle:
 	uv run python packaging/scripts/verify_bundle.py --target $(TARGET) --resources "$(RESOURCES)" --pins packaging/pins

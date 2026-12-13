@@ -89,3 +89,21 @@ def test_python_cookie_modules_are_allowed_but_cookie_credentials_are_not(tmp_pa
         "forbidden file: tools/cookies.txt",
         "forbidden file: credentials/bilibili.cookies.enc",
     }
+
+
+def test_main_passes_an_absolute_resources_path_to_smoke_launch(tmp_path, monkeypatch):
+    """The smoke launch runs with cwd=resources, so a relative argv0 would not resolve."""
+    import verify_bundle
+
+    good_tree(tmp_path, "aarch64-apple-darwin")
+    seen = {}
+
+    def fake_smoke(resources, target):
+        seen["resources"] = resources
+        return verify_bundle.SmokeResult({}, {}, 1, ["stop"])
+
+    monkeypatch.setattr(verify_bundle, "smoke_launch", fake_smoke)
+    monkeypatch.setattr(verify_bundle, "verify_macos_signatures", lambda resources: [])
+    monkeypatch.chdir(tmp_path)
+    verify_bundle.main(["--target", "aarch64-apple-darwin", "--resources", "resources", "--pins", "pins"])
+    assert seen["resources"].is_absolute() and seen["resources"] == (tmp_path / "resources").resolve()

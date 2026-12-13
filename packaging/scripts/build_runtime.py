@@ -106,6 +106,29 @@ def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict
     return {"schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION, "mechanism": config.mechanism, "target": target, "app_version": app_version, "sidecar_argv": sidecar, "cli_argv": cli, "ffmpeg_dir": "ffmpeg", "bundled_tools_dir": "tools", "env": {"FRAMEFLOW_RUNTIME_MECHANISM": config.mechanism}}
 
 
+MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
+
+
+def adhoc_sign_unsigned_macho(root: Path, *, run=subprocess.run) -> list[Path]:
+    """Ad-hoc sign every Mach-O under root that fails `codesign --verify --strict`.
+
+    Some wheels (e.g. universal .so files) ship without any signature; the bundle
+    verifier refuses them and macOS may refuse to load them. Returns the signed files.
+    """
+    signed: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as f:
+            if f.read(4) not in MACHO_MAGICS:
+                continue
+        if run(["codesign", "--verify", "--strict", str(path)], check=False, capture_output=True, text=True).returncode == 0:
+            continue
+        run(["codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True, text=True)
+        signed.append(path)
+    return signed
+
+
 def _run(args: list[str], repo_root: Path, *, env: Mapping[str, str] | None = None) -> None:
     subprocess.run(args, cwd=repo_root, env=env, check=True)
 
@@ -179,6 +202,8 @@ def build_runtime(config: BuildConfig, target: str, *, repo_root: Path, resource
     binary_notices = [BinaryNotice(p.name if p.name != "ffmpeg" else "FFmpeg", p.version, p.license, p.source_url, version if p.name == "ffmpeg" else "") for p in pins]
     binary_notices.append(BinaryNotice("Python", "3.12", "PSF-2.0", "https://www.python.org/", "Runtime interpreter version is pinned in uv.lock or python-runtime.json"))
     (resources_dir / "THIRD_PARTY_NOTICES.txt").write_text(render_notices(packages, binary_notices), encoding="utf-8")
+    if not windows:
+        adhoc_sign_unsigned_macho(resources_dir)
     manifest = runtime / "manifest.json"
     app_version = tomllib.loads((repo_root / "pyproject.toml").read_text())["project"]["version"]
     manifest.write_text(json.dumps(runtime_manifest(config, target, app_version), indent=2) + "\n", encoding="utf-8")

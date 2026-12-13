@@ -263,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pins", type=Path, required=True)
     parser.add_argument("--no-smoke", action="store_true")
     args = parser.parse_args(argv)
+    # The smoke launch runs the sidecar with cwd=resources: argv0 must not stay relative.
+    args.resources, args.pins = args.resources.resolve(), args.pins.resolve()
     problems = verify_resources(args.resources, args.target, args.pins)
     problems.extend(verify_macos_signatures(args.resources))
     if not args.no_smoke and not problems:
