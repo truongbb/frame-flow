@@ -78,9 +78,13 @@ def test_capabilities_lists_live_model_states(
     assert before["fake-asr-1"] == "not_installed" and after["fake-asr-1"] == "installed"
 
 
-def test_production_catalog_is_empty_until_phase0_pins(api_client):
-    """No model is listed with invented hashes before the Phase-0 ledger pins one."""
-    assert api_client.get("/models").json() == {"models": []}
+def test_production_catalog_lists_pinned_models_as_not_installed(api_client):
+    """The pinned production models are listed, none installed until the user installs."""
+    models = api_client.get("/models").json()["models"]
+    assert {m["model_id"] for m in models} == {
+        "rapidocr-ppocrv4-zh", "faster-whisper-large-v3-turbo", "hdemucs-high-musdb-plus"
+    }
+    assert {m["status"] for m in models} == {"not_installed"}
 
 
 def test_install_repairs_same_size_corruption(models_client, fake_registry, app_data_dir):
