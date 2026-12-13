@@ -273,6 +273,28 @@ describe("SyncEngine reconnect protocol", () => {
     expect(engine.status).toBe("stopped");
   });
 
+  it("reruns the initial sync for the new project when the project changes during it", async () => {
+    let project: string | null = "p1";
+    const { api, events, engine } = setup({ project: () => project });
+    engine.trackBatch("b1");
+    const stale = api.defer("GET", "/batches/b1");
+    engine.start();
+    events.sockets[0].authenticate();
+    events.sockets[0].emit({ job_id: "j1", job_revision: 2, state: "running", project_id: "p2" });
+    await flush();
+    project = "p2";
+    api.on("GET", "/batches/b1", fx.batchView({ batch: { project_id: "p2", revision: 3 } }));
+    engine.projectChanged();
+    stale.resolve(fx.batchView({ batch: { revision: 1 } }));
+    await flush();
+    expect(engine.status).toBe("live");
+    expect(api.calls.filter((c) => c.path === "/batches/b1").map((c) => c.projectId)).toEqual(["p1", "p2"]);
+    expect(useSyncStore.getState().batches.b1.revision).toBe(3);
+    expect(useSyncStore.getState().jobs.j1.revision).toBe(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(gets(api, "/batches/b1")).toBe(3);
+  });
+
   it("skips GET /jobs when no project is open but still applies events", async () => {
     const { api, events, engine } = setup({ project: () => null });
     engine.trackJob("t1");

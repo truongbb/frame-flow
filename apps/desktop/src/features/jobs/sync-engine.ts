@@ -118,6 +118,8 @@ export class SyncEngine {
   projectChanged(): void {
     if (this.#stopped) return;
     this.#invalidateRequests();
+    // An initial sync in flight is now stale: rerun it for the new project so the buffer still drains and polling starts.
+    if (this.#status === "syncing" && this.#buffering && this.#socket) { void this.#initialSync(); return; }
     if (this.#status === "live") for (const id of this.#batches.keys()) this.refetchBatch(id).catch(() => undefined);
   }
 
