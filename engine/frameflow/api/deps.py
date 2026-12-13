@@ -1,4 +1,6 @@
-from typing import Annotated, cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated, cast
 
 from fastapi import Depends, Header, Request
 from pydantic import TypeAdapter, ValidationError
@@ -12,6 +14,9 @@ from frameflow.domain.time import Clock
 from frameflow.domain.types import UUIDStr
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.jobs.events import EventPublisher
+
+if TYPE_CHECKING:
+    from frameflow.jobs.worker import JobWorker
 
 
 def get_context(request: Request) -> AppContext:
@@ -58,3 +63,10 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 PublisherDep = Annotated[EventPublisher, Depends(get_publisher)]
 SettingsDep = Annotated[SidecarSettings, Depends(get_settings)]
 ProjectDep = Annotated[Project, Depends(require_project)]
+
+
+def get_worker(request: Request) -> JobWorker | None:
+    return get_context(request).worker
+
+
+WorkerDep = Annotated["JobWorker | None", Depends(get_worker)]

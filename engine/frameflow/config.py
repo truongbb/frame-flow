@@ -20,6 +20,8 @@ class SidecarSettings:
     disabled_platforms: frozenset[Platform] = frozenset()
     models_dir: Path | None = None  # defaults to <app-data>/models (R2)
 
+    run_job_worker: bool = False
+
     def __post_init__(self) -> None:
         if not self.app_data_dir.is_absolute() or len(self.api_token) < 32:
             raise ConfigInvalid(
@@ -79,6 +81,7 @@ class SidecarSettings:
             Path(tools) if tools else None,
             disabled,
             Path(models) if models else None,
+            run_job_worker=os.environ.get("FRAMEFLOW_JOB_WORKER", "0") == "1",
         )
 
 

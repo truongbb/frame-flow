@@ -54,7 +54,13 @@ def compute_source_review(conn: sqlite3.Connection, source: SourceVideo) -> Sour
     by_id = {j.id: j for j in jobs}
     targets = {j.next_job_id for j in jobs if j.next_job_id}
     heads = [j for j in jobs if j.id not in targets]
-    head = max(heads or jobs, key=_key)
+    # Jobs can share a millisecond timestamp (including all jobs created in one
+    # transaction). UUID order is random; SQLite insertion order is durable.
+    order = {
+        r[0]: r[1]
+        for r in conn.execute("SELECT id,rowid FROM jobs WHERE source_video_id=?", (source.id,))
+    }
+    head = max(heads or jobs, key=lambda j: (j.created_at, order[j.id]))
     chain = [head]
     seen = {head.id}
     while chain[-1].next_job_id and chain[-1].next_job_id in by_id:

@@ -26,7 +26,13 @@ from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
 from frameflow.jobs.events import EventPublisher
+from frameflow.jobs.runtime import (
+    acquire_worker_and_recover_hook,
+    start_job_worker_hook,
+    stop_job_worker_hook,
+)
 from frameflow.media.localization.jobs import install_localization
+from frameflow.media.render.handlers import install_render_handlers
 from frameflow.media.setup import install_media_services_hook
 from frameflow.media.sources.services import (
     install_baseline_ytdlp_hook,
@@ -59,7 +65,12 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     register_source_handlers_hook,
     install_media_services_hook,
     install_localization,
+    install_render_handlers,
+    acquire_worker_and_recover_hook,
+    start_job_worker_hook,
 ]
+
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_job_worker_hook]
 
 
 def create_app(
@@ -96,6 +107,8 @@ def create_app(
             yield
         finally:
             try:
+                for hook in SHUTDOWN_HOOKS:
+                    hook(ctx)
                 # FFmpeg, yt-dlp and worker children must not outlive the engine (M8).
                 await asyncio.to_thread(terminate_descendants, grace_s=3.0)
             finally:
