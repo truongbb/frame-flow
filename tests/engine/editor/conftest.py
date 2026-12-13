@@ -355,3 +355,68 @@ def make_voice_track(app_db, project):
             return art
 
     return make
+
+
+# --- pure seven-segment sets for the command and invalidation tests (Tasks 2-3) ------------
+
+
+@pytest.fixture
+def seven() -> list[Segment]:
+    return build_pure_set(gap_ms=0)
+
+
+@pytest.fixture
+def seven_with_gaps() -> list[Segment]:
+    return build_pure_set(gap_ms=200)
+
+
+@pytest.fixture
+def seven_with_gaps_for_move() -> list[Segment]:
+    # A..G at 0, 2000, ..., 12000 (slot 1000, gap 1000)
+    return build_pure_set(gap_ms=1000)
+
+
+@pytest.fixture
+def seven_mixed_status() -> list[Segment]:
+    base = build_pure_set(gap_ms=0)
+    statuses = ["pending", "failed", "complete", "complete", "stale", "context_stale", "complete"]
+    out = []
+    for s, st in zip(base, statuses, strict=True):
+        text = None if st == "pending" else s.translated_text
+        out.append(
+            build_segment(
+                **{
+                    **s.model_dump(exclude={"content_hash"}),
+                    "translated_text": text,
+                    "translation_status": st,
+                }
+            )
+        )
+    return out
+
+
+@pytest.fixture
+def localization() -> LocalizationSettings:
+    return editor_localization_settings()
+
+
+def fixed_ids(n: int):
+    it = iter([f"00000000-0000-4000-8000-{i:012d}" for i in range(1, n + 1)])
+    return lambda: next(it)
+
+
+def run_commands(active, cmds, duration_ms=60000, n=10):
+    from frameflow.api.schemas.editor import SegmentCommand
+    from frameflow.services.editor.commands import apply_segment_commands
+    from pydantic import TypeAdapter
+
+    adapter = TypeAdapter(SegmentCommand)
+    return apply_segment_commands(
+        active,
+        [adapter.validate_python(c) for c in cmds],
+        extraction_id=active[0].extraction_id,
+        source_video_id=active[0].source_video_id,
+        duration_ms=duration_ms,
+        now_iso="2026-12-11T08:00:00.000Z",
+        id_factory=fixed_ids(n),
+    )
