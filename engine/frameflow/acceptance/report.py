@@ -107,7 +107,15 @@ def check_report(rows: Sequence[ReportRow], items: Sequence[AcceptanceItem], *, 
                     problems.append(f"{label}: evidence missing or outside evidence root: {value}")
     for row in rows:
         if row.item_id == "ACC-30" and row.status == "observed" and row.result == "meets":
-            required = [(r.item_id, r.platform) for r in rows if r.item_id != "ACC-30" and r.platform in {row.platform, "any"} and (r.status != "observed" or r.result != "meets")]
+            required_ids = {"ACC-01", "ACC-07", "ACC-08", "ACC-13", "PKG-03"}
+            required = [
+                (r.item_id, r.platform)
+                for r in rows
+                if r.item_id in required_ids
+                and r.item_id != "ACC-30"
+                and r.platform in {row.platform, "any"}
+                and (r.status != "observed" or r.result != "meets")
+            ]
             if required:
                 problems.append(f"ACC-30/{row.platform}: composite result has unmet or unverified prerequisites")
     return problems

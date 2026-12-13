@@ -62,8 +62,10 @@ export class AvSync {
   }
   addSlave(el: MediaLike): () => void {
     this.slaves.add(el);
+    el.currentTime = this.master.currentTime;
     el.playbackRate = this.master.playbackRate;
     el.preservesPitch = true;
+    if (!this.master.paused) void el.play().catch(() => undefined);
     return () => this.slaves.delete(el);
   }
   setRate(rate: number): void {
