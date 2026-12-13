@@ -131,3 +131,4 @@ select.form-input{appearance:auto}
 .reason-code{font-family:"SF Mono",Consolas,monospace;font-size:10.5px;color:var(--danger);background:var(--danger-bg);border-radius:3px;padding:0 4px}
 .render-result{font-size:12px;color:var(--text-strong)}
 .plain-list{margin:0;padding-left:18px;font-size:12.5px;display:flex;flex-direction:column;gap:4px}
+.replacement-panel{display:flex;justify-content:space-between;align-items:center;gap:16px;background:var(--sage);border:1px solid #D7E5D9;border-radius:var(--radius);padding:16px 20px;margin-bottom:18px;color:#24402B;font-size:13px}
