@@ -53,10 +53,12 @@ def _tool_name(dest: str) -> str:
     return base[:-4] if base.lower().endswith(".exe") else base
 
 
-def write_ffmpeg_pins(artifact: PinnedArtifact, resources_dir: Path) -> Path:
-    record: dict[str, object] = {"version": artifact.version}
-    for f in artifact.files:
-        record[_tool_name(f.dest)] = {"sha256": f.sha256}
+def write_ffmpeg_pins(artifacts: Sequence[PinnedArtifact], resources_dir: Path) -> Path:
+    """One record for every FFmpeg download of the target (they share the pin's version)."""
+    record: dict[str, object] = {"version": artifacts[0].version}
+    for artifact in artifacts:
+        for f in artifact.files:
+            record[_tool_name(f.dest)] = {"sha256": f.sha256}
     path = resources_dir / "ffmpeg" / "PINS.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -104,10 +106,11 @@ def fetch(
         placed += stage_artifact(
             artifact, cache_dir=cache_dir, resources_dir=resources_dir, opener=opener
         )
-        if artifact.name == "ffmpeg":
-            placed.append(write_ffmpeg_pins(artifact, resources_dir))
-        elif artifact.name == "yt-dlp":
+        if artifact.name == "yt-dlp":
             placed.append(write_ytdlp_record(artifact, resources_dir))
+    ffmpeg = [a for a in artifacts if a.name == "ffmpeg"]
+    if ffmpeg:
+        placed.append(write_ffmpeg_pins(ffmpeg, resources_dir))
     return placed
 
 

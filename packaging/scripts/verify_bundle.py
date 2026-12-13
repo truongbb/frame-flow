@@ -86,16 +86,18 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
                 problems.append(f"{item.dest}: missing")
             elif _sha(path) != item.sha256:
                 problems.append(f"{item.dest}: sha256 mismatch")
-        if artifact.name == "python-runtime":
+    for name in ("ffmpeg", "yt-dlp"):
+        group = [a for a in pins if a.name == name]
+        if not group:
             continue
-        record_path = resources / ("ffmpeg/PINS.json" if artifact.name == "ffmpeg" else "tools/yt-dlp.json")
+        record_path = resources / ("ffmpeg/PINS.json" if name == "ffmpeg" else "tools/yt-dlp.json")
         try:
             record = json.loads(record_path.read_text())
-            expected = {"version": artifact.version}
-            if artifact.name == "ffmpeg":
-                expected.update({Path(item.dest).stem: {"sha256": item.sha256} for item in artifact.files})
+            expected: dict[str, object] = {"version": group[0].version}
+            if name == "ffmpeg":
+                expected.update({Path(item.dest).stem: {"sha256": item.sha256} for a in group for item in a.files})
             else:
-                expected["sha256"] = artifact.files[0].sha256
+                expected["sha256"] = group[0].files[0].sha256
             if record != expected:
                 problems.append(f"{record_path.relative_to(resources)}: metadata disagrees with pins")
         except (OSError, ValueError):

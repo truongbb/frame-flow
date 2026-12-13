@@ -170,12 +170,11 @@ def test_load_pins_accepts_a_complete_pin(tmp_path):
 
 @pytest.mark.parametrize("target", [MAC, WIN])
 @pytest.mark.parametrize("name", ["ffmpeg", "yt-dlp", "python-runtime"])
-def test_committed_pins_are_unverified_and_refused(target, name):
-    """Real pins need a manual, user-approved step; until then nothing can be built."""
+def test_committed_pins_carry_no_placeholder(target, name):
+    """The committed pins were filled from downloaded, re-hashed upstream releases."""
     data = json.loads((REPO / "packaging" / "pins" / f"{name}.json").read_text(encoding="utf-8"))
-    assert data["_status"].startswith("UNVERIFIED")
-    with pytest.raises(PinsInvalid):
-        load_pins(REPO / "packaging" / "pins", target, names=[name])
+    assert not data["_status"].startswith("UNVERIFIED")
+    assert load_pins(REPO / "packaging" / "pins", target, names=[name])
 
 
 def test_committed_ytdlp_dest_matches_engine_asset_names():
@@ -531,11 +530,15 @@ def test_fetch_refuses_cross_target(tmp_path):
         fetch(WIN, pins_dir=tmp_path, host=lambda: MAC)
 
 
-def test_fetch_refuses_committed_unverified_pins_without_network(tmp_path):
+def test_fetch_refuses_unverified_pins_without_network(tmp_path):
+    pins = tmp_path / "pins"
+    pins.mkdir()
+    write_pins(pins, "ffmpeg", sha256="TBD")
     opener = CountingOpener(b"")
     with pytest.raises(PinsInvalid):
         fetch(
             MAC,
+            pins_dir=pins,
             resources_dir=tmp_path / "r",
             cache_dir=tmp_path / "c",
             opener=opener,
@@ -585,3 +588,116 @@ def sidecar_settings_factory():
         )
 
     return make
+
+
+# ------------------------------------------------------- several archives for one target
+
+
+def _split_ffmpeg_pins(tmp_path: Path) -> tuple[Path, dict[str, bytes]]:
+    """FFmpeg published as two archives for one target (ffmpeg.zip and ffprobe.zip)."""
+    ff = make_zip_bytes({"ffmpeg": b"ff"})
+    fp = make_zip_bytes({"ffprobe": b"fp"})
+    blobs = {"https://example.invalid/ffmpeg.zip": ff, "https://example.invalid/ffprobe.zip": fp}
+    pins = tmp_path / "pins"
+    pins.mkdir()
+    entries = [
+        {
+            "url": url,
+            "sha256": sha(blob),
+            "kind": "archive",
+            "files": [{"dest": f"ffmpeg/{tool}", "archive_member": tool, "sha256": sha(data)}],
+        }
+        for url, blob, tool, data in (
+            ("https://example.invalid/ffmpeg.zip", ff, "ffmpeg", b"ff"),
+            ("https://example.invalid/ffprobe.zip", fp, "ffprobe", b"fp"),
+        )
+    ]
+    (pins / "ffmpeg.json").write_text(
+        json.dumps(
+            {
+                "name": "ffmpeg",
+                "version": "9.1",
+                "license": "GPL-3.0-or-later",
+                "source_url": "https://example.invalid/src",
+                "targets": {MAC: entries},
+            }
+        )
+    )
+    return pins, blobs
+
+
+def test_load_pins_accepts_several_archives_for_one_target(tmp_path):
+    pins, _ = _split_ffmpeg_pins(tmp_path)
+    artifacts = load_pins(pins, MAC, names=["ffmpeg"])
+    assert [a.name for a in artifacts] == ["ffmpeg", "ffmpeg"]
+    assert [f.dest for a in artifacts for f in a.files] == ["ffmpeg/ffmpeg", "ffmpeg/ffprobe"]
+
+
+def test_load_pins_rejects_the_same_dest_in_two_archives(tmp_path):
+    pins, _ = _split_ffmpeg_pins(tmp_path)
+    data = json.loads((pins / "ffmpeg.json").read_text())
+    data["targets"][MAC][1]["files"][0]["dest"] = "ffmpeg/ffmpeg"
+    (pins / "ffmpeg.json").write_text(json.dumps(data))
+    with pytest.raises(PinsInvalid, match="ffmpeg/ffmpeg"):
+        load_pins(pins, MAC, names=["ffmpeg"])
+
+
+@pytest.mark.parametrize("bad", [[], ["not-an-object"]])
+def test_load_pins_rejects_an_empty_or_malformed_archive_list(tmp_path, bad):
+    pins, _ = _split_ffmpeg_pins(tmp_path)
+    data = json.loads((pins / "ffmpeg.json").read_text())
+    data["targets"][MAC] = bad
+    (pins / "ffmpeg.json").write_text(json.dumps(data))
+    with pytest.raises(PinsInvalid):
+        load_pins(pins, MAC, names=["ffmpeg"])
+
+
+def test_fetch_merges_the_ffmpeg_record_across_archives(tmp_path):
+    pins, blobs = _split_ffmpeg_pins(tmp_path)
+    yt = b"yt-dlp-bytes"
+    blobs["https://example.invalid/yt-dlp_macos"] = yt
+    (pins / "yt-dlp.json").write_text(
+        json.dumps(
+            {
+                "name": "yt-dlp",
+                "version": "2026.01.01",
+                "license": "Unlicense",
+                "source_url": "https://example.invalid/src",
+                "targets": {
+                    MAC: {
+                        "url": "https://example.invalid/yt-dlp_macos",
+                        "sha256": sha(yt),
+                        "kind": "file",
+                        "files": [{"dest": "tools/yt-dlp_macos", "sha256": sha(yt)}],
+                    }
+                },
+            }
+        )
+    )
+    r = tmp_path / "r"
+    fetch(
+        MAC,
+        pins_dir=pins,
+        resources_dir=r,
+        cache_dir=tmp_path / "c",
+        opener=lambda url: io.BytesIO(blobs[url]),
+        host=lambda: MAC,
+    )
+    assert json.loads((r / "ffmpeg/PINS.json").read_text()) == {
+        "version": "9.1",
+        "ffmpeg": {"sha256": sha(b"ff")},
+        "ffprobe": {"sha256": sha(b"fp")},
+    }
+    assert (r / "ffmpeg/ffmpeg").read_bytes() == b"ff" and (
+        r / "ffmpeg/ffprobe"
+    ).read_bytes() == b"fp"
+
+
+def test_committed_pins_are_real_for_both_targets():
+    for target in (MAC, WIN):
+        artifacts = load_pins(
+            REPO / "packaging/pins", target, names=("ffmpeg", "yt-dlp", "python-runtime")
+        )
+        dests = {f.dest for a in artifacts for f in a.files}
+        exe = ".exe" if target == WIN else ""
+        assert {f"ffmpeg/ffmpeg{exe}", f"ffmpeg/ffprobe{exe}"} <= dests

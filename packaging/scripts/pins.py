@@ -137,6 +137,46 @@ def _parse_file(where: str, raw: object, kind: str) -> PinnedFile:
     )
 
 
+def _parse_entry(
+    where: str,
+    entry: Mapping[str, object],
+    *,
+    name: str,
+    version: str,
+    license_: str,
+    source_url: str,
+) -> PinnedArtifact:
+    kind = entry.get("kind")
+    if kind not in ("archive", "file"):
+        raise PinsInvalid(f"{where}: kind must be 'archive' or 'file'")
+    raw_files = entry.get("files")
+    if not isinstance(raw_files, list) or not raw_files:
+        raise PinsInvalid(f"{where}: 'files' must list at least one file")
+    files = tuple(_parse_file(where, f, kind) for f in raw_files)
+    notices = entry.get("notice_members", [])
+    if not isinstance(notices, list):
+        raise PinsInvalid(f"{where}: notice_members must be a list")
+    if notices and kind != "archive":
+        raise PinsInvalid(f"{where}: notice_members need kind 'archive'")
+    extract_all = entry.get("extract_all_to")
+    if extract_all is not None:
+        if kind != "archive":
+            raise PinsInvalid(f"{where}: extract_all_to needs kind 'archive'")
+        extract_all = _require_relpath(where, extract_all)
+    return PinnedArtifact(
+        name=name,
+        version=version,
+        url=_require_https(where, entry, "url"),
+        sha256=_require_sha(where, entry),
+        kind=kind,
+        files=files,
+        license=license_,
+        notice_members=tuple(_require_relpath(where, n) for n in notices),
+        source_url=source_url,
+        extract_all_to=extract_all,
+    )
+
+
 def load_pins(
     pins_dir: Path, target: str, *, names: Sequence[str] = ("ffmpeg", "yt-dlp")
 ) -> list[PinnedArtifact]:
@@ -157,41 +197,30 @@ def load_pins(
         if data.get("name") != name:
             raise PinsInvalid(f"{name}: 'name' must be {name!r}")
         targets = data.get("targets")
-        if not isinstance(targets, dict) or not isinstance(targets.get(target), dict):
+        raw_entry = targets.get(target) if isinstance(targets, dict) else None
+        # A target is one artifact, or a non-empty list when the upstream publishes the
+        # pinned files as several downloads (for example ffmpeg.zip and ffprobe.zip).
+        entries = [raw_entry] if isinstance(raw_entry, dict) else raw_entry
+        if (
+            not isinstance(entries, list)
+            or not entries
+            or not all(isinstance(e, dict) for e in entries)
+        ):
             raise PinsInvalid(f"{name}: no pin for target {target}")
-        entry = targets[target]
-        where = f"{name} [{target}]"
-        kind = entry.get("kind")
-        if kind not in ("archive", "file"):
-            raise PinsInvalid(f"{where}: kind must be 'archive' or 'file'")
-        raw_files = entry.get("files")
-        if not isinstance(raw_files, list) or not raw_files:
-            raise PinsInvalid(f"{where}: 'files' must list at least one file")
-        files = tuple(_parse_file(where, f, kind) for f in raw_files)
-        notices = entry.get("notice_members", [])
-        if not isinstance(notices, list):
-            raise PinsInvalid(f"{where}: notice_members must be a list")
-        if notices and kind != "archive":
-            raise PinsInvalid(f"{where}: notice_members need kind 'archive'")
-        extract_all = entry.get("extract_all_to")
-        if extract_all is not None:
-            if kind != "archive":
-                raise PinsInvalid(f"{where}: extract_all_to needs kind 'archive'")
-            extract_all = _require_relpath(where, extract_all)
-        artifacts.append(
-            PinnedArtifact(
-                name=name,
-                version=_require_str(name, data, "version"),
-                url=_require_https(where, entry, "url"),
-                sha256=_require_sha(where, entry),
-                kind=kind,
-                files=files,
-                license=_require_str(name, data, "license"),
-                notice_members=tuple(_require_relpath(where, n) for n in notices),
-                source_url=_require_https(name, data, "source_url"),
-                extract_all_to=extract_all,
+        version = _require_str(name, data, "version")
+        license_ = _require_str(name, data, "license")
+        source_url = _require_https(name, data, "source_url")
+        seen_dests: set[str] = set()
+        for index, entry in enumerate(entries):
+            where = f"{name} [{target}]" if len(entries) == 1 else f"{name} [{target}] #{index}"
+            artifact = _parse_entry(
+                where, entry, name=name, version=version, license_=license_, source_url=source_url
             )
-        )
+            for f in artifact.files:
+                if f.dest in seen_dests:
+                    raise PinsInvalid(f"{where}: {f.dest} is pinned by more than one download")
+                seen_dests.add(f.dest)
+            artifacts.append(artifact)
     return artifacts
 
 

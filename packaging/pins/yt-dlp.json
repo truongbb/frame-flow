@@ -1,29 +1,29 @@
 {
-  "_status": "UNVERIFIED: no real pin recorded. Real URLs, versions and SHA-256 values must come from the Task 0 packaging probe in docs/phase-1-feasibility-results.md through a manual, user-approved step. load_pins refuses this file until then.",
+  "_status": "Pinned 2026-12-13: hashes match the release's SHA2-256SUMS and GitHub asset digests. Same version as the engine baseline (yt-dlp==2026.12.6) that the RedNote extractor plugin depends on.",
   "name": "yt-dlp",
-  "version": "UNVERIFIED",
+  "version": "2026.12.06",
   "license": "Unlicense",
-  "source_url": "UNVERIFIED",
+  "source_url": "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06",
   "targets": {
     "aarch64-apple-darwin": {
-      "url": "UNVERIFIED",
-      "sha256": "TBD",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_macos",
+      "sha256": "4cc85940e10e5d7f8705d1461dba87fda6d9f703fc3ea3de978349c4492c1417",
       "kind": "file",
       "files": [
         {
           "dest": "tools/yt-dlp_macos",
-          "sha256": "TBD"
+          "sha256": "4cc85940e10e5d7f8705d1461dba87fda6d9f703fc3ea3de978349c4492c1417"
         }
       ]
     },
     "x86_64-pc-windows-msvc": {
-      "url": "UNVERIFIED",
-      "sha256": "TBD",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
+      "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
       "kind": "file",
       "files": [
         {
           "dest": "tools/yt-dlp.exe",
-          "sha256": "TBD"
+          "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5"
         }
       ]
     }

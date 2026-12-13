@@ -1,7 +1,7 @@
 [runtime]
-mechanism = "undecided"
-decision_ref = ""
-extras = []
+mechanism = "pbs-uv"
+decision_ref = "Packaging mechanism: pbs-uv"
+extras = ["ocr", "asr", "separation"]
 
 [targets.aarch64-apple-darwin]
 uv_extra_args = []

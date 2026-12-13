@@ -57,3 +57,15 @@ def test_pbs_verifies_tampered_python_runtime(tmp_path):
     from verify_bundle import verify_resources
     problems = verify_resources(resources, "aarch64-apple-darwin", pins)
     assert any("runtime/python/bin/python3" in problem and "sha256" in problem for problem in problems)
+
+
+def test_verify_accepts_ffmpeg_split_across_two_archives(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    data = json.loads((pins / "ffmpeg.json").read_text())
+    entry = data["targets"]["aarch64-apple-darwin"]
+    first, second = dict(entry, files=entry["files"][:1]), dict(entry, files=entry["files"][1:])
+    data["targets"]["aarch64-apple-darwin"] = [first, second]
+    (pins / "ffmpeg.json").write_text(json.dumps(data))
+    assert verify_resources(resources, "aarch64-apple-darwin", pins) == []
+    (resources / "ffmpeg/ffprobe").write_bytes(b"tampered")
+    assert any("ffmpeg/ffprobe" in p for p in verify_resources(resources, "aarch64-apple-darwin", pins))

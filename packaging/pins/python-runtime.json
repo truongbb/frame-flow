@@ -1,37 +1,41 @@
 {
-  "_status": "UNVERIFIED: no real pin recorded. Real URLs, versions and SHA-256 values must come from the Task 0 packaging probe in docs/phase-1-feasibility-results.md through a manual, user-approved step. load_pins refuses this file until then.",
+  "_status": "Pinned 2026-12-13: python-build-standalone 20261211, CPython 3.12.16 install_only; archive hashes match the GitHub asset digests. bin/python3 is a relative symlink to python3.12 in the macOS archive, so the regular file python3.12 is the pinned member.",
   "name": "python-runtime",
-  "version": "UNVERIFIED",
+  "version": "3.12.16+20261211",
   "license": "PSF-2.0",
-  "source_url": "UNVERIFIED",
+  "source_url": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261211",
   "targets": {
     "aarch64-apple-darwin": {
-      "url": "UNVERIFIED",
-      "sha256": "TBD",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-aarch64-apple-darwin-install_only.tar.gz",
+      "sha256": "d23c2f686408b109ed02e3ad3aa23cbd7dcc2da2cc98b52a7992f1b368a74d97",
       "kind": "archive",
       "extract_all_to": "runtime",
       "files": [
         {
-          "dest": "runtime/python/bin/python3",
-          "archive_member": "UNVERIFIED",
-          "sha256": "TBD"
+          "dest": "runtime/python/bin/python3.12",
+          "archive_member": "python/bin/python3.12",
+          "sha256": "63fb5a259bcce32550ff4c6e2d4df917710bb4d0639294c172e378b015a825f6"
         }
       ],
-      "notice_members": []
+      "notice_members": [
+        "python/lib/python3.12/LICENSE.txt"
+      ]
     },
     "x86_64-pc-windows-msvc": {
-      "url": "UNVERIFIED",
-      "sha256": "TBD",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "sha256": "f9dad5bbd14035202bf9598e2032ac15d3036b6ab3e1acaaa13d3f9986168b82",
       "kind": "archive",
       "extract_all_to": "runtime",
       "files": [
         {
           "dest": "runtime/python/python.exe",
-          "archive_member": "UNVERIFIED",
-          "sha256": "TBD"
+          "archive_member": "python/python.exe",
+          "sha256": "038048509f740557c452715b3868d887b33299e162f917c6eb0837c4777d0f24"
         }
       ],
-      "notice_members": []
+      "notice_members": [
+        "python/LICENSE.txt"
+      ]
     }
   }
 }
