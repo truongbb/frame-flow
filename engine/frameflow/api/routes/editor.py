@@ -1,5 +1,67 @@
-"""Routes owned by later editor milestone."""
+"""Editor state and draft routes."""
 
 from fastapi import APIRouter
 
+from frameflow.api.deps import ContextDep, ProjectDep
+from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.schemas.editor import (
+    EditorSaveRequest,
+    EditorSaveResponse,
+    EditorState,
+    PreviewAssRequest,
+    PreviewAssResponse,
+    PreviewManifest,
+)
+from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.errors import DependenciesStale, NotFound
+from frameflow.media.render import resolve_render_geometry
+from frameflow.services.editor.preview import (
+    build_preview_ass,
+    build_preview_manifest,
+    to_preview_geometry,
+)
+from frameflow.services.editor.save import save_editor_draft
+from frameflow.services.editor.state import load_editor_state
+
 router = APIRouter(tags=["editor"])
+
+
+@router.get("/sources/{source_id}/editor", response_model=EditorState, responses=ERROR_RESPONSES)
+def get_editor(source_id: str, project: ProjectDep, ctx: ContextDep) -> EditorState:
+    return load_editor_state(ctx.db.connection(), project=project, source_id=source_id)
+
+
+@router.put(
+    "/sources/{source_id}/editor", response_model=EditorSaveResponse, responses=ERROR_RESPONSES
+)
+def put_editor(
+    source_id: str, body: EditorSaveRequest, project: ProjectDep, ctx: ContextDep
+) -> EditorSaveResponse:
+    return save_editor_draft(ctx.db, project=project, source_id=source_id, request=body)
+
+
+@router.get(
+    "/sources/{source_id}/preview", response_model=PreviewManifest, responses=ERROR_RESPONSES
+)
+def get_preview(source_id: str, project: ProjectDep, ctx: ContextDep) -> PreviewManifest:
+    return build_preview_manifest(ctx.db.connection(), project=project, source_id=source_id)
+
+
+@router.post(
+    "/sources/{source_id}/preview/ass", response_model=PreviewAssResponse, responses=ERROR_RESPONSES
+)
+def preview_ass(
+    source_id: str, body: PreviewAssRequest, project: ProjectDep, ctx: ContextDep
+) -> PreviewAssResponse:
+    source = get_source_video_for_project(ctx.db.connection(), source_id, project.id)
+    if source is None:
+        raise NotFound("Source not found")
+    if source.width is None or source.height is None:
+        raise DependenciesStale(
+            "Source dimensions are unavailable", details={"affected_ids": [source_id]}
+        )
+    g = resolve_render_geometry(source.width, source.height, body.transform)
+    return PreviewAssResponse(
+        ass=build_preview_ass(body.segments, body.subtitle_style, g),
+        geometry=to_preview_geometry(g),
+    )
