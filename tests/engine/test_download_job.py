@@ -11,7 +11,7 @@ from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.enums import JobKind, Platform
 from frameflow.domain.extraction import ExtractionConfig
 from frameflow.domain.hashing import sha256_file
-from frameflow.errors import AttemptFenceRejected
+from frameflow.errors import AttemptFenceRejected, DatabaseBusy
 from frameflow.jobs.handlers import JobCancelled
 from frameflow.jobs.service import cancel_job, create_job
 from frameflow.media.sources.base import SourceInput, parse_source_input
@@ -462,20 +462,28 @@ def test_unexpected_error_marks_source_failed_and_reraises(
 
 
 @pytest.mark.requires_ffmpeg
+@pytest.mark.parametrize("error", [JobCancelled, DatabaseBusy])
 def test_failure_after_promotion_commit_keeps_registered_files(
-    app_db, synthetic_media, source_services, job_context, local_source, download_job, project_root
+    app_db,
+    synthetic_media,
+    source_services,
+    job_context,
+    local_source,
+    download_job,
+    project_root,
+    error,
 ):
     src = local_source(synthetic_media["h264_mp4"])
     ctx = job_context(download_job(src))
     real_progress = ctx.progress
 
-    def cancel_on_final_checkpoint(fraction, message):
+    def fail_on_final_checkpoint(fraction, message):
         if message == "Source ready":
-            raise JobCancelled()
+            raise error()
         return real_progress(fraction, message)
 
-    ctx.progress = cancel_on_final_checkpoint
-    with pytest.raises(JobCancelled):
+    ctx.progress = fail_on_final_checkpoint
+    with pytest.raises(error):
         handle_download(ctx, services=source_services)
     s = get_source_video(app_db.connection(), src.id)
     assert s.source_status == "downloaded"

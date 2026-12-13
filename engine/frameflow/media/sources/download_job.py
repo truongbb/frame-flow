@@ -281,9 +281,6 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
             if dup is None:
                 raise
             return _fail(ctx, source, ErrorCode.DUPLICATE_SOURCE, existing=dup.id)
-        placed = []  # committed: the files now belong to the registered artifacts
-        ctx.progress(1.0, "Source ready")
-        return HandlerOutcome("completed", output_artifact_id=source_artifact_id)
     except (SourceFailureError, MediaProbeFailed, MediaTranscodeFailed) as exc:
         for p in placed:
             p.unlink(missing_ok=True)
@@ -324,6 +321,10 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
             p.unlink(missing_ok=True)
         _record_unexpected_failure(ctx, source)
         raise
+    # Committed: the files belong to the registered artifacts and the source is
+    # downloaded. A failing checkpoint here must not unlink or re-mark anything.
+    ctx.progress(1.0, "Source ready")
+    return HandlerOutcome("completed", output_artifact_id=source_artifact_id)
 
 
 def _record_unexpected_failure(ctx: JobContext, source: SourceVideo) -> None:
