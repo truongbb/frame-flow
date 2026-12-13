@@ -112,11 +112,13 @@ from frameflow.providers.ledger import (
     record_provider_success,
     run_provider_call,
 )
+from frameflow.providers.local import run_local_call
 from frameflow.providers.runtime import (
     adapter_spec_for,
     build_translator_for_config,
     build_tts_for_config,
     current_localization_runtime,
+    is_local_config,
 )
 from frameflow.security.paths import resolve_existing_project_file
 
@@ -334,6 +336,8 @@ class _TtsJob:
             voice_id=self.run.settings.voice.voice_id,
             text=text,
         )
+        if is_local_config(self.run.voice_config):
+            return self._synthesize_local(seg, request, rk, tts)
         key = (
             idempotency_key_for(self.ctx.job.id, rk)
             if tts.capabilities.supports_idempotency_key
@@ -383,6 +387,36 @@ class _TtsJob:
                     response_hash=call.value.body_sha256,
                 )
         return artifact
+
+    def _synthesize_local(
+        self, seg: Segment, request: TTSRequest, rk: str, tts: TTSProvider
+    ) -> Artifact:
+        """Local voice: fence + currency gate, cancellable synthesis, no ledger, no spend."""
+
+        def pre_check(tx: Transaction) -> None:
+            if not _current(tx.conn, self.run, seg):
+                raise DependenciesStale("Voice inputs changed before synthesis")
+
+        audio = run_local_call(
+            self.ctx,
+            pre_check=pre_check,
+            call=lambda: tts.synthesize(request, idempotency_key=None, cancel=self.ctx.cancel),
+        )
+        directory = self.ctx.work_dir / "voice" / seg.id / rk
+        directory.mkdir(parents=True, exist_ok=True)
+        stem = new_id()
+        provider_path = directory / f"{stem}.local.{audio.container}"
+        provider_path.write_bytes(audio.data)
+        raw_path = directory / f"{stem}.raw.wav"
+        try:
+            self.audio.normalize(provider_path, raw_path, run=self._subprocess)
+            info = read_wav_info(raw_path)
+            if not is_canonical(info) or info.frames == 0:
+                raise ValueError("not canonical")
+        except (ValueError, MediaTranscodeFailed):
+            raise ProviderResponseInvalid(ErrorCode.TTS_AUDIO_INVALID, reason="not_audio") from None
+        with self.db.transaction() as tx:
+            return self._insert(tx, raw_path, ArtifactKind.voice, RAW_STEP, rk)
 
     def shorten_current(
         self, conn: sqlite3.Connection, seg: Segment, text: str, target: int, expected_hash: str
@@ -438,6 +472,8 @@ class _TtsJob:
             self.translator = build_translator_for_config(tc)
         translator = self.translator
         request_hash = request.request_hash()
+        if is_local_config(tc):
+            return self._shorten_local(seg, request, translator, text, target)
         key = (
             idempotency_key_for(self.ctx.job.id, request_hash)
             if translator.capabilities.supports_idempotency_key
@@ -478,6 +514,32 @@ class _TtsJob:
                 put_translation_cache(
                     tx, request_hash, results, provider_request_id=call.request.id, artifact_id=None
                 )
+        return results[seg.id]
+
+    def _shorten_local(
+        self,
+        seg: Segment,
+        request: TranslationRequest,
+        translator: Translator,
+        text: str,
+        target: int,
+    ) -> str:
+        request_hash = request.request_hash()
+
+        def pre_check(tx: Transaction) -> None:
+            if not self.shorten_current(tx.conn, seg, text, target, request_hash):
+                raise DependenciesStale("Shortening inputs changed before sending")
+
+        response = run_local_call(
+            self.ctx,
+            pre_check=pre_check,
+            call=lambda: translator.translate(request, idempotency_key=None),
+        )
+        results = validate_translation_response(request, response.items)
+        with self.db.transaction() as tx:
+            put_translation_cache(
+                tx, request_hash, results, provider_request_id=None, artifact_id=None
+            )
         return results[seg.id]
 
     # fitting -------------------------------------------------------------------------

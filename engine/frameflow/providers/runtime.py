@@ -78,6 +78,15 @@ def adapter_spec_for(config: ProviderConfig, role: ProviderRole) -> AdapterSpec:
     return spec
 
 
+def is_local_config(config: ProviderConfig) -> bool:
+    """Whether the config's adapter is a registered local (keyless, unbilled) adapter."""
+    try:
+        spec = current_localization_runtime().registry.get(config.adapter)
+    except KeyError:
+        return False
+    return spec.capabilities.local
+
+
 def read_provider_key(provider_id: str) -> str | None:
     runtime = current_localization_runtime()
     try:

@@ -168,6 +168,7 @@ class FakeTTS:
         self.supports_idempotency_key = supports_idempotency_key
         self.calls: list[RecordedCall] = []
         self.garbage = False
+        self.cancels: list[object] = []
         self._script = _Script()
 
     @property
@@ -203,8 +204,11 @@ class FakeTTS:
     def billing_units(self, request: TTSRequest) -> float:
         return max(0.001, len(request.text) / 1000)
 
-    def synthesize(self, request: TTSRequest, *, idempotency_key: str | None) -> TTSAudio:
+    def synthesize(
+        self, request: TTSRequest, *, idempotency_key: str | None, cancel=None
+    ) -> TTSAudio:
         self.calls.append(RecordedCall(request, idempotency_key))
+        self.cancels.append(cancel)
         s = self._script
         if s.side_effect is not None:
             effect = s.side_effect

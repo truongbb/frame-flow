@@ -8,6 +8,7 @@ forwarded to another host.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
@@ -23,6 +24,9 @@ from frameflow.providers.errors import (
 )
 from frameflow.providers.http import make_http_client
 from frameflow.providers.registry import AdapterSpec
+
+if TYPE_CHECKING:
+    from frameflow.jobs.handlers import CancelToken
 
 OUTPUT_FORMAT = "riff-48khz-16bit-mono-pcm"
 # Speech-supported public-cloud regions; update after provider verification. No free-form URL.
@@ -126,7 +130,13 @@ class AzureTTS:
     def billing_units(self, request: TTSRequest) -> float:
         return len(build_ssml(request)) / 1000
 
-    def synthesize(self, request: TTSRequest, *, idempotency_key: str | None) -> TTSAudio:
+    def synthesize(
+        self,
+        request: TTSRequest,
+        *,
+        idempotency_key: str | None,
+        cancel: CancelToken | None = None,  # one HTTP call: nothing to interrupt
+    ) -> TTSAudio:
         response = self._client.post(
             self._url,
             content=build_ssml(request).encode("utf-8"),

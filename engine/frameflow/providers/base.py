@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import Field
 
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.localization import ProviderRoleField
 from frameflow.domain.types import DomainModel, Sha256Hex, UUIDStr
+
+if TYPE_CHECKING:
+    from frameflow.jobs.handlers import CancelToken
 
 
 class GlossaryEntry(DomainModel):
@@ -119,4 +122,12 @@ class TTSProvider(Protocol):
 
     def billing_units(self, request: TTSRequest) -> float: ...
 
-    def synthesize(self, request: TTSRequest, *, idempotency_key: str | None) -> TTSAudio: ...
+    def synthesize(
+        self,
+        request: TTSRequest,
+        *,
+        idempotency_key: str | None,
+        cancel: CancelToken | None = None,
+    ) -> TTSAudio:
+        """Paid adapters ignore ``cancel``; local adapters check it between chunks (R2-7)."""
+        ...

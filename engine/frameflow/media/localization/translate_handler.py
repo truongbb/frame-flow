@@ -11,6 +11,7 @@ the same transaction and is never attached twice.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,7 @@ from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import (
     ArtifactKind,
+    ReviewStatus,
     TranslationStatus,
     VoiceArtifactStatus,
 )
@@ -78,10 +80,21 @@ from frameflow.providers.ledger import (
     record_provider_success,
     run_provider_call,
 )
-from frameflow.providers.runtime import adapter_spec_for, build_translator_for_config
+from frameflow.providers.local import run_local_call
+from frameflow.providers.runtime import (
+    adapter_spec_for,
+    build_translator_for_config,
+    is_local_config,
+)
 
 PRODUCER_STEP = "translate"
 SPEND_REFUSALS = (SpendCapReached, SpendPriceUnknown, SpendLimitUnset)
+# Han characters (CJK unified ideographs incl. extension A, compatibility ideographs).
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def has_cjk(text: str) -> bool:
+    return _CJK.search(text) is not None
 
 
 @dataclass(frozen=True)
@@ -275,9 +288,68 @@ def handle_translate(ctx: JobContext) -> HandlerOutcome:
     return HandlerOutcome("completed")
 
 
+def _store_results(
+    ctx: JobContext,
+    run: FrozenRun,
+    *,
+    request_hash: str,
+    results: dict[str, str],
+    model_reported: str | None,
+) -> None:
+    """Local path: validated items to an artifact and the cache (no ProviderRequest row)."""
+    path = _write_response(ctx, new_id(), request_hash, results, model_reported)
+    data = path.read_bytes()
+    with ctx.db.transaction() as tx:
+        artifact = insert_artifact(
+            tx,
+            Artifact(
+                id=new_id(),
+                project_id=_project_id(ctx),
+                source_video_id=run.source_video_id,
+                kind=ArtifactKind.translation,
+                path=path.relative_to(ctx.project_root).as_posix(),
+                sha256=sha256_bytes(data),
+                size_bytes=len(data),
+                producer_step=PRODUCER_STEP,
+                producer_config_hash=request_hash,
+                created_at=tx.now_iso,
+            ),
+        )
+        put_translation_cache(
+            tx, request_hash, results, provider_request_id=None, artifact_id=artifact.id
+        )
+
+
+def _call_local(
+    ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, translator: Translator
+) -> dict[str, str]:
+    request = chunk.request
+
+    def pre_check(tx: Transaction) -> None:
+        if not _chunk_unchanged(tx.conn, run, chunk, chunk.targets):
+            raise DependenciesStale("Translation inputs changed before sending")
+
+    response = run_local_call(
+        ctx,
+        pre_check=pre_check,
+        call=lambda: translator.translate(request, idempotency_key=None),
+    )
+    results = validate_translation_response(request, response.items)
+    _store_results(
+        ctx,
+        run,
+        request_hash=request.request_hash(),
+        results=results,
+        model_reported=response.model_reported,
+    )
+    return results
+
+
 def _call(
     ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, translator: Translator
 ) -> dict[str, str]:
+    if is_local_config(run.config):
+        return _call_local(ctx, run, chunk, translator)
     request = chunk.request
     request_hash = request.request_hash()
     key = (
@@ -388,7 +460,10 @@ def _attach(ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, results: dict[s
             )
             return False
         ids = list(chunk.targets)
+        local = is_local_config(run.config)
         for sid in ids:
+            # A local model may leave Chinese in a line: attach it, but never silently accept.
+            review = ReviewStatus.needs_review if local and has_cjk(results[sid]) else None
             attach_segment_result(
                 tx,
                 segment_id=sid,
@@ -396,6 +471,7 @@ def _attach(ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, results: dict[s
                 update=SegmentResultUpdate(
                     translated_text=results[sid],
                     translation_status=TranslationStatus.complete,
+                    **({"review_status": review} if review else {}),
                 ),
             )
         voices = [
