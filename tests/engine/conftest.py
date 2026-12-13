@@ -2,6 +2,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ollama(monkeypatch):
+    """Tests never reach a real Ollama daemon: the default loopback port is a closed one."""
+    from frameflow.providers import translation_ollama
+
+    monkeypatch.setattr(translation_ollama, "DEFAULT_BASE_URL", "http://127.0.0.1:9")
+
+
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate
 from frameflow.db.repositories.artifacts import insert_artifact

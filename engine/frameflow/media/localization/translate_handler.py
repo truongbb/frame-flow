@@ -39,7 +39,7 @@ from frameflow.domain.enums import (
     VoiceArtifactStatus,
 )
 from frameflow.domain.hashing import canonical_json, sha256_bytes
-from frameflow.domain.localization import ProviderConfig, ProviderRole
+from frameflow.domain.localization import ProviderConfig, ProviderRole, effective_model
 from frameflow.domain.preset import TranslationProfile
 from frameflow.domain.segment import SegmentResultUpdate
 from frameflow.domain.types import new_id
@@ -64,7 +64,7 @@ from frameflow.media.localization.translation import (
     plan_translation_requests,
     validate_translation_response,
 )
-from frameflow.providers.base import TranslationRequest, Translator
+from frameflow.providers.base import JobPinnedModel, TranslationRequest, Translator
 from frameflow.providers.errors import (
     ProviderHttpError,
     ProviderNotConfigured,
@@ -111,6 +111,7 @@ class FrozenRun:
     profile: TranslationProfile
     chunks: list[FrozenChunk]
     skipped_ids: list[str]
+    model_digest: str | None = None  # local daemon models: the frozen weights digest
 
 
 # --- freezing -----------------------------------------------------------------------------
@@ -149,12 +150,18 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
                 targets.add(seg.id)
             else:
                 skipped.append(ref.segment_id)
+    digest = (
+        spec.model_digest(config, effective_model(profile.model, config.model) or "")
+        if spec.model_digest is not None
+        else None
+    )
     requests = plan_translation_requests(
         active,
         targets,
         config=config,
         profile=profile,
         max_segments=spec.capabilities.max_segments_per_request,
+        model_digest=digest,
     )
     return {
         "kind": "translate",
@@ -173,6 +180,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
             for r in requests
         ],
         "skipped_ids": skipped,
+        "model_digest": digest,
     }
 
 
@@ -199,6 +207,7 @@ def _freeze(ctx: JobContext) -> FrozenRun:
             for c in data["chunks"]
         ],
         skipped_ids=list(data["skipped_ids"]),
+        model_digest=data.get("model_digest"),
     )
 
 
@@ -220,7 +229,9 @@ def _current_request(
     if source.active_extraction_id != run.active_extraction_id:
         return None
     active = list_active_segments(conn, run.active_extraction_id)
-    return build_translate_request(active, ids, config=run.config, profile=run.profile)
+    return build_translate_request(
+        active, ids, config=run.config, profile=run.profile, model_digest=run.model_digest
+    )
 
 
 def _chunk_unchanged(
@@ -238,8 +249,33 @@ def _chunk_unchanged(
 # --- handler ------------------------------------------------------------------------------
 
 
+def build_pinned_translator(
+    ctx: JobContext, config: ProviderConfig, model: str | None, digest: str | None
+) -> Translator:
+    """Build; a daemon-hosted local model is bound to this job's alias of the frozen digest."""
+    translator = build_translator_for_config(config)
+    if digest is not None and isinstance(translator, JobPinnedModel):
+        translator.bind_job(ctx.job.id, model or "", digest)
+    return translator
+
+
+def release_pinned(ctx: JobContext, translator: Translator | None) -> None:
+    if isinstance(translator, JobPinnedModel):
+        translator.release_job(ctx.job.id)
+
+
 def handle_translate(ctx: JobContext) -> HandlerOutcome:
     run = _freeze(ctx)
+    holder: list[Translator] = []
+    try:
+        return _translate(ctx, run, holder)
+    finally:
+        # The job alias lives for one attempt; a retry re-binds only to the frozen digest.
+        for translator in holder:
+            release_pinned(ctx, translator)
+
+
+def _translate(ctx: JobContext, run: FrozenRun, holder: list[Translator]) -> HandlerOutcome:
     conn = ctx.db.connection()
     if not _settings_unchanged(conn, run):
         return stale_outcome([])
@@ -266,9 +302,15 @@ def handle_translate(ctx: JobContext) -> HandlerOutcome:
         if all(i.segment_id in cached for i in chunk.request.items):
             results = {i.segment_id: cached[i.segment_id] for i in chunk.request.items}
         else:
-            if translator is None:
-                translator = build_translator_for_config(run.config)
             try:
+                if translator is None:
+                    translator = build_pinned_translator(
+                        ctx,
+                        run.config,
+                        effective_model(run.profile.model, run.config.model),
+                        run.model_digest,
+                    )
+                    holder.append(translator)
                 results = _call(ctx, run, chunk, translator)
             except DependenciesStale:
                 stale.extend(chunk.targets)

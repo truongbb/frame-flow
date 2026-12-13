@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import Field
 
@@ -43,10 +43,15 @@ class TranslationRequest(DomainModel):
     context_before: list[ContextLine]
     items: list[TranslationItem]
     context_after: list[ContextLine]
+    # Local models only: the frozen content digest of the weights that must execute.
+    model_digest: str | None = None
 
     def request_hash(self) -> str:
         """Cache identity of the complete semantic request."""
-        return sha256_json(self.model_dump(mode="json"))
+        data = self.model_dump(mode="json")
+        if data["model_digest"] is None:
+            del data["model_digest"]  # paid requests keep their historical hash
+        return sha256_json(data)
 
 
 class TranslatedItem(DomainModel):
@@ -115,6 +120,15 @@ class Translator(Protocol):
     def translate(
         self, request: TranslationRequest, *, idempotency_key: str | None
     ) -> TranslationResponse: ...
+
+
+@runtime_checkable
+class JobPinnedModel(Protocol):
+    """A local daemon model pinned to one job's frozen digest for every call (R2-5)."""
+
+    def bind_job(self, job_id: str, model: str, digest: str) -> None: ...
+
+    def release_job(self, job_id: str) -> None: ...
 
 
 class TTSProvider(Protocol):

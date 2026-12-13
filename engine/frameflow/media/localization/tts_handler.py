@@ -55,6 +55,8 @@ from frameflow.errors import (
     DependenciesStale,
     ErrorCode,
     FrameFlowError,
+    LocalModelMissing,
+    LocalProviderUnavailable,
     MediaTranscodeFailed,
     SpendCapReached,
     SpendLimitUnset,
@@ -78,6 +80,10 @@ from frameflow.media.localization.fitting import (
     fit_key,
     plan_fit,
     raw_tts_key,
+)
+from frameflow.media.localization.translate_handler import (
+    build_pinned_translator,
+    release_pinned,
 )
 from frameflow.media.localization.translation import (
     build_shorten_request,
@@ -115,7 +121,6 @@ from frameflow.providers.ledger import (
 from frameflow.providers.local import run_local_call
 from frameflow.providers.runtime import (
     adapter_spec_for,
-    build_translator_for_config,
     build_tts_for_config,
     current_localization_runtime,
     is_local_config,
@@ -144,6 +149,8 @@ class TtsRun:
     synth_ids: frozenset[str]
     synth_hashes: dict[str, str]
     skipped_ids: list[str]
+    # Local daemon translation used for shortening: the frozen weights digest (else None).
+    translation_digest: str | None = None
 
 
 # --- freezing and dependency checks -------------------------------------------------------
@@ -162,6 +169,9 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     adapter_spec_for(voice_config, ProviderRole.tts)
     translation_config = get_effective_provider_config(
         conn, settings.translation_profile.provider, ProviderRole.translation
+    )
+    translation_digest = (
+        _shortening_digest(translation_config, settings) if translation_config is not None else None
     )
     if source.active_extraction_id is None:
         raise DependenciesStale(
@@ -195,7 +205,25 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
         else None,
         "synth_ids": synth,
         "skipped_ids": skipped,
+        "translation_digest": translation_digest,
     }
+
+
+def _shortening_digest(config: ProviderConfig, settings: LocalizationSettings) -> str | None:
+    """Freeze a daemon model's digest for shortening; an unreachable daemon skips shortening."""
+    if not settings.fitting.auto_shorten:
+        return None
+    try:
+        spec = adapter_spec_for(config, ProviderRole.translation)
+    except ProviderNotConfigured:
+        return None
+    if spec.model_digest is None:
+        return None
+    model = effective_model(settings.translation_profile.model, config.model) or ""
+    try:
+        return spec.model_digest(config, model)
+    except (LocalProviderUnavailable, LocalModelMissing):
+        return None
 
 
 def _freeze(ctx: JobContext) -> TtsRun:
@@ -222,6 +250,7 @@ def _freeze(ctx: JobContext) -> TtsRun:
             t["segment_id"]: t["content_hash"] for t in data["synth_ids"] if isinstance(t, dict)
         },
         skipped_ids=list(data["skipped_ids"]),
+        translation_digest=data.get("translation_digest"),
     )
 
 
@@ -418,6 +447,18 @@ class _TtsJob:
         with self.db.transaction() as tx:
             return self._insert(tx, raw_path, ArtifactKind.voice, RAW_STEP, rk)
 
+    def may_shorten(self, tc: ProviderConfig) -> bool:
+        """Shortening never escalates a free local voice job to a paid call (C1), and a local
+        daemon model is only used under its frozen digest."""
+        translation_local = is_local_config(tc)
+        if is_local_config(self.run.voice_config) and not translation_local:
+            return False
+        try:
+            spec = adapter_spec_for(tc, ProviderRole.translation)
+        except ProviderNotConfigured:
+            return False
+        return spec.model_digest is None or self.run.translation_digest is not None
+
     def shorten_current(
         self, conn: sqlite3.Connection, seg: Segment, text: str, target: int, expected_hash: str
     ) -> bool:
@@ -435,6 +476,7 @@ class _TtsJob:
             target=target,
             config=tc,
             profile=self.run.settings.translation_profile,
+            model_digest=self.run.translation_digest,
         )
         return current.request_hash() == expected_hash
 
@@ -443,7 +485,7 @@ class _TtsJob:
     ) -> tuple[str, str] | None:
         """(shortened text, shortening request hash) or None when shortening is unavailable."""
         tc = self.run.translation_config
-        if tc is None:
+        if tc is None or not self.may_shorten(tc):
             return None
         request = build_shorten_request(
             active,
@@ -452,6 +494,7 @@ class _TtsJob:
             target=target,
             config=tc,
             profile=self.run.settings.translation_profile,
+            model_digest=self.run.translation_digest,
         )
         request_hash = request.request_hash()
         cached = get_translation_cache(self.db.connection(), request_hash)
@@ -469,7 +512,12 @@ class _TtsJob:
         target: int,
     ) -> str:
         if self.translator is None:
-            self.translator = build_translator_for_config(tc)
+            self.translator = build_pinned_translator(
+                self.ctx,
+                tc,
+                effective_model(self.run.settings.translation_profile.model, tc.model),
+                self.run.translation_digest,
+            )
         translator = self.translator
         request_hash = request.request_hash()
         if is_local_config(tc):
@@ -813,6 +861,14 @@ def handle_tts(ctx: JobContext) -> HandlerOutcome:
     if not _settings_unchanged(conn, run):
         return stale_outcome([])
     job = _TtsJob(ctx, run)
+    try:
+        return _run_tts(ctx, run, job)
+    finally:
+        release_pinned(ctx, job.translator)
+
+
+def _run_tts(ctx: JobContext, run: TtsRun, job: _TtsJob) -> HandlerOutcome:
+    conn = ctx.db.connection()
     source = load_source(conn, run.source_video_id)
     active = list_active_segments(conn, run.active_extraction_id)
     duration = source_duration_ms(source.duration_ms, active)

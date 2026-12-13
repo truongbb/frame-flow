@@ -105,3 +105,43 @@ def install_localization(ctx: AppContext) -> None:
     from frameflow.media.localization.provider_settings import seed_default_providers
 
     seed_default_providers(ctx.db)
+    install_local_resources()
+    from frameflow.jobs.handlers import RECOVERY_HOOKS
+
+    if sweep_ollama_aliases not in RECOVERY_HOOKS:
+        RECOVERY_HOOKS.append(sweep_ollama_aliases)
+
+
+def install_local_resources() -> None:
+    """Wire the memory policy to the default loopback Ollama daemon (best effort)."""
+    from frameflow.media.local_resources import local_resources
+    from frameflow.providers.translation_ollama import OllamaDaemon
+
+    policy = local_resources()
+    if policy.ollama_unload is None:
+        policy.ollama_unload = OllamaDaemon().unload_all
+
+
+LIVE_JOB_STATES = ("created", "queued", "running")
+
+
+def sweep_ollama_aliases(ctx: AppContext) -> None:
+    """Recovery hook (R18): delete frameflow-* Ollama aliases whose job is not live."""
+    from frameflow.db.repositories.localization import list_provider_configs
+    from frameflow.providers.translation_ollama import (
+        ADAPTER,
+        base_url_of,
+        sweep_job_aliases,
+    )
+
+    conn = ctx.db.connection()
+    placeholders = ",".join("?" for _ in LIVE_JOB_STATES)
+    live = {
+        row[0]
+        for row in conn.execute(
+            f"SELECT id FROM jobs WHERE state IN ({placeholders})", LIVE_JOB_STATES
+        )
+    }
+    urls = {base_url_of(c) for c in list_provider_configs(conn) if c.adapter == ADAPTER}
+    for url in sorted(urls):
+        sweep_job_aliases(live, url)

@@ -241,7 +241,11 @@ def test_install_localization_default_runtime_uses_app_keystore(app_context, key
     install_localization(app_context)
     runtime = current_localization_runtime()
     assert runtime.keystore is keystore
-    assert {s.adapter for s in runtime.registry.adapters()} == {"anthropic_structured", "azure_tts"}
+    assert {s.adapter for s in runtime.registry.adapters()} == {
+        "anthropic_structured",
+        "azure_tts",
+        "ollama_local",
+    }
 
 
 def test_end_to_end_translate_then_voice_through_api_and_handlers(

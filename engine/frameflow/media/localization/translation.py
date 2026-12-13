@@ -70,6 +70,7 @@ def _request(
     mode: Literal["translate", "shorten"],
     config: ProviderConfig,
     profile: TranslationProfile,
+    model_digest: str | None = None,
 ) -> TranslationRequest:
     before = [
         ContextLine(source_text=s.source_text)
@@ -91,6 +92,7 @@ def _request(
         context_before=before,
         items=items,
         context_after=after,
+        model_digest=model_digest,
     )
 
 
@@ -109,6 +111,7 @@ def plan_translation_requests(
     config: ProviderConfig,
     profile: TranslationProfile,
     max_segments: int | None,
+    model_digest: str | None = None,
 ) -> list[TranslationRequest]:
     """Deterministic chunks of consecutive targets with two context lines on each side."""
     _check_revision(profile)
@@ -142,6 +145,7 @@ def plan_translation_requests(
             mode="translate",
             config=config,
             profile=profile,
+            model_digest=model_digest,
         )
         for chunk in chunks
     ]
@@ -153,6 +157,7 @@ def build_translate_request(
     *,
     config: ProviderConfig,
     profile: TranslationProfile,
+    model_digest: str | None = None,
 ) -> TranslationRequest | None:
     """Rebuild one chunk from current state; None unless the IDs are consecutive and active."""
     _check_revision(profile)
@@ -170,6 +175,7 @@ def build_translate_request(
         mode="translate",
         config=config,
         profile=profile,
+        model_digest=model_digest,
     )
 
 
@@ -181,6 +187,7 @@ def build_shorten_request(
     target: int,
     config: ProviderConfig,
     profile: TranslationProfile,
+    model_digest: str | None = None,
 ) -> TranslationRequest:
     _check_revision(profile)
     position = next(i for i, s in enumerate(active) if s.id == segment.id)
@@ -191,7 +198,14 @@ def build_shorten_request(
         current_translation=current_translation,
     )
     return _request(
-        active, position, position, [item], mode="shorten", config=config, profile=profile
+        active,
+        position,
+        position,
+        [item],
+        mode="shorten",
+        config=config,
+        profile=profile,
+        model_digest=model_digest,
     )
 
 
