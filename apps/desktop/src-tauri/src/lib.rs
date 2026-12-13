@@ -1,12 +1,14 @@
 pub mod commands;
+pub mod desktop_settings;
 pub mod media_scope;
 pub mod process_tree;
+pub mod runtime_manifest;
 pub mod sidecar;
 
 use sidecar::{SidecarConfig, SidecarManager};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use tauri::{Emitter, Manager};
 
@@ -19,19 +21,59 @@ pub fn run() {
             commands::get_sidecar_connection,
             commands::request_media_url,
             commands::restart_sidecar,
-            commands::reveal_in_folder
+            commands::reveal_in_folder,
+            commands::get_models_dir,
+            commands::set_models_dir
         ])
         .setup(|app| {
-            let config = SidecarConfig::from_environment(app.path().app_data_dir()?)
-                .map_err(std::io::Error::other)?;
+            let paths = commands::DesktopPaths {
+                resource_dir: app.path().resource_dir()?,
+                app_data_dir: app.path().app_data_dir()?,
+                app_local_data_dir: app.path().app_local_data_dir()?,
+            };
+            let settings = desktop_settings::load_desktop_settings(&paths.app_data_dir);
+            let configured =
+                if cfg!(debug_assertions) && std::env::var_os("FRAMEFLOW_SIDECAR_CMD").is_some() {
+                    let mut c = SidecarConfig::from_environment(paths.app_data_dir.clone())
+                        .map_err(std::io::Error::other)?;
+                    let models = settings.models_dir.clone().unwrap_or_else(|| {
+                        desktop_settings::default_models_dir(&paths.app_local_data_dir)
+                    });
+                    c.environment.push((
+                        "FRAMEFLOW_MODELS_DIR".into(),
+                        models.to_string_lossy().into_owned(),
+                    ));
+                    Ok(c)
+                } else {
+                    SidecarConfig::bundled(
+                        paths.resource_dir.clone(),
+                        paths.app_data_dir.clone(),
+                        paths.app_local_data_dir.clone(),
+                        &settings,
+                    )
+                };
+            let failure = configured.as_ref().err().cloned();
+            let config = configured.unwrap_or(
+                SidecarConfig::from_environment(paths.app_data_dir.clone())
+                    .map_err(std::io::Error::other)?,
+            );
             let manager = SidecarManager::new(config);
             let handle = app.handle().clone();
             manager.set_listener(move |state| {
                 let _ = handle.emit("sidecar://state", state);
             });
             app.manage(manager.clone());
+            app.manage(commands::DesktopControl {
+                paths,
+                settings: Mutex::new(settings),
+                operation: tokio::sync::Mutex::new(()),
+            });
             tauri::async_runtime::spawn(async move {
-                manager.start().await;
+                if let Some(reason) = failure {
+                    manager.set_unavailable(reason);
+                } else {
+                    manager.start().await;
+                }
             });
             Ok(())
         })

@@ -1,9 +1,28 @@
 use crate::{
+    desktop_settings::{self, DesktopSettings},
+    sidecar::SidecarConfig,
+};
+use crate::{
     media_scope::{grant_file, validate_reveal_target},
     sidecar::{SidecarConnection, SidecarManager, SidecarState},
 };
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::sync::Mutex as AsyncMutex;
+#[derive(Clone)]
+pub struct DesktopPaths {
+    pub resource_dir: PathBuf,
+    pub app_data_dir: PathBuf,
+    pub app_local_data_dir: PathBuf,
+}
+pub struct DesktopControl {
+    pub paths: DesktopPaths,
+    pub settings: std::sync::Mutex<DesktopSettings>,
+    pub operation: AsyncMutex<()>,
+}
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -86,6 +105,75 @@ pub async fn request_media_url(
 pub async fn restart_sidecar(manager: State<'_, SidecarManager>) -> Result<SidecarState, String> {
     Ok(manager.restart().await)
 }
+#[derive(Serialize)]
+pub struct ModelsDirState {
+    pub path: String,
+    pub is_default: bool,
+}
+#[tauri::command]
+pub fn get_models_dir(control: State<'_, DesktopControl>) -> Result<ModelsDirState, String> {
+    let s = control.settings.lock().unwrap().clone();
+    let p = s
+        .models_dir
+        .clone()
+        .unwrap_or_else(|| desktop_settings::default_models_dir(&control.paths.app_local_data_dir));
+    Ok(ModelsDirState {
+        path: p.to_string_lossy().into_owned(),
+        is_default: s.models_dir.is_none(),
+    })
+}
+#[tauri::command]
+pub async fn set_models_dir(
+    path: Option<String>,
+    control: State<'_, DesktopControl>,
+    manager: State<'_, SidecarManager>,
+) -> Result<SidecarState, String> {
+    let _guard = control.operation.lock().await;
+    let selected = path.map(PathBuf::from);
+    let mut effective = selected
+        .clone()
+        .unwrap_or_else(|| desktop_settings::default_models_dir(&control.paths.app_local_data_dir));
+    if selected.is_some() {
+        effective = desktop_settings::validate_models_dir(&effective, &control.paths.resource_dir)
+            .map_err(|e| e.to_string())?;
+    }
+    let previous = control.settings.lock().unwrap().clone();
+    let next = DesktopSettings {
+        schema_version: desktop_settings::SETTINGS_SCHEMA,
+        models_dir: selected.map(|_| effective.clone()),
+    };
+    let config = if cfg!(debug_assertions) && std::env::var_os("FRAMEFLOW_SIDECAR_CMD").is_some() {
+        let mut c = SidecarConfig::from_environment(control.paths.app_data_dir.clone())
+            .map_err(|e| e.to_string())?;
+        c.environment.push((
+            "FRAMEFLOW_MODELS_DIR".into(),
+            effective.to_string_lossy().into_owned(),
+        ));
+        c
+    } else {
+        SidecarConfig::bundled(
+            control.paths.resource_dir.clone(),
+            control.paths.app_data_dir.clone(),
+            control.paths.app_local_data_dir.clone(),
+            &next,
+        )
+        .map_err(|e| e.to_string())?
+    };
+    let previous_config = manager.config();
+    desktop_settings::save_desktop_settings(&control.paths.app_data_dir, &next)
+        .map_err(|e| e.to_string())?;
+    let result = manager.restart_with(config).await;
+    if !matches!(&result, SidecarState::Ready { .. }) {
+        let rollback =
+            desktop_settings::save_desktop_settings(&control.paths.app_data_dir, &previous);
+        *control.settings.lock().unwrap() = previous;
+        manager.restart_with(previous_config).await;
+        rollback.map_err(|e| format!("engine restart failed and settings rollback failed: {e}"))?;
+        return Err("engine restart failed; previous models folder kept".into());
+    }
+    *control.settings.lock().unwrap() = next;
+    Ok(result)
+}
 
 #[derive(Deserialize)]
 struct ProjectRoot {
@@ -101,7 +189,8 @@ pub async fn reveal_in_folder(
     rel_path: String,
 ) -> Result<(), String> {
     let connection = manager.connection().ok_or("sidecar is not ready")?;
-    let mut url = reqwest::Url::parse(&connection.base_url).map_err(|_| "invalid engine address")?;
+    let mut url =
+        reqwest::Url::parse(&connection.base_url).map_err(|_| "invalid engine address")?;
     url.path_segments_mut()
         .map_err(|_| "invalid engine address")?
         .clear()
