@@ -142,6 +142,9 @@ def scrub_credential_tmp(app_data_dir: Path) -> int:
     directory = credential_tmp_dir(app_data_dir)
     removed = 0
     for entry in list(directory.iterdir()):
+        # A live invocation is owned by a running download; leave it for that process.
+        if entry.name.startswith("live-invocation"):
+            continue
         if entry.is_dir() and not entry.is_symlink():
             shutil.rmtree(entry, ignore_errors=True)
         else:
