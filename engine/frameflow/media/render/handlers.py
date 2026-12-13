@@ -23,6 +23,7 @@ from frameflow.logging.redaction import redact
 from frameflow.media.render.encoder import EncoderChoice, ffmpeg_version, select_encoder
 from frameflow.media.render.execute import RenderRuntime, render_config_hash, run_render
 from frameflow.media.tools import FfmpegTools, resolve_ffmpeg_tools
+from frameflow.jobs.cleanup import cleanup_handler
 from frameflow.services.render import (
     build_snapshot_body,
     get_render_job_input,
@@ -164,6 +165,7 @@ def install_render_handlers(ctx: AppContext) -> None:
     runtime = resolve_render_runtime(ctx)
     register_handler(JobKind.render, make_render_handler(runtime))
     register_handler(JobKind.preview_render, make_preview_render_handler(runtime))
+    register_handler(JobKind.cleanup, cleanup_handler)
     ctx.probes.set_selected_encoder_probe(
         lambda: runtime.encoder.name if runtime.encoder is not None else None
     )

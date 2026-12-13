@@ -34,6 +34,7 @@ from frameflow.media.sources.services import (
     register_source_handlers_hook,
 )
 from frameflow.process_tree import terminate_descendants
+from frameflow.jobs.runtime import acquire_worker_and_recover_hook, start_job_worker_hook, stop_job_worker_hook
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,
@@ -61,7 +62,11 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     install_media_services_hook,
     install_localization,
     install_render_handlers,
+    acquire_worker_and_recover_hook,
+    start_job_worker_hook,
 ]
+
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_job_worker_hook]
 
 
 def create_app(
@@ -98,6 +103,8 @@ def create_app(
             yield
         finally:
             try:
+                for hook in SHUTDOWN_HOOKS:
+                    hook(ctx)
                 # FFmpeg, yt-dlp and worker children must not outlive the engine (M8).
                 await asyncio.to_thread(terminate_descendants, grace_s=3.0)
             finally:
