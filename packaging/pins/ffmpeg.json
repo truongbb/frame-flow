@@ -1,0 +1,45 @@
+{
+  "_status": "UNVERIFIED: no real pin recorded. Real URLs, versions and SHA-256 values must come from the Task 0 packaging probe in docs/phase-1-feasibility-results.md through a manual, user-approved step. load_pins refuses this file until then.",
+  "name": "ffmpeg",
+  "version": "UNVERIFIED",
+  "license": "GPL-3.0-or-later",
+  "source_url": "UNVERIFIED",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "archive",
+      "files": [
+        {
+          "dest": "ffmpeg/ffmpeg",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        },
+        {
+          "dest": "ffmpeg/ffprobe",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        }
+      ],
+      "notice_members": []
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "archive",
+      "files": [
+        {
+          "dest": "ffmpeg/ffmpeg.exe",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        },
+        {
+          "dest": "ffmpeg/ffprobe.exe",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        }
+      ],
+      "notice_members": []
+    }
+  }
+}

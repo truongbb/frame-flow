@@ -32,6 +32,7 @@ from frameflow.media.sources.services import (
     install_baseline_ytdlp_hook,
     register_source_handlers_hook,
 )
+from frameflow.process_tree import terminate_descendants
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,
@@ -94,8 +95,12 @@ def create_app(
         try:
             yield
         finally:
-            if own_context:
-                ctx.db.close()
+            try:
+                # FFmpeg, yt-dlp and worker children must not outlive the engine (M8).
+                await asyncio.to_thread(terminate_descendants, grace_s=3.0)
+            finally:
+                if own_context:
+                    ctx.db.close()
 
     app = FastAPI(
         title="FrameFlow local API",

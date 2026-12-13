@@ -1,0 +1,37 @@
+{
+  "_status": "UNVERIFIED: no real pin recorded. Real URLs, versions and SHA-256 values must come from the Task 0 packaging probe in docs/phase-1-feasibility-results.md through a manual, user-approved step. load_pins refuses this file until then.",
+  "name": "python-runtime",
+  "version": "UNVERIFIED",
+  "license": "PSF-2.0",
+  "source_url": "UNVERIFIED",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "archive",
+      "extract_all_to": "runtime",
+      "files": [
+        {
+          "dest": "runtime/python/bin/python3",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        }
+      ],
+      "notice_members": []
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "UNVERIFIED",
+      "sha256": "TBD",
+      "kind": "archive",
+      "extract_all_to": "runtime",
+      "files": [
+        {
+          "dest": "runtime/python/python.exe",
+          "archive_member": "UNVERIFIED",
+          "sha256": "TBD"
+        }
+      ],
+      "notice_members": []
+    }
+  }
+}

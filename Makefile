@@ -1,5 +1,6 @@
 APP_DATA ?= $(HOME)/Library/Application Support/FrameFlow
-.PHONY: engine-test engine-lint engine-format engine-typecheck doctor migrate ui-dev ui-typecheck ui-test ui-lint ui-build api-types rust-test check
+TARGET ?= aarch64-apple-darwin
+.PHONY: packaging-test fetch-pins engine-test engine-lint engine-format engine-typecheck doctor migrate ui-dev ui-typecheck ui-test ui-lint ui-build api-types rust-test check
 engine-test:
 	uv run --extra dev pytest
 engine-lint:
@@ -29,4 +30,8 @@ api-types-check:
 	git diff --exit-code -- apps/desktop/src/lib/api/openapi.json apps/desktop/src/lib/api/schema.d.ts
 rust-test:
 	cd apps/desktop/src-tauri && FRAMEFLOW_SIDECAR_CMD='["uv","run","--project","../../..","python","-m","frameflow.sidecar"]' cargo test
-check: engine-lint engine-typecheck engine-test api-types-check ui-typecheck ui-lint ui-test rust-test
+check: engine-lint engine-typecheck engine-test packaging-test api-types-check ui-typecheck ui-lint ui-test rust-test
+packaging-test:
+	uv run --extra dev pytest tests/packaging
+fetch-pins:
+	uv run python packaging/scripts/fetch_pinned.py --target $(TARGET)

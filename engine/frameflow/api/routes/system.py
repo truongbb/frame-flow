@@ -10,6 +10,15 @@ from frameflow.api.schemas.common import ApiModel
 from frameflow.api.version import API_VERSION
 from frameflow.db.migrate import SCHEMA_VERSION
 from frameflow.db.repositories.tool_installs import get_active_tool_install
+from frameflow.diagnostics import collect_issues, gather_diagnostic_inputs
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.runtime import (
+    FfmpegIntegrity,
+    FfmpegSource,
+    RuntimeInfo,
+    detect_runtime,
+    ffmpeg_source,
+)
 
 router = APIRouter(tags=["system"])
 
@@ -26,6 +35,9 @@ class HealthResponse(ApiModel):
     separation: BackendAvailability
     selected_encoder: str | None
     probes_complete: bool = False
+    runtime: RuntimeInfo
+    ffmpeg_source: FfmpegSource
+    ffmpeg_integrity: FfmpegIntegrity
 
 
 @router.get("/health", response_model=HealthResponse, responses=ERROR_RESPONSES)
@@ -45,14 +57,26 @@ def health(ctx: ContextDep) -> HealthResponse:
         separation=probes.backends.get("separation", fallback),
         selected_encoder=probes.encoder,
         probes_complete=probes.complete,
+        runtime=detect_runtime(),
+        ffmpeg_source=ffmpeg_source(ctx.settings, resolve_ffmpeg_tools(ctx.settings)),
+        ffmpeg_integrity=probes.ffmpeg_integrity,
     )
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse, responses=ERROR_RESPONSES)
 def capabilities(ctx: ContextDep) -> CapabilitiesResponse:
     base = ctx.probes.capabilities or probe_capabilities(ctx.settings)[0]
-    # Model installation state is read live, never from the startup cache.
-    return base.model_copy(update={"models": ctx.probes.live_models()})
+    inputs = gather_diagnostic_inputs(ctx)
+    # Model installation state, disk space and issues are read live, never from the
+    # startup cache.
+    return base.model_copy(
+        update={
+            "models": ctx.probes.live_models(),
+            "models_dir": str(ctx.settings.models_path),
+            "free_disk_bytes": inputs.free_disk_bytes,
+            "issues": collect_issues(inputs),
+        }
+    )
 
 
 @router.post("/shutdown", status_code=202, responses=ERROR_RESPONSES)

@@ -5,6 +5,8 @@ import os
 import socket
 import sys
 import threading
+from collections.abc import Callable
+from typing import IO, Protocol
 
 import uvicorn
 
@@ -15,6 +17,44 @@ from frameflow.db.connection import Database
 from frameflow.db.migrate import SCHEMA_VERSION, migrate
 from frameflow.errors import ConfigInvalid, SchemaTooNew
 from frameflow.logging.redaction import configure_logging, register_secret
+from frameflow.process_tree import terminate_descendants
+
+# The Rust parent force-kills the sidecar EOF + 5 s at the earliest; the descendant sweep
+# starts EOF + 0.5 s and needs about 3 s, so children are gone first (M8).
+SWEEP_DELAY_S = 0.5
+SWEEP_GRACE_S = 3.0
+HARD_EXIT_AFTER_S = 10.0
+
+
+class _ExitFlag(Protocol):
+    should_exit: bool
+
+
+def _sweep_descendants() -> None:
+    terminate_descendants(grace_s=SWEEP_GRACE_S)
+
+
+def run_stdin_watchdog(
+    stdin: IO[bytes],
+    server: _ExitFlag,
+    finished: threading.Event,
+    *,
+    sweep: Callable[[], None] = _sweep_descendants,
+    sweep_delay_s: float = SWEEP_DELAY_S,
+    exit_after_s: float = HARD_EXIT_AFTER_S,
+    hard_exit: Callable[[int], None] = os._exit,
+) -> None:
+    """Parent closed stdin: stop the server and sweep children without waiting for lifespan."""
+    try:
+        stdin.read()
+    except OSError:
+        pass
+    server.should_exit = True
+    sweeper = threading.Timer(sweep_delay_s, sweep)
+    sweeper.daemon = True
+    sweeper.start()
+    if not finished.wait(exit_after_s):
+        hard_exit(0)
 
 
 def bind_loopback_socket(port: int) -> socket.socket:
@@ -73,16 +113,9 @@ def main() -> int:
     )
     finished = threading.Event()
 
-    def watchdog() -> None:
-        try:
-            sys.stdin.buffer.read()
-        except OSError:
-            pass
-        server.should_exit = True
-        if not finished.wait(10):
-            os._exit(0)
-
-    threading.Thread(target=watchdog, daemon=True).start()
+    threading.Thread(
+        target=run_stdin_watchdog, args=(sys.stdin.buffer, server, finished), daemon=True
+    ).start()
     try:
         server.run(sockets=[sock])
     finally:
