@@ -8,6 +8,7 @@ from pathlib import Path
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate
+from frameflow.errors import FrameFlowError
 
 
 def _default_app_data() -> Path:
@@ -63,11 +64,28 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frameflow")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
+    relocation = sub.add_parser("relocate-project")
+    relocation.add_argument("--app-data", type=Path, required=True)
+    relocation.add_argument("--project-id", required=True)
+    relocation.add_argument("--new-root", type=Path, required=True)
+    relocation.add_argument("--no-verify-hashes", action="store_true")
     migration = sub.add_parser("migrate")
     migration.add_argument("--app-data", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return doctor()
+    if args.command == "relocate-project":
+        from frameflow.services.relocate import relocate_project
+        db = Database(args.app_data / "frameflow.db")
+        try:
+            report = relocate_project(db, project_id=args.project_id, new_root=args.new_root, app_data_dir=args.app_data, verify_hashes=not args.no_verify_hashes)
+            print(json.dumps(report.__dict__))
+            return 0 if report.updated else 1
+        except (FrameFlowError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 2
+        finally:
+            db.close()
     db = Database(args.app_data / "frameflow.db")
     try:
         print(json.dumps({"schema_version": migrate(db)}))

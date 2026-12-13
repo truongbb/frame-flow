@@ -37,3 +37,8 @@ def get_project(conn: Connection, project_id: str) -> Project | None:
 
 def list_projects(conn: Connection) -> list[Project]:
     return select(conn, "projects", Project)
+
+
+def update_project_root(tx: Transaction, project_id: str, root_path: str) -> Project:
+    row = tx.conn.execute("UPDATE projects SET root_path=?, updated_at=? WHERE id=? RETURNING *", (root_path, tx.now_iso, project_id)).fetchone()
+    return require(Project.model_validate(dict(row)) if row else None)

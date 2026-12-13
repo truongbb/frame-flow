@@ -77,6 +77,7 @@ class ErrorCode(StrEnum):
     RENDER_OUTPUT_INVALID = "RENDER_OUTPUT_INVALID"
     ENCODER_UNAVAILABLE = "ENCODER_UNAVAILABLE"
     WORKER_LOCKED = "WORKER_LOCKED"
+    PROJECT_BUSY = "PROJECT_BUSY"
 
 
 class FrameFlowError(Exception):
@@ -166,6 +167,11 @@ class AcknowledgementRequired(FrameFlowError):
         self, message: str = "AcknowledgementRequired", **kwargs: Unpack[ErrorOptions]
     ) -> None:
         super().__init__(ErrorCode.ACKNOWLEDGEMENT_REQUIRED, message, status_code=409, **kwargs)
+
+
+class ProjectBusy(FrameFlowError):
+    def __init__(self, message: str = "Project has active jobs", **kwargs: Unpack[ErrorOptions]) -> None:
+        super().__init__(ErrorCode.PROJECT_BUSY, message, status_code=409, **kwargs)
 
 
 class DuplicateProjectRoot(FrameFlowError):
