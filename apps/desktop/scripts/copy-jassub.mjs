@@ -1,6 +1,7 @@
 import { mkdir, copyFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-const root = dirname(new URL(import.meta.url).pathname);
+import { fileURLToPath } from "node:url";
+const root = dirname(fileURLToPath(import.meta.url));
 const src = join(root, "../node_modules/jassub/dist");
 const out = join(root, "../public/jassub");
 await mkdir(out, { recursive: true });

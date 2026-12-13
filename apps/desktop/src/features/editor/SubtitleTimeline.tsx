@@ -11,7 +11,7 @@ export function SubtitleTimeline({store,currentMs,follow,onSeek}:SubtitleTimelin
   useEffect(() => store.subscribe(setState), [store]);
   const segments = state.history?.present.segments ?? []; const selected = state.selection.segmentId ?? segments[0]?.id ?? null;
   const active = segments.findIndex((s) => currentMs >= s.start_ms && currentMs < s.end_ms);
-  const range = virtualRange(scrollTop, viewport.current?.clientHeight ?? 560, ROW_HEIGHT, segments.length);
+  const range = virtualRange(scrollTop, 560, ROW_HEIGHT, segments.length);
   useEffect(() => { if (!follow || active < 0 || !viewport.current) return; const top=active*ROW_HEIGHT, bottom=top+ROW_HEIGHT; if(top<scrollTop) viewport.current.scrollTop=top; else if(bottom>scrollTop+viewport.current.clientHeight) viewport.current.scrollTop=bottom-viewport.current.clientHeight; }, [follow,active,scrollTop]);
   const select = (id:string) => { store.getState().select({segmentId:id}); const s=segments.find((x)=>x.id===id); if(s) onSeek(s.start_ms); };
   const key = (e:KeyboardEvent<HTMLDivElement>) => { const idx=Math.max(0,segments.findIndex((s)=>s.id===selected)); let next=idx; if(e.key==="ArrowDown")next=Math.min(segments.length-1,idx+1); else if(e.key==="ArrowUp")next=Math.max(0,idx-1); else if(e.key==="Home")next=0; else if(e.key==="End")next=segments.length-1; else return; e.preventDefault(); if(segments[next])select(segments[next].id); };
