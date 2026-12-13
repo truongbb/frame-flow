@@ -75,3 +75,13 @@ export type VoiceOption = S["VoiceOption"];
 import type { JobView } from "./pending-owner-types";
 // error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.
 export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision"> & { error_code?: string | null };
+
+// M7 editor wire types: Python models exist, routes arrive with M7 Tasks 4–5 (TODO(M7) in pending-owner-types.ts).
+export type {
+  TranslationStatus, ReviewStatus, TextPart, CreateCommand, PatchCommand, SplitCommand, MergeCommand, DeleteCommand,
+  EditorSaveRequest, SegmentVoiceState, EditorSegment, VoiceTrackState, OutputState, DependencyStatus,
+  ExtractionSummary, AssetRef, EditorState, EditorSaveResponse,
+} from "./pending-owner-types";
+export type SubtitleStyle = S["SubtitleStyle"];
+export type Transform = S["Transform"];
+export type LocalizationSettings = S["LocalizationSettings"];
