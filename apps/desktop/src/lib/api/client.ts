@@ -17,7 +17,9 @@ export class ApiClient {
     }
     this.#base = base;
     this.#token = conn.token;
-    this.#fetch = opts?.fetchImpl ?? fetch;
+    // Never store the bare global fetch: calling it as this.#fetch(...) makes the client its
+    // receiver, and WebKit rejects that ("Can only call Window.fetch on instances of Window").
+    this.#fetch = opts?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
   async #send<T>(method: HttpMethod, path: string, opts: RequestOptions = {}, form?: FormData, asBlob = false): Promise<T> {
     if (!path.startsWith("/") || path.startsWith("//") || /[\\\r\n#]/.test(path)) throw new Error("Expected a sidecar API path.");

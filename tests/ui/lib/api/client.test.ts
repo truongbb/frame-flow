@@ -54,3 +54,21 @@ describe("authenticated API client", () => {
     expect(init?.headers).not.toHaveProperty("Content-Type");
   });
 });
+
+describe("default fetch binding", () => {
+  it("calls the global fetch with the window as receiver, as WebKit requires", async () => {
+    // WebKit throws "Can only call Window.fetch on instances of Window" when fetch is invoked
+    // as a method of another object; the release app hit this on every request.
+    const strictFetch = vi.fn(function (this: unknown) {
+      if (this !== globalThis && this !== undefined) throw new TypeError("Can only call Window.fetch on instances of Window");
+      return Promise.resolve(reply([]));
+    });
+    vi.stubGlobal("fetch", strictFetch);
+    try {
+      await expect(new ApiClient(conn).get("/projects")).resolves.toEqual([]);
+      expect(strictFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
