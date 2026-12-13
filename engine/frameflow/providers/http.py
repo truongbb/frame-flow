@@ -146,6 +146,34 @@ class SdkPhaseRecordingTransport(httpx2.BaseTransport):
         self._inner.close()
 
 
+def _environment_proxies(module: object) -> dict[str, str | None]:
+    """httpx disables env-proxy discovery once a custom transport is given; resolve it here."""
+    utils = getattr(module, "_utils", None)
+    getter = getattr(utils, "get_environment_proxies", None)
+    if getter is None:  # pragma: no cover - defensive against httpx internals moving
+        return {}
+    proxies = getter()
+    return dict(proxies) if isinstance(proxies, dict) else {}
+
+
+def proxy_mounts() -> dict[str, httpx.BaseTransport]:
+    mounts: dict[str, httpx.BaseTransport] = {}
+    for pattern, url in _environment_proxies(httpx).items():
+        inner = httpx.HTTPTransport(retries=0, proxy=url) if url else httpx.HTTPTransport(retries=0)
+        mounts[pattern] = PhaseRecordingTransport(inner)
+    return mounts
+
+
+def sdk_proxy_mounts() -> dict[str, httpx2.BaseTransport]:
+    mounts: dict[str, httpx2.BaseTransport] = {}
+    for pattern, url in _environment_proxies(httpx2).items():
+        inner = (
+            httpx2.HTTPTransport(retries=0, proxy=url) if url else httpx2.HTTPTransport(retries=0)
+        )
+        mounts[pattern] = SdkPhaseRecordingTransport(inner)
+    return mounts
+
+
 def make_http_client(
     *, timeout: httpx.Timeout, transport: httpx.BaseTransport | None = None
 ) -> httpx.Client:
@@ -155,7 +183,15 @@ def make_http_client(
         if isinstance(transport, PhaseRecordingTransport)
         else PhaseRecordingTransport(transport)
     )
-    return httpx.Client(timeout=timeout, transport=wrapped, follow_redirects=False, trust_env=True)
+    # Explicit test transports are used as-is; production clients mount system proxies.
+    mounts = proxy_mounts() if transport is None else {}
+    return httpx.Client(
+        timeout=timeout,
+        transport=wrapped,
+        mounts=mounts,
+        follow_redirects=False,
+        trust_env=True,
+    )
 
 
 def to_httpx2_timeout(timeout: httpx.Timeout) -> httpx2.Timeout:

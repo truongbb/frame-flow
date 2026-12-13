@@ -46,7 +46,7 @@ from frameflow.domain.enums import (
     VoiceArtifactStatus,
 )
 from frameflow.domain.hashing import sha256_file
-from frameflow.domain.localization import ProviderConfig, ProviderRole
+from frameflow.domain.localization import ProviderConfig, ProviderRole, effective_model
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.segment import Segment, SegmentResultUpdate
 from frameflow.domain.types import new_id
@@ -140,6 +140,7 @@ class TtsRun:
     voice_config: ProviderConfig
     translation_config: ProviderConfig | None
     synth_ids: frozenset[str]
+    synth_hashes: dict[str, str]
     skipped_ids: list[str]
 
 
@@ -165,14 +166,18 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     active = list_active_segments(conn, source.active_extraction_id)
     by_id = {s.id: s for s in active}
     skipped: list[str] = []
+    synth: list[dict[str, str]] = []
     if inp.scope == "auto":
-        synth = [s.id for s in active if s.voice_enabled and s.translated_text is not None]
+        synth = [
+            {"segment_id": s.id, "content_hash": s.content_hash}
+            for s in active
+            if s.voice_enabled and s.translated_text is not None
+        ]
     else:
-        synth = []
         for ref in inp.segment_refs:
             seg = by_id.get(ref.segment_id)
             if seg is not None and seg.content_hash == ref.content_hash:
-                synth.append(seg.id)
+                synth.append({"segment_id": seg.id, "content_hash": seg.content_hash})
             else:
                 skipped.append(ref.segment_id)
     return {
@@ -204,7 +209,8 @@ def _freeze(ctx: JobContext) -> TtsRun:
         settings=LocalizationSettings.model_validate_json(json.dumps(data["settings"])),
         voice_config=ProviderConfig.model_validate_json(json.dumps(data["voice_config"])),
         translation_config=ProviderConfig.model_validate_json(json.dumps(tc)) if tc else None,
-        synth_ids=frozenset(data["synth_ids"]),
+        synth_ids=frozenset(t["segment_id"] for t in data["synth_ids"]),
+        synth_hashes={t["segment_id"]: t["content_hash"] for t in data["synth_ids"]},
         skipped_ids=list(data["skipped_ids"]),
     )
 
@@ -315,7 +321,7 @@ class _TtsJob:
         request = TTSRequest(
             provider_id=self.run.voice_config.provider_id,
             adapter=self.run.voice_config.adapter,
-            model=self.run.voice_config.model,
+            model=effective_model(self.run.settings.voice.model, self.run.voice_config.model),
             options=dict(self.run.voice_config.options),
             voice_id=self.run.settings.voice.voice_id,
             text=text,
@@ -370,7 +376,30 @@ class _TtsJob:
                 )
         return artifact
 
-    def shorten(self, active: list[Segment], seg: Segment, text: str, target: int) -> str | None:
+    def shorten_current(
+        self, conn: sqlite3.Connection, seg: Segment, text: str, target: int, expected_hash: str
+    ) -> bool:
+        """Full shortening request rebuilt from current state still has the expected hash."""
+        tc = self.run.translation_config
+        if tc is None or not _current(conn, self.run, seg):
+            return False
+        active = list_active_segments(conn, self.run.active_extraction_id)
+        if not any(s.id == seg.id for s in active):
+            return False
+        current = build_shorten_request(
+            active,
+            seg,
+            current_translation=text,
+            target=target,
+            config=tc,
+            profile=self.run.settings.translation_profile,
+        )
+        return current.request_hash() == expected_hash
+
+    def shorten(
+        self, active: list[Segment], seg: Segment, text: str, target: int
+    ) -> tuple[str, str] | None:
+        """(shortened text, shortening request hash) or None when shortening is unavailable."""
         tc = self.run.translation_config
         if tc is None:
             return None
@@ -385,10 +414,18 @@ class _TtsJob:
         request_hash = request.request_hash()
         cached = get_translation_cache(self.db.connection(), request_hash)
         if seg.id in cached:
-            return cached[seg.id]
-        return self._guarded(lambda: self._shorten_call(seg, request, tc))
+            return cached[seg.id], request_hash
+        short = self._guarded(lambda: self._shorten_call(seg, request, tc, text, target))
+        return short, request_hash
 
-    def _shorten_call(self, seg: Segment, request: TranslationRequest, tc: ProviderConfig) -> str:
+    def _shorten_call(
+        self,
+        seg: Segment,
+        request: TranslationRequest,
+        tc: ProviderConfig,
+        text: str,
+        target: int,
+    ) -> str:
         if self.translator is None:
             self.translator = build_translator_for_config(tc)
         translator = self.translator
@@ -400,7 +437,7 @@ class _TtsJob:
         )
 
         def pre_send(tx: Transaction) -> None:
-            if not _current(tx.conn, self.run, seg):
+            if not self.shorten_current(tx.conn, seg, text, target, request_hash):
                 raise DependenciesStale("Shortening inputs changed before sending")
 
         call = run_provider_call(
@@ -466,6 +503,7 @@ class _TtsJob:
         plan: FitPlan,
         artifact: Artifact,
         attach: SegmentResultUpdate | None = None,
+        attach_check: Callable[[sqlite3.Connection], bool] | None = None,
     ) -> Segment | None:
         """Fenced: insert the VoiceArtifact (and an optional attachment) if seg is current."""
         status = (
@@ -474,6 +512,8 @@ class _TtsJob:
         with self.db.transaction() as tx:
             fence(self.ctx, tx.conn)
             if not _current(tx.conn, self.run, seg):
+                return None
+            if attach_check is not None and not attach_check(tx.conn):
                 return None
             current = seg
             if attach is not None:
@@ -493,7 +533,9 @@ class _TtsJob:
             existing = find_voice_artifact(
                 tx.conn, segment_id=seg.id, input_hash=rk, config_hash=fk
             )
-            if existing is None or existing.status != status:
+            if existing is None or existing.status != status or existing.artifact_id != artifact.id:
+                if existing is not None and existing.status != VoiceArtifactStatus.stale:
+                    set_voice_artifact_status(tx, [existing.id], VoiceArtifactStatus.stale)
                 insert_voice_artifact(
                     tx,
                     VoiceArtifact(
@@ -501,7 +543,10 @@ class _TtsJob:
                         segment_id=seg.id,
                         artifact_id=artifact.id,
                         provider=self.run.voice_config.provider_id,
-                        model=self.run.voice_config.model or "default",
+                        model=effective_model(
+                            self.run.settings.voice.model, self.run.voice_config.model
+                        )
+                        or "default",
                         voice=self.run.settings.voice.voice_id,
                         input_hash=rk,
                         config_hash=fk,
@@ -537,7 +582,9 @@ class _TtsJob:
         if text is None:
             missing.append(seg.id)
             return
-        in_scope = seg.id in self.run.synth_ids
+        # Paid synthesis only for content frozen into this job; an edited segment may still be
+        # served from cache (e.g. this job's own shortening on a retry) but never synthesized.
+        in_scope = self.run.synth_hashes.get(seg.id) == seg.content_hash
         options = self.run.settings.fitting
         try:
             rk, raw = self.raw_for(seg, text, synthesize=in_scope)
@@ -588,9 +635,10 @@ class _TtsJob:
             count_syllables(text), raw_ms, available, options.max_speed
         )
         try:
-            short = self.shorten(active, seg, text, target)
-            if short is None or short == text:
+            shortened = self.shorten(active, seg, text, target)
+            if shortened is None or shortened[0] == text:
                 return False
+            short, short_hash = shortened
             rk, raw = self.raw_for(seg, short, synthesize=True)
         except DependenciesStale:
             return False
@@ -616,6 +664,7 @@ class _TtsJob:
         fitted = self.fitted_for(seg, raw, plan, fk)
         updated = self.record_voice(
             seg,
+            attach_check=lambda conn: self.shorten_current(conn, seg, text, target, short_hash),
             rk=rk,
             fk=fk,
             plan=plan,

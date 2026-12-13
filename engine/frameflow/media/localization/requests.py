@@ -46,7 +46,9 @@ def _source(conn: sqlite3.Connection, source_id: str, project: Project) -> Sourc
     return source
 
 
-def _check_provider(conn: sqlite3.Connection, source: SourceVideo, role: ProviderRole) -> None:
+def _check_provider(
+    conn: sqlite3.Connection, source: SourceVideo, role: ProviderRole, *, require_key: bool
+) -> None:
     settings = source.localization_settings
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
@@ -59,12 +61,17 @@ def _check_provider(conn: sqlite3.Connection, source: SourceVideo, role: Provide
     if config is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="unknown_provider")
     adapter_spec_for(config, role)
-    if read_provider_key(provider_id) is None:
+    if require_key and read_provider_key(provider_id) is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="key_missing")
 
 
 def _check_common(
-    conn: sqlite3.Connection, source: SourceVideo, expected_revision: int, role: ProviderRole
+    conn: sqlite3.Connection,
+    source: SourceVideo,
+    expected_revision: int,
+    role: ProviderRole,
+    *,
+    require_key: bool = True,
 ) -> list[Segment]:
     if source.editor_revision != expected_revision:
         raise RevisionConflict(
@@ -75,7 +82,7 @@ def _check_common(
         raise DependenciesStale(
             "The source has no active segments", details={"affected_ids": [source.id]}
         )
-    _check_provider(conn, source, role)
+    _check_provider(conn, source, role, require_key=require_key)
     return list_active_segments(conn, source.active_extraction_id)
 
 
@@ -163,6 +170,13 @@ def request_voice(
 ) -> LocalizationJobCreated:
     conn = ctx.db.connection()
     source = _source(conn, source_id, project)
-    active = _check_common(conn, source, body.expected_editor_revision, ProviderRole.tts)
+    # segment_ids=[] is refit/reassemble from cached audio only: no provider call, no key.
+    active = _check_common(
+        conn,
+        source,
+        body.expected_editor_revision,
+        ProviderRole.tts,
+        require_key=bool(body.segment_ids),
+    )
     selected = _select(active, list(body.segment_ids))
     return _create(ctx, source, "tts", selected, body.acknowledge_possible_charge)

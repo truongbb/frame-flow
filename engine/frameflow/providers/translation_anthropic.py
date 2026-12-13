@@ -29,7 +29,11 @@ from frameflow.providers.base import (
     TranslationResponse,
 )
 from frameflow.providers.errors import ProviderHttpError, ProviderResponseInvalid
-from frameflow.providers.http import SdkPhaseRecordingTransport, to_httpx2_timeout
+from frameflow.providers.http import (
+    SdkPhaseRecordingTransport,
+    sdk_proxy_mounts,
+    to_httpx2_timeout,
+)
 from frameflow.providers.registry import AdapterSpec
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -127,6 +131,7 @@ class AnthropicTranslator:
             timeout=sdk_timeout,
             http_client=anthropic.DefaultHttpxClient(
                 transport=SdkPhaseRecordingTransport(transport),
+                mounts=sdk_proxy_mounts() if transport is None else {},
                 timeout=sdk_timeout,
                 follow_redirects=False,
             ),

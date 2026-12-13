@@ -155,7 +155,11 @@ def test_cache_key_changes_with_neighbor_text_glossary_budget_model_and_prompt_r
     assert key(segments=neighbor) != base
     assert key(profile=PROFILE.model_copy(update={"glossary": {"t2": "x"}})) != base
     assert key(profile=PROFILE.model_copy(update={"speaking_rate_sps": 6.0})) != base
-    assert key(config=CFG.model_copy(update={"model": "m2"})) != base
+    assert key(profile=PROFILE.model_copy(update={"model": "m2"})) != base
+    default_profile = PROFILE.model_copy(update={"model": "default"})
+    assert key(profile=default_profile, config=CFG.model_copy(update={"model": "m2"})) != key(
+        profile=default_profile
+    )
     longer = list(segs)
     longer[2] = seg(2, "t2", start=2000, end=4000, sid=segs[2].id)
     assert key(segments=longer) != base

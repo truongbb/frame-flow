@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Literal
 
-from frameflow.domain.localization import ProviderConfig
+from frameflow.domain.localization import ProviderConfig, effective_model
 from frameflow.domain.preset import TranslationProfile
 from frameflow.domain.segment import Segment
 from frameflow.errors import ConfigInvalid, ErrorCode
@@ -83,7 +83,7 @@ def _request(
     return TranslationRequest(
         provider_id=config.provider_id,
         adapter=config.adapter,
-        model=config.model,
+        model=effective_model(profile.model, config.model),
         options=dict(config.options),
         prompt_revision=profile.prompt_revision,
         mode=mode,

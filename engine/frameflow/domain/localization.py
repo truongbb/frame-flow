@@ -29,6 +29,16 @@ class ProviderConfig(DomainModel):
     updated_at: UtcTimestamp
 
 
+DEFAULT_MODEL_SENTINEL = "default"
+
+
+def effective_model(selected: str | None, config_model: str | None) -> str | None:
+    """A source/preset model selection wins over the provider-level default model."""
+    if selected and selected != DEFAULT_MODEL_SENTINEL:
+        return selected
+    return config_model
+
+
 class SegmentRef(DomainModel):
     segment_id: UUIDStr
     content_hash: Sha256Hex

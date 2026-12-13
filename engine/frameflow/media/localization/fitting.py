@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 from frameflow.domain.hashing import sha256_json
-from frameflow.domain.localization import ProviderConfig
+from frameflow.domain.localization import ProviderConfig, effective_model
 from frameflow.domain.preset import FittingOptions, VoiceSettings
 
 GAP_GUARD_MS = 150
@@ -60,7 +60,7 @@ def raw_tts_key(*, text: str, config: ProviderConfig, voice: VoiceSettings) -> s
             "text": text,
             "provider_id": config.provider_id,
             "adapter": config.adapter,
-            "model": config.model,
+            "model": effective_model(voice.model, config.model),
             "options": dict(config.options),
             "voice_id": voice.voice_id,
             "format": RAW_AUDIO_FORMAT,
