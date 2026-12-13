@@ -74,7 +74,9 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
     except (KeyError, TypeError, ValueError) as exc:
         problems.append(f"runtime/manifest.json: {exc}")
     try:
-        pins = load_pins(pins_dir, target)
+        mechanism = manifest.get("mechanism")
+        names = ("ffmpeg", "yt-dlp", "python-runtime") if mechanism == "pbs-uv" else ("ffmpeg", "yt-dlp")
+        pins = load_pins(pins_dir, target, names=names)
     except (PinsInvalid, OSError, ValueError) as exc:
         return [*problems, f"pins: {exc}"]
     for artifact in pins:
@@ -84,6 +86,8 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
                 problems.append(f"{item.dest}: missing")
             elif _sha(path) != item.sha256:
                 problems.append(f"{item.dest}: sha256 mismatch")
+        if artifact.name == "python-runtime":
+            continue
         record_path = resources / ("ffmpeg/PINS.json" if artifact.name == "ffmpeg" else "tools/yt-dlp.json")
         try:
             record = json.loads(record_path.read_text())

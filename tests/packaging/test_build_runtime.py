@@ -49,6 +49,22 @@ def test_runtime_manifest_pbs_utf8_and_cross_target(monkeypatch):
         build_runtime(cfg("pbs-uv"), "x86_64-pc-windows-msvc", repo_root=Path("."), resources_dir=Path("r"), build_dir=Path("b"))
 
 
+@pytest.mark.parametrize("resources_relative,build_relative", [("resources", "."), ("resources", "resources"), ("resources", "resources/runtime/build"), ("build/resources", "build"), (".", "build")])
+def test_build_pipeline_rejects_overlapping_output_paths(tmp_path, monkeypatch, resources_relative, build_relative):
+    import build_runtime as module
+    monkeypatch.setattr(module, "host_target", lambda: "aarch64-apple-darwin")
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs/phase-1-feasibility-results.md").write_text("Packaging mechanism: pbs-uv\n")
+    resources = repo / resources_relative
+    sentinel = resources / "runtime/existing"
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    sentinel.write_bytes(b"keep")
+    with pytest.raises(ValueError, match="separate descendants"):
+        module.build_runtime(cfg("pbs-uv"), "aarch64-apple-darwin", repo_root=repo, resources_dir=resources, build_dir=repo / build_relative)
+    assert sentinel.read_bytes() == b"keep"
+
+
 @pytest.mark.parametrize("mechanism", ["pyinstaller", "pbs-uv"])
 def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monkeypatch, mechanism):
     import json
