@@ -5,7 +5,7 @@ import hooks from "eslint-plugin-react-hooks";
 import refresh from "eslint-plugin-react-refresh";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "src-tauri/**", "src/lib/api/schema.d.ts"] },
+  { ignores: ["dist/**", "public/jassub/**", "src-tauri/**", "src/lib/api/schema.d.ts"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ["**/*.{ts,tsx,js}", "../../tests/ui/**/*.{ts,tsx}"], languageOptions: { globals: { ...globals.browser, ...globals.node } } },
