@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { VideoCanvasHandle } from "./preview/VideoCanvas";
@@ -14,6 +14,7 @@ import {
 import { regenerateVoice, retranslateWithNewContext } from "./actions";
 import type { EditorStoreState } from "./store";
 import { formatTimecode, parseTimecode } from "./SubtitleTimeline";
+import { useMediaUrl } from "./preview/useMediaUrl";
 
 export function SubtitleInspector({
   store,
@@ -38,6 +39,12 @@ export function SubtitleInspector({
   const seg =
     d?.segments.find((s) => s.id === state.selection.segmentId) ??
     d?.segments[0];
+  const voiceArtifact =
+    seg?.committed?.voice.voice_artifact_id ??
+    seg?.committed?.voice.artifact_id ??
+    null;
+  const voiceMedia = useMediaUrl(projectId, voiceArtifact);
+  const voicePlayer = useRef<HTMLAudioElement>(null);
   if (!d || !seg)
     return (
       <section aria-label="Inspector">
@@ -145,6 +152,30 @@ export function SubtitleInspector({
         <button
           type="button"
           className="button secondary"
+          onClick={() =>
+            setTime(
+              "start_ms",
+              formatTimecode(player.current?.currentMs() ?? currentMs),
+            )
+          }
+        >
+          Set start to playhead
+        </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() =>
+            setTime(
+              "end_ms",
+              formatTimecode(player.current?.currentMs() ?? currentMs),
+            )
+          }
+        >
+          Set end to playhead
+        </button>
+        <button
+          type="button"
+          className="button secondary"
           disabled={!(seg.start_ms < currentMs && currentMs < seg.end_ms)}
           onClick={() => {
             const f = (currentMs - seg.start_ms) / (seg.end_ms - seg.start_ms);
@@ -181,13 +212,11 @@ export function SubtitleInspector({
           type="button"
           className="button secondary"
           onClick={() =>
-            store
-              .getState()
-              .apply((x) => ({
-                ...x,
-                segments: x.segments.filter((s) => s.id !== seg.id),
-                commands: [...x.commands, { op: "delete", id: seg.id }],
-              }))
+            store.getState().apply((x) => ({
+              ...x,
+              segments: x.segments.filter((s) => s.id !== seg.id),
+              commands: [...x.commands, { op: "delete", id: seg.id }],
+            }))
           }
         >
           Delete
@@ -277,11 +306,19 @@ export function SubtitleInspector({
         disabled={voiceState !== "ready"}
         title={voiceState !== "ready" ? "Voice is not ready" : "Play voice"}
         onClick={() => {
-          void player.current?.play();
+          void voicePlayer.current?.play();
         }}
       >
         Play voice
       </button>
+      {voiceMedia.url && (
+        <audio
+          ref={voicePlayer}
+          src={voiceMedia.url}
+          preload="metadata"
+          aria-label="Segment voice"
+        />
+      )}
     </section>
   );
 }
