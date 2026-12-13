@@ -163,10 +163,16 @@ keystore. Tests: translation and non-empty voice enqueue succeed with an empty k
 - Every startup seeds each missing default provider *by ID* (`ollama`, `f5`) without touching
   existing rows or user-defined IDs (including a user's own `local`).
 - Python domain defaults and the desktop preset form default to `ollama`/`f5`.
-- Legacy placeholder: a stored provider ID `"local"` that matches no provider row is resolved, at
-  enqueue time only, to the seeded default for that role (`translation → ollama`, `tts → f5`). If a
-  provider row with ID `local` exists, it is used as is. Stored presets, frozen batches and
-  `localization_runs` are never rewritten; a run frozen with `"local"` records the resolved ID.
+- Legacy placeholder [R3]: one function `effective_provider_id(conn, stored_id, role)` is the only
+  way any code turns a stored provider ID into a provider row: a stored `"local"` that matches no
+  provider row resolves to the seeded default for that role (`translation → ollama`, `tts → f5`); a
+  provider row with ID `local` is used as is; any other ID is returned unchanged. Every reader uses
+  it — enqueue checks (`requests.py`), worker freezing (`translate_handler.py`, `tts_handler.py`),
+  `check_voice_dependencies`, assembly and promotion, and the raw-key/identity computation — so a
+  source whose stored settings say `"local"` sees the same provider everywhere. Stored presets,
+  frozen batches and `localization_runs` are never rewritten; a frozen run records the resolved ID.
+  Test: a source with stored `"local"` translates, synthesizes, and `check_voice_dependencies`
+  reports the produced voices ready and the track assembled.
 
 **[R2-4] Synthesis identity.**
 - *Content identity* (cache key, dependency checks): adapter + recipe version + the catalog
