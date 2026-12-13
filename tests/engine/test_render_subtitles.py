@@ -204,10 +204,6 @@ def test_verify_bundled_font_checks_presence_licence_and_hash(tmp_path, monkeypa
         verify_bundled_font("Comic Sans")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BLOCKED: NotoSans-Regular.ttf + OFL.txt not committed and its SHA-256 not pinned",
-)
 def test_bundled_fonts_present_hashed_and_licensed():
     f = BUNDLED_FONTS["Noto Sans"]
     p = bundled_font_path("Noto Sans")

@@ -18,11 +18,11 @@ FONTS_DIR = Path(__file__).parent / "fonts"
 LICENSE_FILE_NAME = "OFL.txt"
 DEFAULT_FONT_FAMILY = "Noto Sans"
 
-# BLOCKED (font not yet committed): set this to the SHA-256 of the committed
-# fonts/NotoSans-Regular.ttf (official notofonts release, SIL OFL 1.1). The
-# all-zero placeholder never matches a real file, so verification fails loudly
-# instead of trusting an unpinned font.
-NOTO_SANS_REGULAR_SHA256 = "0" * 64
+# fonts/NotoSans-Regular.ttf: hinted TTF from the official notofonts release
+# NotoSans-v2.015 (https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015,
+# archive NotoSans-v2.015.zip sha256 0c34df072a3fa7efbb7cbf34950e1f971a4447cffe365d3a359e2d4089b958f5,
+# member NotoSans/hinted/ttf/NotoSans-Regular.ttf), SIL OFL 1.1 (fonts/OFL.txt from the same archive).
+NOTO_SANS_REGULAR_SHA256 = "478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823"
 
 
 @dataclass(frozen=True)
