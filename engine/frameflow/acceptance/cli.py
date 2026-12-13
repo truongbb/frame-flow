@@ -1,0 +1,197 @@
+"""CLI entrypoint: main(argv) is registered by the application's command dispatcher."""
+
+import argparse
+import csv
+import json
+import platform as host_platform
+import shutil
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+import psutil
+
+from frameflow.domain.enums import JobKind
+
+from .items import ACCEPTANCE_ITEMS
+from .metrics import (
+    annotate_thresholds,
+    batch_metrics,
+    dir_size_bytes,
+    find_sidecar_pids,
+    open_read_only,
+    sample_process_tree,
+)
+from .report import check_report, parse_report, render_report_skeleton
+from .stages import job_dump, latest_batch_id, wait_for_stage
+
+
+def _write(path: Path | None, value: str, *, overwrite: bool = False) -> None:
+    if path is None:
+        print(value)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w" if overwrite else "x", encoding="utf-8") as file:
+            file.write(value + "\n")
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def baseline(app_data: Path, project_root: Path, models_dir: Path) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "recorded_at_ms": time.time_ns() // 1_000_000,
+        "platform": "mac" if host_platform.system() == "Darwin" else "windows" if host_platform.system() == "Windows" else "other",
+        "installed_ram_bytes": psutil.virtual_memory().total,
+        "directories": {name: {"path": str(path.resolve()), "size_bytes": dir_size_bytes(path), "free_bytes": shutil.disk_usage(path).free} for name, path in (("app_data", app_data), ("project", project_root), ("models", models_dir))},
+    }
+
+
+def sample_batch(*, app_data: Path, batch_id: str, out: Path, interval: float = 1, pid: int | None = None, overwrite: bool = False, idle_s: float = 60) -> dict[str, Any]:
+    if interval <= 0 or idle_s < 0:
+        raise ValueError("Sampling interval must be positive and idle period non-negative")
+    summary_path = out.with_name(out.stem + "-summary.json")
+    if not overwrite and (out.exists() or summary_path.exists()):
+        raise FileExistsError("Evidence already exists; choose a new output or --overwrite")
+    pids = [pid] if pid is not None else find_sidecar_pids()
+    if len(pids) != 1:
+        raise ValueError("Expected exactly one sidecar; supply --pid to select it")
+    conn = open_read_only(app_data)
+    try:
+        batch = conn.execute("SELECT project_id FROM batches WHERE id=?", (batch_id,)).fetchone()
+        if batch is None:
+            raise ValueError("Batch not found")
+        project = conn.execute("SELECT root_path FROM projects WHERE id=?", (batch[0],)).fetchone()
+        assert project is not None
+        disk_paths = (app_data, Path(project[0]))
+        summary: dict[str, Any] = {"schema_version": 1, "batch_id": batch_id, "root_pid": pids[0], "csv_path": str(out), "started_at_ms": time.time_ns() // 1_000_000, "finished_at_ms": None, "peak_tree_rss_bytes": 0, "peak_system_used_bytes": 0, "min_free_disk_bytes": None, "sample_count": 0, "idle_s": idle_s}
+        idle_since: float | None = None
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("w" if overwrite else "x", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(("t_ms", "pids", "tree_rss_bytes", "system_used_bytes", "min_free_disk_bytes"))
+            while True:
+                sample = sample_process_tree(pids[0])
+                free = min(shutil.disk_usage(path).free for path in disk_paths)
+                writer.writerow((sample.t_ms, ";".join(map(str, sample.pids)), sample.tree_rss_bytes, sample.system_used_bytes, free))
+                file.flush()
+                summary["peak_tree_rss_bytes"] = max(summary["peak_tree_rss_bytes"], sample.tree_rss_bytes)
+                summary["peak_system_used_bytes"] = max(summary["peak_system_used_bytes"], sample.system_used_bytes)
+                summary["min_free_disk_bytes"] = free if summary["min_free_disk_bytes"] is None else min(summary["min_free_disk_bytes"], free)
+                summary["sample_count"] += 1
+                active = conn.execute("SELECT 1 FROM jobs j JOIN source_videos s ON s.id=j.source_video_id WHERE s.batch_id=? AND j.state IN ('queued','running') LIMIT 1", (batch_id,)).fetchone()
+                now = time.monotonic()
+                idle_since = None if active else now if idle_since is None else idle_since
+                if idle_since is not None and now - idle_since >= idle_s:
+                    break
+                time.sleep(interval)
+        summary["finished_at_ms"] = time.time_ns() // 1_000_000
+        _write(summary_path, _json(summary), overwrite=overwrite)
+        return summary
+    finally:
+        conn.close()
+
+
+def batch_report(*, app_data: Path, batch_id: str, baseline_path: Path, rss_paths: list[Path]) -> str:
+    base = json.loads(baseline_path.read_text())
+    summaries = [json.loads(path.read_text()) for path in rss_paths]
+    if not summaries or any(s.get("batch_id") != batch_id or s.get("schema_version") != 1 or not s.get("sample_count") for s in summaries):
+        raise ValueError("RSS summaries must be nonempty schema-version-1 observations of this batch")
+    conn = open_read_only(app_data)
+    try:
+        metrics = batch_metrics(conn, batch_id)
+        duration = conn.execute("SELECT SUM(duration_ms) FROM source_videos WHERE batch_id=?", (batch_id,)).fetchone()[0] or 0
+        modes = {row[0] for row in conn.execute("SELECT DISTINCT e.mode FROM source_videos s JOIN extractions e ON e.id=s.active_extraction_id WHERE s.batch_id=?", (batch_id,))}
+    finally:
+        conn.close()
+    times = dict(metrics.per_kind_ms)
+    if len(modes) == 1 and next(iter(modes)) in {"asr", "ocr"} and "extract" in times:
+        times[next(iter(modes))] = times["extract"]
+    peak = max(s["peak_tree_rss_bytes"] for s in summaries)
+    peak_system = max(s["peak_system_used_bytes"] for s in summaries)
+    free = min(s["min_free_disk_bytes"] for s in summaries)
+    annotations = annotate_thresholds(platform=base["platform"], peak_tree_rss_bytes=peak, installed_ram_bytes=base["installed_ram_bytes"], min_free_disk_bytes=free, source_duration_ms=duration, per_kind_ms=times)
+    lines = [f"# Measured batch {batch_id}", "", "These are measurements and threshold annotations, not quality or release approval.", "", f"Baseline: `{baseline_path}`", "RSS provenance:", *[f"- `{path}` ({s['started_at_ms']}–{s['finished_at_ms']})" for path, s in zip(rss_paths, summaries, strict=True)], "", "| Source | Classification | Furthest completed | Stopped at | Review cues | Reasons |", "| --- | --- | --- | --- | --- | --- |"]
+    for outcome in metrics.outcomes:
+        lines.append(f"| {outcome.source_id} | {outcome.classification} | {outcome.furthest_completed_kind or '-'} | {outcome.stopped_at or '-'} | {outcome.needs_review_segments} | {', '.join(outcome.reasons) or '-'} |")
+    lines.extend(["", f"Wall time ms: {metrics.wall_time_ms if metrics.wall_time_ms is not None else 'not measured (incomplete or no timestamps)'}", f"Per-kind ms: `{json.dumps(metrics.per_kind_ms)}`", f"Peak process-tree RSS bytes: {peak}", f"Peak system-used bytes: {peak_system}", f"Minimum free disk bytes: {free}", "", "| Directory | Baseline bytes | Current bytes | Growth bytes |", "| --- | --- | --- | --- |"])
+    for name, record in base["directories"].items():
+        current = dir_size_bytes(Path(record["path"]))
+        lines.append(f"| {name} | {record['size_bytes']} | {current} | {current - record['size_bytes']} |")
+    lines.extend(["", "| Threshold | Annotation |", "| --- | --- |", *[f"| {name} | {value} |" for name, value in annotations.items()], ""])
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="frameflow acceptance")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("items")
+    skeleton = commands.add_parser("skeleton")
+    skeleton.add_argument("--out", type=Path)
+    check = commands.add_parser("check")
+    check.add_argument("report", type=Path)
+    check.add_argument("--evidence-root", type=Path)
+    for name in ("baseline", "latest-batch", "sample", "batch-report", "wait-stage", "job-dump"):
+        command = commands.add_parser(name)
+        command.add_argument("--app-data", type=Path, required=True)
+        if name == "baseline":
+            command.add_argument("--project-root", type=Path, required=True)
+            command.add_argument("--models-dir", type=Path, required=True)
+        if name in {"sample", "batch-report"}:
+            command.add_argument("--batch-id", required=True)
+        if name == "sample":
+            command.add_argument("--interval", type=float, default=1)
+            command.add_argument("--pid", type=int)
+        if name == "batch-report":
+            command.add_argument("--baseline", type=Path, required=True)
+            command.add_argument("--rss", type=Path, required=True, action="append")
+        if name in {"wait-stage", "job-dump"}:
+            command.add_argument("--source-id", required=name == "job-dump")
+        if name == "wait-stage":
+            command.add_argument("--kind", choices=[kind.value for kind in JobKind], required=True)
+            command.add_argument("--settle", type=float, default=10)
+            command.add_argument("--timeout", type=float, default=1800)
+        if name in {"baseline", "sample", "batch-report"}:
+            command.add_argument("--out", type=Path, required=True)
+            command.add_argument("--overwrite", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "items":
+            print(_json([{"id": item.id, "title": item.title, "canonical_ref": item.canonical_ref, "platforms": item.platforms, "performer": {str(k): str(v) for k, v in item.performer.items()}} for item in ACCEPTANCE_ITEMS]))
+        elif args.command == "skeleton":
+            _write(args.out, render_report_skeleton(ACCEPTANCE_ITEMS))
+        elif args.command == "check":
+            problems = check_report(parse_report(args.report.read_text()), ACCEPTANCE_ITEMS, evidence_root=args.evidence_root)
+            print("\n".join(problems) if problems else "0 problems")
+            return int(bool(problems))
+        elif args.command == "baseline":
+            _write(args.out, _json(baseline(args.app_data, args.project_root, args.models_dir)), overwrite=args.overwrite)
+        elif args.command == "sample":
+            print(_json(sample_batch(app_data=args.app_data, batch_id=args.batch_id, out=args.out, interval=args.interval, pid=args.pid, overwrite=args.overwrite)))
+        elif args.command == "batch-report":
+            _write(args.out, batch_report(app_data=args.app_data, batch_id=args.batch_id, baseline_path=args.baseline, rss_paths=args.rss), overwrite=args.overwrite)
+        elif args.command == "wait-stage":
+            print(_json(wait_for_stage(args.app_data, kind=JobKind(args.kind), source_id=args.source_id, settle_s=args.settle, timeout_s=args.timeout).model_dump(mode="json")))
+        else:
+            conn = open_read_only(args.app_data)
+            try:
+                if args.command == "latest-batch":
+                    print(latest_batch_id(conn) or "")
+                else:
+                    print(_json(job_dump(conn, args.source_id)))
+            finally:
+                conn.close()
+        return 0
+    except TimeoutError as exc:
+        print(_json({"error": str(exc)}))
+        return 2
+    except (ValueError, OSError, sqlite3.Error, psutil.Error) as exc:
+        print(_json({"error": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
