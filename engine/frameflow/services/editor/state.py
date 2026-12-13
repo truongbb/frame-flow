@@ -17,7 +17,7 @@ from frameflow.api.schemas.editor import (
     SegmentVoiceState,
     VoiceTrackState,
 )
-from frameflow.db.repositories.artifacts import get_artifact, list_artifacts
+from frameflow.db.repositories.artifacts import get_artifact, get_artifact_by_path, list_artifacts
 from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.db.repositories.render_specs import get_render_spec
@@ -46,7 +46,13 @@ def _output(conn: sqlite3.Connection, source: SourceVideo, kind: JobKind) -> Out
     jobs = [j for j in list_jobs(conn, source_video_id=source.id) if j.kind == kind]
     if not jobs:
         return OutputState()
-    job = max(jobs, key=lambda j: (j.created_at, j.id))
+    rowids = {
+        row[1]: row[0]
+        for row in conn.execute(
+            "SELECT rowid, id FROM jobs WHERE source_video_id=? AND kind=?", (source.id, kind.value)
+        )
+    }
+    job = max(jobs, key=lambda j: (j.created_at, rowids.get(j.id, -1)))
     out = OutputState(job_id=job.id, job_state=job.state, artifact_id=job.output_artifact_id)
     if job.state != JobState.completed:
         return out
@@ -88,8 +94,15 @@ def compute_dependencies(
         else VoiceTrackState(state="stale" if ref else "missing")
     )
     media = any(
-        a.status == ArtifactStatus.ready and a.kind in (ArtifactKind.source, ArtifactKind.proxy)
-        for a in list_artifacts(conn, project.id, source_video_id=source.id)
+        a is not None and a.status == ArtifactStatus.ready
+        for a in (
+            get_artifact_by_path(conn, project.id, source.source_path)
+            if source.source_path
+            else None,
+            get_artifact_by_path(conn, project.id, source.proxy_path)
+            if source.proxy_path
+            else None,
+        )
     )
     stems = source.separation_artifact_ids
     ready_stems = bool(stems) and all(

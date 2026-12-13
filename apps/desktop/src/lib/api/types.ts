@@ -61,10 +61,11 @@ export type AutoRunUntil = S["AutoRunUntil"];
 export type SeparationPolicy = S["SeparationPolicy"];
 export type CropPreset = S["CropPreset"];
 
-// Owner schemas not generated yet (see pending-owner-types.ts; each is marked TODO(M5)).
-export type {
-  JobView, RetryRequest, BatchStartResponse, RenderReadyRequest, RenderReadyResponse,
-} from "./pending-owner-types";
+export type JobView = S["JobView"];
+export type RetryRequest = S["RetryRequest"];
+export type BatchStartResponse = S["BatchStartResponse"];
+export type RenderReadyRequest = S["RenderReadyRequest"];
+export type RenderReadyResponse = S["RenderReadyResponse"];
 // M4 provider settings (generated).
 export type ProviderSettingsResponse = S["ProviderSettingsResponse"];
 export type ProviderSettingsView = S["ProviderSettingsView"];
@@ -78,16 +79,23 @@ export type ProviderRole = S["ProviderRole"];
 export type CredentialStatus = S["CredentialStatus"];
 export type BackendAvailability = S["BackendAvailability"];
 
-import type { JobView } from "./pending-owner-types";
 // error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.
 export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision"> & { error_code?: string | null };
 
-// M7 editor wire types: Python models exist, routes arrive with M7 Tasks 4–5 (TODO(M7) in pending-owner-types.ts).
-export type {
-  TranslationStatus, ReviewStatus, TextPart, CreateCommand, PatchCommand, SplitCommand, MergeCommand, DeleteCommand,
-  SegmentVoiceState, VoiceTrackState, OutputState, DependencyStatus,
-  ExtractionSummary, AssetRef,
-} from "./pending-owner-types";
+export type TranslationStatus = S["TranslationStatus"];
+export type ReviewStatus = S["ReviewStatus"];
+export type TextPart = S["TextPart"];
+export type CreateCommand = S["CreateCommand"];
+export type PatchCommand = S["PatchCommand"];
+export type SplitCommand = S["SplitCommand"];
+export type MergeCommand = S["MergeCommand"];
+export type DeleteCommand = S["DeleteCommand"];
+export type SegmentVoiceState = S["SegmentVoiceState"];
+export type VoiceTrackState = S["VoiceTrackState"];
+export type OutputState = S["OutputState"];
+export type DependencyStatus = S["DependencyStatus"];
+export type ExtractionSummary = S["ExtractionSummary"];
+export type AssetRef = S["AssetRef"];
 export type SubtitleStyle = S["SubtitleStyle"];
 export type Transform = S["Transform"];
 export type PreviewManifest = S["PreviewManifest"];

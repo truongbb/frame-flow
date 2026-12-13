@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from typing import Literal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid5
 
 from frameflow.api.schemas.editor import (
@@ -14,7 +13,7 @@ from frameflow.api.schemas.editor import (
     PreviewManifest,
     SeparationMedia,
 )
-from frameflow.db.repositories.artifacts import get_artifact, list_artifacts
+from frameflow.db.repositories.artifacts import get_artifact, get_artifact_by_path
 from frameflow.db.repositories.render_specs import get_render_spec
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project
@@ -87,13 +86,22 @@ def build_preview_manifest(
     deps = compute_dependencies(
         conn, project=project, source=source, segments=segs, render_spec=spec
     )
-    arts = [
-        a
-        for a in list_artifacts(conn, project.id, source_video_id=source.id)
-        if a.status == ArtifactStatus.ready
-    ]
-    src = next((a for a in arts if a.kind == ArtifactKind.source), None)
-    proxy = next((a for a in arts if a.kind == ArtifactKind.proxy), None)
+
+    def path_artifact(path: str | None, kind: ArtifactKind) -> Artifact | None:
+        if not path:
+            return None
+        a = get_artifact_by_path(conn, project.id, path)
+        return (
+            a
+            if a
+            and a.kind == kind
+            and a.source_video_id == source.id
+            and a.status == ArtifactStatus.ready
+            else None
+        )
+
+    src = path_artifact(source.source_path, ArtifactKind.source)
+    proxy = path_artifact(source.proxy_path, ArtifactKind.proxy)
     geometry = None
     ass = None
     if source.width and source.height:
@@ -110,7 +118,12 @@ def build_preview_manifest(
     ]
     if spec.subtitle_style.font_artifact_id:
         a = get_artifact(conn, spec.subtitle_style.font_artifact_id)
-        if a:
+        if (
+            a
+            and a.project_id == project.id
+            and a.kind == ArtifactKind.font
+            and a.status == ArtifactStatus.ready
+        ):
             fonts.insert(
                 0,
                 FontRef(family=spec.subtitle_style.font_family, artifact_id=a.id, sha256=a.sha256),
