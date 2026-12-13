@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from "react";
 import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { AppShell } from "./AppShell";
 import { EngineGate, RestartEngineButton } from "./SidecarGate";
-import { SettingsPlaceholder } from "./SettingsPlaceholder";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
@@ -11,6 +10,7 @@ import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 
 export { paths } from "./paths";
 
@@ -49,7 +49,7 @@ function GatedRoutes() {
     <Route path="/projects/:projectId/*" element={<ProjectRoutes />} />
     <Route path="/presets" element={<PresetsPage />} />
     <Route path="/presets/:presetId" element={<PresetEditor />} />
-    <Route path="/settings" element={<SettingsPlaceholder />} />
+    <Route path="/settings" element={<SettingsPage />} />
     <Route path="*" element={<NotBuilt title="Page not found" />} />
   </Routes>;
 }
