@@ -95,6 +95,10 @@ def _validate_relocation_database(app_data: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "acceptance":
+        from frameflow.acceptance.cli import main as acceptance_main
+
+        return acceptance_main(raw[1:])
     if raw and raw[0] in ("run", "cleanup"):
         from frameflow.cli import cleanup_command, run_command
 
@@ -102,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="frameflow")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
+    sub.add_parser("acceptance", help="Read-only acceptance evidence and metrics tools")
     run_parser = sub.add_parser("run")
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
     cleanup_parser = sub.add_parser("cleanup")
