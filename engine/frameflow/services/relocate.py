@@ -1,4 +1,5 @@
 """Verified project-folder relocation with an optimistic final commit."""
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,14 +54,21 @@ def relocate_project(
         project = get_project(conn, project_id)
         if project is None:
             raise NotFound("Project not found")
-        duplicate = conn.execute("SELECT id FROM projects WHERE root_path=? AND id<>?", (str(root), project_id)).fetchone()
+        duplicate = conn.execute(
+            "SELECT id FROM projects WHERE root_path=? AND id<>?", (str(root), project_id)
+        ).fetchone()
         if duplicate:
             raise DuplicateProjectRoot("Project folder already registered")
         old_root = project.root_path
-        artifacts = [a for a in list_artifacts(conn, project_id) if a.status == ArtifactStatus.ready]
+        artifacts = [
+            a for a in list_artifacts(conn, project_id) if a.status == ArtifactStatus.ready
+        ]
         artifact_signatures = {(a.id, a.path, a.sha256, a.size_bytes) for a in artifacts}
         jobs = list_jobs(conn)
-        if any(j.project_id == project_id and j.state in {JobState.queued, JobState.running} for j in jobs):
+        if any(
+            j.project_id == project_id and j.state in {JobState.queued, JobState.running}
+            for j in jobs
+        ):
             raise ProjectBusy("Project has queued or running jobs")
     missing: list[str] = []
     mismatched: list[str] = []
@@ -79,10 +87,15 @@ def relocate_project(
             raise NotFound("Project not found")
         if current.root_path != old_root:
             raise DependenciesStale("Project folder changed during relocation")
-        live_artifacts = [a for a in list_artifacts(tx.conn, project_id) if a.status == ArtifactStatus.ready]
+        live_artifacts = [
+            a for a in list_artifacts(tx.conn, project_id) if a.status == ArtifactStatus.ready
+        ]
         if {(a.id, a.path, a.sha256, a.size_bytes) for a in live_artifacts} != artifact_signatures:
             raise DependenciesStale("Project artifacts changed during relocation")
-        if any(j.project_id == project_id and j.state in {JobState.queued, JobState.running} for j in list_jobs(tx.conn)):
+        if any(
+            j.project_id == project_id and j.state in {JobState.queued, JobState.running}
+            for j in list_jobs(tx.conn)
+        ):
             raise ProjectBusy("Project has queued or running jobs")
         if missing or mismatched:
             return RelocationReport(len(artifacts), missing, mismatched, False)

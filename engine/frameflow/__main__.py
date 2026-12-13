@@ -76,9 +76,16 @@ def main(argv: list[str] | None = None) -> int:
         return doctor()
     if args.command == "relocate-project":
         from frameflow.services.relocate import relocate_project
+
         db = Database(args.app_data / "frameflow.db")
         try:
-            report = relocate_project(db, project_id=args.project_id, new_root=args.new_root, app_data_dir=args.app_data, verify_hashes=not args.no_verify_hashes)
+            report = relocate_project(
+                db,
+                project_id=args.project_id,
+                new_root=args.new_root,
+                app_data_dir=args.app_data,
+                verify_hashes=not args.no_verify_hashes,
+            )
             print(json.dumps(report.__dict__))
             return 0 if report.updated else 1
         except (FrameFlowError, OSError) as exc:

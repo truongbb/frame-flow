@@ -824,7 +824,8 @@
           "RENDER_FAILED",
           "RENDER_OUTPUT_INVALID",
           "ENCODER_UNAVAILABLE",
-          "WORKER_LOCKED"
+          "WORKER_LOCKED",
+          "PROJECT_BUSY"
         ],
         "title": "ErrorCode",
         "type": "string"
