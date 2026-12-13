@@ -1,7 +1,7 @@
 use crate::process_tree::{self, ProcessTree};
 use crate::{
     desktop_settings::{default_models_dir, DesktopSettings},
-    runtime_manifest::{load_runtime_manifest, resolve_argv},
+    runtime_manifest::{load_runtime_manifest, resolve_argv, validate_manifest_for_host},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,12 @@ pub struct SidecarConfig {
     pub environment: Vec<(String, String)>,
     pub env_remove: Vec<String>,
 }
+#[derive(Clone)]
+pub struct AppPaths {
+    pub resource_dir: PathBuf,
+    pub app_data_dir: PathBuf,
+    pub app_local_data_dir: PathBuf,
+}
 
 impl SidecarConfig {
     pub fn from_environment(app_data: PathBuf) -> Result<Self, String> {
@@ -116,21 +122,18 @@ impl SidecarConfig {
             env_remove: Vec::new(),
         })
     }
-    pub fn bundled(
-        resource_dir: PathBuf,
-        app_data: PathBuf,
-        local_data: PathBuf,
-        settings: &DesktopSettings,
-    ) -> Result<Self, String> {
-        let m =
-            load_runtime_manifest(&resource_dir).map_err(|e| format!("runtime manifest: {e}"))?;
-        let argv = resolve_argv(&resource_dir, &m.sidecar_argv);
-        let ffmpeg = resource_dir.join(&m.ffmpeg_dir);
-        let tools = resource_dir.join(&m.bundled_tools_dir);
+    pub fn bundled(paths: &AppPaths, settings: &DesktopSettings) -> Result<Self, String> {
+        let m = load_runtime_manifest(&paths.resource_dir)
+            .map_err(|e| format!("runtime manifest: {e}"))?;
+        validate_manifest_for_host(&paths.resource_dir, &m)
+            .map_err(|e| format!("runtime manifest: {e}"))?;
+        let argv = resolve_argv(&paths.resource_dir, &m.sidecar_argv);
+        let ffmpeg = paths.resource_dir.join(&m.ffmpeg_dir);
+        let tools = paths.resource_dir.join(&m.bundled_tools_dir);
         let models = settings
             .models_dir
             .clone()
-            .unwrap_or_else(|| default_models_dir(&local_data));
+            .unwrap_or_else(|| default_models_dir(&paths.app_local_data_dir));
         let mut environment = m.env.into_iter().collect::<Vec<_>>();
         environment.extend([
             (
@@ -148,7 +151,7 @@ impl SidecarConfig {
         ]);
         Ok(Self {
             command: argv,
-            app_data,
+            app_data: paths.app_data_dir.clone(),
             allowed_origins: vec![
                 "tauri://localhost".into(),
                 "http://tauri.localhost".into(),

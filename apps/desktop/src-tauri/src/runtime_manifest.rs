@@ -33,7 +33,9 @@ pub enum ManifestError {
 }
 fn safe_relative(value: &str) -> Result<PathBuf, ManifestError> {
     let p = Path::new(value);
-    if p.is_absolute()
+    if value.is_empty()
+        || value.contains(':')
+        || p.is_absolute()
         || value.contains('\\')
         || p.components().any(|c| {
             matches!(
@@ -41,12 +43,97 @@ fn safe_relative(value: &str) -> Result<PathBuf, ManifestError> {
                 std::path::Component::ParentDir
                     | std::path::Component::RootDir
                     | std::path::Component::Prefix(_)
+                    | std::path::Component::CurDir
             )
         })
     {
         return Err(ManifestError::UnsafePath(value.into()));
     }
     Ok(p.to_path_buf())
+}
+fn host_target() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "x86_64-pc-windows-msvc"
+    } else {
+        "unknown"
+    }
+}
+pub fn validate_manifest_for_host(
+    resource_dir: &Path,
+    m: &RuntimeManifest,
+) -> Result<(), ManifestError> {
+    if m.target != host_target() {
+        return Err(ManifestError::Malformed(format!(
+            "runtime target {} does not match host {}",
+            m.target,
+            host_target()
+        )));
+    }
+    let exe = match (m.mechanism.as_str(), m.target.as_str()) {
+        ("pyinstaller", "aarch64-apple-darwin") => "runtime/sidecar/frameflow-sidecar",
+        ("pyinstaller", "x86_64-pc-windows-msvc") => "runtime/sidecar/frameflow-sidecar.exe",
+        ("pbs-uv", "aarch64-apple-darwin") => "runtime/python/bin/python3",
+        ("pbs-uv", "x86_64-pc-windows-msvc") => "runtime/python/python.exe",
+        _ => {
+            return Err(ManifestError::Malformed(
+                "unsupported runtime mechanism/target".into(),
+            ))
+        }
+    };
+    let (s, c) = if m.mechanism == "pbs-uv" {
+        (
+            vec![exe, "-I", "-X", "utf8", "-m", "frameflow.sidecar"],
+            vec![exe, "-I", "-X", "utf8", "-m", "frameflow"],
+        )
+    } else {
+        (vec![exe], vec![exe])
+    };
+    if m.sidecar_argv != s || m.cli_argv != c {
+        return Err(ManifestError::Malformed(
+            "runtime argv does not match mechanism/target".into(),
+        ));
+    }
+    if m.env.len() != 1
+        || m.env.get("FRAMEFLOW_RUNTIME_MECHANISM").map(String::as_str)
+            != Some(m.mechanism.as_str())
+    {
+        return Err(ManifestError::Malformed(
+            "runtime environment does not match mechanism".into(),
+        ));
+    }
+    if m.ffmpeg_dir != "ffmpeg" || m.bundled_tools_dir != "tools" {
+        return Err(ManifestError::Malformed(
+            "tool directory names do not match runtime contract".into(),
+        ));
+    }
+    let root = resource_dir
+        .canonicalize()
+        .map_err(|e| ManifestError::Malformed(e.to_string()))?;
+    for rel in [
+        &m.sidecar_argv[0],
+        &m.cli_argv[0],
+        &m.ffmpeg_dir,
+        &m.bundled_tools_dir,
+    ] {
+        let p = resource_dir
+            .join(rel)
+            .canonicalize()
+            .map_err(|e| ManifestError::Malformed(format!("bundle path {rel}: {e}")))?;
+        if !p.starts_with(&root) {
+            return Err(ManifestError::UnsafePath(rel.clone()));
+        }
+    }
+    if !resource_dir.join(&m.sidecar_argv[0]).is_file()
+        || !resource_dir.join(&m.ffmpeg_dir).is_dir()
+        || !resource_dir.join(&m.bundled_tools_dir).is_dir()
+    {
+        return Err(ManifestError::Malformed(
+            "runtime executable must be file; ffmpeg/tools must be directories".into(),
+        ));
+    }
+    Ok(())
 }
 pub fn load_runtime_manifest(resource_dir: &Path) -> Result<RuntimeManifest, ManifestError> {
     let path = resource_dir.join("runtime/manifest.json");
@@ -65,7 +152,12 @@ pub fn load_runtime_manifest(resource_dir: &Path) -> Result<RuntimeManifest, Man
     if m.sidecar_argv.is_empty() || m.cli_argv.is_empty() {
         return Err(ManifestError::Malformed("argv must not be empty".into()));
     }
-    for v in [&m.sidecar_argv[0], &m.ffmpeg_dir, &m.bundled_tools_dir] {
+    for v in [
+        &m.sidecar_argv[0],
+        &m.cli_argv[0],
+        &m.ffmpeg_dir,
+        &m.bundled_tools_dir,
+    ] {
         safe_relative(v)?;
     }
     for k in m.env.keys() {
@@ -110,7 +202,7 @@ mod tests {
     }
     #[test]
     fn rejects_unsafe() {
-        for v in ["/usr/bin/x", "../x"] {
+        for v in ["/usr/bin/x", "../x", "", ".", "./runtime/python", "C:x"] {
             let d = tempdir().unwrap();
             let s = BASE.replace("runtime/python/bin/python3", v);
             write(d.path(), &s);

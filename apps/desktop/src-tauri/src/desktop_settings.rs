@@ -45,12 +45,37 @@ pub fn save_desktop_settings(app_data: &Path, s: &DesktopSettings) -> io::Result
         file.write_all(&serde_json::to_vec_pretty(s)?)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, app_data.join("desktop-settings.json"))
+        atomic_replace(&tmp, &app_data.join("desktop-settings.json"))
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+fn atomic_replace(tmp: &Path, dest: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
+        let mut a: Vec<u16> = tmp
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut b: Vec<u16> = dest
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        if unsafe { MoveFileExW(a.as_mut_ptr(), b.as_mut_ptr(), MOVEFILE_REPLACE_EXISTING) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(tmp, dest)
+    }
 }
 pub fn default_models_dir(local: &Path) -> PathBuf {
     local.join("models")
@@ -118,6 +143,21 @@ mod tests {
         };
         save_desktop_settings(d.path(), &s).unwrap();
         assert_eq!(load_desktop_settings(d.path()), s)
+    }
+    #[test]
+    fn replaces_existing_file() {
+        let d = tempdir().unwrap();
+        let a = DesktopSettings {
+            schema_version: 1,
+            models_dir: Some(d.path().join("a")),
+        };
+        let b = DesktopSettings {
+            schema_version: 1,
+            models_dir: Some(d.path().join("b")),
+        };
+        save_desktop_settings(d.path(), &a).unwrap();
+        save_desktop_settings(d.path(), &b).unwrap();
+        assert_eq!(load_desktop_settings(d.path()), b);
     }
     #[test]
     fn corrupt_defaults() {
