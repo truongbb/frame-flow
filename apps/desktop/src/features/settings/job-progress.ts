@@ -34,15 +34,14 @@ export function useJobEnds(jobIds: readonly string[], onEnd: (jobId: string, sta
       endRef.current(id, entry.state);
     }
   }, [entries]);
-  // Only a reconnect counts: the first "live" after mount follows the initial load.
+  // App-wide jobs are outside SyncEngine's initial refetch protocol, so also
+  // close the gap between the initial GET and WebSocket authentication.
   const status = useSyncStatus();
   const wasLive = useRef(status === "live");
-  const everLive = useRef(status === "live");
   const tracking = jobIds.length > 0;
   useEffect(() => {
     const live = status === "live";
-    if (live && !wasLive.current && everLive.current && tracking) resyncRef.current();
+    if (live && !wasLive.current && tracking) resyncRef.current();
     wasLive.current = live;
-    if (live) everLive.current = true;
   }, [status, tracking]);
 }

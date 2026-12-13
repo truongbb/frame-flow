@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
+import { createFakeEvents } from "../../support/fake-events";
 import { fx } from "../../support/fixtures";
 import { resetStores, settingsApi } from "./settings-support";
 
@@ -70,6 +71,20 @@ describe("source cookies", () => {
 });
 
 describe("yt-dlp", () => {
+  it("reconciles completion between the initial GET and WebSocket authentication", async () => {
+    const running = fx.job({ id: "initial-gap", kind: "tool_update", state: "running", project_id: null, source_video_id: null });
+    const api = settingsApi().on("GET", "/tools", fx.tools({ ytdlp: { update_job: running } }));
+    const events = createFakeEvents({ autoAuthenticate: false });
+    renderApp({ route: ROUTE, api, events });
+    const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
+    await waitFor(() => expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeDisabled());
+    api.on("GET", "/tools", fx.tools({ ytdlp: { active: { version: "2026.12.11" }, update_job: null } }));
+    const s = await socket(events);
+    act(() => s.authenticate());
+    await waitFor(() => expect(within(section).getByText("2026.12.11")).toBeVisible());
+    expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeEnabled();
+  });
+
   it("reconciles a missed terminal event after reconnect without remaining stuck", async () => {
     const api = settingsApi().on("POST", "/tools/yt-dlp/update", { job_id: "missed-tool" });
     const { user, events } = renderApp({ route: ROUTE, api });
