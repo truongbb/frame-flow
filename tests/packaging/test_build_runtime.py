@@ -47,3 +47,55 @@ def test_runtime_manifest_pbs_utf8_and_cross_target(monkeypatch):
     from build_runtime import build_runtime
     with pytest.raises(CrossTargetRefused):
         build_runtime(cfg("pbs-uv"), "x86_64-pc-windows-msvc", repo_root=Path("."), resources_dir=Path("r"), build_dir=Path("b"))
+
+
+@pytest.mark.parametrize("mechanism", ["pyinstaller", "pbs-uv"])
+def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monkeypatch, mechanism):
+    import json
+    import subprocess
+    import zipfile
+    from types import SimpleNamespace
+
+    import build_runtime as module
+
+    repo = tmp_path / "repo"
+    resources = repo / "resources"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs/phase-1-feasibility-results.md").write_text(f"Packaging mechanism: {mechanism}\n")
+    (repo / "pyproject.toml").write_text('[project]\nversion="0.1.0"\n')
+    (repo / "packaging/pyinstaller").mkdir(parents=True)
+    (repo / "packaging/pyinstaller/requirements-pyinstaller.txt").write_text("pyinstaller==6.0 --hash=sha256:" + "a" * 64)
+    (repo / "engine/frameflow/db/migrations").mkdir(parents=True)
+    (repo / "engine/frameflow/db/migrations/0001_core.sql").write_text("SELECT 1;")
+    (resources / "ffmpeg").mkdir(parents=True)
+    (resources / "ffmpeg/ffmpeg").write_text("fake ffmpeg")
+    commands = []
+    monkeypatch.setattr(module, "host_target", lambda: "aarch64-apple-darwin")
+    pins = [SimpleNamespace(name=name, version="1", license="test", source_url="https://example/source") for name in ("ffmpeg", "yt-dlp", "python-runtime")]
+    monkeypatch.setattr(module, "load_pins", lambda *a, **kw: pins)
+    def stage(artifact, *, cache_dir, resources_dir):
+        python = resources_dir / "runtime/python/bin/python3"
+        python.parent.mkdir(parents=True)
+        python.write_text("fake python")
+    monkeypatch.setattr(module, "stage_artifact", stage)
+    monkeypatch.setattr(module, "collect_package_notices", lambda python: [])
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout="ffmpeg version 1\nconfiguration: --enable-gpl\n"))
+    def run(args, repo_root, *, env=None):
+        commands.append(args)
+        if args[:2] == ["uv", "export"]:
+            Path(args[args.index("-o") + 1]).write_text("fastapi==1 --hash=sha256:" + "a" * 64)
+        elif args[:2] == ["uv", "build"]:
+            dist = Path(args[args.index("--out-dir") + 1]); dist.mkdir()
+            with zipfile.ZipFile(dist / "frameflow-0.1.0-py3-none-any.whl", "w") as archive:
+                for name in ("frameflow/db/migrations/0001_core.sql", "frameflow/media/render/fonts/NotoSans-Regular.ttf", "frameflow/media/render/fonts/OFL.txt"):
+                    archive.writestr(name, b"test resource")
+        elif "PyInstaller" in args:
+            executable = resources / "runtime/sidecar/frameflow-sidecar"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("fake frozen executable")
+    monkeypatch.setattr(module, "_run", run)
+    manifest = module.build_runtime(cfg(mechanism), "aarch64-apple-darwin", repo_root=repo, resources_dir=resources, build_dir=repo / "build")
+    assert json.loads(manifest.read_text())["mechanism"] == mechanism
+    assert any("--require-hashes" in command for command in commands)
+    assert any("--no-deps" in command and any(str(value).endswith(".whl") for value in command) for command in commands)
+    assert "FFmpeg" in (resources / "THIRD_PARTY_NOTICES.txt").read_text()
