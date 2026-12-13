@@ -895,3 +895,46 @@ def worker(app_db, app_data_dir, fake_handlers, fake_monotonic, frozen_clock):
     )
     yield w
     w.stop(timeout_s=5)
+
+
+@pytest.fixture
+def render_runtime(ffmpeg_tools):
+    from frameflow.errors import FfmpegUnavailable
+    from frameflow.media.render.encoder import EncoderChoice, ffmpeg_version
+    from frameflow.media.render.execute import RenderRuntime
+
+    try:
+        version = ffmpeg_version(ffmpeg_tools)
+    except FfmpegUnavailable:
+        pytest.skip("FFmpeg >= 7 not available")
+    return RenderRuntime(
+        tools=ffmpeg_tools,
+        encoder=EncoderChoice(name="libx264", hardware=False),
+        ffmpeg_version=version,
+    )
+
+
+@pytest.fixture
+def full_render(render_runtime):
+    """Skip (with the reason) when this FFmpeg build lacks libass/freetype render filters."""
+    from frameflow.media.render.encoder import missing_render_filters
+
+    missing = [
+        f for f in missing_render_filters(render_runtime.tools) if f in ("subtitles", "drawtext")
+    ]
+    if missing:
+        pytest.skip(
+            "FFmpeg build lacks render filters "
+            + ", ".join(missing)
+            + "; set FRAMEFLOW_FFMPEG_DIR to a full build (e.g. /opt/homebrew/opt/ffmpeg-full/bin)"
+        )
+    return render_runtime
+
+
+@pytest.fixture
+def worker_with_render(worker, fake_handlers, render_runtime):
+    from frameflow.media.render.handlers import make_preview_render_handler, make_render_handler
+
+    fake_handlers["render"] = make_render_handler(render_runtime)
+    fake_handlers["preview_render"] = make_preview_render_handler(render_runtime)
+    return worker
