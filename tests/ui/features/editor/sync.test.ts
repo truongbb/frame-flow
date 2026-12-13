@@ -33,6 +33,21 @@ class FakeMedia implements MediaLike {
 }
 afterEach(() => vi.useRealTimers());
 describe("AvSync", () => {
+  it("starts a late audio track at the playing video's current position", async () => {
+    vi.useFakeTimers();
+    const video = new FakeMedia();
+    video.currentTime = 12.5;
+    video.playbackRate = 1.5;
+    video.paused = false;
+    const audio = new FakeMedia();
+    const sync = new AvSync(video);
+    sync.addSlave(audio);
+    await Promise.resolve();
+    expect(audio.currentTime).toBe(12.5);
+    expect(audio.playbackRate).toBe(1.5);
+    expect(audio.paused).toBe(false);
+    sync.dispose();
+  });
   it("resyncs voice after ratechange, buffering and seek; threshold is 80 ms", () => {
     vi.useFakeTimers();
     const v = new FakeMedia(),
