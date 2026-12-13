@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Sequence
+from typing import Literal
+from typing import Any, cast
+from uuid import UUID, uuid5
+
+from frameflow.api.schemas.editor import (
+    FontRef,
+    MediaRef,
+    PreviewAssSegment,
+    PreviewGeometry,
+    PreviewManifest,
+    SeparationMedia,
+)
+from frameflow.db.repositories.artifacts import get_artifact, list_artifacts
+from frameflow.db.repositories.render_specs import get_render_spec
+from frameflow.db.repositories.segments import list_active_segments
+from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.domain.artifact import Artifact
+from frameflow.domain.enums import ArtifactKind, ArtifactStatus
+from frameflow.domain.project import Project
+from frameflow.domain.render import SnapshotSegment, SubtitleStyle, default_render_spec_value
+from frameflow.domain.segment import Segment, segment_content_hash
+from frameflow.errors import NotFound, ValidationFailed
+from frameflow.media.render import (
+    BUNDLED_FONTS,
+    RenderGeometry,
+    resolve_render_geometry,
+    serialize_ass,
+)
+from frameflow.services.editor.state import compute_dependencies
+
+PREVIEW_ID_NAMESPACE = UUID("ad788777-134a-54ec-b7e4-cc0df74dc4f0")
+
+
+def to_preview_geometry(g: RenderGeometry) -> PreviewGeometry:
+    return PreviewGeometry.model_validate(g.__dict__)
+
+
+def build_preview_ass(
+    segments: Sequence[PreviewAssSegment] | Sequence[Segment],
+    style: SubtitleStyle,
+    geometry: RenderGeometry,
+) -> str:
+    seen = set()
+    rows = []
+    items = cast(Sequence[Any], segments)
+    for i, s in enumerate(sorted(items, key=lambda x: (x.start_ms, x.end_ms))):
+        if s.id in seen:
+            raise ValidationFailed(
+                "Duplicate preview segment id", field_errors={f"segments[{i}].id": ["Duplicate id"]}
+            )
+        seen.add(s.id)
+        sid = str(uuid5(PREVIEW_ID_NAMESPACE, "preview:" + s.id))
+        rows.append(
+            SnapshotSegment(
+                id=sid,
+                ordinal=i,
+                start_ms=s.start_ms,
+                end_ms=s.end_ms,
+                source_text=s.source_text,
+                translated_text=s.translated_text,
+                voice_enabled=s.voice_enabled,
+                content_hash=segment_content_hash(
+                    s.source_text, s.translated_text, s.start_ms, s.end_ms, s.voice_enabled
+                ),
+            )
+        )
+    return serialize_ass(rows, style, play_res=(geometry.output_width, geometry.output_height))
+
+
+def build_preview_manifest(
+    conn: sqlite3.Connection, *, project: Project, source_id: str
+) -> PreviewManifest:
+    source = get_source_video_for_project(conn, source_id, project.id)
+    if source is None:
+        raise NotFound("Source not found")
+    row = get_render_spec(conn, source.id)
+    spec = row.value if row else default_render_spec_value()
+    segs = (
+        list_active_segments(conn, source.active_extraction_id)
+        if source.active_extraction_id
+        else []
+    )
+    deps = compute_dependencies(
+        conn, project=project, source=source, segments=segs, render_spec=spec
+    )
+    arts = [
+        a
+        for a in list_artifacts(conn, project.id, source_video_id=source.id)
+        if a.status == ArtifactStatus.ready
+    ]
+    src = next((a for a in arts if a.kind == ArtifactKind.source), None)
+    proxy = next((a for a in arts if a.kind == ArtifactKind.proxy), None)
+    geometry = None
+    ass = None
+    if source.width and source.height:
+        g = resolve_render_geometry(source.width, source.height, spec.transform)
+        geometry = to_preview_geometry(g)
+        ass = build_preview_ass(segs, spec.subtitle_style, g)
+
+    def ref(a: Artifact | None, kind: Literal["source", "proxy"]) -> MediaRef | None:
+        return MediaRef(artifact_id=a.id, kind=kind, sha256=a.sha256) if a else None
+
+    fonts = [
+        FontRef(family=f.family, sha256=f.sha256, bundled_file=f.file_name)
+        for f in BUNDLED_FONTS.values()
+    ]
+    if spec.subtitle_style.font_artifact_id:
+        a = get_artifact(conn, spec.subtitle_style.font_artifact_id)
+        if a:
+            fonts.insert(
+                0,
+                FontRef(family=spec.subtitle_style.font_family, artifact_id=a.id, sha256=a.sha256),
+            )
+    track = deps.voice_track
+    separation = None
+    if source.separation_artifact_ids:
+        x = source.separation_artifact_ids
+        bg = get_artifact(conn, x.background_artifact_id)
+        vc = get_artifact(conn, x.vocals_artifact_id) if x.vocals_artifact_id else None
+        if (
+            bg
+            and bg.project_id == project.id
+            and bg.status == ArtifactStatus.ready
+            and (
+                not x.vocals_artifact_id
+                or vc
+                and vc.project_id == project.id
+                and vc.status == ArtifactStatus.ready
+            )
+        ):
+            separation = SeparationMedia(
+                vocals_artifact_id=x.vocals_artifact_id,
+                background_artifact_id=x.background_artifact_id,
+            )
+    return PreviewManifest(
+        source_id=source.id,
+        editor_revision=source.editor_revision,
+        active_extraction_id=source.active_extraction_id,
+        playback=ref(proxy, "proxy") or ref(src, "source"),
+        source_media=ref(src, "source"),
+        proxy_media=ref(proxy, "proxy"),
+        width=source.width,
+        height=source.height,
+        duration_ms=source.duration_ms,
+        frame_rate=source.frame_rate,
+        voice_track=track,
+        separation=separation,
+        render_spec=spec,
+        render_spec_revision=row.revision if row else None,
+        geometry=geometry,
+        subtitle_ass=ass,
+        fonts=fonts,
+        dependencies=deps,
+    )

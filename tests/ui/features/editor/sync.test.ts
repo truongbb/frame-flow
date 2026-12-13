@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AvSync, previewVolume, type MediaLike } from "@/features/editor/preview/sync";
+
+class FakeMedia implements MediaLike {
+  currentTime = 0;
+  playbackRate = 1;
+  paused = true;
+  preservesPitch = false;
+  volume = 1;
+  muted = false;
+  listeners = new Map<string, Set<() => void>>();
+  play = vi.fn(async () => { this.paused = false; });
+  pause = vi.fn(() => { this.paused = true; });
+  addEventListener(type: string, cb: () => void) { const set = this.listeners.get(type) ?? new Set(); set.add(cb); this.listeners.set(type, set); }
+  removeEventListener(type: string, cb: () => void) { this.listeners.get(type)?.delete(cb); }
+  dispatch(type: string) { this.listeners.get(type)?.forEach((cb) => cb()); }
+}
+afterEach(() => vi.useRealTimers());
+describe("AvSync", () => {
+  it("resyncs voice after ratechange, buffering and seek; threshold is 80 ms", () => {
+    vi.useFakeTimers();
+    const v = new FakeMedia(), a = new FakeMedia(), s = new AvSync(v);
+    s.addSlave(a);
+    v.currentTime = 10; v.paused = false; v.dispatch("play");
+    expect(a.currentTime).toBe(10); expect(a.play).toHaveBeenCalledOnce();
+    s.setRate(1.5); expect([v.playbackRate, a.playbackRate, a.preservesPitch]).toEqual([1.5, 1.5, true]);
+    v.playbackRate = 0.75; v.dispatch("ratechange"); expect(a.playbackRate).toBe(0.75);
+    v.dispatch("waiting"); expect(a.pause).toHaveBeenCalledOnce();
+    v.currentTime = 12; v.dispatch("playing"); expect(a.currentTime).toBe(12);
+    v.currentTime = 30; v.dispatch("seeking"); v.dispatch("seeked"); expect(a.currentTime).toBe(30);
+    a.currentTime = 30.079; s.check(); expect(a.currentTime).toBe(30.079);
+    a.currentTime = 30.081; s.check(); expect(a.currentTime).toBe(30);
+    a.currentTime = 30.08; s.check(); expect(a.currentTime).toBe(30.08);
+    s.dispose();
+  });
+  it("runs checks while playing and removes listeners, slave and timer on dispose", () => {
+    vi.useFakeTimers();
+    const v = new FakeMedia(), a = new FakeMedia(), s = new AvSync(v);
+    const remove = s.addSlave(a);
+    v.paused = false; v.dispatch("play"); v.currentTime = 5;
+    vi.advanceTimersByTime(250); expect(a.currentTime).toBe(5);
+    remove(); v.currentTime = 7; v.dispatch("playing"); expect(a.currentTime).toBe(5);
+    s.dispose(); expect(vi.getTimerCount()).toBe(0);
+    expect([...v.listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
+  it("keeps slaves paused after a paused seek and tolerates rejected play", async () => {
+    vi.useFakeTimers();
+    const v = new FakeMedia(), a = new FakeMedia(), s = new AvSync(v);
+    a.play.mockRejectedValue(new Error("autoplay blocked")); s.addSlave(a);
+    v.currentTime = 2; v.dispatch("seeked"); expect(a.currentTime).toBe(2); expect(a.play).not.toHaveBeenCalled();
+    v.paused = false; v.dispatch("playing"); await Promise.resolve(); s.dispose();
+  });
+  it("caps volume and floors at zero", () => { expect([previewVolume(1.6), previewVolume(-1), previewVolume(0.4)]).toEqual([1, 0, 0.4]); });
+});

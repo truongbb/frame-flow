@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { AppShell } from "./AppShell";
 import { EngineGate, RestartEngineButton } from "./SidecarGate";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
@@ -10,16 +11,12 @@ import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
-import { SettingsPage } from "@/features/settings/SettingsPage";
+import { EditorRoute } from "@/features/editor/EditorPage";
 
 export { paths } from "./paths";
 
 function NotBuilt({ title }: { title: string }) {
   return <div className="page-heading"><div><div className="eyebrow">COMING SOON</div><h1>{title}</h1><p>This screen is not available yet.</p></div></div>;
-}
-/** M7 replaces the element of the editor route with EditorPage. */
-export function EditorRoutePlaceholder() {
-  return <div className="page-heading"><div><div className="eyebrow">EDITOR</div><h1>Editor</h1><p>Editor is not available yet</p></div></div>;
 }
 /** Temporary; M8 replaces it. Mounted outside the engine gate, so it never calls useApi. */
 function DiagnosticsPlaceholder() {
@@ -36,7 +33,7 @@ export function projectChildRoutes(): ReactNode {
     <Route path="batches/new" element={<BatchIntakePage />} />
     <Route path="batches/:batchId" element={<BatchReviewPage />} />
     <Route path="sources/:sourceId/extraction" element={<ExtractionSetupPage />} />
-    <Route path="sources/:sourceId/editor" element={<EditorRoutePlaceholder />} />
+    <Route path="sources/:sourceId/editor" element={<EditorRoute />} />
   </>;
 }
 function ProjectRoutes() {
