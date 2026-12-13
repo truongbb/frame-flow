@@ -71,3 +71,27 @@ def batch_view(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchView
             for s in list_sources_by_batch(conn, batch.id)
         ],
     )
+
+
+from dataclasses import asdict
+from frameflow.api.schemas.jobs import BatchStartResponse, RenderReadyRequest, RenderReadyResponse
+from frameflow.api.routes.render import renderer
+from frameflow.jobs.chains import start_batch, render_ready_sources
+
+
+@router.post("/batches/{batch_id}/start", response_model=BatchStartResponse, responses=ERROR_RESPONSES)
+def batch_start(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchStartResponse:
+    with ctx.db.transaction() as tx:
+        result = start_batch(tx, batch_id=batch_id, project_id=project.id)
+        if ctx.worker is not None:
+            tx.after_commit(ctx.worker.wake)
+    return BatchStartResponse.model_validate({"batch_id": result.batch.id, "batch_revision": result.batch.revision,
+        "status": result.batch.status, "started": [asdict(s) for s in result.started], "skipped": [asdict(s) for s in result.skipped]})
+
+
+@router.post("/batches/{batch_id}/render-ready", response_model=RenderReadyResponse, responses=ERROR_RESPONSES)
+def batch_render_ready(batch_id: str, body: RenderReadyRequest, project: ProjectDep, ctx: ContextDep) -> RenderReadyResponse:
+    if get_batch_for_project(ctx.db.connection(), batch_id, project.id) is None:
+        raise NotFound("Batch not found")
+    results = render_ready_sources(ctx.db, project=project, batch_id=batch_id, source_ids=body.source_ids, renderer=renderer(ctx), after_commit=ctx.worker.wake if ctx.worker else None)
+    return RenderReadyResponse.model_validate({"batch_id": batch_id, "results": [asdict(r) for r in results]})

@@ -811,3 +811,130 @@ def make_media(tmp_path_factory):
         return cache[key]
 
     return make
+
+
+@pytest.fixture
+def bundled_test_font(tmp_path, monkeypatch):
+    """Stand in for the unshipped Noto Sans (M5 font blocker) with an installed TrueType font.
+
+    The registry entry keeps the family name; only its bytes and pinned hash come from the
+    local font, so the render pipeline exercises the same copy/pin/verify path.
+    """
+    import shutil
+
+    from frameflow.domain.hashing import sha256_file as _sha256_file
+    from frameflow.media.render import fonts as fonts_module
+    from render_fixtures import find_test_font
+
+    found = find_test_font()
+    if found is None:
+        pytest.skip("No TrueType font installed to stand in for the bundled font")
+    font_dir = tmp_path / "bundled-fonts"
+    font_dir.mkdir()
+    family = fonts_module.DEFAULT_FONT_FAMILY
+    file_name = fonts_module.BUNDLED_FONTS[family].file_name
+    shutil.copyfile(found, font_dir / file_name)
+    (font_dir / fonts_module.LICENSE_FILE_NAME).write_text("test licence", encoding="utf-8")
+    entry = fonts_module.BundledFont(family, file_name, _sha256_file(font_dir / file_name))
+    monkeypatch.setattr(fonts_module, "FONTS_DIR", font_dir)
+    monkeypatch.setattr(fonts_module, "BUNDLED_FONTS", {family: entry})
+    return entry
+
+
+@pytest.fixture
+def render_spec_value():
+    from frameflow.domain.render import Transform, default_render_spec_value
+
+    value = default_render_spec_value()
+    return value.model_copy(update={"transform": Transform(target_width=180, target_height=320)})
+
+
+@pytest.fixture
+def render_ready_source(app_db, project, make_media, bundled_test_font, render_spec_value):
+    from render_fixtures import build_render_ready_source
+
+    return build_render_ready_source(
+        app_db, project, make_media("quadrants", seconds=4), spec_value=render_spec_value
+    )
+
+
+class FakeMonotonic:
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_monotonic():
+    return FakeMonotonic()
+
+
+@pytest.fixture
+def fake_handlers():
+    from frameflow.domain.enums import JobKind
+    from frameflow.jobs.handlers import HandlerOutcome
+
+    return {kind: (lambda ctx: HandlerOutcome("completed")) for kind in JobKind}
+
+
+@pytest.fixture
+def worker(app_db, app_data_dir, fake_handlers, fake_monotonic, frozen_clock):
+    from frameflow.jobs.worker import JobWorker
+
+    w = JobWorker(
+        app_db,
+        app_data_dir=app_data_dir,
+        resolve_handler=fake_handlers.__getitem__,
+        clock=frozen_clock,
+        monotonic=fake_monotonic,
+    )
+    yield w
+    w.stop(timeout_s=5)
+
+
+@pytest.fixture
+def render_runtime(ffmpeg_tools):
+    from frameflow.errors import FfmpegUnavailable
+    from frameflow.media.render.encoder import EncoderChoice, ffmpeg_version
+    from frameflow.media.render.execute import RenderRuntime
+
+    try:
+        version = ffmpeg_version(ffmpeg_tools)
+    except FfmpegUnavailable:
+        pytest.skip("FFmpeg >= 7 not available")
+    return RenderRuntime(
+        tools=ffmpeg_tools,
+        encoder=EncoderChoice(name="libx264", hardware=False),
+        ffmpeg_version=version,
+    )
+
+
+@pytest.fixture
+def full_render(render_runtime):
+    """Skip (with the reason) when this FFmpeg build lacks libass/freetype render filters."""
+    from frameflow.media.render.encoder import missing_render_filters
+
+    missing = [
+        f for f in missing_render_filters(render_runtime.tools) if f in ("subtitles", "drawtext")
+    ]
+    if missing:
+        pytest.skip(
+            "FFmpeg build lacks render filters "
+            + ", ".join(missing)
+            + "; set FRAMEFLOW_FFMPEG_DIR to a full build (e.g. /opt/homebrew/opt/ffmpeg-full/bin)"
+        )
+    return render_runtime
+
+
+@pytest.fixture
+def worker_with_render(worker, fake_handlers, render_runtime):
+    from frameflow.media.render.handlers import make_preview_render_handler, make_render_handler
+
+    fake_handlers["render"] = make_render_handler(render_runtime)
+    fake_handlers["preview_render"] = make_preview_render_handler(render_runtime)
+    return worker
