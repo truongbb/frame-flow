@@ -37,13 +37,11 @@ export function AudioInspector({
         <select
           value={audio.music_mode}
           onChange={(e) =>
-            store
-              .getState()
-              .apply((d) =>
-                updateAudio(d, {
-                  music_mode: e.target.value as typeof audio.music_mode,
-                }),
-              )
+            store.getState().apply((d) =>
+              updateAudio(d, {
+                music_mode: e.target.value as typeof audio.music_mode,
+              }),
+            )
           }
         >
           <option value="original">Original</option>
