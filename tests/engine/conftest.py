@@ -811,3 +811,48 @@ def make_media(tmp_path_factory):
         return cache[key]
 
     return make
+
+
+@pytest.fixture
+def bundled_test_font(tmp_path, monkeypatch):
+    """Stand in for the unshipped Noto Sans (M5 font blocker) with an installed TrueType font.
+
+    The registry entry keeps the family name; only its bytes and pinned hash come from the
+    local font, so the render pipeline exercises the same copy/pin/verify path.
+    """
+    import shutil
+
+    from frameflow.domain.hashing import sha256_file as _sha256_file
+    from frameflow.media.render import fonts as fonts_module
+    from render_fixtures import find_test_font
+
+    found = find_test_font()
+    if found is None:
+        pytest.skip("No TrueType font installed to stand in for the bundled font")
+    font_dir = tmp_path / "bundled-fonts"
+    font_dir.mkdir()
+    family = fonts_module.DEFAULT_FONT_FAMILY
+    file_name = fonts_module.BUNDLED_FONTS[family].file_name
+    shutil.copyfile(found, font_dir / file_name)
+    (font_dir / fonts_module.LICENSE_FILE_NAME).write_text("test licence", encoding="utf-8")
+    entry = fonts_module.BundledFont(family, file_name, _sha256_file(font_dir / file_name))
+    monkeypatch.setattr(fonts_module, "FONTS_DIR", font_dir)
+    monkeypatch.setattr(fonts_module, "BUNDLED_FONTS", {family: entry})
+    return entry
+
+
+@pytest.fixture
+def render_spec_value():
+    from frameflow.domain.render import Transform, default_render_spec_value
+
+    value = default_render_spec_value()
+    return value.model_copy(update={"transform": Transform(target_width=180, target_height=320)})
+
+
+@pytest.fixture
+def render_ready_source(app_db, project, make_media, bundled_test_font, render_spec_value):
+    from render_fixtures import build_render_ready_source
+
+    return build_render_ready_source(
+        app_db, project, make_media("quadrants", seconds=4), spec_value=render_spec_value
+    )
