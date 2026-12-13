@@ -8,10 +8,22 @@ from fastapi import APIRouter, File, Response, UploadFile
 
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.schemas.localization import (
+    ProviderCredentialPut,
+    ProviderCredentialState,
+    ProviderSettingsPut,
+    ProviderSettingsResponse,
+)
 from frameflow.api.schemas.tools import SourceCredentialView
 from frameflow.db.repositories.source_credentials import get_source_credential
 from frameflow.domain.credentials import SourceCredential
 from frameflow.domain.enums import Platform
+from frameflow.media.localization.provider_settings import (
+    delete_provider_credential,
+    provider_settings_view,
+    put_provider_credential,
+    replace_provider_settings,
+)
 from frameflow.media.sources.credentials import MAX_COOKIE_FILE_BYTES
 from frameflow.media.sources.services import get_source_services
 
@@ -63,3 +75,41 @@ def put_credential(
 def delete_credential(platform: CookiePlatform, ctx: ContextDep) -> Response:
     get_source_services(ctx).credentials.delete(Platform(platform))
     return Response(status_code=204)
+
+
+# --- M4: translation/TTS providers ------------------------------------------------------
+
+
+@router.get(
+    "/settings/providers", response_model=ProviderSettingsResponse, responses=ERROR_RESPONSES
+)
+def get_providers(ctx: ContextDep) -> ProviderSettingsResponse:
+    return provider_settings_view(ctx)
+
+
+@router.put(
+    "/settings/providers", response_model=ProviderSettingsResponse, responses=ERROR_RESPONSES
+)
+def put_providers(body: ProviderSettingsPut, ctx: ContextDep) -> ProviderSettingsResponse:
+    replace_provider_settings(ctx, body)
+    return provider_settings_view(ctx)
+
+
+@router.put(
+    "/settings/providers/{provider_id}/credential",
+    response_model=ProviderCredentialState,
+    responses=ERROR_RESPONSES,
+)
+def put_provider_key(
+    provider_id: str, body: ProviderCredentialPut, ctx: ContextDep
+) -> ProviderCredentialState:
+    return put_provider_credential(ctx, provider_id, body.value.get_secret_value())
+
+
+@router.delete(
+    "/settings/providers/{provider_id}/credential",
+    response_model=ProviderCredentialState,
+    responses=ERROR_RESPONSES,
+)
+def delete_provider_key(provider_id: str, ctx: ContextDep) -> ProviderCredentialState:
+    return delete_provider_credential(ctx, provider_id)

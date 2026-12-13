@@ -52,6 +52,8 @@ class TranslationProfile(DomainModel):
     model: str = "default"
     prompt_revision: PositiveMs = 1
     glossary: dict[str, str] = Field(default_factory=dict)
+    # M4: Vietnamese syllables per second for the translation length budget (heuristic).
+    speaking_rate_sps: Annotated[float, Field(ge=2.0, le=8.0, allow_inf_nan=False)] = 4.5
 
 
 class FittingOptions(DomainModel):

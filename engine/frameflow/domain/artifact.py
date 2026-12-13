@@ -36,3 +36,6 @@ class VoiceArtifact(DomainModel):
     duration_ms: Ms
     status: VoiceArtifactStatusField
     created_at: UtcTimestamp
+    # M4: unresolved overflow after fitting (render blocked) and the serialized fit plan.
+    overflow_ms: Ms = 0
+    fit: dict[str, object] | None = None

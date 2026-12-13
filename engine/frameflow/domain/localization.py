@@ -1,0 +1,59 @@
+"""M4 localization domain: provider configuration and translate/tts job inputs."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated, Literal, Self
+
+from pydantic import Field, model_validator
+
+from frameflow.domain.types import DomainModel, Sha256Hex, UtcTimestamp, UUIDStr
+
+
+class ProviderRole(StrEnum):
+    translation = "translation"
+    tts = "tts"
+
+
+ProviderRoleField = Annotated[ProviderRole, Field(strict=False)]
+
+
+class ProviderConfig(DomainModel):
+    """Non-secret provider settings; the key lives in the OS keychain (R10)."""
+
+    provider_id: str
+    role: ProviderRoleField
+    adapter: str
+    model: str | None
+    options: dict[str, str] = Field(default_factory=dict)
+    updated_at: UtcTimestamp
+
+
+DEFAULT_MODEL_SENTINEL = "default"
+
+
+def effective_model(selected: str | None, config_model: str | None) -> str | None:
+    """A source/preset model selection wins over the provider-level default model."""
+    if selected and selected != DEFAULT_MODEL_SENTINEL:
+        return selected
+    return config_model
+
+
+class SegmentRef(DomainModel):
+    segment_id: UUIDStr
+    content_hash: Sha256Hex
+
+
+class LocalizationJobInput(DomainModel):
+    """Stored in jobs.input_json through set_job_input / get_job_input (R3)."""
+
+    kind: Literal["translate", "tts"]
+    source_video_id: UUIDStr
+    scope: Literal["explicit", "auto"]
+    segment_refs: list[SegmentRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        if self.scope == "auto" and self.segment_refs:
+            raise ValueError("Auto scope carries no segment references")
+        return self
