@@ -7,7 +7,7 @@ only its head is enqueued. M1's ``transition_job`` enqueues the next job on ``co
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -200,6 +200,7 @@ def render_ready_sources(
     batch_id: str,
     renderer: Mapping[str, str],
     source_ids: Sequence[str] | None = None,
+    after_commit: Callable[[], None] | None = None,
 ) -> list[RenderReadyItem]:
     """One final render per ready source; a dependency failure never aborts the others."""
     conn = db.connection()
@@ -238,6 +239,8 @@ def render_ready_sources(
                     renderer=renderer,
                 )
                 refresh_batch_status(tx, batch.id)
+                if after_commit is not None:
+                    tx.after_commit(after_commit)
             items.append(RenderReadyItem(sid, snapshot.id, job.id, None, []))
         except DependenciesStale as exc:
             raw = (exc.details or {}).get("affected_ids", [])

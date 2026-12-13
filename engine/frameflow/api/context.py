@@ -11,6 +11,8 @@ from frameflow.jobs.events import EventPublisher
 from frameflow.security.keystore import KeyringKeyStore, KeyStore
 
 if TYPE_CHECKING:
+    from frameflow.jobs.lock import WorkerLock
+    from frameflow.jobs.worker import JobWorker
     from frameflow.media.models.registry import ModelRegistry
 
 
@@ -25,3 +27,6 @@ class AppContext:
     # Typed as SourceServices once frameflow.media.sources exists (M2 Task 7).
     source_services: object | None = None
     model_registry: ModelRegistry | None = None
+    # M5: the single job worker and the app-data lock it runs under (None when not held).
+    worker: JobWorker | None = None
+    worker_lock: WorkerLock | None = None
