@@ -34,6 +34,21 @@ describe("sidecar gate", () => {
     renderApp({ route: "/", sidecar });
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("Engine version mismatch (expected API 1, got 99). Reinstall FrameFlow."));
   });
+  it("keeps routed content mounted while the engine is unavailable", async () => {
+    useConnectionStore.getState().reset();
+    const sidecar = createFakeSidecar({ state: "ready", port: 5000 });
+    const api = createMockApi().on("GET", "/settings/providers", { providers: [] }).on("GET", "/models", { models: [] });
+    const { user } = renderApp({ route: "/presets/new", sidecar, api });
+    const name = await screen.findByLabelText("Name", { selector: "input" });
+    await user.type(name, "Draft kept");
+    act(() => sidecar.setState({ state: "unavailable", reason: "crashed", exit_code: 1, stderr_tail: [] }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Engine stopped");
+    expect(name.closest("[inert]")).not.toBeNull();
+    act(() => sidecar.setState({ state: "ready", port: 5000 }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByLabelText("Name", { selector: "input" })).toBe(name);
+    expect(name).toHaveValue("Draft kept");
+  });
   it("bumps generation and builds a new client when port or token changes", async () => {
     useConnectionStore.getState().reset();
     const sidecar = createFakeSidecar({ state: "ready", port: 5000 }, { token: "a" });

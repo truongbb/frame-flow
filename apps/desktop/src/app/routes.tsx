@@ -6,6 +6,8 @@ import { SettingsPlaceholder } from "./SettingsPlaceholder";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
+import { PresetsPage } from "@/features/presets/PresetsPage";
+import { PresetEditor } from "@/features/presets/PresetEditor";
 
 export { paths } from "./paths";
 
@@ -42,8 +44,8 @@ function GatedRoutes() {
   return <Routes>
     <Route path="/" element={<ProjectsPage />} />
     <Route path="/projects/:projectId/*" element={<ProjectRoutes />} />
-    <Route path="/presets" element={<NotBuilt title="Presets" />} />
-    <Route path="/presets/:presetId" element={<NotBuilt title="Preset" />} />
+    <Route path="/presets" element={<PresetsPage />} />
+    <Route path="/presets/:presetId" element={<PresetEditor />} />
     <Route path="/settings" element={<SettingsPlaceholder />} />
     <Route path="*" element={<NotBuilt title="Page not found" />} />
   </Routes>;

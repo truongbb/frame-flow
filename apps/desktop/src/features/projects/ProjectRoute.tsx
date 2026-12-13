@@ -24,7 +24,6 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
     });
     return () => { cancelled = true; };
   }, [api, projectId, generation]);
-  useEffect(() => () => useProjectStore.getState().clear(), []);
   if (status === "missing") return <div className="empty-state"><h3>Project not found</h3><p>It may have been removed.</p><Link className="button secondary" to={paths.projects}>Back to Projects</Link></div>;
   if (status === "error") return <ErrorBanner error={error} onRetry={() => void useProjectStore.getState().open(api, projectId)} />;
   // While a reload for a new connection generation is in flight, keep the already-open project's routes mounted.

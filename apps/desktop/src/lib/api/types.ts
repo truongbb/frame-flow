@@ -57,6 +57,9 @@ export type ExtractionStatus = S["ExtractionStatus"];
 export type Platform = S["Platform"];
 export type NormalizedRect = S["NormalizedRect"];
 export type ErrorEnvelope = S["ErrorEnvelope"];
+export type AutoRunUntil = S["AutoRunUntil"];
+export type SeparationPolicy = S["SeparationPolicy"];
+export type CropPreset = S["CropPreset"];
 
 // Owner schemas not generated yet at base 32e7d2c (see pending-owner-types.ts; each is marked TODO(M4)/TODO(M5)).
 export type {
