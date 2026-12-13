@@ -31,7 +31,12 @@ def _audio_filters(
     if source_start_ms > 0:
         filters = f"asetpts=PTS-STARTPTS,adelay={source_start_ms}:all=1"
     elif source_start_ms < 0:
-        filters = f"atrim=start={abs(source_start_ms) / 1000:.3f},asetpts=PTS-STARTPTS"
+        # atrim works on timestamps: rebase first so the pre-roll is measured from this
+        # stream's own first sample even when another stream starts earlier in the file.
+        filters = (
+            f"asetpts=PTS-STARTPTS,atrim=start={abs(source_start_ms) / 1000:.3f},"
+            "asetpts=PTS-STARTPTS"
+        )
     else:
         filters = "asetpts=PTS-STARTPTS"
     if source_duration_ms is not None:

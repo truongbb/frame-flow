@@ -1,3 +1,6 @@
+import array
+import subprocess
+import wave
 from pathlib import Path
 
 import pytest
@@ -152,3 +155,65 @@ def test_extract_wav_is_source_aligned_and_exact_length(ffmpeg_tools, tmp_path, 
         source_duration_ms=1500,
     )
     assert wav_info(out) == WavInfo(16000, 1, 24000)
+
+
+@pytest.mark.requires_ffmpeg
+def test_extract_wav_drops_pre_roll_for_negative_source_offset(ffmpeg_tools, tmp_path):
+    # Selected audio starts at 0.5 s with a 0.5 s tone (pre-roll) and video at 1.0 s, while a
+    # second audio track starts at 0 s so the file start time is 0: the audio frame aligned
+    # with video zero must still be silent.
+    clip = tmp_path / "preroll.mkv"
+    subprocess.run(
+        [
+            str(ffmpeg_tools.ffmpeg),
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-itsoffset",
+            "1.0",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:r=25:d=2",
+            "-itsoffset",
+            "0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=0.5,apad=whole_dur=2.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono:d=2.5",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "pcm_s16le",
+            str(clip),
+        ],
+        check=True,
+    )
+    probe = probe_media(ffmpeg_tools.ffprobe, clip, run=plain_run)
+    offset = probe.audio[0].source_start_ms
+    assert offset == -500
+    out = extract_wav(
+        ffmpeg_tools.ffmpeg,
+        plain_run,
+        clip,
+        tmp_path / "o.wav",
+        audio_index=0,
+        sample_rate=16000,
+        channels=1,
+        source_start_ms=offset,
+        source_duration_ms=1000,
+    )
+    with wave.open(str(out), "rb") as w:
+        head = array.array("h", w.readframes(4000))  # first 250 ms
+    assert max(abs(s) for s in head) < 50
