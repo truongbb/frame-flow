@@ -459,3 +459,63 @@ def test_unexpected_error_marks_source_failed_and_reraises(
         handle_download(job_context(download_job(src)), services=source_services)
     s = get_source_video(app_db.connection(), src.id)
     assert (s.source_status, s.error_code) == ("failed", "INTERNAL_ERROR")
+
+
+@pytest.mark.requires_ffmpeg
+def test_failure_after_promotion_commit_keeps_registered_files(
+    app_db, synthetic_media, source_services, job_context, local_source, download_job, project_root
+):
+    src = local_source(synthetic_media["h264_mp4"])
+    ctx = job_context(download_job(src))
+    real_progress = ctx.progress
+
+    def cancel_on_final_checkpoint(fraction, message):
+        if message == "Source ready":
+            raise JobCancelled()
+        return real_progress(fraction, message)
+
+    ctx.progress = cancel_on_final_checkpoint
+    with pytest.raises(JobCancelled):
+        handle_download(ctx, services=source_services)
+    s = get_source_video(app_db.connection(), src.id)
+    assert s.source_status == "downloaded"
+    assert (project_root / s.source_path).is_file()
+    assert (project_root / s.thumbnail_path).is_file()
+
+
+@pytest.mark.requires_ffmpeg
+def test_stale_cancelled_attempt_does_not_reset_a_newer_attempts_source_status(
+    app_db,
+    synthetic_media,
+    source_services,
+    job_context,
+    url_source,
+    download_job,
+    fake_ytdlp,
+):
+    from frameflow.db.repositories.sources import update_source_video
+    from frameflow.jobs.service import retry_job, start_attempt
+
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(
+        src.source_ref,
+        inspect={"info": {"id": "BV1GJ411x7h7"}},
+        download={"media": str(synthetic_media["h264_mp4"])},
+    )
+    ctx = job_context(download_job(src))
+
+    def cancel_and_restart(argv):
+        if "-o" not in argv:
+            return
+        with app_db.transaction() as tx:
+            cancel_job(tx, ctx.job.id)
+        with app_db.transaction() as tx:
+            retry_job(tx, ctx.job.id, acknowledge_possible_charge=False)
+            start_attempt(tx, ctx.job.id)
+            update_source_video(tx, src.id, source_status="downloading", error_code=None)
+        ctx.cancel.cancel()
+
+    ctx.before_subprocess = cancel_and_restart
+    with pytest.raises(JobCancelled):
+        handle_download(ctx, services=source_services)
+    assert get_source_video(app_db.connection(), src.id).source_status == "downloading"
