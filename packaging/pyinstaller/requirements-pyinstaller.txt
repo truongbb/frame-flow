@@ -1,0 +1,3 @@
+# Pending Phase-0 packaging decision. Generate the complete dependency closure
+# with uv pip compile --generate-hashes before choosing PyInstaller.
+pyinstaller==UNVERIFIED

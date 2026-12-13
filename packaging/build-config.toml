@@ -1,0 +1,10 @@
+[runtime]
+mechanism = "undecided"
+decision_ref = ""
+extras = []
+
+[targets.aarch64-apple-darwin]
+uv_extra_args = []
+
+[targets.x86_64-pc-windows-msvc]
+uv_extra_args = []
