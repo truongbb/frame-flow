@@ -128,6 +128,10 @@ class AudioSource:
     input_index: int
     volume: float
     role: Literal["original", "background", "vocals", "voice", "silence"]
+    # Absolute stream index inside the input (None = its first audio stream) and the
+    # signed offset of that stream from source time zero (the selected video start).
+    stream_index: int | None = None
+    start_offset_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,7 @@ class RenderPlan:
     source_duration_ms: int
     expected_duration_ms: int
     preview: bool
+    video_stream_index: int = 0  # absolute index of the probe-selected video stream
 
 
 def _seconds(ms: int) -> str:
@@ -187,7 +192,16 @@ def build_render_plan(
     music: list[AudioSource] = []
     if mode == "original":
         if probe.audio:
-            music.append(AudioSource(0, mix.original_volume, "original"))
+            original = probe.audio[0]
+            music.append(
+                AudioSource(
+                    0,
+                    mix.original_volume,
+                    "original",
+                    stream_index=original.index,
+                    start_offset_ms=original.source_start_ms,
+                )
+            )
         else:
             silence = add_input(
                 [
@@ -271,6 +285,7 @@ def build_render_plan(
         source_duration_ms=duration_ms,
         expected_duration_ms=to_output_ms(duration_ms, speed),
         preview=preview,
+        video_stream_index=probe.video.index,
     )
 
 
@@ -306,7 +321,8 @@ def _even_aligned(r: PixelRect, frame_w: int, frame_h: int) -> PixelRect:
 
 def _video_graph(plan: RenderPlan) -> list[str]:
     chains: list[str] = []
-    current = "[0:v:0]"
+    # Source time zero is the selected video stream's first frame (attached artwork skipped).
+    current = f"[0:{plan.video_stream_index}]"
     counter = 0
     frame_w = frame_h = 0
 
@@ -325,6 +341,7 @@ def _video_graph(plan: RenderPlan) -> list[str]:
         if isinstance(step, OrientationStep):
             # FFmpeg's default input autorotation applies the display matrix.
             frame_w, frame_h = step.display_w, step.display_h
+            push("setpts=PTS-STARTPTS")
             continue
         if isinstance(step, MaskStep):
             r = step.rect
@@ -386,6 +403,15 @@ def _video_graph(plan: RenderPlan) -> list[str]:
     return chains
 
 
+def _align_audio(start_offset_ms: int) -> str:
+    """Move an audio stream onto source time (same rule as ``media/audio.py``)."""
+    if start_offset_ms > 0:
+        return f"asetpts=PTS-STARTPTS,adelay={start_offset_ms}:all=1"
+    if start_offset_ms < 0:
+        return f"atrim=start={abs(start_offset_ms) / 1000:.3f},asetpts=PTS-STARTPTS"
+    return "asetpts=PTS-STARTPTS"
+
+
 def _audio_graph(plan: RenderPlan) -> list[str]:
     if not plan.audio_sources:
         raise ValueError("A render needs at least one audio source")
@@ -393,8 +419,10 @@ def _audio_graph(plan: RenderPlan) -> list[str]:
     chains = []
     labels = []
     for i, source in enumerate(plan.audio_sources):
+        stream = "a:0" if source.stream_index is None else str(source.stream_index)
         chains.append(
-            f"[{source.input_index}:a:0]aformat=sample_rates={SAMPLE_RATE}"
+            f"[{source.input_index}:{stream}]{_align_audio(source.start_offset_ms)},"
+            f"aformat=sample_rates={SAMPLE_RATE}"
             f":channel_layouts=stereo,volume={_num(source.volume)},apad,"
             f"atrim=duration={seconds}[a{i}]"
         )

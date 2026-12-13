@@ -310,7 +310,7 @@ def test_plain_plan_has_no_optional_steps(make_snapshot_body, probe_320x240, inp
     plan = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=False)
     assert plan_step_names(plan) == ["orientation", "scale_pad"]
     g = graph_of(compile_plan(plan))
-    assert "setpts" not in g and "atempo" not in g and "subtitles" not in g
+    assert "setpts=PTS/" not in g and "atempo" not in g and "subtitles" not in g
 
 
 def test_compiled_graph_orders_filters_and_applies_speed_once(
@@ -337,7 +337,7 @@ def test_compiled_graph_orders_filters_and_applies_speed_once(
         found = g.find(token, position)
         assert found >= position, token
         position = found
-    assert g.count("setpts=") == 1 and g.count("atempo=2") == 1
+    assert g.count("setpts=PTS/") == 1 and g.count("atempo=2") == 1
     assert "-n" in argv and "-y" not in argv and argv[-1] == "render.partial.mp4"
     assert argv[argv.index("-progress") + 1] == "progress.txt"
     assert g.endswith("[aout]") and "[vout]" in g
@@ -526,7 +526,7 @@ def test_preview_uses_full_resolution_ass_then_downscales_without_rewrap(
     )
     argv = compile_plan(preview)
     g = graph_of(argv)
-    assert g.index("drawtext=") < g.index("scale=360:640") < g.index("setpts=")
+    assert g.index("drawtext=") < g.index("scale=360:640") < g.index("setpts=PTS/")
     assert argv[argv.index("-b:a") + 1] == "96k" and "veryfast" in argv
 
 
@@ -769,3 +769,68 @@ def test_crops_are_exact_and_blur_region_is_even_aligned(make_snapshot_body, inp
     assert "crop=66:50:32:24:exact=1,gblur" in g and "overlay=x=32:y=24" in g
     crop = next(s for s in plan.video_steps if type(s).__name__ == "CropStep")
     assert f"crop={crop.rect.w}:{crop.rect.h}:{crop.rect.x}:{crop.rect.y}:exact=1" in g
+
+
+def test_graph_uses_probe_selected_video_and_audio_streams(make_snapshot_body, inputs_all):
+    probe = MediaProbe(
+        format_names=("mov",),
+        duration_ms=6_000,
+        video=VideoStreamInfo(1, "h264", "yuv420p", 320, 240, 0, 25.0),  # stream 0 = cover art
+        audio=(AudioStreamInfo(2, "aac", 48_000, 2, source_start_ms=2_000),),
+        subtitle_stream_count=0,
+    )
+    plan = build_render_plan(make_snapshot_body(), probe=probe, inputs=inputs_all, preview=False)
+    g = graph_of(compile_plan(plan))
+    assert g.startswith("[0:1]setpts=PTS-STARTPTS") and "[0:v:0]" not in g
+    assert "[0:2]asetpts=PTS-STARTPTS,adelay=2000:all=1,aformat=" in g
+    assert "[1:a:0]asetpts=PTS-STARTPTS,aformat=" in g  # voice track
+    early = replace(probe, audio=(AudioStreamInfo(2, "aac", 48_000, 2, source_start_ms=-250),))
+    plan = build_render_plan(make_snapshot_body(), probe=early, inputs=inputs_all, preview=False)
+    assert "[0:2]atrim=start=0.250,asetpts=PTS-STARTPTS,aformat=" in graph_of(compile_plan(plan))
+
+
+@pytest.mark.requires_ffmpeg
+def test_late_source_audio_is_aligned_to_source_time(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    from media_helpers import generate
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    generate(
+        str(ffmpeg),
+        tmp_path / "source.mp4",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=25:duration=3",
+        "-itsoffset",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=2",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+    )
+    probe = probe_media(ffprobe, tmp_path / "source.mp4", plain_run)
+    assert probe.audio[0].source_start_ms >= 900
+    (tmp_path / "voice.wav").write_bytes(make_media("tone", seconds=3.0))
+    plan = build_render_plan(make_snapshot_body(), probe=probe, inputs=make_inputs(), preview=False)
+    argv = compile_plan(plan, ffmpeg=ffmpeg)
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+
+    cp = run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=50, cwd=tmp_path)
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    out = probe_media(ffprobe, tmp_path / "render.partial.mp4", plain_run)
+    assert abs(out.duration_ms - 3_000) <= 100
+    assert abs(out.audio[0].source_start_ms) <= 50
+    assert out.audio[0].duration_ms is None or abs(out.audio[0].duration_ms - 3_000) <= 100
