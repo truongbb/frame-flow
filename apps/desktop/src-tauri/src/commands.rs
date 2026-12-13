@@ -1,6 +1,6 @@
 use crate::{
     desktop_settings::{self, DesktopSettings},
-    sidecar::SidecarConfig,
+    sidecar::{AppPaths, SidecarConfig},
 };
 use crate::{
     media_scope::{grant_file, validate_reveal_target},
@@ -12,12 +12,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex as AsyncMutex;
-#[derive(Clone)]
-pub struct DesktopPaths {
-    pub resource_dir: PathBuf,
-    pub app_data_dir: PathBuf,
-    pub app_local_data_dir: PathBuf,
-}
+pub type DesktopPaths = AppPaths;
 pub struct DesktopControl {
     pub paths: DesktopPaths,
     pub settings: std::sync::Mutex<DesktopSettings>,
@@ -151,13 +146,7 @@ pub async fn set_models_dir(
         ));
         c
     } else {
-        SidecarConfig::bundled(
-            control.paths.resource_dir.clone(),
-            control.paths.app_data_dir.clone(),
-            control.paths.app_local_data_dir.clone(),
-            &next,
-        )
-        .map_err(|e| e.to_string())?
+        SidecarConfig::bundled(&control.paths, &next).map_err(|e| e.to_string())?
     };
     let previous_config = manager.config();
     desktop_settings::save_desktop_settings(&control.paths.app_data_dir, &next)

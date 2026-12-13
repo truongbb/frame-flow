@@ -5,7 +5,7 @@ pub mod process_tree;
 pub mod runtime_manifest;
 pub mod sidecar;
 
-use sidecar::{SidecarConfig, SidecarManager};
+use sidecar::{AppPaths, SidecarConfig, SidecarManager};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -26,7 +26,7 @@ pub fn run() {
             commands::set_models_dir
         ])
         .setup(|app| {
-            let paths = commands::DesktopPaths {
+            let paths = AppPaths {
                 resource_dir: app.path().resource_dir()?,
                 app_data_dir: app.path().app_data_dir()?,
                 app_local_data_dir: app.path().app_local_data_dir()?,
@@ -45,12 +45,7 @@ pub fn run() {
                     ));
                     Ok(c)
                 } else {
-                    SidecarConfig::bundled(
-                        paths.resource_dir.clone(),
-                        paths.app_data_dir.clone(),
-                        paths.app_local_data_dir.clone(),
-                        &settings,
-                    )
+                    SidecarConfig::bundled(&paths, &settings)
                 };
             let failure = configured.as_ref().err().cloned();
             let config = configured.unwrap_or(
