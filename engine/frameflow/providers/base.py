@@ -65,6 +65,14 @@ class TranslationResponse(DomainModel):
     model_reported: str | None
 
 
+class ReferenceVoice(DomainModel):
+    """A frozen project reference voice (24 kHz mono PCM16 WAV) and its verbatim transcript."""
+
+    path: str
+    sha256: Sha256Hex
+    transcript: str
+
+
 class TTSRequest(DomainModel):
     provider_id: str
     adapter: str
@@ -73,6 +81,8 @@ class TTSRequest(DomainModel):
     voice_id: str
     language: Literal["vi-VN"] = "vi-VN"
     text: str
+    # Voice-cloning adapters only; resolved by the handler from the source's frozen settings.
+    reference: ReferenceVoice | None = None
 
 
 class TTSAudio(DomainModel):

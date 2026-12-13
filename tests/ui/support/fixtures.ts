@@ -95,14 +95,14 @@ export const fx = {
   providerView: (o?: DeepPartial<ProviderSettingsView>): ProviderSettingsView => merge<ProviderSettingsView>({
     provider_id: "llm-test", role: "translation", adapter: "fake_llm", model: "m1", options: {}, unit_price: 0.01, daily_cap: 5,
     billing_unit: "1k_tokens", key_present: true, usage_today: 0,
-    capabilities: { role: "translation", billing_unit: "1k_tokens", supports_idempotency_key: false, option_keys: [], default_model: "m-default", voices: [], max_segments_per_request: 30 },
+    capabilities: { role: "translation", billing_unit: "1k_tokens", supports_idempotency_key: false, option_keys: [], default_model: "m-default", voices: [], max_segments_per_request: 30, local: false, requires_key: true, requires_reference: false },
   }, o),
   providers: (o?: DeepPartial<ProviderSettingsResponse>): ProviderSettingsResponse => merge<ProviderSettingsResponse>({
     providers: [
       fx.providerView(),
       fx.providerView({ provider_id: "tts-test", role: "tts", adapter: "fake_tts", model: null, billing_unit: "1k_chars",
         capabilities: { role: "tts", billing_unit: "1k_chars", supports_idempotency_key: false, option_keys: [], default_model: "tts-default",
-          voices: [{ voice_id: "vi-test-1", label: "Vietnamese 1", gender: "female" }, { voice_id: "vi-test-2", label: "Vietnamese 2", gender: "male" }], max_segments_per_request: null } }),
+          voices: [{ voice_id: "vi-test-1", label: "Vietnamese 1", gender: "female" }, { voice_id: "vi-test-2", label: "Vietnamese 2", gender: "male" }], max_segments_per_request: null, local: false, requires_key: true, requires_reference: false } }),
     ],
   }, o),
   tools: (o?: DeepPartial<ToolsState>): ToolsState => merge<ToolsState>({ ytdlp: { active: { id: "t-a", version: "2026.10.01", sha256: "x", installed_at: T0, is_active: true }, previous: null, installs: [], update_job: null } }, o),

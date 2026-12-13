@@ -245,6 +245,7 @@ def test_install_localization_default_runtime_uses_app_keystore(app_context, key
         "anthropic_structured",
         "azure_tts",
         "ollama_local",
+        "f5_local",
     }
 
 

@@ -18,7 +18,11 @@ from typing import Any
 
 from frameflow.db.connection import Transaction
 from frameflow.db.editor_revision import attach_segment_result
-from frameflow.db.repositories.artifacts import insert_artifact, mark_artifacts_stale
+from frameflow.db.repositories.artifacts import (
+    get_artifact_for_project,
+    insert_artifact,
+    mark_artifacts_stale,
+)
 from frameflow.db.repositories.localization import (
     find_ready_artifact,
     find_voice_artifact,
@@ -52,6 +56,7 @@ from frameflow.domain.segment import Segment, SegmentResultUpdate
 from frameflow.domain.types import new_id
 from frameflow.domain.voice_track import voice_track_config_hash
 from frameflow.errors import (
+    ArtifactMissing,
     DependenciesStale,
     ErrorCode,
     FrameFlowError,
@@ -104,7 +109,14 @@ from frameflow.media.localization.wav import (
     wav_duration_ms,
     write_fitted,
 )
-from frameflow.providers.base import TranslationRequest, Translator, TTSProvider, TTSRequest
+from frameflow.media.tts_local.identity import synthesis_identity
+from frameflow.providers.base import (
+    ReferenceVoice,
+    TranslationRequest,
+    Translator,
+    TTSProvider,
+    TTSRequest,
+)
 from frameflow.providers.errors import (
     ProviderNotConfigured,
     ProviderOutcomeUnknown,
@@ -206,6 +218,8 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
         "synth_ids": synth,
         "skipped_ids": skipped,
         "translation_digest": translation_digest,
+        # Recorded for audit; keys recompute it from the frozen settings and static catalog.
+        "synthesis_identity": synthesis_identity(voice_config, settings.voice),
     }
 
 
@@ -364,6 +378,7 @@ class _TtsJob:
             options=dict(self.run.voice_config.options),
             voice_id=self.run.settings.voice.voice_id,
             text=text,
+            reference=self._reference(),
         )
         if is_local_config(self.run.voice_config):
             return self._synthesize_local(seg, request, rk, tts)
@@ -416,6 +431,26 @@ class _TtsJob:
                     response_hash=call.value.body_sha256,
                 )
         return artifact
+
+    def _reference(self) -> ReferenceVoice | None:
+        """The source's frozen project reference voice (never the preset library)."""
+        voice = self.run.settings.voice
+        if voice.reference_artifact_id is None:
+            return None
+        assert voice.reference_sha256 is not None and voice.reference_text is not None
+        artifact = get_artifact_for_project(
+            self.db.connection(), voice.reference_artifact_id, self.project_id
+        )
+        if (
+            artifact is None
+            or artifact.kind != ArtifactKind.voice_reference
+            or artifact.sha256 != voice.reference_sha256
+        ):
+            raise ArtifactMissing("The source's reference voice is missing")
+        path = resolve_existing_project_file(self.ctx.project_root, artifact.path)
+        return ReferenceVoice(
+            path=str(path), sha256=voice.reference_sha256, transcript=voice.reference_text
+        )
 
     def _synthesize_local(
         self, seg: Segment, request: TTSRequest, rk: str, tts: TTSProvider

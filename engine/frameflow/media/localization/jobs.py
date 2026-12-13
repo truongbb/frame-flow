@@ -106,6 +106,9 @@ def install_localization(ctx: AppContext) -> None:
 
     seed_default_providers(ctx.db)
     install_local_resources()
+    from frameflow.providers.tts_f5 import F5Runtime, configure_f5_runtime
+
+    configure_f5_runtime(F5Runtime(models=ctx.model_registry))
     from frameflow.jobs.handlers import RECOVERY_HOOKS
 
     if sweep_ollama_aliases not in RECOVERY_HOOKS:

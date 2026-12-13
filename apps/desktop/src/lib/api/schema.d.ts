@@ -1714,7 +1714,7 @@ export interface components {
              * Area
              * @enum {string}
              */
-            area: "ocr" | "asr" | "separation";
+            area: "ocr" | "asr" | "separation" | "tts";
             /** Backend */
             backend: string;
             /** Default */
@@ -2605,6 +2605,14 @@ export interface components {
              * @default f5
              */
             provider: string;
+            /** Reference Artifact Id */
+            reference_artifact_id?: string | null;
+            /** Reference Asset Id */
+            reference_asset_id?: string | null;
+            /** Reference Sha256 */
+            reference_sha256?: string | null;
+            /** Reference Text */
+            reference_text?: string | null;
             /**
              * Voice Id
              * @default default

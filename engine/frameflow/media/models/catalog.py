@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-ModelArea = Literal["ocr", "asr", "separation"]
+ModelArea = Literal["ocr", "asr", "separation", "tts"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,15 @@ class ModelSpec:
 
 
 _RAPIDOCR = "https://huggingface.co/SWHL/RapidOCR/resolve/1cfba2e90fc938db55889873735088de210cc173"
+_F5_VIVOICE = (
+    "https://huggingface.co/hynt/F5-TTS-Vietnamese-ViVoice/resolve/"
+    "57ebac495a15cbbe7f8eff2f7e42df5320995105"
+)
+_VOCOS = (
+    "https://huggingface.co/charactr/vocos-mel-24khz/resolve/"
+    "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
+)
+F5_MODEL_ID = "f5-tts-vi-vivoice"
 _WHISPER = (
     "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/"
     "4df90f75321148c3a29a9e2351b7ddf8f5b115a8"
@@ -132,6 +141,44 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
             ),
         ),
         license="MIT (Demucs); weights licence not separately stated by torchaudio",
+        default=True,
+    ),
+    # F5-TTS Vietnamese (ViVoice fine-tune, CC-BY-NC-SA-4.0: personal, non-commercial use) with
+    # the Vocos 24 kHz mel vocoder (MIT). model_last.pt carries the EMA weights the feasibility
+    # run accepted (364/364 tensors equal); the repository's config.json is byte-identical to
+    # the accepted vocab.txt and is stored under that name. Vocos files live under vocos/.
+    ModelSpec(
+        model_id=F5_MODEL_ID,
+        area="tts",
+        backend="f5-tts",
+        version="vivoice-57ebac4",
+        files=(
+            ModelFile(
+                "model_last.pt",
+                f"{_F5_VIVOICE}/model_last.pt",
+                "b57eccca05a7b9e31d672efd6796de842208574e1fef8e068794428dd9771371",
+                1348597231,
+            ),
+            ModelFile(
+                "vocab.txt",
+                f"{_F5_VIVOICE}/config.json",
+                "031ab4b5cab593dfba597551159b7d6594f2cb6acf2fabf5897d56c3e695d2ea",
+                11337,
+            ),
+            ModelFile(
+                "vocos/pytorch_model.bin",
+                f"{_VOCOS}/pytorch_model.bin",
+                "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a",
+                54365991,
+            ),
+            ModelFile(
+                "vocos/config.yaml",
+                f"{_VOCOS}/config.yaml",
+                "da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc",
+                461,
+            ),
+        ),
+        license="CC-BY-NC-SA-4.0 (F5-TTS-Vietnamese-ViVoice weights, non-commercial); MIT (Vocos)",
         default=True,
     ),
 )

@@ -3159,7 +3159,8 @@
             "enum": [
               "ocr",
               "asr",
-              "separation"
+              "separation",
+              "tts"
             ],
             "title": "Area",
             "type": "string"
@@ -5990,6 +5991,53 @@
             "default": "f5",
             "title": "Provider",
             "type": "string"
+          },
+          "reference_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Artifact Id"
+          },
+          "reference_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Asset Id"
+          },
+          "reference_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Sha256"
+          },
+          "reference_text": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Text"
           },
           "voice_id": {
             "default": "default",

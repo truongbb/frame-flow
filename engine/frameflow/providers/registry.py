@@ -51,10 +51,11 @@ class ProviderRegistry:
 
 def default_registry() -> ProviderRegistry:
     """Paid candidates (Anthropic translation, Azure TTS) and the free local adapters."""
-    from frameflow.providers import translation_anthropic, translation_ollama, tts_azure
+    from frameflow.providers import translation_anthropic, translation_ollama, tts_azure, tts_f5
 
     registry = ProviderRegistry()
     registry.register(translation_anthropic.ANTHROPIC_ADAPTER_SPEC)
     registry.register(tts_azure.AZURE_ADAPTER_SPEC)
     registry.register(translation_ollama.OLLAMA_ADAPTER_SPEC)
+    registry.register(tts_f5.F5_ADAPTER_SPEC)
     return registry
