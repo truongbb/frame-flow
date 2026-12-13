@@ -6,6 +6,7 @@ import { SettingsPlaceholder } from "./SettingsPlaceholder";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
+import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
@@ -32,7 +33,7 @@ export function projectChildRoutes(): ReactNode {
   return <>
     <Route index element={<LibraryPage />} />
     <Route path="batches/new" element={<BatchIntakePage />} />
-    <Route path="batches/:batchId" element={<NotBuilt title="Batch" />} />
+    <Route path="batches/:batchId" element={<BatchReviewPage />} />
     <Route path="sources/:sourceId/extraction" element={<NotBuilt title="Extraction setup" />} />
     <Route path="sources/:sourceId/editor" element={<EditorRoutePlaceholder />} />
   </>;
