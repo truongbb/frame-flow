@@ -1,0 +1,169 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { BridgeProvider, type NativeBridge } from "@/app/providers";
+import {
+  SubtitleLayer,
+  type CreateSubtitleRenderer,
+  type SubtitleRenderer,
+} from "@/features/editor/preview/SubtitleLayer";
+import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
+import { draftFromState } from "@/features/editor/model";
+import { fixtureEditorState, fixturePreview } from "./fixtures";
+
+function rendererFactory() {
+  const instances: Array<
+    SubtitleRenderer & {
+      setTrack: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    }
+  > = [];
+  const create: CreateSubtitleRenderer = vi.fn(() => {
+    const renderer = {
+      setTrack: vi.fn(),
+      setTime: vi.fn(),
+      resize: vi.fn(),
+      destroy: vi.fn(),
+    };
+    instances.push(renderer);
+    return renderer;
+  });
+  return { create, instances };
+}
+
+function native(): NativeBridge {
+  return {
+    pickDirectory: async () => null,
+    pickVideoFiles: async () => [],
+    revealInFolder: async () => undefined,
+    requestMediaUrl: async (_project, artifact) => `asset://${artifact}`,
+  };
+}
+
+function bridge(children: React.ReactNode) {
+  return <BridgeProvider native={native()}>{children}</BridgeProvider>;
+}
+
+describe("subtitle preview lifecycle", () => {
+  it("creates one renderer, passes ASS and replaces the track without leaking on unmount", async () => {
+    const fake = rendererFactory();
+    const video = document.createElement("video");
+    const { rerender, unmount } = render(
+      bridge(
+        <SubtitleLayer
+          ass={"[Script Info]\nA"}
+          fonts={{ noto: "asset://font" }}
+          fallbackFont="Noto"
+          video={video}
+          box={{ x: 0, y: 0, width: 320, height: 180 }}
+          createRenderer={fake.create}
+        />,
+      ),
+    );
+    await waitFor(() => expect(fake.create).toHaveBeenCalledOnce());
+    expect(fake.create).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), {
+      ass: "[Script Info]\nA",
+      fonts: { noto: "asset://font" },
+      fallbackFont: "Noto",
+    });
+    rerender(
+      bridge(
+        <SubtitleLayer
+          ass={"[Script Info]\nB"}
+          fonts={{ noto: "asset://font" }}
+          fallbackFont="Noto"
+          video={video}
+          box={{ x: 0, y: 0, width: 320, height: 180 }}
+          createRenderer={fake.create}
+        />,
+      ),
+    );
+    await waitFor(() =>
+      expect(fake.instances[0].setTrack).toHaveBeenCalledWith(
+        "[Script Info]\nB",
+      ),
+    );
+    unmount();
+    expect(fake.instances[0].destroy).toHaveBeenCalledOnce();
+  });
+});
+
+describe("video preview composition", () => {
+  function props(
+    overrides: Partial<React.ComponentProps<typeof VideoCanvas>> = {},
+  ) {
+    const state = fixtureEditorState();
+    const draft = draftFromState(state);
+    draft.render_spec.audio = {
+      ...draft.render_spec.audio,
+      original_volume: 0.25,
+      voice_volume: 1.8,
+    };
+    draft.render_spec.transform = {
+      ...draft.render_spec.transform,
+      speed: 1.5,
+    };
+    const manifest = fixturePreview(state, {
+      playback: { artifact_id: "playback", kind: "source", sha256: "a" },
+      voice_track: { artifact_id: "voice", state: "current" },
+      geometry: {
+        source_width: 1920,
+        source_height: 1080,
+        crop_x: 0,
+        crop_y: 0,
+        crop_width: 1920,
+        crop_height: 1080,
+        output_width: 1920,
+        output_height: 1080,
+        content_x: 0,
+        content_y: 0,
+        content_width: 1920,
+        content_height: 1080,
+      },
+    });
+    return {
+      projectId: state.project_id,
+      manifest,
+      draft,
+      ass: "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Xin chào",
+      geometry: manifest.geometry,
+      mode: "output" as const,
+      renderedArtifactId: null,
+      selectedOverlayId: null,
+      onSelectOverlay: vi.fn(),
+      onMaskChange: vi.fn(),
+      onWatermarkChange: vi.fn(),
+      onTime: vi.fn(),
+      createRenderer: rendererFactory().create,
+      ...overrides,
+    };
+  }
+  it("keeps the source clock at the configured speed and caps voice volume at 100%", async () => {
+    const { container } = render(bridge(<VideoCanvas {...props()} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video.playbackRate).toBe(1.5));
+    expect(video.volume).toBeCloseTo(0.25);
+    const voice = (await screen.findByLabelText(
+      "Vietnamese voice",
+    )) as HTMLAudioElement;
+    await waitFor(() => expect(voice.volume).toBe(1));
+  });
+  it("does not mount preview audio or subtitle overlays for a rendered artifact", async () => {
+    const { container } = render(
+      bridge(<VideoCanvas {...props({ renderedArtifactId: "rendered" })} />),
+    );
+    await waitFor(() =>
+      expect(container.querySelector("video")).toHaveAttribute(
+        "src",
+        "asset://rendered",
+      ),
+    );
+    expect(container.querySelector("audio")).toBeNull();
+    expect(screen.queryByLabelText("Subtitles")).toBeNull();
+  });
+  it("shows a visible unavailable voice state when no voice artifact exists", () => {
+    const p = props();
+    p.manifest.voice_track = { artifact_id: null, state: "missing" };
+    render(bridge(<VideoCanvas {...p} />));
+    expect(screen.getByText("Voice preview unavailable")).toBeVisible();
+  });
+});
