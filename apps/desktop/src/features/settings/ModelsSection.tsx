@@ -63,7 +63,23 @@ export function ModelsSection() {
     setEnded((s) => new Set(s).add(id));
     if (model) setFailedModels((s) => { const next = new Set(s); if (state === "failed") next.add(model); else next.delete(model); return next; });
     void res.reload();
-  }, () => void res.reload());
+  }, () => void reconcile());
+
+  async function reconcile() {
+    const observed = started;
+    const data = await res.reloadAndGet();
+    if (!data) return;
+    setStarted((current) => {
+      const next = { ...current };
+      for (const [modelId, jobId] of Object.entries(observed)) {
+        if (current[modelId] !== jobId) continue;
+        const authoritative = data.find((m) => m.model_id === modelId)?.install_job_id;
+        if (authoritative) next[modelId] = authoritative;
+        else delete next[modelId];
+      }
+      return next;
+    });
+  }
 
   async function install(modelId: string) {
     setBusy(modelId); setError(null);

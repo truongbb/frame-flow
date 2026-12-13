@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { fx } from "../../support/fixtures";
 import { resetStores, settingsApi } from "./settings-support";
@@ -70,6 +70,21 @@ describe("source cookies", () => {
 });
 
 describe("yt-dlp", () => {
+  it("reconciles a missed terminal event after reconnect without remaining stuck", async () => {
+    const api = settingsApi().on("POST", "/tools/yt-dlp/update", { job_id: "missed-tool" });
+    const { user, events } = renderApp({ route: ROUTE, api });
+    const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
+    await user.click(await within(section).findByRole("button", { name: "Update yt-dlp" }));
+    const s = await socket(events);
+    expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeDisabled();
+    api.on("GET", "/tools", fx.tools({ ytdlp: { active: { version: "2026.12.09" }, update_job: null } }));
+    act(() => s.drop(1006));
+    await waitFor(() => expect(events.sockets.length).toBe(2));
+    await waitFor(() => expect(within(section).getByText("2026.12.09")).toBeVisible());
+    expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeEnabled();
+    expect(within(section).queryByRole("group", { name: "yt-dlp update" })).toBeNull();
+  });
+
   it("tracks a yt-dlp update job by events and refetches tools on completion", async () => {
     const api = settingsApi().on("POST", "/tools/yt-dlp/update", { job_id: "t1" });
     const { user, events } = renderApp({ route: ROUTE, api });
@@ -119,6 +134,21 @@ describe("yt-dlp", () => {
 });
 
 describe("models", () => {
+  it("reconciles a missed model completion on reconnect", async () => {
+    const api = settingsApi()
+      .on("GET", "/models", { models: [fx.model({ model_id: "missed", status: "not_installed", installed_at: null })] })
+      .on("POST", "/models/missed/install", { model_id: "missed", status: "installing", job_id: "missed-model" });
+    const { user, events } = renderApp({ route: ROUTE, api });
+    const row = await group("Model missed");
+    await user.click(within(row).getByRole("button", { name: "Install" }));
+    const s = await socket(events);
+    api.on("GET", "/models", { models: [fx.model({ model_id: "missed", status: "installed", install_job_id: null })] });
+    act(() => s.drop(1006));
+    await waitFor(() => expect(events.sockets.length).toBe(2));
+    await waitFor(() => expect(within(row).getByText("Installed")).toBeVisible());
+    expect(within(row).queryByText(/Installing/)).toBeNull();
+  });
+
   it("installs a model explicitly and refetches models when the job ends", async () => {
     const api = settingsApi()
       .on("GET", "/models", { models: [fx.model({ model_id: "m1", status: "not_installed", installed_at: null })] })

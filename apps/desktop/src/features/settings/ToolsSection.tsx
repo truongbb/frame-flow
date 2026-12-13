@@ -36,7 +36,15 @@ export function ToolsSection() {
     setStartedJob((cur) => (cur === id ? null : cur));
     setFailed(state === "failed");
     void res.reload();
-  }, () => void res.reload());
+  }, () => void reconcile());
+
+  async function reconcile() {
+    const observed = startedJob;
+    const data = await res.reloadAndGet();
+    // Only an accepted authoritative response may replace the local POST overlay.
+    // A newer POST that completed during this request keeps its own job ID.
+    if (data && observed) setStartedJob((current) => current === observed ? data.ytdlp.update_job?.id ?? null : current);
+  }
 
   const running = jobId !== null;
   async function update() {

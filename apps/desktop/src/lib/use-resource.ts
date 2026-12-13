@@ -8,7 +8,7 @@ export function toApiError(e: unknown): ApiError {
 
 interface ResourceState<T> { data: T | undefined; error: ApiError | null; loading: boolean }
 type ResourceUpdate<T> = T | ((previous: T | undefined) => T);
-export interface Resource<T> extends ResourceState<T> { reload(): Promise<void>; setData(d: ResourceUpdate<T>): void }
+export interface Resource<T> extends ResourceState<T> { reload(): Promise<void>; reloadAndGet(): Promise<T | undefined>; setData(d: ResourceUpdate<T>): void }
 
 /**
  * Loads data and ignores every result that is no longer current. An epoch is bumped before each load, on every deps
@@ -20,14 +20,18 @@ export function useResource<T>(load: () => Promise<T>, deps: unknown[]): Resourc
   const mounted = useRef(false);
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; });
-  const run = useCallback(async () => {
+  const run = useCallback(async (): Promise<T | undefined> => {
     const mine = ++epoch.current;
     setState((s) => (s.loading ? s : { ...s, loading: true }));
     try {
       const data = await loadRef.current();
-      if (mounted.current && mine === epoch.current) setState({ data, error: null, loading: false });
+      if (mounted.current && mine === epoch.current) {
+        setState({ data, error: null, loading: false });
+        return data;
+      }
     } catch (e) {
       if (mounted.current && mine === epoch.current) setState((s) => ({ ...s, error: toApiError(e), loading: false }));
+      return undefined;
     }
   }, []);
   useEffect(() => {
@@ -41,5 +45,6 @@ export function useResource<T>(load: () => Promise<T>, deps: unknown[]): Resourc
     epoch.current++;
     setState((s) => ({ data: typeof data === "function" ? (data as (prev: T | undefined) => T)(s.data) : data, error: null, loading: false }));
   }, []);
-  return { ...state, reload: run, setData };
+  const reload = useCallback(async () => { await run(); }, [run]);
+  return { ...state, reload, reloadAndGet: run, setData };
 }
