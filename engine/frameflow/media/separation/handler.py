@@ -256,17 +256,26 @@ class SeparateHandler:
         assert inp.model is not None and inp.dialogue_audio_index is not None
         spec = self.registry.get_spec(inp.model.model_id)
         backend = self.backends.load_separation(spec, self.registry.require_pinned(inp.model))
-        mix = extract_wav(
-            ffmpeg,
-            run,
-            source,
-            out_dir / "input.wav",
-            audio_index=inp.dialogue_audio_index,
-            sample_rate=rate,
-            channels=2,  # the separation model takes stereo; downmix 5.1 and wider sources
-            source_start_ms=inp.dialogue_source_start_ms,
-            source_duration_ms=inp.source_duration_ms,
-        )
+        dialogue_index = inp.dialogue_audio_index
+
+        def dialogue_wav(channels: int | None) -> Path:
+            return extract_wav(
+                ffmpeg,
+                run,
+                source,
+                out_dir / "input.wav",
+                audio_index=dialogue_index,
+                sample_rate=rate,
+                channels=channels,
+                source_start_ms=inp.dialogue_source_start_ms,
+                source_duration_ms=inp.source_duration_ms,
+            )
+
+        # Mono and stereo pass through unchanged (the adapter duplicates mono at unity
+        # gain); wider layouts are downmixed by FFmpeg to the model's two channels.
+        mix = dialogue_wav(None)
+        if wav_info(mix).channels > 2:
+            mix = dialogue_wav(2)
         ctx.progress(0.1, "Audio prepared")
         stems = backend.separate(
             mix,

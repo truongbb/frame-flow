@@ -356,3 +356,25 @@ def test_separation_retry_after_commit_fails_when_a_stem_was_modified(
         handler(ffmpeg_tools, sep_registry),
     )
     assert (again.state, again.error_code) == ("failed", ErrorCode.ARTIFACT_MISSING)
+
+
+def test_mono_dialogue_reaches_the_model_unmixed(
+    app_db, app_data_dir, clip_source, sep_registry, ffmpeg_tools
+):
+    # FFmpeg's mono->stereo upmix lowers each channel by 3 dB; the adapter duplicates
+    # mono at unity gain instead, so mono must reach the backend as mono.
+    import wave
+
+    src = clip_source()
+    seen: list[int] = []
+
+    class Recording(FakeSeparationBackend):
+        def separate(self, wav, out_dir, *, cancel, progress):
+            with wave.open(str(wav), "rb") as w:
+                seen.append(w.getnchannels())
+            return super().separate(wav, out_dir, cancel=cancel, progress=progress)
+
+    _, out = go(
+        app_db, app_data_dir, queued(app_db, src), handler(ffmpeg_tools, sep_registry, Recording())
+    )
+    assert out.state == "completed" and seen == [1]
