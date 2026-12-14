@@ -13,10 +13,11 @@ export function updatePreset(api: ApiLike, id: string, expectedRevision: number,
   return api.put<Preset>(`/presets/${enc(id)}`, body);
 }
 export function deletePreset(api: ApiLike, id: string): Promise<void> { return api.delete<void>(`/presets/${enc(id)}`); }
-export function uploadPresetAsset(api: ApiLike, presetId: string, kind: "watermark" | "font", file: File): Promise<PresetAsset> {
+export function uploadPresetAsset(api: ApiLike, presetId: string, kind: "watermark" | "font" | "voice_reference", file: File, transcript?: string): Promise<PresetAsset> {
   const form = new FormData();
   form.append("kind", kind);
   form.append("file", file);
+  if (kind === "voice_reference") form.append("transcript", transcript?.trim() ?? "");
   return api.postForm<PresetAsset>(`/presets/${enc(presetId)}/assets`, form);
 }
 /** R15: the content route needs the API token, so the image is fetched as a blob. */

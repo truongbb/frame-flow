@@ -11,6 +11,7 @@ import { installModel, listModels } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 
 const AREAS: { area: ModelState["area"]; label: string; title: string }[] = [
+  { area: "tts", label: "TTS", title: "Voice synthesis (TTS)" },
   { area: "ocr", label: "OCR", title: "Text recognition (OCR)" },
   { area: "asr", label: "ASR", title: "Speech recognition (ASR)" },
   { area: "separation", label: "Separation", title: "Voice / music separation" },
@@ -20,6 +21,8 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
   model: ModelState; jobId: string | null; entry: JobEntry | undefined; failed: boolean; busy: boolean; onInstall(): void;
 }) {
   const installing = jobId !== null;
+  const nonCommercial = model.area === "tts" && /NC|non.?commercial/i.test(model.license);
+  const [acknowledged, setAcknowledged] = useState(false);
   return <div role="group" aria-label={`Model ${model.model_id}`} className="model-row">
     <div className="model-main">
       <div className="model-title"><strong className="mono">{model.model_id}</strong>{model.default && <span className="chip">Default</span>}</div>
@@ -28,14 +31,15 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
         <span>Installing · {jobStateLabel(entry?.state ?? "queued")}{entry?.step ? ` · ${entry.step}` : ""}</span>
         {entry && entry.progress !== null && <progress value={entry.progress} max={1} aria-label={`${model.model_id} install progress`} />}
       </div>}
+      {nonCommercial && <label className="check-row"><input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />I acknowledge this model is for non-commercial use only ({model.license}).</label>}
       {failed && !installing && <p className="field-error">Install failed</p>}
     </div>
     <div className="model-status">
       {model.status === "installed" && !installing && <><span className="chip chip-ok">Installed</span>{model.installed_at && <span className="muted small">{formatUtc(model.installed_at)}</span>}</>}
       {model.status === "corrupt" && !installing && <span className="chip chip-bad">Damaged</span>}
       {model.status === "not_installed" && !installing && <span className="chip">Not installed</span>}
-      {model.status === "not_installed" && !installing && <button type="button" className="button primary small" disabled={busy} onClick={onInstall}>Install</button>}
-      {model.status === "corrupt" && !installing && <button type="button" className="button secondary small" disabled={busy} onClick={onInstall}>Reinstall</button>}
+      {model.status === "not_installed" && !installing && <button type="button" className="button primary small" disabled={busy || (nonCommercial && !acknowledged)} onClick={onInstall}>Install</button>}
+      {model.status === "corrupt" && !installing && <button type="button" className="button secondary small" disabled={busy || (nonCommercial && !acknowledged)} onClick={onInstall}>Reinstall</button>}
     </div>
   </div>;
 }
@@ -93,7 +97,7 @@ export function ModelsSection() {
   }
   return <section className="settings-section" id="settings-models" aria-labelledby="settings-models-title">
     <h2 id="settings-models-title">Models</h2>
-    <p className="muted">Recognition and separation models run on this computer. FrameFlow never downloads a model until you install it here.</p>
+    <p className="muted">Recognition, separation and voice models run on this computer. FrameFlow never downloads a model until you install it here.</p>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {res.data && models.length === 0 && <p className="muted">No models are available for this computer.</p>}

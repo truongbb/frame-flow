@@ -194,3 +194,16 @@ describe("provider-form", () => {
     expect(validateProviderRows([{ ...rows[0], unit_price: "1e400" }])["providers.0.unit_price"]).toBe("Enter a number");
   });
 });
+
+it("shows local readiness without billing or key controls", async () => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "ollama", adapter: "ollama_local", daily_cap: null, capabilities: { local: true, requires_key: false }, availability: { available: false, reason: "LOCAL_PROVIDER_UNAVAILABLE", detail: "Start Ollama" } })] });
+  renderApp({ route: ROUTE, api });
+  const group = await card("ollama");
+  expect(within(group).queryByText("No key")).toBeNull();
+  expect(within(group).queryByLabelText(/API key/)).toBeNull();
+  expect(within(group).queryByLabelText(/Price per/)).toBeNull();
+  expect(within(group).queryByLabelText(/Daily cap/)).toBeNull();
+  expect(group).not.toHaveTextContent("Reserved/used today");
+  expect(group).not.toHaveTextContent("No daily cap");
+  expect(within(group).getByText("Start Ollama")).toBeVisible();
+});

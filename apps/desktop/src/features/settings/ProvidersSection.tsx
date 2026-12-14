@@ -138,7 +138,7 @@ export function ProvidersSection() {
   return <section className="settings-section" id="settings-providers" aria-labelledby="settings-providers-title">
     <div className="settings-section-head">
       <div><h2 id="settings-providers-title">Providers</h2>
-        <p className="muted">Translation and voice providers. Presets choose which provider, model and voice a video uses. Requests are refused for a provider without a daily cap.</p></div>
+        <p className="muted">Translation and voice providers. Presets choose which provider, model and voice a video uses. Paid provider requests need a daily cap. Local providers run without keys or billing.</p></div>
       {dirty && <span className="status-pill">Unsaved changes</span>}
     </div>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
@@ -149,6 +149,8 @@ export function ProvidersSection() {
         const key = form.keys[i];
         const view = row.view;
         const caps = view?.capabilities ?? res.data?.adapters?.[row.adapter.trim()] ?? null;
+        const isLocal = caps?.local === true;
+        const needsKey = !isLocal && caps?.requires_key !== false;
         const unit = view?.billing_unit ?? caps?.billing_unit ?? null;
         const name = view ? `Provider ${view.provider_id}` : `New provider ${i + 1}`;
         return <div key={key} role="group" aria-label={name} className={`provider-card${view ? "" : " is-new"}`}>
@@ -156,7 +158,7 @@ export function ProvidersSection() {
             <div className="provider-title">
               <strong>{view ? view.provider_id : "New provider"}</strong>
               {view && <><span className="chip">{ROLE_LABEL[view.role]}</span><span className="chip mono">{view.adapter}</span>
-                <span className={`chip ${view.key_present ? "chip-ok" : "chip-warn"}`}>{view.key_present ? "Key saved" : "No key"}</span></>}
+                {needsKey && <span className={`chip ${view.key_present ? "chip-ok" : "chip-warn"}`}>{view.key_present ? "Key saved" : "No key"}</span>}</>}
             </div>
             <button type="button" className="text-button danger-text" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))}>Remove provider</button>
           </div>
@@ -179,18 +181,23 @@ export function ProvidersSection() {
             {(caps?.option_keys ?? []).map((opt) => <LabeledField key={opt} label={opt} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
               {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.options[opt] ?? ""} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
             </LabeledField>)}
-            <LabeledField label={unit ? `Price per ${unit}` : "Price per billing unit"} help={`In the ${MONEY}`} errors={errorsFor(i, "unit_price", row.unit_price)}>
+            {!isLocal && <><LabeledField label={unit ? `Price per ${unit}` : "Price per billing unit"} help={`In the ${MONEY}`} errors={errorsFor(i, "unit_price", row.unit_price)}>
               {(id, d) => <input disabled={saving} id={id} className="form-input" inputMode="decimal" value={row.unit_price} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { unit_price: e.target.value }, "unit_price")} />}
             </LabeledField>
             <LabeledField label={`Daily cap (${MONEY})`} errors={errorsFor(i, "daily_cap", row.daily_cap)}>
               {(id, d) => <input disabled={saving} id={id} className="form-input" inputMode="decimal" value={row.daily_cap} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { daily_cap: e.target.value }, "daily_cap")} />}
             </LabeledField>
+          </>}
           </div>
-          <div className="provider-meta">
+          {isLocal && <div className="provider-meta"><span className="chip">Local · no billing</span><p>{view?.availability?.available ? "Available" : view?.availability?.detail ?? "Readiness not checked"}</p>
+            {!view?.availability?.available && row.adapter === "ollama_local" && <p>Start Ollama, then pull the selected model: <code>ollama pull {row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b"}</code></p>}
+            {!view?.availability?.available && row.adapter === "f5_local" && <a className="text-link" href="#settings-models">Install the F5 voice model in Models</a>}
+          </div>}
+          {!isLocal && <div className="provider-meta">
             {view && <span>Reserved/used today: {formatAmount(view.usage_today)} ({MONEY})</span>}
             {row.daily_cap.trim() === "" && <p className="warn-text" role="note">No daily cap: requests to this provider are refused until you set one.</p>}
-          </div>
-          {view && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} disabled={saving} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
+          </div>}
+          {view && needsKey && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} disabled={saving} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
         </div>;
       })}
     </div>
