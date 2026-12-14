@@ -24,6 +24,7 @@ export function useDraftAss(
         })),
         subtitle_style: draft.render_spec.subtitle_style,
         transform: draft.render_spec.transform,
+        subtitle_box: draft.render_spec.subtitle_box,
       })
     : null;
   useEffect(() => {

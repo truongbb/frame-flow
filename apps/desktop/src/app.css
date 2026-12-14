@@ -52,7 +52,7 @@ main{color:var(--text-body)}
 .duration{position:absolute;right:8px;bottom:8px;background:#241F2ECC;color:#fff;font-size:11px;border-radius:4px;padding:1px 6px}
 .source-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:9px}
 .source-meta{display:flex;gap:6px;flex-wrap:wrap}
-.platform-badge,.review-pill{font-size:10.5px;font-weight:600;border-radius:999px;padding:2px 8px;background:#F1EDF6;color:#5E4E86}
+.platform-badge,.review-pill,.setup-pill{font-size:10.5px;font-weight:600;border-radius:999px;padding:2px 8px;background:#F1EDF6;color:#5E4E86}
 .platform-local{background:#F3F1F5;color:#5F586B}
 .review-ready{background:var(--ok-bg);color:var(--ok)}
 .review-needs_attention{background:var(--warn-bg);color:var(--warn)}
@@ -187,3 +187,7 @@ select.form-input{appearance:auto}
 .pending-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid #F0EDF4}
 .pending-main{display:flex;flex-direction:column;gap:2px;min-width:0}
 .pending-ref{font-size:12.5px;color:var(--text-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Plan B per-video setup status chip */
+.setup-needs_setup{background:var(--warn-bg);color:var(--warn)}.setup-ready_to_start,.setup-done{background:var(--ok-bg);color:var(--ok)}
+.setup-failed{background:var(--danger-bg);color:var(--danger)}

@@ -62,6 +62,12 @@ def preview_ass(
         )
     g = resolve_render_geometry(source.width, source.height, body.transform)
     return PreviewAssResponse(
-        ass=build_preview_ass(body.segments, body.subtitle_style, g),
+        ass=build_preview_ass(
+            body.segments,
+            body.subtitle_style,
+            g,
+            subtitle_box=body.subtitle_box,
+            mirror=body.transform.mirror,
+        ),
         geometry=to_preview_geometry(g),
     )

@@ -219,9 +219,10 @@ export function PresetEditor() {
 
     <Section title="Sample frame">
       {project ? <Field label="Sample frame" hint={`Videos from ${project.name}`}>{(id) => <select id={id} className="form-input" value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
-        <option value="">Neutral frame</option>{(sources.data ?? []).map((s) => <option key={s.source.id} value={s.source.id}>{s.source.title ?? s.source.source_ref}</option>)}</select>}</Field>
+        <option value="">Neutral frame</option>{[...(sources.data ?? [])].sort((a, b) => Number(b.source.source_status === "downloaded") - Number(a.source.source_status === "downloaded")).map((s) => <option key={s.source.id} value={s.source.id}>{s.source.title ?? s.source.source_ref}</option>)}</select>}</Field>
         : <p className="field-help">Open a project to place regions on one of its videos. A neutral frame is used for now.</p>}
-      <h3 className="subheading">Subtitle region</h3>
+      <h3 className="subheading">Subtitle region (optional)</h3>
+      <p className="field-help">Boxes are best drawn on each video in its Video setup. A region here only pre-fills videos whose layout matches.</p>
       <FramePicker {...sampleFrameProps}>{(frame) => <RegionEditor label="Subtitle region" frame={frame} rects={regionRects} selectedId={regionSel} onSelect={setRegionSel}
         onChange={(r) => set("extraction_defaults.region", r[0]?.rect ?? null)} maxRects={1} createId={() => "region"} />}</FramePicker>
       {ex.region && <button type="button" className="text-link" onClick={() => set("extraction_defaults.region", null)}>Clear region</button>}

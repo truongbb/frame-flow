@@ -17,8 +17,9 @@ export function retryJob(api: ApiLike, projectId: string, jobId: string, acknowl
 export function getBatch(api: ApiLike, projectId: string, batchId: string): Promise<BatchView> {
   return api.get<BatchView>(`/batches/${enc(batchId)}`, { projectId });
 }
-export function startBatch(api: ApiLike, projectId: string, batchId: string): Promise<BatchStartResponse> {
-  return api.post<BatchStartResponse>(`/batches/${enc(batchId)}/start`, undefined, { projectId });
+/** Plan B intake: `downloadOnly` downloads (+ proxies) every video; each one is then set up and started on its own. */
+export function startBatch(api: ApiLike, projectId: string, batchId: string, opts?: { downloadOnly?: boolean }): Promise<BatchStartResponse> {
+  return api.post<BatchStartResponse>(`/batches/${enc(batchId)}/start`, opts?.downloadOnly ? { download_only: true } : undefined, { projectId });
 }
 export function renderReady(api: ApiLike, projectId: string, batchId: string): Promise<RenderReadyResponse> {
   const body: RenderReadyRequest = { source_ids: null };

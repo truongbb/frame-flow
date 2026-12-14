@@ -30,6 +30,7 @@ from frameflow.domain.types import new_id
 from frameflow.errors import (
     ArtifactMissing,
     AttemptFenceRejected,
+    DependenciesStale,
     ErrorCode,
     FrameFlowError,
     NotFound,
@@ -114,8 +115,13 @@ class ExtractHandler:
                         attempt_id=ctx.attempt.id,
                         input_snapshot_hash=ctx.job.input_snapshot_hash,
                     )
-                    return publish_deferred_input(tx, job_id=ctx.job.id, prepared_input=prepared)
-            except AttemptFenceRejected:
+                    return publish_deferred_input(
+                        tx,
+                        job_id=ctx.job.id,
+                        prepared_input=prepared,
+                        input_snapshot_hash=ctx.job.input_snapshot_hash,
+                    )
+            except (AttemptFenceRejected, DependenciesStale):
                 raise
             except FrameFlowError as exc:  # a pointer moved between preflight and publish
                 last = exc

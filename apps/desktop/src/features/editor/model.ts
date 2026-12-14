@@ -92,11 +92,14 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => deepEqual(ra[k], rb[k]));
 }
 
-function completeRenderSpec(spec: RenderSpecValue): DraftRenderSpec {
+export function completeRenderSpec(spec: RenderSpecValue): DraftRenderSpec {
   return {
     subtitle_style:
       spec.subtitle_style ??
       structuredClone(DEFAULT_RENDER_SPEC.subtitle_style),
+    // Plan B: the per-video subtitle box and its linked blur mask must survive editor saves.
+    subtitle_box: spec.subtitle_box ?? null,
+    subtitle_box_mask_id: spec.subtitle_box_mask_id ?? null,
     masks: spec.masks ?? [],
     watermarks: spec.watermarks ?? [],
     transform: spec.transform ?? structuredClone(DEFAULT_RENDER_SPEC.transform),

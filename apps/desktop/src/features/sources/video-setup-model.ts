@@ -1,0 +1,228 @@
+// Pure model of the per-video setup page (plan B §B2.3): boxes drawn on the video map onto the
+// stored RenderSpec, and the draft maps onto the single PUT /sources/{id}/setup save.
+import type {
+  EditorState, ExtractionMode, LocalizationSettings, Mask, PresetValue, SetupPut,
+  SetupStatus, SourceDetail, Watermark,
+} from "@/lib/api/types";
+import type { EditableRect } from "@/lib/ui/RegionEditor";
+import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
+
+export type SetupBoxKind = "subtitle" | "logo" | "watermark";
+export type SetupBox = EditableRect & { kind: SetupBoxKind };
+
+export const SUBTITLE_BOX_ID = "subtitle-box";
+export const SAMPLE_LINE = "Phụ đề tiếng Việt mẫu…";
+/** Same default as the engine's normalize_subtitle_box_masks. */
+export const SUBTITLE_BLUR_RADIUS = 20;
+const LOGO_BLUR_RADIUS = 12;
+/** SubtitleStyle.font_size_px default (engine domain/render.py). */
+export const DEFAULT_FONT_SIZE_PX = 48;
+/** A size for two subtitle lines inside a box of this height (source pixels), within the engine's 8..200 range. */
+export function fontSizeForBox(boxHeightPx: number): number {
+  return Math.min(120, Math.max(16, Math.round(boxHeightPx * 0.4)));
+}
+/** Engine rule (services/setup.py): box width and height ≥ 1% of the frame. */
+export const MIN_BOX_FRACTION = 0.01;
+
+export interface SetupDraft {
+  render_spec: DraftRenderSpec;
+  localization_settings: LocalizationSettings | null;
+  extraction_mode: ExtractionMode;
+}
+
+export const OCR_MODES: ReadonlySet<ExtractionMode> = new Set(["ocr", "hybrid"]);
+
+export function newId(): string {
+  return crypto.randomUUID();
+}
+
+/** The setup draft stored for a source (the stored spec, settings and extraction mode). */
+export function draftFromServer(editor: EditorState, detail: SourceDetail): SetupDraft {
+  // A new video defaults to reading its burned-in subtitles: the box drawn over them is the OCR region.
+  const mode = detail.extraction_config?.mode ?? "ocr";
+  return { render_spec: completeRenderSpec(editor.render_spec), localization_settings: editor.localization_settings ?? null, extraction_mode: mode };
+}
+
+export function boxesFromSpec(spec: DraftRenderSpec): SetupBox[] {
+  const boxes: SetupBox[] = [];
+  if (spec.subtitle_box) boxes.push({ id: SUBTITLE_BOX_ID, rect: spec.subtitle_box, label: "Subtitle box", tone: "region", kind: "subtitle" });
+  (spec.masks ?? []).filter((m) => m.id !== spec.subtitle_box_mask_id).forEach((m, i) =>
+    boxes.push({ id: m.id, rect: m.rect, label: `Logo box ${i + 1}`, tone: "mask", kind: "logo" }));
+  (spec.watermarks ?? []).forEach((w, i) =>
+    boxes.push({ id: w.id, rect: w.rect, label: w.kind === "text" && w.text ? `Watermark: ${w.text}` : `Watermark ${i + 1}`, tone: "watermark", kind: "watermark" }));
+  return boxes;
+}
+
+/**
+ * Mirror of the engine's normalize_subtitle_box_masks: the subtitle box owns one mask (blur by default) that follows it.
+ * Doing it here too lets the user switch blur/solid fill before the first save; the server keeps the same id.
+ */
+export function linkSubtitleMask(spec: DraftRenderSpec, makeId: () => string = newId): DraftRenderSpec {
+  const linked = spec.subtitle_box_mask_id ?? null;
+  const masks = spec.masks ?? [];
+  if (!spec.subtitle_box) {
+    if (!linked) return spec;
+    return { ...spec, subtitle_box_mask_id: null, masks: masks.filter((m) => m.id !== linked) };
+  }
+  const box = spec.subtitle_box;
+  if (linked && masks.some((m) => m.id === linked)) {
+    return { ...spec, masks: masks.map((m) => (m.id === linked ? { ...m, rect: box } : m)) };
+  }
+  const mask: Mask = { id: linked ?? makeId(), rect: box, mode: "blur", blur_radius: SUBTITLE_BLUR_RADIUS, fill_rgba: null, enabled: true };
+  return { ...spec, subtitle_box_mask_id: mask.id, masks: [...masks, mask] };
+}
+
+/** Writes the edited boxes back into the spec; untouched fields of existing masks/watermarks are kept. */
+export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () => string = newId): DraftRenderSpec {
+  const subtitle = boxes.find((b) => b.kind === "subtitle");
+  const linked = spec.subtitle_box_mask_id ?? null;
+  const oldMasks = new Map((spec.masks ?? []).map((m) => [m.id, m]));
+  const oldMarks = new Map((spec.watermarks ?? []).map((w) => [w.id, w]));
+  const logos: Mask[] = boxes.filter((b) => b.kind === "logo").map((b) => {
+    const old = oldMasks.get(b.id);
+    return old ? { ...old, rect: b.rect } : { id: b.id, rect: b.rect, mode: "blur", blur_radius: LOGO_BLUR_RADIUS, fill_rgba: null, enabled: true };
+  });
+  const marks: Watermark[] = boxes.filter((b) => b.kind === "watermark").map((b) => {
+    const old = oldMarks.get(b.id);
+    return old ? { ...old, rect: b.rect } : { id: b.id, kind: "text", text: "Watermark", image_artifact_id: null, rect: b.rect, opacity: 0.8, enabled: true };
+  });
+  const linkedMask = linked ? oldMasks.get(linked) : undefined;
+  return linkSubtitleMask({
+    ...spec,
+    subtitle_box: subtitle?.rect ?? null,
+    masks: linkedMask ? [...logos, linkedMask] : logos,
+    watermarks: marks,
+  }, makeId);
+}
+
+export function setSubtitleCover(spec: DraftRenderSpec, mode: "blur" | "solid"): DraftRenderSpec {
+  const linked = spec.subtitle_box_mask_id;
+  if (!linked) return spec;
+  return {
+    ...spec,
+    masks: (spec.masks ?? []).map((m) => (m.id !== linked ? m : mode === "blur"
+      ? { ...m, mode, blur_radius: m.blur_radius ?? SUBTITLE_BLUR_RADIUS, fill_rgba: null }
+      : { ...m, mode, blur_radius: null, fill_rgba: m.fill_rgba ?? "#000000FF" })),
+  };
+}
+
+export function subtitleCover(spec: DraftRenderSpec): Mask | null {
+  return (spec.masks ?? []).find((m) => m.id === spec.subtitle_box_mask_id) ?? null;
+}
+
+/** Key-order-independent JSON so drafts compare equal however the objects were built. */
+export function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) => a.localeCompare(b)))
+    : v));
+}
+export function sameDraft(a: SetupDraft | null, b: SetupDraft | null): boolean {
+  return !!a && !!b && stableJson(a) === stableJson(b);
+}
+
+export function setupErrors(draft: SetupDraft): string[] {
+  const errors: string[] = [];
+  const box = draft.render_spec.subtitle_box;
+  if (OCR_MODES.has(draft.extraction_mode) && !box) errors.push("Draw the subtitle box over the original subtitles (needed to read them).");
+  if (box && (box.width < MIN_BOX_FRACTION || box.height < MIN_BOX_FRACTION)) errors.push("The subtitle box is too small.");
+  return errors;
+}
+
+export function setupPayload(draft: SetupDraft, editor: EditorState, detail: SourceDetail): SetupPut {
+  return {
+    expected_editor_revision: editor.editor_revision,
+    expected_active_extraction_id: editor.active_extraction_id ?? null,
+    expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
+    render_spec: draft.render_spec,
+    extraction_mode: draft.extraction_mode,
+    localization_settings: draft.localization_settings,
+  };
+}
+
+const STARTABLE: ReadonlySet<SetupStatus> = new Set(["ready_to_start", "review", "done", "failed"]);
+export function canStartFrom(status: SetupStatus): boolean {
+  return STARTABLE.has(status);
+}
+
+export const SETUP_STATUS_LABEL: Record<SetupStatus, string> = {
+  downloading: "Downloading",
+  needs_setup: "Needs setup",
+  ready_to_start: "Ready to start",
+  processing: "Processing",
+  review: "Review",
+  done: "Done",
+  failed: "Failed",
+};
+
+/**
+ * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older
+ * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice: a
+ * preset library voice asset cannot be used by a source (the engine rejects it).
+ */
+export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () => string = newId): SetupDraft {
+  const p = completeRenderSpec(preset.render_spec_defaults ?? {});
+  const cur = draft.render_spec;
+  // Preset fonts and image watermarks are preset-library assets, not project artifacts: keep the source's own font.
+  const style = { ...p.subtitle_style, font_artifact_id: cur.subtitle_style.font_artifact_id ?? null };
+  const presetBox = p.subtitle_box ?? preset.extraction_defaults?.region ?? null;
+  const presetLogos = p.masks.filter((m) => m.id !== p.subtitle_box_mask_id);
+  const presetMarks = p.watermarks.filter((w) => w.kind === "text");
+  const curLinked = cur.masks.find((m) => m.id === cur.subtitle_box_mask_id);
+  const presetLinked = p.masks.find((m) => m.id === p.subtitle_box_mask_id);
+  const linked = presetBox ? presetLinked ?? curLinked : curLinked;
+  const logos = presetLogos.length ? presetLogos : cur.masks.filter((m) => m.id !== cur.subtitle_box_mask_id);
+  const spec: DraftRenderSpec = {
+    ...p,
+    subtitle_style: style,
+    subtitle_box: presetBox ?? cur.subtitle_box,
+    subtitle_box_mask_id: linked?.id ?? null,
+    masks: linked ? [...logos, linked] : logos,
+    watermarks: presetMarks.length ? presetMarks : cur.watermarks,
+  };
+  const current = draft.localization_settings;
+  const reference = {
+    reference_asset_id: null,
+    reference_artifact_id: current?.voice.reference_artifact_id ?? null,
+    reference_sha256: current?.voice.reference_sha256 ?? null,
+    reference_text: current?.voice.reference_text ?? null,
+  };
+  const settings: LocalizationSettings | null = preset.voice && preset.translation_profile && preset.fitting
+    ? { voice: { ...preset.voice, ...reference }, translation_profile: preset.translation_profile, fitting: preset.fitting }
+    : current;
+  return {
+    render_spec: linkSubtitleMask(spec, makeId),
+    localization_settings: settings,
+    extraction_mode: preset.extraction_defaults?.mode ?? draft.extraction_mode,
+  };
+}
+
+/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults. */
+export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceDetail): PresetValue {
+  const spec = draft.render_spec;
+  const settings = draft.localization_settings;
+  const cfg = detail.extraction_config;
+  return {
+    name,
+    extraction_defaults: {
+      mode: draft.extraction_mode,
+      region: spec.subtitle_box ?? null,
+      sample_fps: cfg?.sample_fps ?? 2,
+      ocr_merge_gap_ms: cfg?.ocr_merge_gap_ms ?? 750,
+      asr_model_id: cfg?.asr_model_id ?? null,
+      ocr_model_id: cfg?.ocr_model_id ?? null,
+    },
+    // Project fonts and image watermarks are project artifacts: they cannot move into the preset library.
+    render_spec_defaults: {
+      ...spec,
+      subtitle_style: { ...spec.subtitle_style, font_artifact_id: null },
+      watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text"),
+    },
+    ...(settings ? {
+      voice: { ...settings.voice, reference_asset_id: null, reference_artifact_id: null, reference_sha256: null, reference_text: null },
+      translation_profile: settings.translation_profile,
+      fitting: settings.fitting,
+    } : {}),
+    separation: spec.audio.music_mode === "original" ? "off" : "auto",
+    auto_run_until: "preview_rendered",
+  };
+}

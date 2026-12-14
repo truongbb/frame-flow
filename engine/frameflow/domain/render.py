@@ -7,6 +7,7 @@ from pydantic import Field, PrivateAttr, model_validator
 from frameflow.domain.enums import (
     CropPreset,
     CropPresetField,
+    MaskMode,
     MaskModeField,
     MusicMode,
     MusicModeField,
@@ -20,6 +21,7 @@ from frameflow.domain.types import (
     Sha256Hex,
     UtcTimestamp,
     UUIDStr,
+    new_id,
 )
 
 Color = Annotated[str, Field(pattern=r"^#[0-9A-F]{8}$")]
@@ -30,6 +32,7 @@ class SubtitleStyle(DomainModel):
     font_family: str = "Noto Sans"
     font_size_px: Annotated[int, Field(ge=8, le=200)] = 48
     primary_color: Color = "#FFFFFFFF"
+    background_rgba: Color | None = None
     outline_color: Color = "#000000FF"
     outline_px: Annotated[float, Field(ge=0)] = 3.0
     shadow_px: Annotated[float, Field(ge=0)] = 0.0
@@ -108,6 +111,8 @@ class OutputSettings(DomainModel):
 
 class RenderSpecValue(DomainModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    subtitle_box: NormalizedRect | None = None
+    subtitle_box_mask_id: UUIDStr | None = None
     masks: list[Mask] = Field(default_factory=list)
     watermarks: list[Watermark] = Field(default_factory=list)
     transform: Transform = Field(default_factory=Transform)
@@ -117,6 +122,36 @@ class RenderSpecValue(DomainModel):
 
 def default_render_spec_value() -> RenderSpecValue:
     return RenderSpecValue()
+
+
+SUBTITLE_BOX_BLUR_RADIUS = 20
+
+
+def normalize_subtitle_box_masks(spec: RenderSpecValue) -> RenderSpecValue:
+    """Keep the mask that hides the original subtitles in step with ``subtitle_box``.
+
+    The box owns exactly one mask (``subtitle_box_mask_id``): drawing the box creates a blur mask,
+    moving it moves the mask (its mode, blur radius and fill stay the user's choice), and removing
+    the box removes the mask. Every other mask is a user logo box and is never touched.
+    """
+    linked = spec.subtitle_box_mask_id
+    if spec.subtitle_box is None:
+        if linked is None:
+            return spec
+        return spec.model_copy(
+            update={
+                "subtitle_box_mask_id": None,
+                "masks": [m for m in spec.masks if m.id != linked],
+            }
+        )
+    box = spec.subtitle_box
+    if linked is not None and any(m.id == linked for m in spec.masks):
+        masks = [m.model_copy(update={"rect": box}) if m.id == linked else m for m in spec.masks]
+        return spec.model_copy(update={"masks": masks})
+    mask = Mask(
+        id=linked or new_id(), rect=box, mode=MaskMode.blur, blur_radius=SUBTITLE_BOX_BLUR_RADIUS
+    )
+    return spec.model_copy(update={"subtitle_box_mask_id": mask.id, "masks": [*spec.masks, mask]})
 
 
 class RenderSpec(DomainModel):

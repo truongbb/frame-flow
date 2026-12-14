@@ -16,7 +16,7 @@ from frameflow.domain.enums import (
 )
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import RenderSpecValue, SubtitleStyle, Transform
-from frameflow.domain.types import Ms, UUIDStr
+from frameflow.domain.types import Ms, NormalizedRect, UUIDStr
 
 DraftId = Annotated[str, StringConstraints(pattern=r"^draft:[A-Za-z0-9_-]{1,64}$")]
 SegmentRef = Annotated[
@@ -249,6 +249,7 @@ class PreviewAssRequest(ApiModel):
     segments: Annotated[list[PreviewAssSegment], Field(max_length=5000)]
     subtitle_style: SubtitleStyle
     transform: Transform
+    subtitle_box: NormalizedRect | None = None
 
 
 class PreviewAssResponse(ApiModel):

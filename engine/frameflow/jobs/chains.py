@@ -30,6 +30,7 @@ from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
 from frameflow.domain.preset import Preset
 from frameflow.domain.project import Project
+from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.source import SourceVideo
 from frameflow.errors import (
     DependenciesStale,
@@ -40,7 +41,8 @@ from frameflow.errors import (
 )
 from frameflow.jobs.batch_status import refresh_batch_status
 from frameflow.jobs.service import create_job, enqueue_job
-from frameflow.media.extraction.service import create_chain_extract_job
+from frameflow.media.extraction.inputs import ExtractJobInput
+from frameflow.media.extraction.service import create_chain_extract_job, enqueue_extraction
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
 from frameflow.media.separation.service import create_separate_job
 from frameflow.media.sources.services import source_job_input_hash
@@ -73,6 +75,11 @@ def chain_kinds(applied_preset: Preset | None, *, source_status: SourceStatus) -
         # always has one job and its review state leaves "pending".
         return [JobKind.proxy] if downloaded else [JobKind.download]
     assert applied_preset is not None
+    if (
+        applied_preset.extraction_defaults.mode in ("ocr", "hybrid")
+        and applied_preset.extraction_defaults.region is None
+    ):
+        return [JobKind.proxy] if downloaded else [JobKind.download, JobKind.proxy]
     last = CHAIN_ORDER.index(_UNTIL[until])
     separate = applied_preset.separation in (
         SeparationPolicy.auto,
@@ -93,7 +100,13 @@ def chain_preview_input_hash(batch_id: str | None, source_id: str) -> str:
 
 
 def build_chain(
-    tx: Transaction, source: SourceVideo, kinds: Sequence[JobKind], preset: Preset | None
+    tx: Transaction,
+    source: SourceVideo,
+    kinds: Sequence[JobKind],
+    preset: Preset | None,
+    *,
+    prepared_extract: ExtractJobInput | None = None,
+    deferred_config_revision: int | None = None,
 ) -> list[Job]:
     """Create the jobs last-to-first (state created) and enqueue only the head."""
     jobs: list[Job] = []
@@ -109,15 +122,30 @@ def build_chain(
                 next_job_id=next_id,
             )
         elif kind == JobKind.separate:
-            assert preset is not None
             job = create_separate_job(
                 tx,
                 source_video_id=source.id,
-                policy=SeparationPolicy(preset.separation),
+                policy=SeparationPolicy(preset.separation) if preset else SeparationPolicy.required,
                 next_job_id=next_id,
             )
         elif kind == JobKind.extract:
-            job = create_chain_extract_job(tx, source_video_id=source.id, next_job_id=next_id)
+            if prepared_extract is None:
+                job = create_chain_extract_job(
+                    tx,
+                    source_video_id=source.id,
+                    next_job_id=next_id,
+                    expected_config_revision=deferred_config_revision,
+                )
+            else:
+                job, _ = enqueue_extraction(
+                    tx,
+                    source_video_id=source.id,
+                    expected_config_revision=prepared_extract.config_revision,
+                    source_hash=prepared_extract.source_hash,
+                    prepared_input=prepared_extract,
+                    next_job_id=next_id,
+                    enqueue=False,
+                )
         elif kind == JobKind.translate:
             job = create_translate_job(tx, source=source, segment_refs=None, next_job_id=next_id)
         elif kind == JobKind.tts:
@@ -142,6 +170,33 @@ def build_chain(
     return jobs
 
 
+def chain_kinds_for_source(
+    source: SourceVideo,
+    *,
+    until: AutoRunUntil,
+    render_spec: RenderSpecValue | None = None,
+    separation_ready: bool = False,
+) -> list[JobKind]:
+    """Per-source Start: the source's own state decides the steps; no preset is required.
+
+    Download is never part of it (Start needs a downloaded source); proxy runs only when the
+    source has none; separation runs when the chosen music mode needs it and none is ready.
+    """
+    separate = (
+        render_spec is not None
+        and render_spec.audio.music_mode != MusicMode.original
+        and not separation_ready
+    )
+    last = CHAIN_ORDER.index(_UNTIL[until])
+    return [
+        k
+        for k in CHAIN_ORDER[: last + 1]
+        if k != JobKind.download
+        and (k != JobKind.proxy or source.proxy_path is None)
+        and (k != JobKind.separate or separate)
+    ]
+
+
 @dataclass(frozen=True)
 class StartedSource:
     source_id: str
@@ -161,7 +216,9 @@ class BatchStartResult:
     skipped: list[SkippedSource] = field(default_factory=list)
 
 
-def start_batch(tx: Transaction, *, batch_id: str, project_id: str) -> BatchStartResult:
+def start_batch(
+    tx: Transaction, *, batch_id: str, project_id: str, download_only: bool = False
+) -> BatchStartResult:
     batch = get_batch_for_project(tx.conn, batch_id, project_id)
     if batch is None:
         raise NotFound("Batch not found")
@@ -177,6 +234,12 @@ def start_batch(tx: Transaction, *, batch_id: str, project_id: str) -> BatchStar
             skipped.append(SkippedSource(source.id, "already_running"))
             continue
         kinds = chain_kinds(batch.applied_preset, source_status=SourceStatus(source.source_status))
+        if download_only:
+            kinds = (
+                [JobKind.proxy]
+                if source.source_status == SourceStatus.downloaded
+                else [JobKind.download, JobKind.proxy]
+            )
         jobs = build_chain(tx, source, kinds, batch.applied_preset)
         started.append(StartedSource(source.id, [j.id for j in jobs]))
     update_batch(tx, batch.id, status=BatchStatus.running, started_at=tx.now_iso)

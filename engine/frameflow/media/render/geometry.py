@@ -169,3 +169,30 @@ def resolve_render_geometry(
         content_width=cw,
         content_height=ch,
     )
+
+
+def source_rect_to_output(
+    rect: NormalizedRect, geometry: RenderGeometry, *, mirror: bool = False
+) -> PixelRect | None:
+    """Map a source-display normalized rectangle through crop, mirror, fit and pad."""
+    src = rect_to_pixels(rect, geometry.source_width, geometry.source_height)
+    if src is None:
+        return None
+    ix0 = max(src.x, geometry.crop_x)
+    iy0 = max(src.y, geometry.crop_y)
+    ix1 = min(src.x + src.w, geometry.crop_x + geometry.crop_width)
+    iy1 = min(src.y + src.h, geometry.crop_y + geometry.crop_height)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return None
+    x, y, w, h = ix0 - geometry.crop_x, iy0 - geometry.crop_y, ix1 - ix0, iy1 - iy0
+    if mirror:
+        x = geometry.crop_width - x - w
+    sx = Fraction(geometry.content_width, geometry.crop_width)
+    sy = Fraction(geometry.content_height, geometry.crop_height)
+    ox = geometry.content_x + int(Fraction(x) * sx)
+    oy = geometry.content_y + int(Fraction(y) * sy)
+    ow = max(1, int(Fraction(w) * sx))
+    oh = max(1, int(Fraction(h) * sy))
+    x1, y1 = min(geometry.output_width, ox + ow), min(geometry.output_height, oy + oh)
+    ox, oy = max(0, ox), max(0, oy)
+    return PixelRect(ox, oy, max(1, x1 - ox), max(1, y1 - oy)) if x1 > ox and y1 > oy else None

@@ -21,15 +21,21 @@ from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.project import Project
-from frameflow.domain.render import SubtitleStyle, default_render_spec_value
+from frameflow.domain.render import (
+    RenderSpecValue,
+    SubtitleStyle,
+    Transform,
+    default_render_spec_value,
+)
 from frameflow.domain.segment import Segment, segment_content_hash
+from frameflow.domain.types import NormalizedRect
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.media.render import (
     BUNDLED_FONTS,
     RenderGeometry,
     resolve_render_geometry,
-    serialize_ass,
 )
+from frameflow.media.render.subtitles import place_subtitles
 from frameflow.services.editor.state import compute_dependencies
 
 PREVIEW_ID_NAMESPACE = UUID("ad788777-134a-54ec-b7e4-cc0df74dc4f0")
@@ -57,6 +63,9 @@ def build_preview_ass(
     segments: Sequence[PreviewAssSegment] | Sequence[Segment],
     style: SubtitleStyle,
     geometry: RenderGeometry,
+    *,
+    subtitle_box: NormalizedRect | None = None,
+    mirror: bool = False,
 ) -> str:
     seen = set()
     rows = []
@@ -82,7 +91,10 @@ def build_preview_ass(
                 ),
             )
         )
-    return serialize_ass(rows, style, play_res=(geometry.output_width, geometry.output_height))
+    spec = RenderSpecValue(
+        subtitle_style=style, subtitle_box=subtitle_box, transform=Transform(mirror=mirror)
+    )
+    return place_subtitles(rows, spec, geometry)
 
 
 def build_preview_manifest(
@@ -122,7 +134,13 @@ def build_preview_manifest(
     if source.width and source.height:
         g = resolve_render_geometry(source.width, source.height, spec.transform)
         geometry = to_preview_geometry(g)
-        ass = build_preview_ass(segs, spec.subtitle_style, g)
+        ass = build_preview_ass(
+            segs,
+            spec.subtitle_style,
+            g,
+            subtitle_box=spec.subtitle_box,
+            mirror=spec.transform.mirror,
+        )
 
     def ref(a: Artifact | None, kind: Literal["source", "proxy"]) -> MediaRef | None:
         return MediaRef(artifact_id=a.id, kind=kind, sha256=a.sha256) if a else None

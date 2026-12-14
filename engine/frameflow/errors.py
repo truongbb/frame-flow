@@ -249,10 +249,13 @@ class RevisionConflict(FrameFlowError):
         *,
         current_revision: int,
         current_active_extraction_id: str | None | EllipsisType = ...,
+        current_extraction_config_revision: int | None | EllipsisType = ...,
     ) -> None:
         details: dict[str, object] = {"current_revision": current_revision}
         if current_active_extraction_id is not ...:
             details["current_active_extraction_id"] = current_active_extraction_id
+        if current_extraction_config_revision is not ...:
+            details["current_extraction_config_revision"] = current_extraction_config_revision
         super().__init__(ErrorCode.REVISION_CONFLICT, message, status_code=409, details=details)
 
 

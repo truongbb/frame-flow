@@ -16,7 +16,7 @@ const T0 = "2026-12-11T08:00:00.000Z";
 
 const defaultRenderSpec = (): Required<RenderSpecValue> => ({
   subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
-  masks: [], watermarks: [],
+  masks: [], watermarks: [], subtitle_box: null, subtitle_box_mask_id: null,
   transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0 },
   audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15 },
   output: { container: "mp4", video_codec: "h264", audio_codec: "aac", video_bitrate_kbps: null, quality_preset: "balanced" },
@@ -62,7 +62,7 @@ function source(o?: unknown): SourceSummaryModel["source"] {
 function sourceSummary(o?: DeepPartial<SourceSummaryModel>): SourceSummaryModel {
   return merge<SourceSummaryModel>({
     source: source(), review: review(), source_artifact_id: "sa1", proxy_artifact_id: null, thumbnail_artifact_id: null,
-    active_extraction_status: null, current_job: null, latest_render: null,
+    active_extraction_status: null, current_job: null, latest_render: null, setup_status: "needs_setup",
   }, o);
 }
 
@@ -84,7 +84,7 @@ export const fx = {
       preset_id: null, preset_revision: null, created_at: T0, started_at: T0, completed_at: null },
     sources: [],
   }, o),
-  batchItem: (o?: DeepPartial<BatchSourceItem>): BatchSourceItem => merge<BatchSourceItem>({ source: source(), review: review() }, o),
+  batchItem: (o?: DeepPartial<BatchSourceItem>): BatchSourceItem => merge<BatchSourceItem>({ source: source(), review: review(), setup_status: "needs_setup" }, o),
   source,
   sourceSummary,
   sourceDetail: (o?: DeepPartial<SourceDetail>): SourceDetail => merge<SourceDetail>({ ...sourceSummary(), jobs: [], extraction_config: null, pending_extraction: null }, o),

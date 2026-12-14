@@ -46,6 +46,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.errors import (
     ArtifactMissing,
+    DependenciesStale,
     EditsWouldBeReplaced,
     InvalidStateTransition,
     ModelNotInstalled,
@@ -222,6 +223,7 @@ def enqueue_extraction(
     source_hash: str,
     prepared_input: ExtractJobInput,
     next_job_id: str | None = None,
+    enqueue: bool = True,
 ) -> tuple[Job, Extraction]:
     source = get_source_video(tx.conn, source_video_id)
     if source is None:
@@ -251,17 +253,33 @@ def enqueue_extraction(
     extraction = _insert_linked_extraction(tx, prepared_input, job.id)
     set_job_input(tx, job.id, resolved.model_dump(mode="json"))
     _supersede_waiting_reviews(tx, source.id, job.id)
-    return enqueue_job(tx, job.id), extraction
+    return (enqueue_job(tx, job.id) if enqueue else job), extraction
 
 
-def deferred_input_hash(source_video_id: str) -> str:
-    return sha256_json({"kind": "extract", "source_video_id": source_video_id, "deferred": True})
+def deferred_input_hash(source_video_id: str, config_revision: int | None = None) -> str:
+    """Identity of a deferred chain extract; a per-source Start pins the config revision it checked."""
+    value: dict[str, object] = {
+        "kind": "extract",
+        "source_video_id": source_video_id,
+        "deferred": True,
+    }
+    if config_revision is not None:
+        value["config_revision"] = config_revision
+    return sha256_json(value)
 
 
 def create_chain_extract_job(
-    tx: Transaction, *, source_video_id: str, next_job_id: str | None
+    tx: Transaction,
+    *,
+    source_video_id: str,
+    next_job_id: str | None,
+    expected_config_revision: int | None = None,
 ) -> Job:
-    """A chain step whose input is frozen on its first attempt (state created, no input)."""
+    """A chain step whose input is frozen on its first attempt (state created, no input).
+
+    With ``expected_config_revision`` the first attempt only freezes that config revision: a later
+    settings edit fails the step (DEPENDENCIES_STALE) instead of silently changing the extraction.
+    """
     source = get_source_video(tx.conn, source_video_id)
     if source is None:
         raise NotFound("Source not found")
@@ -270,13 +288,17 @@ def create_chain_extract_job(
         kind=JobKind.extract,
         project_id=source.project_id,
         source_video_id=source.id,
-        input_snapshot_hash=deferred_input_hash(source.id),
+        input_snapshot_hash=deferred_input_hash(source.id, expected_config_revision),
         next_job_id=next_job_id,
     )
 
 
 def publish_deferred_input(
-    tx: Transaction, *, job_id: str, prepared_input: ExtractJobInput
+    tx: Transaction,
+    *,
+    job_id: str,
+    prepared_input: ExtractJobInput,
+    input_snapshot_hash: str | None = None,
 ) -> ResolvedExtractInput:
     """In the fenced first-attempt transaction: link the Extraction and freeze the input."""
     source = get_source_video(tx.conn, prepared_input.source_video_id)
@@ -285,6 +307,14 @@ def publish_deferred_input(
         raise NotFound("Source not found")
     if config is None or config.revision != prepared_input.config_revision:
         raise RevisionConflict(current_revision=config.revision if config else 0)
+    if input_snapshot_hash is not None and input_snapshot_hash not in (
+        deferred_input_hash(source.id),
+        deferred_input_hash(source.id, config.revision),
+    ):
+        raise DependenciesStale(
+            "Extraction settings changed after Start; start the video again",
+            field_errors={"extraction_config": ["Changed after Start"]},
+        )
     require_downloaded(source)
     _recheck_pins(tx, source, prepared_input)
     resolved = ResolvedExtractInput.of(prepared_input)

@@ -11,6 +11,7 @@ import { attentionLabel, jobKindLabel } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { outputLabel, PLATFORM_LABEL, REVIEW_LABEL } from "./labels";
+import { SETUP_STATUS_LABEL } from "./video-setup-model";
 
 export function SourceCard({ projectId, summary }: { projectId: string; summary: SourceSummaryModel }) {
   const { source, review, latest_render: render, current_job: currentJob } = summary;
@@ -31,7 +32,8 @@ export function SourceCard({ projectId, summary }: { projectId: string; summary:
     </div>
     <div className="source-body">
       <div className="source-meta"><span className={`platform-badge platform-${source.platform}`}>{PLATFORM_LABEL[source.platform]}</span>
-        <span className={`review-pill review-${review.state}`}>{REVIEW_LABEL[review.state] ?? review.state}</span></div>
+        <span className={`review-pill review-${review.state}`}>{REVIEW_LABEL[review.state] ?? review.state}</span>
+        <span className={`setup-pill setup-${summary.setup_status}`}>{SETUP_STATUS_LABEL[summary.setup_status]}</span></div>
       <p className="source-ref" title={source.source_ref}>{source.title ? <strong>{source.title}</strong> : null}<span>{source.source_ref}</span></p>
       <dl className="source-status">
         <div><dt className="visually-hidden">Extraction</dt><dd>Extraction: {summary.active_extraction_status ?? "Not started"}</dd></div>
@@ -41,7 +43,8 @@ export function SourceCard({ projectId, summary }: { projectId: string; summary:
       {live && currentJob && <div className="job-progress"><span>{jobKindLabel(currentJob.kind)} · {live.step}</span>
         {live.progress !== null && <progress value={live.progress} max={1} aria-label={`${jobKindLabel(currentJob.kind)} progress`} />}</div>}
       <div className="source-links">
-        <Link className="text-link" to={paths.extraction(projectId, source.id)}>Set up extraction</Link>
+        <Link className="text-link" to={paths.setup(projectId, source.id)}>{summary.setup_status === "ready_to_start" ? "Check setup & start" : "Set up video"}</Link>
+        <Link className="text-link" to={paths.extraction(projectId, source.id)}>Advanced extraction</Link>
         <Link className="text-link" to={paths.editor(projectId, source.id)}>Open in editor</Link>
         {render && renderState === "completed" && <button type="button" className="text-link" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => undefined)}>Open output folder</button>}
       </div>

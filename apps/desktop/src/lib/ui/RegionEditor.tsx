@@ -13,6 +13,8 @@ export interface RegionEditorProps {
   createId?: () => string;
   /** Drawing on empty space creates a rect while rects.length < maxRects (default 1). With maxRects 1 a new drag replaces the rect. */
   maxRects?: number;
+  /** Tone used for rectangles created by drawing when the editor manages several box kinds. */
+  defaultTone?: EditableRect["tone"];
   /** Optional content rendered inside a rect (e.g. a watermark image preview). */
   renderRect?(r: EditableRect): ReactNode;
 }
@@ -38,7 +40,7 @@ function preview(drag: Drag | null, rects: EditableRect[]): { rects: EditableRec
 }
 
 /** Draws, moves and resizes normalized rectangles over a frame. Drags clamp to the frame; zero-area rects never reach onChange. */
-export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChange, createId, maxRects = 1, renderRect }: RegionEditorProps) {
+export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChange, createId, maxRects = 1, defaultTone, renderRect }: RegionEditorProps) {
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -76,7 +78,7 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
     if (final.kind === "draw") {
       if (!result.draft || !isValidNormRect(result.draft)) { setStatus("Region too small"); return; }
       const id = createId?.() ?? `rect-${++fallbackId}`;
-      const created: EditableRect = { id, rect: result.draft, label, tone: rects[0]?.tone };
+      const created: EditableRect = { id, rect: result.draft, label, tone: defaultTone ?? rects[0]?.tone };
       setStatus("");
       onChange(maxRects === 1 ? [created] : [...rects, created]);
       onSelect(id);

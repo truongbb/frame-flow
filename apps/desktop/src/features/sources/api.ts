@@ -1,7 +1,8 @@
 import type { ApiLike } from "@/lib/api/api-like";
 import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
-  StartExtractionRequest, StartExtractionResponse,
+  StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
+  StartReadyRequest, StartReadyResponse, VoiceReferenceResponse,
 } from "@/lib/api/types";
 import type { ExtractionFormValue } from "./extraction-form";
 
@@ -34,4 +35,30 @@ export function startExtraction(api: ApiLike, projectId: string, sourceId: strin
 }
 export function activateExtraction(api: ApiLike, projectId: string, sourceId: string, extractionId: string, body: ActivateExtractionRequest): Promise<ActivateExtractionResponse> {
   return api.post<ActivateExtractionResponse>(`/sources/${enc(sourceId)}/extractions/${enc(extractionId)}/activate`, body, { projectId });
+}
+
+// --- Plan B per-video setup --------------------------------------------------------------
+export function getEditorState(api: ApiLike, projectId: string, sourceId: string): Promise<EditorState> {
+  return api.get<EditorState>(`/sources/${enc(sourceId)}/editor`, { projectId });
+}
+/** PUT /sources/{id}/setup: one CAS save of render spec, OCR region (= subtitle box) and localization. */
+export function saveSetup(api: ApiLike, projectId: string, sourceId: string, body: SetupPut): Promise<SetupResponse> {
+  return api.put<SetupResponse>(`/sources/${enc(sourceId)}/setup`, body, { projectId });
+}
+/** 202 → a new chain; 200 with started=false → the chain already running for this source. */
+export function startSource(api: ApiLike, projectId: string, sourceId: string, body: SourceStartRequest): Promise<SourceStartResponse> {
+  return api.post<SourceStartResponse>(`/sources/${enc(sourceId)}/start`, body, { projectId });
+}
+export function startReady(api: ApiLike, projectId: string, batchId: string, body: StartReadyRequest = { until: "preview_rendered" }): Promise<StartReadyResponse> {
+  return api.post<StartReadyResponse>(`/batches/${enc(batchId)}/start-ready`, body, { projectId });
+}
+export function uploadSourceVoiceReference(api: ApiLike, projectId: string, sourceId: string, expectedEditorRevision: number, file: File, transcript: string): Promise<VoiceReferenceResponse> {
+  const form = new FormData();
+  form.append("expected_editor_revision", String(expectedEditorRevision));
+  form.append("transcript", transcript.trim());
+  form.append("file", file);
+  return api.postForm<VoiceReferenceResponse>(`/sources/${enc(sourceId)}/voice-reference`, form, { projectId });
+}
+export function clearSourceVoiceReference(api: ApiLike, projectId: string, sourceId: string, expectedEditorRevision: number): Promise<VoiceReferenceResponse> {
+  return api.delete<VoiceReferenceResponse>(`/sources/${enc(sourceId)}/voice-reference?expected_editor_revision=${expectedEditorRevision}`, { projectId });
 }

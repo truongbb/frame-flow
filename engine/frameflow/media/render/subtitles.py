@@ -12,8 +12,10 @@ from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from typing import Protocol
 
-from frameflow.domain.render import SubtitleStyle
+from frameflow.domain.render import RenderSpecValue, SubtitleStyle
+from frameflow.domain.types import NormalizedRect
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
+from frameflow.media.render.geometry import PixelRect, RenderGeometry, source_rect_to_output
 
 WORD_JOINER = "⁠"
 _HEX_COLOR = re.compile(r"^#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$")
@@ -100,12 +102,31 @@ def serialize_ass(
     *,
     play_res: tuple[int, int],
     font_family: str | None = None,
+    subtitle_box: NormalizedRect | None = None,
+    mirror: bool = False,
+    subtitle_box_pixels: PixelRect | None = None,
 ) -> str:
     """ASS script with source-time events; ``font_family`` None -> ``style.font_family``."""
     width, height = play_res
     font = _ass_field(font_family or style.font_family or "") or DEFAULT_FONT_FAMILY
     primary = ass_color(style.primary_color)
     outline = ass_color(style.outline_color)
+    back = ass_color(style.background_rgba) if style.background_rgba else outline
+    border_style = 3 if style.background_rgba else 1
+    box = subtitle_box_pixels or (
+        source_rect_to_output(
+            subtitle_box,
+            RenderGeometry(width, height, 0, 0, width, height, width, height, 0, 0, width, height),
+            mirror=mirror,
+        )
+        if subtitle_box
+        else None
+    )
+    alignment = 2 if box else style.alignment
+    ml = box.x if box else style.margin_left_px
+    mr = max(0, width - box.x - box.w) if box else style.margin_right_px
+    mv = style.margin_vertical_px
+    fontsize = style.font_size_px
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -122,10 +143,9 @@ def serialize_ass(
             "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Default,{font},{style.font_size_px},{primary},{primary},{outline},{outline},"
-            f"0,0,0,0,100,100,0,0,1,{_num(style.outline_px)},{_num(style.shadow_px)},"
-            f"{style.alignment},{style.margin_left_px},{style.margin_right_px},"
-            f"{style.margin_vertical_px},1"
+            f"Style: Default,{font},{fontsize},{primary},{primary},{outline},{back},"
+            f"0,0,0,0,100,100,0,0,{border_style},{_num(style.outline_px)},{_num(style.shadow_px)},"
+            f"{alignment},{ml},{mr},{mv},1"
         ),
         "",
         "[Events]",
@@ -134,7 +154,11 @@ def serialize_ass(
     for seg, text in _cues(segments):
         start, start_cs = _ass_time(seg.start_ms)
         end, _ = _ass_time(seg.end_ms, minimum_cs=start_cs + 1)
-        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{_escape_ass_text(text)}")
+        body = _escape_ass_text(text)
+        if box:
+            pad = min(style.margin_vertical_px, max(0, box.h // 10))
+            body = f"{{\\an2\\pos({box.x + box.w // 2},{box.y + box.h - pad})}}" + body
+        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{body}")
     return "\n".join(lines) + "\n"
 
 
@@ -174,3 +198,20 @@ def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
             f"{_clock(start, '.')} --> {_clock(end, '.')}\n{_escape_vtt(_normalize_text(text))}\n"
         )
     return "\n".join(blocks)
+
+
+def place_subtitles(
+    segments: Sequence[SubtitleCue], spec: RenderSpecValue, geometry: RenderGeometry
+) -> str:
+    """Canonical ASS placement shared by preview and render."""
+    box = (
+        source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror)
+        if spec.subtitle_box
+        else None
+    )
+    return serialize_ass(
+        segments,
+        spec.subtitle_style,
+        play_res=(geometry.output_width, geometry.output_height),
+        subtitle_box_pixels=box,
+    )
