@@ -22,7 +22,7 @@ describe("batch intake", () => {
     const { user } = renderApp({ route: "/projects/p1/batches/new", api: intakeApi() });
     await user.type(await screen.findByLabelText("Paste links"), `${URL1}\nhttps://example.com/v\n${URL1}`);
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    expect(row(2)).toHaveTextContent("Only Bilibili or Douyin links are supported");
+    expect(row(2)).toHaveTextContent("Only Bilibili, Douyin or RedNote links are supported");
     expect(row(3)).toHaveTextContent("Duplicate of row 1");
     const start = screen.getByRole("button", { name: "Create batch and start" });
     expect(start).toBeDisabled();
