@@ -269,3 +269,14 @@ def test_source_failure_error_carries_suggestion_and_rejects_non_source_codes():
     assert e.details == {"suggestion": "x", "existing_source_id": "s1"}
     with pytest.raises(ValueError):
         SourceFailureError(ErrorCode.NOT_FOUND, "x")
+
+
+def test_sidecar_runs_the_job_worker_unless_disabled(monkeypatch, tmp_path):
+    """M5: from_env defaults FRAMEFLOW_JOB_WORKER to on; only "0" disables it."""
+    monkeypatch.setenv("FRAMEFLOW_API_TOKEN", TOKEN)
+    monkeypatch.setenv("FRAMEFLOW_APP_DATA", str(tmp_path))
+    monkeypatch.delenv("FRAMEFLOW_JOB_WORKER", raising=False)
+    assert SidecarSettings.from_env().run_job_worker is True
+    monkeypatch.setenv("FRAMEFLOW_API_TOKEN", TOKEN)
+    monkeypatch.setenv("FRAMEFLOW_JOB_WORKER", "0")
+    assert SidecarSettings.from_env().run_job_worker is False

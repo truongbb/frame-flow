@@ -81,7 +81,10 @@ class SidecarSettings:
             Path(tools) if tools else None,
             disabled,
             Path(models) if models else None,
-            run_job_worker=os.environ.get("FRAMEFLOW_JOB_WORKER", "0") == "1",
+            # M5 contract: the sidecar runs its job worker unless FRAMEFLOW_JOB_WORKER=0. Neither
+            # the desktop shell nor the bundled runtime sets it, so a "0" default left the
+            # installed app with every job queued and none running.
+            run_job_worker=os.environ.get("FRAMEFLOW_JOB_WORKER", "1") != "0",
         )
 
 
