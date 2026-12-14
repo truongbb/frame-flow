@@ -11,7 +11,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import UUIDStr
 from frameflow.errors import ErrorCode
 from frameflow.media.sources.base import SourceInput
-from frameflow.services.source_view import SourceReview
+from frameflow.services.source_view import SetupStatus, SourceReview
 
 
 class BatchCreate(ApiModel):
@@ -56,7 +56,7 @@ class SourceReviewModel(ApiModel):
 class BatchSourceItem(ApiModel):
     source: SourceVideo
     review: SourceReviewModel
-    setup_status: str | None = None
+    setup_status: SetupStatus
 
 
 class BatchView(ApiModel):

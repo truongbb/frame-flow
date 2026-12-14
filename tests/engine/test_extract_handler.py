@@ -14,7 +14,11 @@ from extraction_fixtures import (
 )
 from frameflow.db.editor_revision import cas_editor_revision
 from frameflow.db.repositories.artifacts import get_artifact, list_artifacts
-from frameflow.db.repositories.extractions import get_extraction, insert_extraction
+from frameflow.db.repositories.extractions import (
+    get_extraction,
+    get_extraction_config,
+    insert_extraction,
+)
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import get_job
 from frameflow.db.repositories.segments import get_segment, list_active_segments, update_segment
@@ -299,6 +303,32 @@ def test_deferred_chain_job_freezes_config_at_first_attempt(
         ext.job_id == job.id
         and get_job(conn, job.id).input_snapshot_hash == job.input_snapshot_hash
     )
+
+
+def test_start_pinned_deferred_job_refuses_a_newer_config(
+    app_db, app_data_dir, downloaded_source, extract_setup
+):
+    """Plan B Start: a deferred extract (separation first) freezes only the revision Start checked."""
+    rev = get_extraction_config(app_db.connection(), downloaded_source.id).revision
+    with app_db.transaction() as tx:
+        pinned = create_chain_extract_job(
+            tx, source_video_id=downloaded_source.id, next_job_id=None, expected_config_revision=rev
+        )
+        enqueue_job(tx, pinned.id)
+    save_config(app_db, downloaded_source.id, mode="asr", sample_fps=3.0)  # edited after Start
+    _, out = run(app_db, app_data_dir, extract_setup, pinned, cues=[AsrCue(0, 1000, "你好", 0.9)])
+    assert (out.state, out.error_code) == ("failed", ErrorCode.DEPENDENCIES_STALE)
+    assert get_job_input(app_db.connection(), pinned.id) is None
+
+    rev = get_extraction_config(app_db.connection(), downloaded_source.id).revision
+    with app_db.transaction() as tx:
+        same = create_chain_extract_job(
+            tx, source_video_id=downloaded_source.id, next_job_id=None, expected_config_revision=rev
+        )
+        enqueue_job(tx, same.id)
+    _, out = run(app_db, app_data_dir, extract_setup, same, cues=[AsrCue(0, 1000, "你好", 0.9)])
+    stored = get_job_input(app_db.connection(), same.id)
+    assert out.state == "completed" and stored["resolved_input"]["config_revision"] == rev
 
 
 def test_no_content_waits_for_review_without_activation(

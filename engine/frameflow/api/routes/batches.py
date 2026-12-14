@@ -19,9 +19,10 @@ from frameflow.db.repositories.batches import get_batch_for_project
 from frameflow.db.repositories.sources import list_sources_by_batch
 from frameflow.errors import NotFound
 from frameflow.services.intake import create_batch_from_inputs
-from frameflow.services.source_view import compute_source_review
+from frameflow.services.source_view import build_source_summary
 
 router = APIRouter(tags=["batches"])
+
 
 class BatchStartRequest(ApiModel):
     download_only: bool = False
@@ -68,11 +69,16 @@ def batch_view(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchView
     batch = get_batch_for_project(conn, batch_id, project.id)
     if batch is None:
         raise NotFound("Batch not found")
+    summaries = [build_source_summary(conn, s) for s in list_sources_by_batch(conn, batch.id)]
     return BatchView(
         batch=batch,
         sources=[
-            BatchSourceItem(source=s, review=SourceReviewModel.of(compute_source_review(conn, s)))
-            for s in list_sources_by_batch(conn, batch.id)
+            BatchSourceItem(
+                source=x.source,
+                review=SourceReviewModel.of(x.review),
+                setup_status=x.setup_status,
+            )
+            for x in summaries
         ],
     )
 
@@ -87,9 +93,16 @@ from frameflow.jobs.chains import render_ready_sources, start_batch
 @router.post(
     "/batches/{batch_id}/start", response_model=BatchStartResponse, responses=ERROR_RESPONSES
 )
-def batch_start(batch_id: str, project: ProjectDep, ctx: ContextDep, body: BatchStartRequest | None = None) -> BatchStartResponse:
+def batch_start(
+    batch_id: str, project: ProjectDep, ctx: ContextDep, body: BatchStartRequest | None = None
+) -> BatchStartResponse:
     with ctx.db.transaction() as tx:
-        result = start_batch(tx, batch_id=batch_id, project_id=project.id, download_only=bool(body and body.download_only))
+        result = start_batch(
+            tx,
+            batch_id=batch_id,
+            project_id=project.id,
+            download_only=bool(body and body.download_only),
+        )
         if ctx.worker is not None:
             tx.after_commit(ctx.worker.wake)
     return BatchStartResponse.model_validate(

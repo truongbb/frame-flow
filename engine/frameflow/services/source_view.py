@@ -9,8 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from frameflow.db.repositories.artifacts import get_artifact_by_path
-from frameflow.db.repositories.extractions import get_extraction
-from frameflow.db.repositories.extractions import get_extraction_config
+from frameflow.db.repositories.extractions import get_extraction, get_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, JobState
 from frameflow.domain.job import Job
@@ -18,6 +17,9 @@ from frameflow.domain.source import SourceVideo
 from frameflow.errors import ValidationFailed
 
 ReviewState = Literal["pending", "processing", "ready", "needs_attention", "failed"]
+SetupStatus = Literal[
+    "downloading", "needs_setup", "ready_to_start", "processing", "review", "done", "failed"
+]
 
 
 @dataclass(frozen=True)
@@ -123,7 +125,7 @@ class SourceSummary:
     active_extraction_status: ExtractionStatus | None
     current_job: Job | None
     latest_render: LatestRender | None
-    setup_status: str
+    setup_status: SetupStatus
 
 
 def _artifact_id(conn: sqlite3.Connection, project_id: str, path: str | None) -> str | None:
@@ -164,30 +166,77 @@ def latest_render(conn: sqlite3.Connection, jobs: list[Job]) -> LatestRender | N
     )
 
 
+def live_jobs(jobs: list[Job]) -> list[Job]:
+    """Jobs that will still run or wait for the user.
+
+    A chain is created last-to-first in state ``created`` and only its head is enqueued, so a
+    ``created`` job is live only while its predecessor is live; the tail left behind a failed or
+    cancelled step never runs and must not block a new start.
+    """
+    prev = {j.next_job_id: j for j in jobs if j.next_job_id}
+
+    def live(job: Job) -> bool:
+        seen: set[str] = set()
+        while job.state == JobState.created:
+            before = prev.get(job.id)
+            if before is None or before.id in seen:
+                return False
+            seen.add(job.id)
+            job = before
+        return job.state in NON_TERMINAL
+
+    return [j for j in jobs if live(j)]
+
+
+_DOWNLOAD_KINDS = (JobKind.download, JobKind.proxy)
+
+
+def compute_setup_status(
+    conn: sqlite3.Connection, source: SourceVideo, jobs: list[Job], review: SourceReview
+) -> SetupStatus:
+    """Where the per-video setup flow stands (plan B §4.4b)."""
+    if source.source_status == "failed":
+        return "failed"
+    active = live_jobs(jobs)
+    if source.source_status != "downloaded" or (
+        active and all(j.kind in _DOWNLOAD_KINDS for j in active)
+    ):
+        return "downloading"
+    if any(j.state == JobState.waiting_review for j in active):
+        return "review"
+    if active:
+        return "processing"
+    if review.job_state == JobState.failed:
+        return "failed"  # the latest chain (or standalone job) stopped on a failure
+    if review.job_state == JobState.completed and review.job_kind not in (None, *_DOWNLOAD_KINDS):
+        # The latest chain went past download/proxy: its results wait for review.
+        return "done" if review.job_kind == JobKind.render else "review"
+    config = get_extraction_config(conn, source.id)
+    if (
+        config is None
+        or source.localization_settings is None
+        or (config.mode in ("ocr", "hybrid") and config.region is None)
+    ):
+        return "needs_setup"
+    return "ready_to_start"
+
+
 def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> SourceSummary:
     jobs = list_jobs(conn, source_video_id=source.id)
     extraction = (
         get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
     )
-    config = get_extraction_config(conn, source.id)
-    jobs = list_jobs(conn, source_video_id=source.id)
-    active = [j for j in jobs if j.state in NON_TERMINAL]
-    if source.source_status != "downloaded": status = "downloading"
-    elif any(j.state == JobState.waiting_review for j in jobs): status = "review"
-    elif active: status = "processing"
-    elif any(j.kind == JobKind.render and j.state == JobState.completed for j in jobs): status = "done"
-    elif config is None or (config.mode in ("ocr", "hybrid") and config.region is None): status = "needs_setup"
-    else: status = "ready_to_start"
+    review = compute_source_review(conn, source)
     return SourceSummary(
         source=source,
-        review=compute_source_review(conn, source),
+        review=review,
         source_artifact_id=_artifact_id(conn, source.project_id, source.source_path),
         proxy_artifact_id=_artifact_id(conn, source.project_id, source.proxy_path),
         thumbnail_artifact_id=_artifact_id(conn, source.project_id, source.thumbnail_path),
         active_extraction_status=ExtractionStatus(extraction.status) if extraction else None,
         current_job=current_job(jobs),
         latest_render=latest_render(conn, jobs),
-        setup_status=status,
+        setup_status=compute_setup_status(conn, source, jobs, review),
     )
 
 

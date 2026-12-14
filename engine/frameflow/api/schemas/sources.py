@@ -6,7 +6,7 @@ from frameflow.domain.enums import ExtractionStatusField, JobStateField
 from frameflow.domain.extraction import Extraction, ExtractionConfig
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
-from frameflow.services.source_view import SourceSummary
+from frameflow.services.source_view import SetupStatus, SourceSummary
 
 
 class LatestRenderModel(ApiModel):
@@ -17,9 +17,9 @@ class LatestRenderModel(ApiModel):
 
 
 class SourceSummaryModel(ApiModel):
-    setup_status: str
     source: SourceVideo
     review: SourceReviewModel
+    setup_status: SetupStatus
     source_artifact_id: str | None
     proxy_artifact_id: str | None
     thumbnail_artifact_id: str | None

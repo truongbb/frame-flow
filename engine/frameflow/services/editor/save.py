@@ -25,7 +25,7 @@ from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus, VoiceArtifactStatus
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.project import Project
-from frameflow.domain.render import RenderSpec, RenderSpecValue
+from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.jobs.batch_status import refresh_batch_status
@@ -153,7 +153,9 @@ def save_editor_draft(
             duration_ms=source.duration_ms,
             now_iso=tx.now_iso,
         )
-        validate_render_spec_assets(tx.conn, project_id=project.id, spec=request.render_spec)
+        # Plan B: the subtitle box keeps its linked blur mask whatever the editor sent.
+        render_spec = normalize_subtitle_box_masks(request.render_spec)
+        validate_render_spec_assets(tx.conn, project_id=project.id, spec=render_spec)
         if (
             request.localization_settings is not None
             and request.localization_settings != source.localization_settings
@@ -226,7 +228,7 @@ def save_editor_draft(
                 id=old_spec.id if old_spec else new_id(),
                 source_video_id=source.id,
                 revision=new_revision,
-                value=request.render_spec,
+                value=render_spec,
                 updated_at=tx.now_iso,
             ),
         )

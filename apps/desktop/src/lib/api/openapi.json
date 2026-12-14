@@ -567,15 +567,41 @@
           "review": {
             "$ref": "#/components/schemas/SourceReviewModel"
           },
+          "setup_status": {
+            "enum": [
+              "downloading",
+              "needs_setup",
+              "ready_to_start",
+              "processing",
+              "review",
+              "done",
+              "failed"
+            ],
+            "title": "Setup Status",
+            "type": "string"
+          },
           "source": {
             "$ref": "#/components/schemas/SourceVideo"
           }
         },
         "required": [
           "source",
-          "review"
+          "review",
+          "setup_status"
         ],
         "title": "BatchSourceItem",
+        "type": "object"
+      },
+      "BatchStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "download_only": {
+            "default": false,
+            "title": "Download Only",
+            "type": "boolean"
+          }
+        },
+        "title": "BatchStartRequest",
         "type": "object"
       },
       "BatchStartResponse": {
@@ -672,6 +698,32 @@
           "file"
         ],
         "title": "Body_import_asset_projects__project_id__assets_post",
+        "type": "object"
+      },
+      "Body_post_voice_reference_sources__source_id__voice_reference_post": {
+        "properties": {
+          "expected_editor_revision": {
+            "title": "Expected Editor Revision",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "transcript": {
+            "maxLength": 2000,
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_editor_revision",
+          "transcript",
+          "file"
+        ],
+        "title": "Body_post_voice_reference_sources__source_id__voice_reference_post",
         "type": "object"
       },
       "Body_put_credential_settings_source_credentials__platform__put": {
@@ -3720,6 +3772,16 @@
             "title": "Segments",
             "type": "array"
           },
+          "subtitle_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalizedRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"
           },
@@ -4597,6 +4659,27 @@
           "output": {
             "$ref": "#/components/schemas/OutputSettings"
           },
+          "subtitle_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalizedRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle_box_mask_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Box Mask Id"
+          },
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"
           },
@@ -4815,6 +4898,122 @@
         "title": "SeparationPolicy",
         "type": "string"
       },
+      "SetupPut": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_active_extraction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Active Extraction Id"
+          },
+          "expected_editor_revision": {
+            "title": "Expected Editor Revision",
+            "type": "integer"
+          },
+          "expected_extraction_config_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Extraction Config Revision"
+          },
+          "extraction_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractionMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extraction_region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalizedRect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "localization_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalizationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "render_spec": {
+            "$ref": "#/components/schemas/RenderSpecValue"
+          }
+        },
+        "required": [
+          "expected_editor_revision",
+          "render_spec"
+        ],
+        "title": "SetupPut",
+        "type": "object"
+      },
+      "SetupResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "editor_revision": {
+            "title": "Editor Revision",
+            "type": "integer"
+          },
+          "extraction_config_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Config Revision"
+          },
+          "localization_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalizationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "render_spec": {
+            "$ref": "#/components/schemas/RenderSpecValue"
+          },
+          "render_spec_revision": {
+            "title": "Render Spec Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "editor_revision",
+          "extraction_config_revision",
+          "render_spec_revision",
+          "render_spec",
+          "localization_settings"
+        ],
+        "title": "SetupResponse",
+        "type": "object"
+      },
       "SkippedSourceView": {
         "additionalProperties": false,
         "properties": {
@@ -5009,6 +5208,19 @@
           "review": {
             "$ref": "#/components/schemas/SourceReviewModel"
           },
+          "setup_status": {
+            "enum": [
+              "downloading",
+              "needs_setup",
+              "ready_to_start",
+              "processing",
+              "review",
+              "done",
+              "failed"
+            ],
+            "title": "Setup Status",
+            "type": "string"
+          },
           "source": {
             "$ref": "#/components/schemas/SourceVideo"
           },
@@ -5038,6 +5250,7 @@
         "required": [
           "source",
           "review",
+          "setup_status",
           "source_artifact_id",
           "proxy_artifact_id",
           "thumbnail_artifact_id",
@@ -5178,6 +5391,62 @@
         "title": "SourceReviewModel",
         "type": "object"
       },
+      "SourceStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_editor_revision": {
+            "title": "Expected Editor Revision",
+            "type": "integer"
+          },
+          "expected_extraction_config_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Extraction Config Revision"
+          },
+          "until": {
+            "default": "preview_rendered",
+            "enum": [
+              "voiced",
+              "preview_rendered"
+            ],
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_editor_revision"
+        ],
+        "title": "SourceStartRequest",
+        "type": "object"
+      },
+      "SourceStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "job_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started",
+          "job_ids"
+        ],
+        "title": "SourceStartResponse",
+        "type": "object"
+      },
       "SourceStatus": {
         "enum": [
           "queued",
@@ -5235,6 +5504,19 @@
           "review": {
             "$ref": "#/components/schemas/SourceReviewModel"
           },
+          "setup_status": {
+            "enum": [
+              "downloading",
+              "needs_setup",
+              "ready_to_start",
+              "processing",
+              "review",
+              "done",
+              "failed"
+            ],
+            "title": "Setup Status",
+            "type": "string"
+          },
           "source": {
             "$ref": "#/components/schemas/SourceVideo"
           },
@@ -5264,6 +5546,7 @@
         "required": [
           "source",
           "review",
+          "setup_status",
           "source_artifact_id",
           "proxy_artifact_id",
           "thumbnail_artifact_id",
@@ -5599,6 +5882,82 @@
         "title": "StartExtractionResponse",
         "type": "object"
       },
+      "StartReadyItem": {
+        "additionalProperties": false,
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "job_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source_id",
+          "started",
+          "job_ids"
+        ],
+        "title": "StartReadyItem",
+        "type": "object"
+      },
+      "StartReadyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "until": {
+            "default": "preview_rendered",
+            "enum": [
+              "voiced",
+              "preview_rendered"
+            ],
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "title": "StartReadyRequest",
+        "type": "object"
+      },
+      "StartReadyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StartReadyItem"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "batch_id",
+          "results"
+        ],
+        "title": "StartReadyResponse",
+        "type": "object"
+      },
       "StartedSourceView": {
         "additionalProperties": false,
         "properties": {
@@ -5630,6 +5989,18 @@
             "minimum": 1.0,
             "title": "Alignment",
             "type": "integer"
+          },
+          "background_rgba": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Rgba"
           },
           "font_artifact_id": {
             "anyOf": [
@@ -5966,6 +6337,24 @@
           "gender"
         ],
         "title": "VoiceOption",
+        "type": "object"
+      },
+      "VoiceReferenceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "editor_revision": {
+            "title": "Editor Revision",
+            "type": "integer"
+          },
+          "localization_settings": {
+            "$ref": "#/components/schemas/LocalizationSettings"
+          }
+        },
+        "required": [
+          "editor_revision",
+          "localization_settings"
+        ],
+        "title": "VoiceReferenceResponse",
         "type": "object"
       },
       "VoiceRequest": {
@@ -6603,6 +6992,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BatchStartRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -6688,6 +7094,141 @@
         "summary": "Batch Start",
         "tags": [
           "batches"
+        ]
+      }
+    },
+    "/batches/{batch_id}/start-ready": {
+      "post": {
+        "operationId": "post_batch_start_ready_batches__batch_id__start_ready_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartReadyRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartReadyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post Batch Start Ready",
+        "tags": [
+          "setup"
         ]
       }
     },
@@ -11203,6 +11744,263 @@
         ]
       }
     },
+    "/sources/{source_id}/setup": {
+      "put": {
+        "operationId": "put_setup_sources__source_id__setup_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Setup",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/sources/{source_id}/start": {
+      "post": {
+        "description": "202 with the new chain, or 200 with the jobs of the chain that is already active.",
+        "operationId": "post_source_start_sources__source_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post Source Start",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
     "/sources/{source_id}/translate": {
       "post": {
         "operationId": "translate_source_sources__source_id__translate_post",
@@ -11456,6 +12254,261 @@
         "summary": "Voice Source",
         "tags": [
           "localization"
+        ]
+      }
+    },
+    "/sources/{source_id}/voice-reference": {
+      "delete": {
+        "description": "Clear the source's reference voice; the artifact stays for snapshots that pinned it.",
+        "operationId": "delete_voice_reference_sources__source_id__voice_reference_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_editor_revision",
+            "required": true,
+            "schema": {
+              "title": "Expected Editor Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceReferenceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Delete Voice Reference",
+        "tags": [
+          "setup"
+        ]
+      },
+      "post": {
+        "description": "Normalize a 3-15 s reference clip into the project and freeze it on this source only.",
+        "operationId": "post_voice_reference_sources__source_id__voice_reference_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_voice_reference_sources__source_id__voice_reference_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceReferenceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post Voice Reference",
+        "tags": [
+          "setup"
         ]
       }
     },

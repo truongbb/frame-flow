@@ -1,6 +1,31 @@
 from uuid import UUID
 
 
+def test_draft_ass_places_subtitles_inside_source_box(api_client, project_headers, make_active_set):
+    source = make_active_set(texts=("one",)).source
+    state = api_client.get(f"/sources/{source.id}/editor", headers=project_headers).json()
+    response = api_client.post(
+        f"/sources/{source.id}/preview/ass",
+        headers=project_headers,
+        json={
+            "segments": [
+                {
+                    "id": "draft:sample",
+                    "start_ms": 0,
+                    "end_ms": 1000,
+                    "source_text": "字幕",
+                    "translated_text": "Phụ đề tiếng Việt mẫu",
+                }
+            ],
+            "subtitle_style": state["render_spec"]["subtitle_style"],
+            "transform": state["render_spec"]["transform"],
+            "subtitle_box": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.15},
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert "{\\an2\\pos(" in response.json()["ass"]
+
+
 def _editor_url(source_id: str) -> str:
     return f"/sources/{source_id}/editor"
 
@@ -179,3 +204,28 @@ def test_editor_api_revision_scope_auth_and_origin_guards(
         ).status_code
         == 404
     )
+
+
+def test_editor_save_keeps_the_subtitle_box_mask(api_client, project_headers, make_active_set):
+    """Plan B: deleting the subtitle box's linked mask in the editor does not uncover the original."""
+    source = make_active_set(texts=("one",)).source
+    state = api_client.get(_editor_url(source.id), headers=project_headers).json()
+    box = {"x": 0.1, "y": 0.8, "width": 0.8, "height": 0.12}
+    spec = {**state["render_spec"], "subtitle_box": box, "masks": []}
+    r = api_client.put(
+        _editor_url(source.id),
+        headers=project_headers,
+        json={
+            "expected_editor_revision": state["editor_revision"],
+            "expected_active_extraction_id": state["active_extraction_id"],
+            "commands": [],
+            "render_spec": spec,
+            "localization_settings": state["localization_settings"],
+        },
+    )
+    assert r.status_code == 200, r.text
+    saved = r.json()["state"]["render_spec"]
+    assert saved["subtitle_box_mask_id"]
+    assert saved["masks"] == [
+        {**saved["masks"][0], "id": saved["subtitle_box_mask_id"], "rect": box, "mode": "blur"}
+    ]

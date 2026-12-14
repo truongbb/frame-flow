@@ -12,6 +12,7 @@ from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.routes.tools import RegistryDep
 from frameflow.api.schemas.common import ApiModel
 from frameflow.api.schemas.sources import SourceDetail, SourcePage, SourceSummaryModel
+from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.db.repositories.extractions import get_extraction_config, upsert_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.db.repositories.sources import get_source_video_for_project, list_sources_for_project
@@ -175,9 +176,12 @@ def put_extraction_config(
             updated_at=tx.now_iso,
             **body.model_dump(exclude={"expected_revision"}),
         )
-        return upsert_extraction_config(
+        saved = upsert_extraction_config(
             tx, config, expected_revision=None if old is None else old.revision
         )
+        if source.batch_id:
+            bump_batch_revision(tx, source.batch_id)  # plan B: the batch view's setup status
+        return saved
 
 
 @router.post(

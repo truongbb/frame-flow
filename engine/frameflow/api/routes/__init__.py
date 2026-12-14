@@ -12,6 +12,7 @@ from . import (
     projects,
     render,
     settings,
+    setup,
     sources,
     system,
     tools,
@@ -31,6 +32,7 @@ ROUTERS = [
     media.router,
     assets.router,
     settings.router,
+    setup.router,
     tools.router,
 ]
 
