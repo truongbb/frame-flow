@@ -117,7 +117,8 @@ class HeavyModelLease:
     ) -> Iterator[None]:
         """A transient heavy model (owned by its caller): evict the resident one first."""
         with self._cond:
-            while self._holder is not None and self._holder.in_use > 0:
+            # Exclusive users (Ollama calls, Whisper, HDemucs) are mutually exclusive.
+            while self._exclusive or (self._holder is not None and self._holder.in_use > 0):
                 self._cond.wait()
             self._drop_locked()
             self._exclusive += 1
@@ -192,8 +193,14 @@ class LocalResourcePolicy:
             log.debug("Ollama unload request failed", exc_info=True)
 
     def before_ollama_call(self) -> None:
-        """Before any Ollama call: release the resident in-process heavy model."""
+        """Compatibility hook: callers should use ``ollama_scope`` around the whole call."""
         self.lease.release()
+
+    @contextmanager
+    def ollama_scope(self) -> Iterator[None]:
+        """Serialize an entire Ollama operation against heavy in-process inference."""
+        with self.lease.exclusive("ollama"):
+            yield
 
     @contextmanager
     def exclusive_heavy(self, name: str) -> Iterator[None]:

@@ -336,8 +336,9 @@ class OllamaTranslator:
         self, request: TranslationRequest, *, idempotency_key: str | None
     ) -> TranslationResponse:
         target = self._target(request)
-        self._policy().before_ollama_call()
-        response = self._daemon.chat(chat_body(request, target))
+        # Hold arbitration across the complete daemon request, not just setup.
+        with self._policy().ollama_scope():
+            response = self._daemon.chat(chat_body(request, target))
         if response.status_code == 404:
             raise LocalModelMissing(
                 INSTALL_HINT.format(model=model_of(self._config, request.model))
