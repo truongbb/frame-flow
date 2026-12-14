@@ -56,6 +56,7 @@ class SourceReviewModel(ApiModel):
 class BatchSourceItem(ApiModel):
     source: SourceVideo
     review: SourceReviewModel
+    setup_status: str | None = None
 
 
 class BatchView(ApiModel):

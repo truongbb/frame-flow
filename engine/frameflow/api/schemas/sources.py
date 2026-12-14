@@ -17,6 +17,7 @@ class LatestRenderModel(ApiModel):
 
 
 class SourceSummaryModel(ApiModel):
+    setup_status: str
     source: SourceVideo
     review: SourceReviewModel
     source_artifact_id: str | None
@@ -29,6 +30,7 @@ class SourceSummaryModel(ApiModel):
     @classmethod
     def fields_of(cls, s: SourceSummary) -> dict[str, object]:
         return {
+            "setup_status": s.setup_status,
             "source": s.source,
             "review": SourceReviewModel.of(s.review),
             "source_artifact_id": s.source_artifact_id,

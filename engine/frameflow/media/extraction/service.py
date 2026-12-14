@@ -222,6 +222,7 @@ def enqueue_extraction(
     source_hash: str,
     prepared_input: ExtractJobInput,
     next_job_id: str | None = None,
+    enqueue: bool = True,
 ) -> tuple[Job, Extraction]:
     source = get_source_video(tx.conn, source_video_id)
     if source is None:
@@ -251,7 +252,7 @@ def enqueue_extraction(
     extraction = _insert_linked_extraction(tx, prepared_input, job.id)
     set_job_input(tx, job.id, resolved.model_dump(mode="json"))
     _supersede_waiting_reviews(tx, source.id, job.id)
-    return enqueue_job(tx, job.id), extraction
+    return (enqueue_job(tx, job.id) if enqueue else job), extraction
 
 
 def deferred_input_hash(source_video_id: str) -> str:

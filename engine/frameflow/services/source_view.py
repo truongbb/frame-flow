@@ -10,6 +10,7 @@ from typing import Literal
 
 from frameflow.db.repositories.artifacts import get_artifact_by_path
 from frameflow.db.repositories.extractions import get_extraction
+from frameflow.db.repositories.extractions import get_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, JobState
 from frameflow.domain.job import Job
@@ -122,6 +123,7 @@ class SourceSummary:
     active_extraction_status: ExtractionStatus | None
     current_job: Job | None
     latest_render: LatestRender | None
+    setup_status: str
 
 
 def _artifact_id(conn: sqlite3.Connection, project_id: str, path: str | None) -> str | None:
@@ -167,6 +169,15 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     extraction = (
         get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
     )
+    config = get_extraction_config(conn, source.id)
+    jobs = list_jobs(conn, source_video_id=source.id)
+    active = [j for j in jobs if j.state in NON_TERMINAL]
+    if source.source_status != "downloaded": status = "downloading"
+    elif any(j.state == JobState.waiting_review for j in jobs): status = "review"
+    elif active: status = "processing"
+    elif any(j.kind == JobKind.render and j.state == JobState.completed for j in jobs): status = "done"
+    elif config is None or (config.mode in ("ocr", "hybrid") and config.region is None): status = "needs_setup"
+    else: status = "ready_to_start"
     return SourceSummary(
         source=source,
         review=compute_source_review(conn, source),
@@ -176,6 +187,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         active_extraction_status=ExtractionStatus(extraction.status) if extraction else None,
         current_job=current_job(jobs),
         latest_render=latest_render(conn, jobs),
+        setup_status=status,
     )
 
 

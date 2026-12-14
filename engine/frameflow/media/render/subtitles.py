@@ -12,10 +12,10 @@ from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from typing import Protocol
 
-from frameflow.domain.render import SubtitleStyle
-from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
+from frameflow.domain.render import RenderSpecValue, SubtitleStyle
 from frameflow.domain.types import NormalizedRect
-from frameflow.media.render.geometry import RenderGeometry, source_rect_to_output
+from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
+from frameflow.media.render.geometry import PixelRect, RenderGeometry, source_rect_to_output
 
 WORD_JOINER = "⁠"
 _HEX_COLOR = re.compile(r"^#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$")
@@ -104,7 +104,7 @@ def serialize_ass(
     font_family: str | None = None,
     subtitle_box: NormalizedRect | None = None,
     mirror: bool = False,
-    subtitle_box_pixels = None,
+    subtitle_box_pixels: PixelRect | None = None,
 ) -> str:
     """ASS script with source-time events; ``font_family`` None -> ``style.font_family``."""
     width, height = play_res
@@ -113,7 +113,15 @@ def serialize_ass(
     outline = ass_color(style.outline_color)
     back = ass_color(style.background_rgba) if style.background_rgba else outline
     border_style = 3 if style.background_rgba else 1
-    box = subtitle_box_pixels or (source_rect_to_output(subtitle_box, RenderGeometry(width, height, 0, 0, width, height, width, height, 0, 0, width, height), mirror=mirror) if subtitle_box else None)
+    box = subtitle_box_pixels or (
+        source_rect_to_output(
+            subtitle_box,
+            RenderGeometry(width, height, 0, 0, width, height, width, height, 0, 0, width, height),
+            mirror=mirror,
+        )
+        if subtitle_box
+        else None
+    )
     alignment = 2 if box else style.alignment
     ml = box.x if box else style.margin_left_px
     mr = max(0, width - box.x - box.w) if box else style.margin_right_px
@@ -192,7 +200,18 @@ def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
     return "\n".join(blocks)
 
 
-def place_subtitles(segments, spec, geometry: RenderGeometry) -> str:
+def place_subtitles(
+    segments: Sequence[SubtitleCue], spec: RenderSpecValue, geometry: RenderGeometry
+) -> str:
     """Canonical ASS placement shared by preview and render."""
-    box = source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror) if spec.subtitle_box else None
-    return serialize_ass(segments, spec.subtitle_style, play_res=(geometry.output_width, geometry.output_height), subtitle_box_pixels=box)
+    box = (
+        source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror)
+        if spec.subtitle_box
+        else None
+    )
+    return serialize_ass(
+        segments,
+        spec.subtitle_style,
+        play_res=(geometry.output_width, geometry.output_height),
+        subtitle_box_pixels=box,
+    )
