@@ -47,14 +47,27 @@ def test_legacy_snapshot_replays_exact_stored_canonical_bytes(
     from frameflow.domain.hashing import canonical_json, sha256_bytes
 
     original, pending = enqueue(app_db, project, render_ready_source.source)
-    raw = json.loads(app_db.connection().execute("SELECT body_json FROM render_snapshots WHERE id=?", (original.id,)).fetchone()[0])
+    raw = json.loads(
+        app_db.connection()
+        .execute("SELECT body_json FROM render_snapshots WHERE id=?", (original.id,))
+        .fetchone()[0]
+    )
     del raw["render_spec"]["transform"]["mirror"]
     canonical = canonical_json(raw)
     legacy_id = new_id()
     with app_db.transaction() as tx:
         cancel_job(tx, pending.id)
-        tx.conn.execute("INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,?,?,created_at FROM render_snapshots WHERE id=?", (legacy_id, canonical.decode(), sha256_bytes(canonical), original.id))
-        job = create_job(tx, kind="render", project_id=project.id, source_video_id=render_ready_source.source.id, input_snapshot_hash=sha256_bytes(canonical))
+        tx.conn.execute(
+            "INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,?,?,created_at FROM render_snapshots WHERE id=?",
+            (legacy_id, canonical.decode(), sha256_bytes(canonical), original.id),
+        )
+        job = create_job(
+            tx,
+            kind="render",
+            project_id=project.id,
+            source_video_id=render_ready_source.source.id,
+            input_snapshot_hash=sha256_bytes(canonical),
+        )
         set_job_input(tx, job.id, {"snapshot_id": legacy_id, "purpose": "final"})
         enqueue_job(tx, job.id)
     worker_with_render.run_once()
@@ -62,7 +75,22 @@ def test_legacy_snapshot_replays_exact_stored_canonical_bytes(
     assert completed.state == "completed", completed.error_detail
     restored = get_render_snapshot(app_db.connection(), legacy_id)
     assert restored.canonical_bytes == canonical
+    assert canonical_json(restored.body) != canonical
     assert (project_root / "snapshots" / f"{legacy_id}.json").read_bytes() == canonical
+    manifest = json.loads(
+        (
+            out_dir(project_root, render_ready_source.source.id, legacy_id) / "manifest.json"
+        ).read_text()
+    )
+    assert manifest["snapshot_id"] == legacy_id
+    assert manifest["snapshot_sha256"] == sha256_bytes(canonical)
+    published = next(
+        artifact
+        for artifact in list_artifacts(app_db.connection(), project.id)
+        if artifact.path == f"snapshots/{legacy_id}.json"
+    )
+    assert published.sha256 == sha256_bytes(canonical)
+    assert published.size_bytes == len(canonical)
 
 
 class CrashForTest(BaseException):

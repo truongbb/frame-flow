@@ -146,6 +146,54 @@ def test_legacy_snapshot_hash_uses_stored_json_not_new_model_defaults(
         get_render_snapshot(app_db.connection(), corrupt_id)
 
 
+def test_cleanup_pins_legacy_snapshot_references(
+    app_db, project, render_ready_source, make_artifact, frozen_clock
+):
+    """Cleanup must retain artifacts referenced by a pre-default snapshot."""
+    import json
+
+    from frameflow.db.repositories.job_inputs import set_job_input
+    from frameflow.db.repositories.snapshots import get_render_snapshot
+    from frameflow.domain.hashing import canonical_json, sha256_bytes
+    from frameflow.jobs.cleanup import pinned_artifact_ids, plan_cleanup
+
+    snapshot, job = _create(app_db, project, render_ready_source.source)
+    archived_track = make_artifact(
+        kind="voice_track", rel_path="voice/legacy.wav", content=b"legacy track"
+    )
+    orphan = make_artifact(kind="voice_track", rel_path="voice/orphan.wav", content=b"orphan track")
+    raw = json.loads(
+        app_db.connection()
+        .execute("SELECT body_json FROM render_snapshots WHERE id=?", (snapshot.id,))
+        .fetchone()[0]
+    )
+    del raw["render_spec"]["transform"]["mirror"]
+    raw["voice_track"] = {
+        "artifact_id": archived_track.id,
+        "sha256": archived_track.sha256,
+    }
+    old_bytes = canonical_json(raw)
+    digest = sha256_bytes(old_bytes)
+    legacy_id = new_id()
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,"
+            "?,?,created_at FROM render_snapshots WHERE id=?",
+            (legacy_id, old_bytes.decode(), digest, snapshot.id),
+        )
+        tx.conn.execute("UPDATE jobs SET input_snapshot_hash=? WHERE id=?", (digest, job.id))
+        set_job_input(tx, job.id, {"snapshot_id": legacy_id, "purpose": "final"})
+
+    restored = get_render_snapshot(app_db.connection(), legacy_id)
+    assert restored.canonical_bytes == old_bytes
+    assert archived_track.id in pinned_artifact_ids(app_db.connection(), project.id)
+    frozen_clock.advance(8 * 86400000)
+    with app_db.transaction() as tx:
+        plan = plan_cleanup(tx, project, now=tx.now)
+    assert archived_track.id not in plan.artifact_ids
+    assert orphan.id in plan.artifact_ids
+
+
 def test_preview_purpose_creates_preview_render_job(app_db, project, render_ready_source):
     _snap, job = _create(app_db, project, render_ready_source.source, purpose="preview")
     assert job.kind == "preview_render"
