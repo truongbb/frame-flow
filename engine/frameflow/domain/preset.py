@@ -36,8 +36,6 @@ class ExtractionDefaults(DomainModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.mode in ("ocr", "hybrid") and self.region is None:
-            raise ValueError("OCR requires region")
         return self
 
 

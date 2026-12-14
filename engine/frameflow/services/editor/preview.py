@@ -24,6 +24,7 @@ from frameflow.domain.project import Project
 from frameflow.domain.render import SubtitleStyle, default_render_spec_value
 from frameflow.domain.segment import Segment, segment_content_hash
 from frameflow.errors import NotFound, ValidationFailed
+from frameflow.media.render.geometry import source_rect_to_output
 from frameflow.media.render import (
     BUNDLED_FONTS,
     RenderGeometry,
@@ -57,6 +58,7 @@ def build_preview_ass(
     segments: Sequence[PreviewAssSegment] | Sequence[Segment],
     style: SubtitleStyle,
     geometry: RenderGeometry,
+    *, subtitle_box=None, mirror: bool = False,
 ) -> str:
     seen = set()
     rows = []
@@ -82,7 +84,8 @@ def build_preview_ass(
                 ),
             )
         )
-    return serialize_ass(rows, style, play_res=(geometry.output_width, geometry.output_height))
+    box = source_rect_to_output(subtitle_box, geometry, mirror=mirror) if subtitle_box else None
+    return serialize_ass(rows, style, play_res=(geometry.output_width, geometry.output_height), subtitle_box_pixels=box)
 
 
 def build_preview_manifest(

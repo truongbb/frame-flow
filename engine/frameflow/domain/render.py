@@ -30,6 +30,7 @@ class SubtitleStyle(DomainModel):
     font_family: str = "Noto Sans"
     font_size_px: Annotated[int, Field(ge=8, le=200)] = 48
     primary_color: Color = "#FFFFFFFF"
+    background_rgba: Color | None = None
     outline_color: Color = "#000000FF"
     outline_px: Annotated[float, Field(ge=0)] = 3.0
     shadow_px: Annotated[float, Field(ge=0)] = 0.0
@@ -108,6 +109,8 @@ class OutputSettings(DomainModel):
 
 class RenderSpecValue(DomainModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    subtitle_box: NormalizedRect | None = None
+    subtitle_box_mask_id: UUIDStr | None = None
     masks: list[Mask] = Field(default_factory=list)
     watermarks: list[Watermark] = Field(default_factory=list)
     transform: Transform = Field(default_factory=Transform)
