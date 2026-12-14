@@ -19,7 +19,7 @@ from frameflow.db.repositories.provider_requests import acknowledge_provider_req
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus, JobKind, TranslationStatus
-from frameflow.domain.localization import ProviderRole, SegmentRef
+from frameflow.domain.localization import ProviderRole, SegmentRef, effective_model
 from frameflow.domain.project import Project
 from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
@@ -70,7 +70,12 @@ def _check_provider(
         _check_reference(conn, source)
     if not spec.capabilities.requires_key:
         # Keyless local adapters (R2-2): readiness instead of a keychain entry.
-        require_available(spec, config)
+        selected_model = (
+            settings.translation_profile.model
+            if role == ProviderRole.translation
+            else settings.voice.model
+        )
+        require_available(spec, config, model=effective_model(selected_model, config.model))
     elif read_provider_key(provider_id) is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="key_missing")
 

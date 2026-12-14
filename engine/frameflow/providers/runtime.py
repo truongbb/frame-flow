@@ -30,6 +30,17 @@ class LocalizationRuntime:
     keystore: KeyStore  # AppContext.keystore (R10)
     audio: AudioOps
     http_timeout: httpx.Timeout = field(default_factory=_default_timeout)
+    _ollama_endpoints: set[str] = field(default_factory=set, init=False, repr=False)
+    _endpoint_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    def remember_ollama_endpoint(self, url: str) -> None:
+        """Keep used frozen endpoints even when their provider settings change or disappear."""
+        with self._endpoint_lock:
+            self._ollama_endpoints.add(url)
+
+    def ollama_endpoints(self) -> set[str]:
+        with self._endpoint_lock:
+            return set(self._ollama_endpoints)
 
 
 _lock = threading.Lock()
@@ -98,11 +109,13 @@ def read_provider_key(provider_id: str) -> str | None:
     return secret or None
 
 
-def require_available(spec: AdapterSpec, config: ProviderConfig) -> None:
+def require_available(
+    spec: AdapterSpec, config: ProviderConfig, *, model: str | None = None
+) -> None:
     """Keyless local adapters: raise the user-actionable error when not ready."""
     if spec.availability is None:
         return
-    state = spec.availability(config)
+    state = spec.availability(config.model_copy(update={"model": model}) if model else config)
     if state.available:
         return
     details: dict[str, object] = {"provider_id": config.provider_id, "adapter": config.adapter}
@@ -117,6 +130,10 @@ def _build(config: ProviderConfig, role: ProviderRole) -> Translator | TTSProvid
     spec = adapter_spec_for(config, role)
     if not spec.capabilities.requires_key:
         # Keyless local adapters: the keychain is never read.
+        from frameflow.providers.translation_ollama import ADAPTER, base_url_of
+
+        if config.adapter == ADAPTER:
+            current_localization_runtime().remember_ollama_endpoint(base_url_of(config))
         return spec.build(config, "", current_localization_runtime().http_timeout)
     secret = read_provider_key(config.provider_id)
     if secret is None:

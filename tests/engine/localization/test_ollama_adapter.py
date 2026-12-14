@@ -340,3 +340,102 @@ def test_real_ollama_translates_one_chunk(
         text = get_segment(app_db.connection(), s.id).translated_text
         assert text and text.strip()
     assert f"frameflow-{job.id}:latest" not in ollama.OllamaDaemon("http://127.0.0.1:11434").tags()
+
+
+def test_enqueue_checks_source_selected_model(
+    api_client, project_headers, localized_source, ollama_provider
+):
+    src, segs = localized_source([(0, 1000, "一")])
+    response = api_client.post(
+        f"/sources/{src.id}/translate",
+        headers=project_headers,
+        json={"expected_editor_revision": src.editor_revision, "segment_ids": [segs[0].id]},
+    )
+    assert response.status_code == 202, response.text
+
+
+def test_enqueue_rejects_missing_selected_model_even_when_default_is_installed(
+    api_client, project_headers, localized_source, ollama_provider
+):
+    ollama_provider.models["qwen3:8b"] = ollama_provider.models.pop("m1:latest")
+    src, segs = localized_source([(0, 1000, "一")])
+    response = api_client.post(
+        f"/sources/{src.id}/translate",
+        headers=project_headers,
+        json={"expected_editor_revision": src.editor_revision, "segment_ids": [segs[0].id]},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "LOCAL_MODEL_MISSING"
+    assert "m1" in response.json()["message"]
+
+
+@pytest.mark.parametrize("frozen_only", [False, True])
+def test_heavy_unload_covers_current_and_used_frozen_endpoints(
+    app_context, localization_runtime, app_db, monkeypatch, frozen_only
+):
+    from frameflow.media.localization.jobs import install_local_resources
+    from frameflow.providers.runtime import build_translator_for_config
+
+    policy = LocalResourcePolicy(HeavyModelLease(start_timers=False))
+    configure_local_resources(policy)
+    urls = ["http://127.0.0.1:11435", "http://127.0.0.1:11436"]
+    calls = []
+
+    def unload(daemon):
+        assert not app_db.connection().in_transaction
+        calls.append(daemon.base_url)
+        if daemon.base_url == urls[0]:
+            raise LocalProviderUnavailable("offline")
+
+    monkeypatch.setattr(ollama.OllamaDaemon, "unload_all", unload)
+    localization_runtime.registry.register(ollama.OLLAMA_ADAPTER_SPEC)
+    try:
+        with app_db.transaction() as tx:
+            replace_provider_configs(tx, [] if frozen_only else [_config(urls[0])])
+        install_local_resources(app_context)
+        with app_db.transaction() as tx:
+            replace_provider_configs(tx, [_config(urls[1])])
+        if frozen_only:
+            # This frozen worker endpoint was never in the installed hook's settings.
+            build_translator_for_config(_config(urls[0]))
+        policy.before_heavy_load()
+        assert set(calls) == set(urls)
+        calls.clear()
+        policy.before_heavy_load()
+        assert set(calls) == set(urls)
+    finally:
+        configure_local_resources(None)
+
+
+def test_heavy_load_unloads_both_configured_loopback_daemons(
+    app_context, localization_runtime, app_db
+):
+    from frameflow.media.localization.jobs import install_local_resources
+
+    daemons = [FakeOllama().start(), FakeOllama().start()]
+    policy = LocalResourcePolicy(HeavyModelLease(start_timers=False))
+    configure_local_resources(policy)
+    try:
+        with app_db.transaction() as tx:
+            replace_provider_configs(
+                tx,
+                [
+                    _config(daemon.url).model_copy(update={"provider_id": f"ollama-{i}"})
+                    for i, daemon in enumerate(daemons)
+                ],
+            )
+        install_local_resources(app_context)
+        for daemon in daemons:
+            daemon.loaded[:] = ["qwen3:8b", "frameflow-job:latest"]
+        with policy.exclusive_heavy("asr"):
+            assert all(daemon.loaded == [] for daemon in daemons)
+        for daemon in daemons:
+            unloads = [body for _, path, body in daemon.requests if path == "/api/generate"]
+            assert unloads == [
+                {"model": "qwen3:8b", "keep_alive": 0},
+                {"model": "frameflow-job:latest", "keep_alive": 0},
+            ]
+    finally:
+        configure_local_resources(None)
+        for daemon in daemons:
+            daemon.stop()
