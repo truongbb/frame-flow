@@ -98,7 +98,7 @@ describe("batch review", () => {
     const { user } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), "https://www.bilibili.com/video/BV1x\nhttps://www.bilibili.com/video/BV2y");
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     const results = await screen.findByRole("region", { name: "Import results" });
     expect(results).toHaveTextContent("Row 2: Duplicate in this batch");
     const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("INVALID_STATE_TRANSITION"))!;

@@ -44,7 +44,7 @@ export function BatchIntakePage() {
     try {
       const created = await createBatch(api, project.id, { inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null });
       const state: BatchRouteState = { intakeItems: created.items };
-      try { state.startResult = await startBatch(api, project.id, created.batch.id); }
+      try { state.startResult = await startBatch(api, project.id, created.batch.id, { downloadOnly: true }); }
       catch (e) { state.startError = toEnvelope(toApiError(e)); }
       navigate(paths.batch(project.id, created.batch.id), { state });
     } catch (e) {
@@ -84,12 +84,13 @@ export function BatchIntakePage() {
       </table>
     </section>}
     <section className="editor-section">
-      <label className="form-label" htmlFor={presetId}>Preset</label>
+      <label className="form-label" htmlFor={presetId}>Pre-fill setup (optional)</label>
       <select id={presetId} className="form-input" value={preset} onChange={(e) => setPreset(e.target.value)}>
-        <option value="">No preset (manual steps)</option>
+        <option value="">No preset — set up each video after download</option>
         {(presets.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
-      <div><button type="button" className="button primary" disabled={blocked || busy} onClick={() => void submit()}>{busy ? "Creating…" : "Create batch and start"}</button></div>
+      <div><button type="button" className="button primary" disabled={blocked || busy} onClick={() => void submit()}>{busy ? "Creating…" : "Download all"}</button></div>
+      <p className="field-help">Videos are downloaded first; then open each one to draw its subtitle and logo boxes and start it.</p>
     </section>
   </>;
 }

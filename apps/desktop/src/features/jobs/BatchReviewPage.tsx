@@ -10,6 +10,8 @@ import { useCurrentProject } from "@/features/projects/project-store";
 import { fromEnvelope, type BatchRouteState } from "@/features/sources/batch-route-state";
 import { intakeOutcomeLabel } from "@/features/sources/intake-rows";
 import { PLATFORM_LABEL } from "@/features/sources/labels";
+import { startReady } from "@/features/sources/api";
+import { SETUP_STATUS_LABEL } from "@/features/sources/video-setup-model";
 import { renderReady, startBatch } from "./api";
 import { JobActions } from "./JobActions";
 import { attentionLabel, jobKindLabel, jobStateLabel } from "./states";
@@ -40,6 +42,7 @@ function ItemRow({ projectId, item, result }: { projectId: string; item: BatchSo
   return <li className="review-row" aria-label={source.title ?? source.source_ref}>
     <div className="review-main">
       <div className="source-meta"><span className={`platform-badge platform-${source.platform}`}>{PLATFORM_LABEL[source.platform]}</span>
+        <span className={`setup-pill setup-${item.setup_status}`}>{SETUP_STATUS_LABEL[item.setup_status]}</span>
         {kind && <span className="job-chip">{jobKindLabel(kind)} · {jobStateLabel(state)}{entry?.step ? ` · ${entry.step}` : ""}</span>}</div>
       <p className="source-ref" title={source.source_ref}>{source.title && <strong>{source.title}</strong>}<span>{source.source_ref}</span></p>
       {entry?.progress !== null && entry?.progress !== undefined && state === "running" && <progress value={entry.progress} max={1} aria-label={`${jobKindLabel(kind)} progress`} />}
@@ -47,6 +50,7 @@ function ItemRow({ projectId, item, result }: { projectId: string; item: BatchSo
       {result && <p className="render-result" role="status">{resultText(result)}</p>}
     </div>
     <div className="review-actions">
+      <Link className="text-link" to={paths.setup(projectId, source.id)}>Set up</Link>
       <Link className="text-link" to={paths.editor(projectId, source.id)}>Open in editor</Link>
       {review.job_id && state && <JobActions projectId={projectId} jobId={review.job_id} state={state}
         errorCode={review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN") ? "PROVIDER_OUTCOME_UNKNOWN" : entry?.job?.error_code ?? null} />}
@@ -69,6 +73,21 @@ export function BatchReviewPage() {
   const [startError, setStartError] = useState<ApiError | null>(() => (routeState.startError ? fromEnvelope(routeState.startError) : null));
   const view = entry?.view;
   const readyCount = useMemo(() => view?.sources.filter((s) => s.review.state === "ready").length ?? 0, [view]);
+  const startableCount = useMemo(() => view?.sources.filter((s) => s.setup_status === "ready_to_start").length ?? 0, [view]);
+  const [startNotice, setStartNotice] = useState<string | null>(null);
+
+  async function startAllReady() {
+    if (inFlight.current || startableCount === 0) return;
+    inFlight.current = true; setBusy(true); setError(null); setStartNotice(null);
+    try {
+      const response = await startReady(api, project.id, batchId);
+      const started = response.results.filter((r) => r.started).length;
+      const failed = response.results.filter((r) => r.error_code).length;
+      setStartNotice(`Started ${started} video${started === 1 ? "" : "s"}${failed ? `; ${failed} could not start (open Set up)` : ""}.`);
+      await engine.refetchBatch(batchId).catch(() => undefined);
+    } catch (e) { setError(toApiError(e)); }
+    finally { inFlight.current = false; setBusy(false); }
+  }
 
   async function renderAll() {
     if (inFlight.current || readyCount === 0) return;
@@ -83,7 +102,7 @@ export function BatchReviewPage() {
   async function retryStart() {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true);
-    try { await startBatch(api, project.id, batchId); setStartError(null); }
+    try { await startBatch(api, project.id, batchId, { downloadOnly: true }); setStartError(null); }
     catch (e) {
       const err = toApiError(e);
       if (err.code === "INVALID_STATE_TRANSITION") setStartError(null); else setStartError(err);
@@ -101,8 +120,12 @@ export function BatchReviewPage() {
     <div className="page-heading">
       <div><div className="eyebrow">BATCH REVIEW</div><h1>Batch</h1>
         {b && <p className="batch-summary"><span className="status-pill">{BATCH_STATUS[b.status] ?? b.status}</span> {b.completed_count + b.failed_count} of {b.input_count} done{b.applied_preset?.name ? ` · Preset: ${b.applied_preset.name}` : ""}</p>}</div>
-      <button type="button" className="button primary" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>Render all ready ({readyCount})</button>
+      <div className="heading-actions">
+        <button type="button" className="button secondary" disabled={startableCount === 0 || busy} onClick={() => void startAllReady()}>Start all ready ({startableCount})</button>
+        <button type="button" className="button primary" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>Render all ready ({readyCount})</button>
+      </div>
     </div>
+    {startNotice && <p className="render-result" role="status">{startNotice}</p>}
     <ErrorBanner error={startError} >{startError && <button type="button" className="button secondary small" disabled={busy} onClick={() => void retryStart()}>Retry start</button>}</ErrorBanner>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {status === "error" && engine.error && <ErrorBanner error={"status" in engine.error ? engine.error : toApiError(new Error(engine.error.message))} />}

@@ -212,15 +212,22 @@ export function OverlayInspector({
               />
             </label>
           )}
-          <button
-            className="button secondary"
-            type="button"
-            onClick={() =>
-              store.getState().apply((d) => removeMask(d, mask.id))
-            }
-          >
-            Delete mask
-          </button>
+          {mask.id === draft.render_spec.subtitle_box_mask_id ? (
+            <p className="field-help">
+              This mask hides the original subtitles under the subtitle
+              box. Move or remove it in Video setup.
+            </p>
+          ) : (
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() =>
+                store.getState().apply((d) => removeMask(d, mask.id))
+              }
+            >
+              Delete mask
+            </button>
+          )}
         </fieldset>
       )}
       {watermark && (

@@ -12,6 +12,8 @@ export const DEFAULT_RENDER_SPEC: Required<RenderSpecValue> = {
   transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0 },
   audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15 },
   output: { container: "mp4", video_codec: "h264", audio_codec: "aac", video_bitrate_kbps: null, quality_preset: "balanced" },
+  subtitle_box: null,
+  subtitle_box_mask_id: null,
 };
 
 export function newPresetValue(): PresetValue {
@@ -67,10 +69,8 @@ export function validatePresetValue(v: PresetValue): Record<string, string[]> {
   if (x) {
     if (!(x.sample_fps >= 0.5 && x.sample_fps <= 5)) add(e, "extraction_defaults.sample_fps", "Sample FPS must be between 0.5 and 5.0");
     if (!Number.isInteger(x.ocr_merge_gap_ms) || x.ocr_merge_gap_ms < 0) add(e, "extraction_defaults.ocr_merge_gap_ms", "Enter a whole number of milliseconds, 0 or more");
-    if (x.mode === "ocr" || x.mode === "hybrid") {
-      if (!x.region) add(e, "extraction_defaults.region", "Draw the subtitle region for OCR");
-      else if (!isValidNormRect(x.region)) add(e, "extraction_defaults.region", "The subtitle region must lie inside the frame");
-    } else if (x.region && !isValidNormRect(x.region)) add(e, "extraction_defaults.region", "The subtitle region must lie inside the frame");
+    // Plan B: the region is optional; each video's own setup draws its subtitle box on its frames.
+    if (x.region && !isValidNormRect(x.region)) add(e, "extraction_defaults.region", "The subtitle region must lie inside the frame");
   }
   const f = v.fitting;
   if (f && !(f.max_speed >= 1 && f.max_speed <= 1.5)) add(e, "fitting.max_speed", "Max speed must be between 1.0 and 1.5");

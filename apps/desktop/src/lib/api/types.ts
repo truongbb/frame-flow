@@ -106,3 +106,14 @@ export type EditorState = S["EditorState"];
 export type EditorSegment = S["EditorSegment"];
 export type EditorSaveResponse = S["EditorSaveResponse"];
 export type LocalizationSettings = S["LocalizationSettings"];
+// Plan B per-video setup (generated).
+export type SetupPut = S["SetupPut"];
+export type SetupResponse = S["SetupResponse"];
+export type SourceStartRequest = S["SourceStartRequest"];
+export type SourceStartResponse = S["SourceStartResponse"];
+export type StartReadyRequest = S["StartReadyRequest"];
+export type StartReadyResponse = S["StartReadyResponse"];
+export type StartReadyItem = S["StartReadyItem"];
+export type VoiceReferenceResponse = S["VoiceReferenceResponse"];
+export type SetupStatus = S["SourceSummaryModel"]["setup_status"];
+export type MusicMode = S["MusicMode"];

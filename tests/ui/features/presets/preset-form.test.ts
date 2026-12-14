@@ -14,10 +14,12 @@ describe("preset form", () => {
     expect(v.render_spec_defaults!.masks![0].blur_radius).toBe(12);
     expect(Array.isArray(changed.render_spec_defaults!.masks)).toBe(true);
   });
-  it("validates sample_fps, merge gap, max_speed and the OCR region requirement", () => {
+  it("validates sample_fps, merge gap and max_speed; an OCR preset no longer needs a region (plan B4.7)", () => {
     const v = { ...newPresetValue(), name: "A", extraction_defaults: { ...newPresetValue().extraction_defaults!, mode: "ocr" as const, region: null, sample_fps: 6 } };
     const e = validatePresetValue({ ...v, fitting: { ...v.fitting!, max_speed: 1.6 } });
-    expect(Object.keys(e).sort()).toEqual(["extraction_defaults.region", "extraction_defaults.sample_fps", "fitting.max_speed"]);
+    expect(Object.keys(e).sort()).toEqual(["extraction_defaults.sample_fps", "fitting.max_speed"]);
+    const outside = validatePresetValue({ ...base(), extraction_defaults: { ...base().extraction_defaults!, region: { x: 0.5, y: 0.5, width: 0.8, height: 0.2 } } });
+    expect(Object.keys(outside)).toEqual(["extraction_defaults.region"]);
     const gap = validatePresetValue({ ...base(), extraction_defaults: { ...base().extraction_defaults!, ocr_merge_gap_ms: 1.5 } });
     expect(Object.keys(gap)).toEqual(["extraction_defaults.ocr_merge_gap_ms"]);
     expect(validatePresetValue(base())).toEqual({});

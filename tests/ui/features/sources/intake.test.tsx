@@ -24,7 +24,7 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Add links" }));
     expect(row(2)).toHaveTextContent("Only Bilibili, Douyin or RedNote links are supported");
     expect(row(3)).toHaveTextContent("Duplicate of row 1");
-    const start = screen.getByRole("button", { name: "Create batch and start" });
+    const start = screen.getByRole("button", { name: "Download all" });
     expect(start).toBeDisabled();
     await user.click(within(row(3)).getByRole("button", { name: "Remove row 3" }));
     await user.click(within(row(2)).getByRole("button", { name: "Remove row 2" }));
@@ -47,8 +47,8 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Add video files…" }));
     await screen.findByRole("row", { name: "Row 2" });
     await waitFor(() => expect(screen.getByRole("option", { name: "Douyin 9:16" })).toBeInTheDocument());
-    await user.selectOptions(screen.getByLabelText("Preset"), "pr1");
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.selectOptions(screen.getByLabelText("Pre-fill setup (optional)"), "pr1");
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
     const create = api.calls.find((c) => c.method === "POST" && c.path === "/projects/p1/batches")!;
     expect(create.body).toEqual({ inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.MP4" }], preset_id: "pr1" });
@@ -61,7 +61,7 @@ describe("batch intake", () => {
     const { user } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), URL1);
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
     expect((api.calls.find((c) => c.path === "/projects/p1/batches")!.body as BatchCreate).preset_id).toBeNull();
   });
@@ -73,7 +73,7 @@ describe("batch intake", () => {
     const { user, location } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), `${URL1}\nhttps://www.douyin.com/user/x`);
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     expect(await within(row(1)).findByText("Already in this project")).toBeVisible();
     expect(row(2)).toHaveTextContent("Not a video link");
     expect(api.calls.some((c) => c.path.endsWith("/start"))).toBe(false);
@@ -84,7 +84,7 @@ describe("batch intake", () => {
     const { user } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), `${URL1}\nhttps://b23.tv/abc`);
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     expect(await within(row(2)).findByText("Too long")).toBeVisible();
   });
   it("navigates to review with the start error when start fails after create", async () => {
@@ -93,7 +93,7 @@ describe("batch intake", () => {
     const { user, location } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), URL1);
     await user.click(screen.getByRole("button", { name: "Add links" }));
-    await user.click(screen.getByRole("button", { name: "Create batch and start" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
   });
 });

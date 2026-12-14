@@ -3,6 +3,7 @@ export const paths = {
   project: (id: string) => `/projects/${encodeURIComponent(id)}`,
   newBatch: (projectId: string) => `/projects/${encodeURIComponent(projectId)}/batches/new`,
   batch: (projectId: string, batchId: string) => `/projects/${encodeURIComponent(projectId)}/batches/${encodeURIComponent(batchId)}`,
+  setup: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/setup`,
   extraction: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/extraction`,
   editor: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/editor`,
   presets: "/presets" as const,
