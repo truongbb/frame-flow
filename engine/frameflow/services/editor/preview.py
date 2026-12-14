@@ -125,7 +125,7 @@ def build_preview_manifest(
     if source.width and source.height:
         g = resolve_render_geometry(source.width, source.height, spec.transform)
         geometry = to_preview_geometry(g)
-        ass = build_preview_ass(segs, spec.subtitle_style, g)
+        ass = build_preview_ass(segs, spec.subtitle_style, g, subtitle_box=spec.subtitle_box, mirror=spec.transform.mirror)
 
     def ref(a: Artifact | None, kind: Literal["source", "proxy"]) -> MediaRef | None:
         return MediaRef(artifact_id=a.id, kind=kind, sha256=a.sha256) if a else None

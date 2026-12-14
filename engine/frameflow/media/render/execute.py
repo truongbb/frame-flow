@@ -54,7 +54,7 @@ from frameflow.media.render.plan import (
     build_render_plan,
     compile_ffmpeg_argv,
 )
-from frameflow.media.render.subtitles import serialize_ass, serialize_srt, serialize_vtt
+from frameflow.media.render.subtitles import serialize_ass, serialize_srt, serialize_vtt, place_subtitles
 from frameflow.media.tools import FfmpegTools
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
 from frameflow.services.render import BUNDLED_FONT_STEP, RenderPurpose
@@ -337,11 +337,7 @@ def _materialize(
     )
     (wd / "subtitles").mkdir(exist_ok=True)
     (wd / "subtitles" / "vi.ass").write_text(
-        serialize_ass(
-            body.segments,
-            spec.subtitle_style,
-            play_res=(final.output_width, final.output_height),
-        ),
+        place_subtitles(body.segments, spec, final),
         encoding="utf-8",
     )
     ctx.cancel.raise_if_cancelled()
