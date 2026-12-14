@@ -6,7 +6,7 @@ block_cipher = None
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("websockets")
 datas = collect_data_files("frameflow", includes=["db/migrations/*.sql", "media/render/fonts/*"])
 binaries = []
-backend_packages = {"ocr": ("rapidocr_onnxruntime", "onnxruntime", "cv2", "numpy"), "asr": ("faster_whisper", "ctranslate2"), "separation": ("torch", "torchaudio"), "providers": ()}
+backend_packages = {"ocr": ("rapidocr_onnxruntime", "onnxruntime", "cv2", "numpy"), "asr": ("faster_whisper", "ctranslate2"), "separation": ("torch", "torchaudio"), "providers": (), "tts-local": ("f5_tts", "vocos", "x_transformers", "torchdiffeq", "ema_pytorch")}
 for extra in json.loads(os.environ.get("FRAMEFLOW_BUILD_EXTRAS", "[]")):
     for pkg in backend_packages[extra]:
         d, b, h = collect_all(pkg)

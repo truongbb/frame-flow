@@ -18,14 +18,18 @@ from typing import Any
 
 from frameflow.db.connection import Transaction
 from frameflow.db.editor_revision import attach_segment_result
-from frameflow.db.repositories.artifacts import insert_artifact, mark_artifacts_stale
+from frameflow.db.repositories.artifacts import (
+    get_artifact_for_project,
+    insert_artifact,
+    mark_artifacts_stale,
+)
 from frameflow.db.repositories.localization import (
     find_ready_artifact,
     find_voice_artifact,
+    get_effective_provider_config,
     get_localization_promotion,
     get_localization_run,
     get_or_create_localization_run,
-    get_provider_config,
     get_translation_cache,
     put_localization_promotion,
     put_translation_cache,
@@ -52,9 +56,12 @@ from frameflow.domain.segment import Segment, SegmentResultUpdate
 from frameflow.domain.types import new_id
 from frameflow.domain.voice_track import voice_track_config_hash
 from frameflow.errors import (
+    ArtifactMissing,
     DependenciesStale,
     ErrorCode,
     FrameFlowError,
+    LocalModelMissing,
+    LocalProviderUnavailable,
     MediaTranscodeFailed,
     SpendCapReached,
     SpendLimitUnset,
@@ -79,6 +86,10 @@ from frameflow.media.localization.fitting import (
     plan_fit,
     raw_tts_key,
 )
+from frameflow.media.localization.translate_handler import (
+    build_pinned_translator,
+    release_pinned,
+)
 from frameflow.media.localization.translation import (
     build_shorten_request,
     validate_translation_response,
@@ -98,7 +109,14 @@ from frameflow.media.localization.wav import (
     wav_duration_ms,
     write_fitted,
 )
-from frameflow.providers.base import TranslationRequest, Translator, TTSProvider, TTSRequest
+from frameflow.media.tts_local.identity import synthesis_identity
+from frameflow.providers.base import (
+    ReferenceVoice,
+    TranslationRequest,
+    Translator,
+    TTSProvider,
+    TTSRequest,
+)
 from frameflow.providers.errors import (
     ProviderNotConfigured,
     ProviderOutcomeUnknown,
@@ -112,11 +130,12 @@ from frameflow.providers.ledger import (
     record_provider_success,
     run_provider_call,
 )
+from frameflow.providers.local import run_local_call
 from frameflow.providers.runtime import (
     adapter_spec_for,
-    build_translator_for_config,
     build_tts_for_config,
     current_localization_runtime,
+    is_local_config,
 )
 from frameflow.security.paths import resolve_existing_project_file
 
@@ -142,6 +161,8 @@ class TtsRun:
     synth_ids: frozenset[str]
     synth_hashes: dict[str, str]
     skipped_ids: list[str]
+    # Local daemon translation used for shortening: the frozen weights digest (else None).
+    translation_digest: str | None = None
 
 
 # --- freezing and dependency checks -------------------------------------------------------
@@ -154,11 +175,16 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     settings = source.localization_settings
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
-    voice_config = get_provider_config(conn, settings.voice.provider)
+    voice_config = get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
     if voice_config is None:
         raise ProviderNotConfigured(provider_id=settings.voice.provider, reason="unknown_provider")
     adapter_spec_for(voice_config, ProviderRole.tts)
-    translation_config = get_provider_config(conn, settings.translation_profile.provider)
+    translation_config = get_effective_provider_config(
+        conn, settings.translation_profile.provider, ProviderRole.translation
+    )
+    translation_digest = (
+        _shortening_digest(translation_config, settings) if translation_config is not None else None
+    )
     if source.active_extraction_id is None:
         raise DependenciesStale(
             "The source has no active segments", details={"affected_ids": [source.id]}
@@ -191,7 +217,27 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
         else None,
         "synth_ids": synth,
         "skipped_ids": skipped,
+        "translation_digest": translation_digest,
+        # Recorded for audit; keys recompute it from the frozen settings and static catalog.
+        "synthesis_identity": synthesis_identity(voice_config, settings.voice),
     }
+
+
+def _shortening_digest(config: ProviderConfig, settings: LocalizationSettings) -> str | None:
+    """Freeze a daemon model's digest for shortening; an unreachable daemon skips shortening."""
+    if not settings.fitting.auto_shorten:
+        return None
+    try:
+        spec = adapter_spec_for(config, ProviderRole.translation)
+    except ProviderNotConfigured:
+        return None
+    if spec.model_digest is None:
+        return None
+    model = effective_model(settings.translation_profile.model, config.model) or ""
+    try:
+        return spec.model_digest(config, model)
+    except (LocalProviderUnavailable, LocalModelMissing):
+        return None
 
 
 def _freeze(ctx: JobContext) -> TtsRun:
@@ -218,6 +264,7 @@ def _freeze(ctx: JobContext) -> TtsRun:
             t["segment_id"]: t["content_hash"] for t in data["synth_ids"] if isinstance(t, dict)
         },
         skipped_ids=list(data["skipped_ids"]),
+        translation_digest=data.get("translation_digest"),
     )
 
 
@@ -331,7 +378,10 @@ class _TtsJob:
             options=dict(self.run.voice_config.options),
             voice_id=self.run.settings.voice.voice_id,
             text=text,
+            reference=self._reference(),
         )
+        if is_local_config(self.run.voice_config):
+            return self._synthesize_local(seg, request, rk, tts)
         key = (
             idempotency_key_for(self.ctx.job.id, rk)
             if tts.capabilities.supports_idempotency_key
@@ -382,6 +432,68 @@ class _TtsJob:
                 )
         return artifact
 
+    def _reference(self) -> ReferenceVoice | None:
+        """The source's frozen project reference voice (never the preset library)."""
+        voice = self.run.settings.voice
+        if voice.reference_artifact_id is None:
+            return None
+        assert voice.reference_sha256 is not None and voice.reference_text is not None
+        artifact = get_artifact_for_project(
+            self.db.connection(), voice.reference_artifact_id, self.project_id
+        )
+        if (
+            artifact is None
+            or artifact.kind != ArtifactKind.voice_reference
+            or artifact.sha256 != voice.reference_sha256
+        ):
+            raise ArtifactMissing("The source's reference voice is missing")
+        path = resolve_existing_project_file(self.ctx.project_root, artifact.path)
+        return ReferenceVoice(
+            path=str(path), sha256=voice.reference_sha256, transcript=voice.reference_text
+        )
+
+    def _synthesize_local(
+        self, seg: Segment, request: TTSRequest, rk: str, tts: TTSProvider
+    ) -> Artifact:
+        """Local voice: fence + currency gate, cancellable synthesis, no ledger, no spend."""
+
+        def pre_check(tx: Transaction) -> None:
+            if not _current(tx.conn, self.run, seg):
+                raise DependenciesStale("Voice inputs changed before synthesis")
+
+        audio = run_local_call(
+            self.ctx,
+            pre_check=pre_check,
+            call=lambda: tts.synthesize(request, idempotency_key=None, cancel=self.ctx.cancel),
+        )
+        directory = self.ctx.work_dir / "voice" / seg.id / rk
+        directory.mkdir(parents=True, exist_ok=True)
+        stem = new_id()
+        provider_path = directory / f"{stem}.local.{audio.container}"
+        provider_path.write_bytes(audio.data)
+        raw_path = directory / f"{stem}.raw.wav"
+        try:
+            self.audio.normalize(provider_path, raw_path, run=self._subprocess)
+            info = read_wav_info(raw_path)
+            if not is_canonical(info) or info.frames == 0:
+                raise ValueError("not canonical")
+        except (ValueError, MediaTranscodeFailed):
+            raise ProviderResponseInvalid(ErrorCode.TTS_AUDIO_INVALID, reason="not_audio") from None
+        with self.db.transaction() as tx:
+            return self._insert(tx, raw_path, ArtifactKind.voice, RAW_STEP, rk)
+
+    def may_shorten(self, tc: ProviderConfig) -> bool:
+        """Shortening never escalates a free local voice job to a paid call (C1), and a local
+        daemon model is only used under its frozen digest."""
+        translation_local = is_local_config(tc)
+        if is_local_config(self.run.voice_config) and not translation_local:
+            return False
+        try:
+            spec = adapter_spec_for(tc, ProviderRole.translation)
+        except ProviderNotConfigured:
+            return False
+        return spec.model_digest is None or self.run.translation_digest is not None
+
     def shorten_current(
         self, conn: sqlite3.Connection, seg: Segment, text: str, target: int, expected_hash: str
     ) -> bool:
@@ -399,6 +511,7 @@ class _TtsJob:
             target=target,
             config=tc,
             profile=self.run.settings.translation_profile,
+            model_digest=self.run.translation_digest,
         )
         return current.request_hash() == expected_hash
 
@@ -407,7 +520,7 @@ class _TtsJob:
     ) -> tuple[str, str] | None:
         """(shortened text, shortening request hash) or None when shortening is unavailable."""
         tc = self.run.translation_config
-        if tc is None:
+        if tc is None or not self.may_shorten(tc):
             return None
         request = build_shorten_request(
             active,
@@ -416,6 +529,7 @@ class _TtsJob:
             target=target,
             config=tc,
             profile=self.run.settings.translation_profile,
+            model_digest=self.run.translation_digest,
         )
         request_hash = request.request_hash()
         cached = get_translation_cache(self.db.connection(), request_hash)
@@ -433,9 +547,16 @@ class _TtsJob:
         target: int,
     ) -> str:
         if self.translator is None:
-            self.translator = build_translator_for_config(tc)
+            self.translator = build_pinned_translator(
+                self.ctx,
+                tc,
+                effective_model(self.run.settings.translation_profile.model, tc.model),
+                self.run.translation_digest,
+            )
         translator = self.translator
         request_hash = request.request_hash()
+        if is_local_config(tc):
+            return self._shorten_local(seg, request, translator, text, target)
         key = (
             idempotency_key_for(self.ctx.job.id, request_hash)
             if translator.capabilities.supports_idempotency_key
@@ -476,6 +597,32 @@ class _TtsJob:
                 put_translation_cache(
                     tx, request_hash, results, provider_request_id=call.request.id, artifact_id=None
                 )
+        return results[seg.id]
+
+    def _shorten_local(
+        self,
+        seg: Segment,
+        request: TranslationRequest,
+        translator: Translator,
+        text: str,
+        target: int,
+    ) -> str:
+        request_hash = request.request_hash()
+
+        def pre_check(tx: Transaction) -> None:
+            if not self.shorten_current(tx.conn, seg, text, target, request_hash):
+                raise DependenciesStale("Shortening inputs changed before sending")
+
+        response = run_local_call(
+            self.ctx,
+            pre_check=pre_check,
+            call=lambda: translator.translate(request, idempotency_key=None),
+        )
+        results = validate_translation_response(request, response.items)
+        with self.db.transaction() as tx:
+            put_translation_cache(
+                tx, request_hash, results, provider_request_id=None, artifact_id=None
+            )
         return results[seg.id]
 
     # fitting -------------------------------------------------------------------------
@@ -749,6 +896,14 @@ def handle_tts(ctx: JobContext) -> HandlerOutcome:
     if not _settings_unchanged(conn, run):
         return stale_outcome([])
     job = _TtsJob(ctx, run)
+    try:
+        return _run_tts(ctx, run, job)
+    finally:
+        release_pinned(ctx, job.translator)
+
+
+def _run_tts(ctx: JobContext, run: TtsRun, job: _TtsJob) -> HandlerOutcome:
+    conn = ctx.db.connection()
     source = load_source(conn, run.source_video_id)
     active = list_active_segments(conn, run.active_extraction_id)
     duration = source_duration_ms(source.duration_ms, active)

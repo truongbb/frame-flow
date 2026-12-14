@@ -46,6 +46,7 @@ from frameflow.media.extraction.inputs import ExtractJobInput, ResolvedExtractIn
 from frameflow.media.extraction.modes import ModeEnv, ModeOutcome
 from frameflow.media.extraction.ocr import run_ocr
 from frameflow.media.extraction.service import prepare_extract_input, publish_deferred_input
+from frameflow.media.local_resources import heavy_model_scope
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.probe import MediaProbe, probe_media
 from frameflow.media.tools import FfmpegTools, require_ffmpeg
@@ -276,7 +277,8 @@ class ExtractHandler:
         except AttemptFenceRejected:
             return HandlerOutcome("failed", ErrorCode.ATTEMPT_FENCED)
         try:
-            outcome = self._run_mode(ctx, inp)
+            with heavy_model_scope("asr", "asr" in inp.models):
+                outcome = self._run_mode(ctx, inp)
         except JobCancelled:
             self._mark_cancelled(ctx, inp.extraction_id)
             raise

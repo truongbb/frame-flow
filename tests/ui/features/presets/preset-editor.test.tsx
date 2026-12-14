@@ -150,3 +150,30 @@ describe("preset editor", () => {
     expect(screen.getByRole("link", { name: "New preset" })).toHaveAttribute("href", "/presets/new");
   });
 });
+
+it("uploads reference audio with transcript and saves the selected voice", async () => {
+  const preset = fx.preset({ voice: { provider: "f5" } });
+  const api = presetApi(preset).on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] })
+    .on("POST", "/presets/pr1/assets", { id: "ref1", kind: "voice_reference", transcript: "Xin chào" })
+    .on("GET", "/presets/pr1/assets/ref1/content", new Blob(["wav"], { type: "audio/wav" }))
+    .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
+  const { user } = renderApp({ route: "/presets/pr1", api });
+  const upload = await screen.findByLabelText("Reference audio");
+  await user.upload(upload, new File(["wav"], "voice.wav", { type: "audio/wav" }));
+  await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
+  expect(await screen.findByText(/Enter the exact transcript/)).toBeVisible();
+  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
+  await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
+  await waitFor(() => expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ref1"));
+  expect(await screen.findByLabelText("Reference voice playback")).toBeVisible();
+  const call = api.calls.find((c) => c.method === "POST")!;
+  expect((call.body as FormData).get("kind")).toBe("voice_reference");
+  expect((call.body as FormData).get("transcript")).toBe("Xin chào");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBe("ref1"));
+  await user.click(screen.getByRole("button", { name: "Remove reference voice" }));
+  expect(screen.queryByLabelText("Reference voice playback")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBeNull());
+});

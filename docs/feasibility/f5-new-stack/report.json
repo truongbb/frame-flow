@@ -1,0 +1,51 @@
+{
+  "numpy": "2.5.5",
+  "torch": "2.15.0",
+  "torchaudio": "2.11.1",
+  "device": "mps",
+  "model_load_s": 7.44,
+  "segments": [
+    {
+      "id": 1,
+      "text": "Bánh mơ khô cũng chín rồi.",
+      "seconds": 1.472,
+      "gen_s": 12.35,
+      "rms": 0.1743
+    },
+    {
+      "id": 2,
+      "text": "Bánh bao to vừa hấp xong.",
+      "seconds": 1.333,
+      "gen_s": 10.97,
+      "rms": 0.1589
+    },
+    {
+      "id": 3,
+      "text": "Không trắng lắm, nhưng rất thơm.",
+      "seconds": 1.835,
+      "gen_s": 11.74,
+      "rms": 0.1064
+    },
+    {
+      "id": 4,
+      "text": "Bánh nóng xốp mềm, thơm đậm mùi lúa mì.",
+      "seconds": 2.336,
+      "gen_s": 11.42,
+      "rms": 0.1521
+    },
+    {
+      "id": 5,
+      "text": "Ăn cơm thôi, vào ăn nào!",
+      "seconds": 1.333,
+      "gen_s": 10.17,
+      "rms": 0.1669
+    },
+    {
+      "id": 6,
+      "text": "Mẹ ăn nửa cái bánh nhé.",
+      "seconds": 1.387,
+      "gen_s": 10.5,
+      "rms": 0.1399
+    }
+  ]
+}

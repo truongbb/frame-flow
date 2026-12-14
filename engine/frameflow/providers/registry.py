@@ -8,11 +8,19 @@ from dataclasses import dataclass
 import httpx
 
 from frameflow.domain.localization import ProviderConfig
-from frameflow.providers.base import AdapterCapabilities, Translator, TTSProvider
+from frameflow.providers.base import (
+    AdapterCapabilities,
+    ProviderAvailability,
+    Translator,
+    TTSProvider,
+)
 
 AdapterBuilder = Callable[[ProviderConfig, str, httpx.Timeout], Translator | TTSProvider]
 # Returns field errors keyed by option name (empty when valid).
 OptionValidator = Callable[[Mapping[str, str]], dict[str, list[str]]]
+AvailabilityCheck = Callable[[ProviderConfig], ProviderAvailability]
+# (config, model tag) -> content digest of the weights the tag names right now.
+DigestResolver = Callable[[ProviderConfig, str], str]
 
 
 @dataclass(frozen=True)
@@ -21,6 +29,10 @@ class AdapterSpec:
     capabilities: AdapterCapabilities
     build: AdapterBuilder  # (config, secret, timeout)
     validate_options: OptionValidator | None = None
+    # Keyless local adapters report readiness instead of a key (R2-2).
+    availability: AvailabilityCheck | None = None
+    # Daemon-hosted local models: the digest frozen at the first attempt.
+    model_digest: DigestResolver | None = None
 
 
 class ProviderRegistry:
@@ -38,10 +50,12 @@ class ProviderRegistry:
 
 
 def default_registry() -> ProviderRegistry:
-    """Default candidates (Task 0 may replace them): Anthropic translation, Azure TTS."""
-    from frameflow.providers import translation_anthropic, tts_azure
+    """Paid candidates (Anthropic translation, Azure TTS) and the free local adapters."""
+    from frameflow.providers import translation_anthropic, translation_ollama, tts_azure, tts_f5
 
     registry = ProviderRegistry()
     registry.register(translation_anthropic.ANTHROPIC_ADAPTER_SPEC)
     registry.register(tts_azure.AZURE_ADAPTER_SPEC)
+    registry.register(translation_ollama.OLLAMA_ADAPTER_SPEC)
+    registry.register(tts_f5.F5_ADAPTER_SPEC)
     return registry

@@ -9,7 +9,7 @@ from pydantic import Field, SecretStr, StringConstraints
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.localization import ProviderRoleField
 from frameflow.domain.types import UUIDStr
-from frameflow.providers.base import AdapterCapabilities
+from frameflow.providers.base import AdapterCapabilities, ProviderAvailability
 
 ProviderId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
 Money = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -34,6 +34,8 @@ class ProviderSettingsView(ProviderSettingsItem):
     key_present: bool
     capabilities: AdapterCapabilities
     usage_today: float
+    # Keyless local adapters only (Ollama reachable / model pulled, F5 model installed).
+    availability: ProviderAvailability | None = None
 
 
 class ProviderSettingsResponse(ApiModel):

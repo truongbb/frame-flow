@@ -82,8 +82,12 @@ def test_production_catalog_lists_pinned_models_as_not_installed(api_client):
     """The pinned production models are listed, none installed until the user installs."""
     models = api_client.get("/models").json()["models"]
     assert {m["model_id"] for m in models} == {
-        "rapidocr-ppocrv4-zh", "faster-whisper-large-v3-turbo", "hdemucs-high-musdb-plus"
+        "rapidocr-ppocrv4-zh",
+        "faster-whisper-large-v3-turbo",
+        "hdemucs-high-musdb-plus",
+        "f5-tts-vi-vivoice",
     }
+    assert {m["area"] for m in models} == {"ocr", "asr", "separation", "tts"}
     assert {m["status"] for m in models} == {"not_installed"}
 
 

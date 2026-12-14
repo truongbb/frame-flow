@@ -30,7 +30,7 @@ class BackendAvailability(ProbeResult):
 
 class ModelState(ApiModel):
     model_id: str
-    area: Literal["ocr", "asr", "separation"]
+    area: Literal["ocr", "asr", "separation", "tts"]
     backend: str
     version: str
     size_bytes: int

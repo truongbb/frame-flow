@@ -275,3 +275,37 @@ def test_doctor_does_not_report_unprobed_encoder(tmp_path):
         check=False,
     )
     assert "ENCODER_UNAVAILABLE" not in [i["code"] for i in json.loads(out.stdout)["issues"]]
+
+
+def test_unavailable_local_providers_are_reported_with_their_hint():
+    issues = collect_issues(
+        inputs(
+            local_providers=[
+                ("ollama", "translation", "LOCAL_PROVIDER_UNAVAILABLE", "Install Ollama, start it"),
+                ("f5", "tts", "LOCAL_MODEL_MISSING", "Install the F5 model in Models"),
+            ]
+        )
+    )
+    assert codes(issues) == ["LOCAL_PROVIDER_UNAVAILABLE", "LOCAL_PROVIDER_UNAVAILABLE"]
+    by_area = {i.area: i for i in issues}
+    assert by_area["translation"].action == "Install Ollama, start it"
+    assert "model is missing" in by_area["tts"].summary
+    assert all(i.severity == "warning" for i in issues)
+
+
+def test_seeded_local_providers_appear_in_diagnostics(app_context, app_db):
+    from frameflow.diagnostics import local_provider_issues
+    from frameflow.media.localization.provider_settings import seed_default_providers
+    from frameflow.providers.registry import default_registry
+    from frameflow.providers.runtime import LocalizationRuntime, configure_localization_runtime
+
+    seed_default_providers(app_context.db)
+    configure_localization_runtime(
+        LocalizationRuntime(registry=default_registry(), keystore=app_context.keystore, audio=None)
+    )
+    try:
+        found = {(p, r) for p, r, _, _ in local_provider_issues(app_context)}
+    finally:
+        configure_localization_runtime(None)
+    # Tests point Ollama at a closed port and have no F5 runtime models: both not ready.
+    assert found == {("ollama", "translation"), ("f5", "tts")}

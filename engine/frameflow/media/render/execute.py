@@ -29,7 +29,7 @@ from frameflow.db.repositories.artifacts import (
 from frameflow.db.repositories.jobs import check_attempt_fence
 from frameflow.domain.artifact import Artifact, VoiceArtifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
-from frameflow.domain.hashing import canonical_json, sha256_bytes, sha256_file, sha256_json
+from frameflow.domain.hashing import sha256_bytes, sha256_file, sha256_json
 from frameflow.domain.render import PinnedArtifact, RenderSnapshot
 from frameflow.domain.types import new_id
 from frameflow.errors import (
@@ -158,7 +158,7 @@ def _fence(ctx: JobContext, tx_conn: sqlite3.Connection) -> None:
 
 def ensure_snapshot_artifact(ctx: JobContext, snapshot: RenderSnapshot) -> Artifact:
     """Publish ``P/snapshots/<id>.json`` (canonical body) and register it, idempotently."""
-    data = canonical_json(snapshot.body)
+    data = snapshot.canonical_bytes
     digest = sha256_bytes(data)
     if digest != snapshot.canonical_sha256:
         raise RenderFailed("The snapshot body does not match its hash")

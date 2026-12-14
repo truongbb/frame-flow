@@ -9,15 +9,17 @@ from frameflow.api.schemas.localization import (
     TranslateRequest,
     VoiceRequest,
 )
+from frameflow.db.repositories.artifacts import get_artifact_for_project
 from frameflow.db.repositories.localization import (
+    effective_provider_id,
     get_provider_config,
     list_unresolved_requests_for_source,
 )
 from frameflow.db.repositories.provider_requests import acknowledge_provider_requests
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project
-from frameflow.domain.enums import JobKind, TranslationStatus
-from frameflow.domain.localization import ProviderRole, SegmentRef
+from frameflow.domain.enums import ArtifactKind, ArtifactStatus, JobKind, TranslationStatus
+from frameflow.domain.localization import ProviderRole, SegmentRef, effective_model
 from frameflow.domain.project import Project
 from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
@@ -31,7 +33,7 @@ from frameflow.errors import (
 from frameflow.jobs.service import enqueue_job
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
 from frameflow.providers.errors import ProviderNotConfigured
-from frameflow.providers.runtime import adapter_spec_for, read_provider_key
+from frameflow.providers.runtime import adapter_spec_for, read_provider_key, require_available
 
 if TYPE_CHECKING:
     import sqlite3
@@ -52,17 +54,55 @@ def _check_provider(
     settings = source.localization_settings
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
-    provider_id = (
+    stored = (
         settings.translation_profile.provider
         if role == ProviderRole.translation
         else settings.voice.provider
     )
+    provider_id = effective_provider_id(conn, stored, role)
     config = get_provider_config(conn, provider_id)
     if config is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="unknown_provider")
-    adapter_spec_for(config, role)
-    if require_key and read_provider_key(provider_id) is None:
+    spec = adapter_spec_for(config, role)
+    if not require_key:
+        return  # refit-only: no provider call can happen
+    if spec.capabilities.requires_reference and role == ProviderRole.tts:
+        _check_reference(conn, source)
+    if not spec.capabilities.requires_key:
+        # Keyless local adapters (R2-2): readiness instead of a keychain entry.
+        selected_model = (
+            settings.translation_profile.model
+            if role == ProviderRole.translation
+            else settings.voice.model
+        )
+        require_available(spec, config, model=effective_model(selected_model, config.model))
+    elif read_provider_key(provider_id) is None:
         raise ProviderNotConfigured(provider_id=provider_id, reason="key_missing")
+
+
+def _check_reference(conn: sqlite3.Connection, source: SourceVideo) -> None:
+    """Voice cloning needs the source's frozen project reference voice (not the library)."""
+    assert source.localization_settings is not None
+    voice = source.localization_settings.voice
+    artifact = (
+        get_artifact_for_project(conn, voice.reference_artifact_id, source.project_id)
+        if voice.reference_artifact_id
+        else None
+    )
+    if (
+        artifact is None
+        or artifact.kind != ArtifactKind.voice_reference
+        or artifact.status != ArtifactStatus.ready
+        or artifact.sha256 != voice.reference_sha256
+    ):
+        raise ValidationFailed(
+            "This voice needs a reference voice",
+            field_errors={
+                "localization_settings.voice.reference_artifact_id": [
+                    "Add a reference voice and transcript to the preset, then create the batch"
+                ]
+            },
+        )
 
 
 def _check_common(

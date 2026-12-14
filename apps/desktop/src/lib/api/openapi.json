@@ -74,6 +74,11 @@
             ],
             "title": "Default Model"
           },
+          "local": {
+            "default": false,
+            "title": "Local",
+            "type": "boolean"
+          },
           "max_segments_per_request": {
             "anyOf": [
               {
@@ -91,6 +96,16 @@
             },
             "title": "Option Keys",
             "type": "array"
+          },
+          "requires_key": {
+            "default": true,
+            "title": "Requires Key",
+            "type": "boolean"
+          },
+          "requires_reference": {
+            "default": false,
+            "title": "Requires Reference",
+            "type": "boolean"
           },
           "role": {
             "$ref": "#/components/schemas/ProviderRole"
@@ -208,7 +223,8 @@
           "font",
           "snapshot",
           "render",
-          "manifest"
+          "manifest",
+          "voice_reference"
         ],
         "title": "ArtifactKind",
         "type": "string"
@@ -684,10 +700,23 @@
           "kind": {
             "enum": [
               "watermark",
-              "font"
+              "font",
+              "voice_reference"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
           }
         },
         "required": [
@@ -996,7 +1025,8 @@
           "CPU_ENCODER_FALLBACK",
           "CUDA_UNAVAILABLE",
           "CREDENTIALS_DIR_NOT_PRIVATE",
-          "RUNTIME_NOT_UTF8"
+          "RUNTIME_NOT_UTF8",
+          "LOCAL_PROVIDER_UNAVAILABLE"
         ],
         "title": "DiagnosticCode",
         "type": "string"
@@ -1020,7 +1050,9 @@
               "gpu",
               "storage",
               "security",
-              "runtime"
+              "runtime",
+              "translation",
+              "tts"
             ],
             "title": "Area",
             "type": "string"
@@ -1443,7 +1475,11 @@
           "RENDER_OUTPUT_INVALID",
           "ENCODER_UNAVAILABLE",
           "WORKER_LOCKED",
-          "PROJECT_BUSY"
+          "PROJECT_BUSY",
+          "LOCAL_PROVIDER_UNAVAILABLE",
+          "LOCAL_MODEL_MISSING",
+          "TTS_LOCAL_OOM",
+          "TTS_LOCAL_FAILED"
         ],
         "title": "ErrorCode",
         "type": "string"
@@ -3139,7 +3175,8 @@
             "enum": [
               "ocr",
               "asr",
-              "separation"
+              "separation",
+              "tts"
             ],
             "title": "Area",
             "type": "string"
@@ -3584,6 +3621,17 @@
             "minimum": 0.0,
             "title": "Size Bytes",
             "type": "integer"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
           }
         },
         "required": [
@@ -3601,7 +3649,8 @@
       "PresetAssetKind": {
         "enum": [
           "watermark",
-          "font"
+          "font",
+          "voice_reference"
         ],
         "title": "PresetAssetKind",
         "type": "string"
@@ -4094,6 +4143,43 @@
         "title": "ProjectCreate",
         "type": "object"
       },
+      "ProviderAvailability": {
+        "additionalProperties": false,
+        "description": "Cheap readiness of a keyless local adapter (never imports torch on an API thread).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ProviderAvailability",
+        "type": "object"
+      },
       "ProviderCredentialPut": {
         "additionalProperties": false,
         "properties": {
@@ -4252,6 +4338,16 @@
           "adapter": {
             "title": "Adapter",
             "type": "string"
+          },
+          "availability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderAvailability"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "billing_unit": {
             "title": "Billing Unit",
@@ -5815,7 +5911,7 @@
             "type": "integer"
           },
           "provider": {
-            "default": "local",
+            "default": "ollama",
             "title": "Provider",
             "type": "string"
           },
@@ -5908,9 +6004,56 @@
             "type": "string"
           },
           "provider": {
-            "default": "local",
+            "default": "f5",
             "title": "Provider",
             "type": "string"
+          },
+          "reference_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Artifact Id"
+          },
+          "reference_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Asset Id"
+          },
+          "reference_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Sha256"
+          },
+          "reference_text": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Text"
           },
           "voice_id": {
             "default": "default",

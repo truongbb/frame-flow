@@ -32,6 +32,33 @@ ocr = ["opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "rapidocr-onnxruntim
 asr = ["faster-whisper>=1.1,<2"]
 separation = ["torch>=2.5,<3", "torchaudio>=2.5,<3", "numpy>=1.26,<3"]
 providers = []
+# Free local voice: upstream F5-TTS (MIT code) on the app's own torch/numpy stack, plus the
+# modules its import path needs (training-time imports included). See docs/feasibility/f5-new-stack.
+tts-local = [
+    "f5-tts==1.2.0",
+    "torch>=2.5,<3",
+    "torchaudio>=2.5,<3",
+    "numpy>=1.26,<3",
+    "vocos>=0.1.0,<0.2",
+    "x-transformers>=2.34,<3",
+    "torchdiffeq>=0.2.5,<0.3",
+    "ema-pytorch>=0.8,<0.9",
+    "safetensors>=0.8,<1",
+    "hydra-core>=1.3.8,<1.4",
+    "soundfile>=0.14,<0.15",
+    "cached-path>=1.8,<2",
+    "transformers>=5.24,<6",
+    "pydub>=0.25.1,<0.26",
+    "librosa>=1.0,<2",
+    "rjieba>=0.2.2,<0.3",
+    "pypinyin>=0.55,<0.56",
+    "unidecode>=1.4,<2",
+    "tqdm>=4.65,<5",
+    "matplotlib>=3.11,<4",
+    "wandb>=0.31,<0.32",
+    "accelerate>=1.16,<2",
+    "datasets>=5.2,<6",
+]
 dev = [
     "pytest>=8,<10",
     "pytest-socket",
@@ -45,6 +72,16 @@ dev = [
     "numpy>=1.26,<3",
     # Pinned Phase-0 version; only for offline tests of the RedNote extractor plugin.
     "yt-dlp==2026.12.6",
+]
+
+[tool.uv]
+# f5-tts 1.2.0 declares UI/quantization/codec packages FrameFlow never imports: a false marker
+# removes them from every resolution (reference audio is read with soundfile, not TorchCodec).
+override-dependencies = [
+    "gradio; python_version < '3'",
+    "bitsandbytes; python_version < '3'",
+    "torchcodec; python_version < '3'",
+    "transformers-stream-generator; python_version < '3'",
 ]
 
 [tool.hatch.build.targets.wheel]

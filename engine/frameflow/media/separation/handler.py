@@ -31,6 +31,7 @@ from frameflow.jobs.handlers import HandlerOutcome, JobContext
 from frameflow.media.audio import extract_wav, normalize_wav, wav_info
 from frameflow.media.extraction.backends import BackendRegistry
 from frameflow.media.extraction.service import require_downloaded, source_pin
+from frameflow.media.local_resources import heavy_model_scope
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.probe import MediaProbe, find_music_track, probe_media, select_dialogue_stream
 from frameflow.media.separation.service import (
@@ -205,7 +206,9 @@ class SeparateHandler:
             ctx.progress(1.0, "skipped_no_audio")
             return self._promote(ctx, envelope, vocals=None, background=None)
         try:
-            vocals, background = self._separate(ctx, inp)
+            # A model separation takes heavy-model memory exclusively (evicts F5, unloads Ollama).
+            with heavy_model_scope("separation", inp.music_stream_index is None):
+                vocals, background = self._separate(ctx, inp)
         except FrameFlowError as exc:
             return HandlerOutcome("failed", exc.code)
         return self._promote(ctx, envelope, vocals=vocals, background=background)

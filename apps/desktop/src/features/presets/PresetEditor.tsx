@@ -285,6 +285,10 @@ export function PresetEditor() {
           {draft.voice.voice_id && !voiceOptions.some((v) => v.voice_id === draft.voice.voice_id) && <option value={draft.voice.voice_id}>{draft.voice.voice_id} (not configured)</option>}
           {voiceOptions.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}</select>}</Field>
       </div>
+      {(voiceProvider?.capabilities.requires_reference || voiceProvider?.adapter === "f5_local") && <>
+        <PresetAssetField presetId={savedId} kind="voice_reference" label="Reference audio" assetId={draft.voice.reference_asset_id} onUploaded={(id) => set("voice.reference_asset_id", id || null)} />
+        <FieldErrors errors={errors} path="voice.reference_asset_id" />
+      </>}
     </Section>
 
     <Section title="Translation" errors={errors} path="translation_profile">

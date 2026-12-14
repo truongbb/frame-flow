@@ -42,6 +42,8 @@ Area = Literal[
     "storage",
     "security",
     "runtime",
+    "translation",
+    "tts",
 ]
 
 
@@ -59,6 +61,7 @@ class DiagnosticCode(StrEnum):
     CUDA_UNAVAILABLE = "CUDA_UNAVAILABLE"
     CREDENTIALS_DIR_NOT_PRIVATE = "CREDENTIALS_DIR_NOT_PRIVATE"
     RUNTIME_NOT_UTF8 = "RUNTIME_NOT_UTF8"
+    LOCAL_PROVIDER_UNAVAILABLE = "LOCAL_PROVIDER_UNAVAILABLE"
 
 
 class DiagnosticIssue(ApiModel):
@@ -90,6 +93,9 @@ class DiagnosticInputs:
     # Additive (M8 deviation): no encoder probe is registered until the render milestone
     # wires one; selected_encoder None then means "not probed", not "nothing works".
     encoder_probed: bool = True
+    # Additive (local providers): configured keyless local providers that are not ready,
+    # as (provider_id, role, reason code, hint). Ollama is not bundled.
+    local_providers: Sequence[tuple[str, str, str, str]] = ()
 
 
 _FFMPEG_ACTION = (
@@ -244,6 +250,20 @@ def _probe_issues(inputs: DiagnosticInputs) -> list[DiagnosticIssue]:
                 "Renders will be slower; this is expected without a supported GPU.",
             )
         )
+    for provider_id, role, reason, hint in inputs.local_providers:
+        what = "Local translation (Ollama)" if role == "translation" else "Local voice (F5-TTS)"
+        problem = (
+            "its model is missing" if reason == "LOCAL_MODEL_MISSING" else "it is not available"
+        )
+        issues.append(
+            _issue(
+                DiagnosticCode.LOCAL_PROVIDER_UNAVAILABLE,
+                "warning",
+                "translation" if role == "translation" else "tts",
+                f"{what} for provider {provider_id}: {problem}.",
+                hint or "Open Settings → Providers for setup steps.",
+            )
+        )
     if inputs.platform == "windows" and inputs.cuda_status != "available":
         issues.append(
             _issue(
@@ -335,4 +355,45 @@ def gather_diagnostic_inputs(ctx: AppContext) -> DiagnosticInputs:
         credentials_dir_mode=credentials_dir_mode(settings.app_data_dir),
         probes_complete=probes.complete,
         encoder_probed=probes.selected_encoder_probe is not None,
+        local_providers=local_provider_issues(ctx),
     )
+
+
+def local_provider_issues(ctx: AppContext) -> list[tuple[str, str, str, str]]:
+    """Availability of configured keyless local providers (cheap: loopback probe, file stat)."""
+    from frameflow.db.repositories.localization import list_provider_configs
+    from frameflow.providers.runtime import (
+        current_localization_runtime,
+        localization_runtime_configured,
+    )
+
+    if not localization_runtime_configured():
+        return []
+    registry = current_localization_runtime().registry
+    out: list[tuple[str, str, str, str]] = []
+    try:
+        configs = list_provider_configs(ctx.db.connection())
+    except sqlite3.Error:
+        return []
+    for config in configs:
+        try:
+            spec = registry.get(config.adapter)
+        except KeyError:
+            continue
+        if spec.availability is None:
+            continue
+        try:
+            state = spec.availability(config)
+        except Exception:  # noqa: BLE001 - a failing probe reads as unavailable
+            out.append((config.provider_id, str(config.role), "LOCAL_PROVIDER_UNAVAILABLE", ""))
+            continue
+        if not state.available:
+            out.append(
+                (
+                    config.provider_id,
+                    str(config.role),
+                    str(state.reason or "LOCAL_PROVIDER_UNAVAILABLE"),
+                    state.detail or "",
+                )
+            )
+    return out

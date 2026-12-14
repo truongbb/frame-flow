@@ -210,3 +210,13 @@ describe("models", () => {
     await waitFor(() => expect(within(row).getByText("Installed")).toBeVisible());
   });
 });
+
+it("requires non-commercial acknowledgement before installing F5 TTS", async () => {
+  const api = settingsApi().on("GET", "/models", { models: [fx.model({ model_id: "f5-tts-vi-vivoice", area: "tts", license: "CC-BY-NC-4.0", status: "not_installed" })] }).on("POST", "/models/f5-tts-vi-vivoice/install", { status: "installed", job_id: null });
+  const { user } = renderApp({ route: ROUTE, api });
+  const block = await screen.findByRole("group", { name: "TTS models" });
+  const install = within(block).getByRole("button", { name: "Install" });
+  expect(install).toBeDisabled();
+  await user.click(within(block).getByRole("checkbox", { name: /non-commercial/ }));
+  expect(install).toBeEnabled();
+});

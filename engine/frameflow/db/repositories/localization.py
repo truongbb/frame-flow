@@ -12,7 +12,12 @@ from frameflow.domain.artifact import Artifact, VoiceArtifact
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import canonical_json, sha256_json
 from frameflow.domain.job import Job
-from frameflow.domain.localization import ProviderConfig
+from frameflow.domain.localization import (
+    LEGACY_PROVIDER_PLACEHOLDER,
+    ProviderConfig,
+    ProviderRole,
+    default_provider_id,
+)
 from frameflow.domain.provider import ProviderRequest
 from frameflow.errors import StaleResult
 
@@ -41,6 +46,41 @@ def get_provider_config(conn: sqlite3.Connection, provider_id: str) -> ProviderC
         "SELECT * FROM provider_settings WHERE provider_id=?", (provider_id,)
     ).fetchone()
     return _config(row) if row else None
+
+
+def effective_provider_id(conn: sqlite3.Connection, stored_id: str, role: ProviderRole) -> str:
+    """The only mapping from a stored provider ID to a provider row ID (R3).
+
+    A stored ``"local"`` that matches no provider row is the pre-local placeholder and resolves
+    to the seeded default for the role; a real row named ``local`` is used as is; any other ID
+    is returned unchanged.
+    """
+    if stored_id == LEGACY_PROVIDER_PLACEHOLDER and get_provider_config(conn, stored_id) is None:
+        return default_provider_id(role)
+    return stored_id
+
+
+def get_effective_provider_config(
+    conn: sqlite3.Connection, stored_id: str, role: ProviderRole
+) -> ProviderConfig | None:
+    return get_provider_config(conn, effective_provider_id(conn, stored_id, role))
+
+
+def insert_provider_config_if_missing(tx: Transaction, config: ProviderConfig) -> bool:
+    """Seed one row by ID; an existing row (any adapter) is never touched."""
+    cursor = tx.conn.execute(
+        "INSERT OR IGNORE INTO provider_settings(provider_id,role,adapter,model,options_json,"
+        "updated_at) VALUES(?,?,?,?,?,?)",
+        (
+            config.provider_id,
+            str(config.role),
+            config.adapter,
+            config.model,
+            canonical_json(config.options).decode("utf-8"),
+            config.updated_at,
+        ),
+    )
+    return cursor.rowcount == 1
 
 
 def replace_provider_configs(tx: Transaction, configs: Sequence[ProviderConfig]) -> list[str]:

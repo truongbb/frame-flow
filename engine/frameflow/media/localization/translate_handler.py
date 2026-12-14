@@ -11,6 +11,7 @@ the same transaction and is never attached twice.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Any
@@ -19,9 +20,9 @@ from frameflow.db.connection import Transaction
 from frameflow.db.editor_revision import attach_segment_result
 from frameflow.db.repositories.artifacts import insert_artifact
 from frameflow.db.repositories.localization import (
+    get_effective_provider_config,
     get_localization_promotion,
     get_or_create_localization_run,
-    get_provider_config,
     get_translation_cache,
     put_localization_promotion,
     put_translation_cache,
@@ -33,11 +34,12 @@ from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import (
     ArtifactKind,
+    ReviewStatus,
     TranslationStatus,
     VoiceArtifactStatus,
 )
 from frameflow.domain.hashing import canonical_json, sha256_bytes
-from frameflow.domain.localization import ProviderConfig, ProviderRole
+from frameflow.domain.localization import ProviderConfig, ProviderRole, effective_model
 from frameflow.domain.preset import TranslationProfile
 from frameflow.domain.segment import SegmentResultUpdate
 from frameflow.domain.types import new_id
@@ -62,7 +64,7 @@ from frameflow.media.localization.translation import (
     plan_translation_requests,
     validate_translation_response,
 )
-from frameflow.providers.base import TranslationRequest, Translator
+from frameflow.providers.base import JobPinnedModel, TranslationRequest, Translator
 from frameflow.providers.errors import (
     ProviderHttpError,
     ProviderNotConfigured,
@@ -78,10 +80,21 @@ from frameflow.providers.ledger import (
     record_provider_success,
     run_provider_call,
 )
-from frameflow.providers.runtime import adapter_spec_for, build_translator_for_config
+from frameflow.providers.local import run_local_call
+from frameflow.providers.runtime import (
+    adapter_spec_for,
+    build_translator_for_config,
+    is_local_config,
+)
 
 PRODUCER_STEP = "translate"
 SPEND_REFUSALS = (SpendCapReached, SpendPriceUnknown, SpendLimitUnset)
+# Han characters (CJK unified ideographs incl. extension A, compatibility ideographs).
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def has_cjk(text: str) -> bool:
+    return _CJK.search(text) is not None
 
 
 @dataclass(frozen=True)
@@ -98,6 +111,7 @@ class FrozenRun:
     profile: TranslationProfile
     chunks: list[FrozenChunk]
     skipped_ids: list[str]
+    model_digest: str | None = None  # local daemon models: the frozen weights digest
 
 
 # --- freezing -----------------------------------------------------------------------------
@@ -111,7 +125,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
     profile = settings.translation_profile
-    config = get_provider_config(conn, profile.provider)
+    config = get_effective_provider_config(conn, profile.provider, ProviderRole.translation)
     if config is None:
         raise ProviderNotConfigured(provider_id=profile.provider, reason="unknown_provider")
     spec = adapter_spec_for(config, ProviderRole.translation)
@@ -136,12 +150,18 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
                 targets.add(seg.id)
             else:
                 skipped.append(ref.segment_id)
+    digest = (
+        spec.model_digest(config, effective_model(profile.model, config.model) or "")
+        if spec.model_digest is not None
+        else None
+    )
     requests = plan_translation_requests(
         active,
         targets,
         config=config,
         profile=profile,
         max_segments=spec.capabilities.max_segments_per_request,
+        model_digest=digest,
     )
     return {
         "kind": "translate",
@@ -160,6 +180,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
             for r in requests
         ],
         "skipped_ids": skipped,
+        "model_digest": digest,
     }
 
 
@@ -186,6 +207,7 @@ def _freeze(ctx: JobContext) -> FrozenRun:
             for c in data["chunks"]
         ],
         skipped_ids=list(data["skipped_ids"]),
+        model_digest=data.get("model_digest"),
     )
 
 
@@ -207,7 +229,9 @@ def _current_request(
     if source.active_extraction_id != run.active_extraction_id:
         return None
     active = list_active_segments(conn, run.active_extraction_id)
-    return build_translate_request(active, ids, config=run.config, profile=run.profile)
+    return build_translate_request(
+        active, ids, config=run.config, profile=run.profile, model_digest=run.model_digest
+    )
 
 
 def _chunk_unchanged(
@@ -225,8 +249,33 @@ def _chunk_unchanged(
 # --- handler ------------------------------------------------------------------------------
 
 
+def build_pinned_translator(
+    ctx: JobContext, config: ProviderConfig, model: str | None, digest: str | None
+) -> Translator:
+    """Build; a daemon-hosted local model is bound to this job's alias of the frozen digest."""
+    translator = build_translator_for_config(config)
+    if digest is not None and isinstance(translator, JobPinnedModel):
+        translator.bind_job(ctx.job.id, model or "", digest)
+    return translator
+
+
+def release_pinned(ctx: JobContext, translator: Translator | None) -> None:
+    if isinstance(translator, JobPinnedModel):
+        translator.release_job(ctx.job.id)
+
+
 def handle_translate(ctx: JobContext) -> HandlerOutcome:
     run = _freeze(ctx)
+    holder: list[Translator] = []
+    try:
+        return _translate(ctx, run, holder)
+    finally:
+        # The job alias lives for one attempt; a retry re-binds only to the frozen digest.
+        for translator in holder:
+            release_pinned(ctx, translator)
+
+
+def _translate(ctx: JobContext, run: FrozenRun, holder: list[Translator]) -> HandlerOutcome:
     conn = ctx.db.connection()
     if not _settings_unchanged(conn, run):
         return stale_outcome([])
@@ -253,9 +302,15 @@ def handle_translate(ctx: JobContext) -> HandlerOutcome:
         if all(i.segment_id in cached for i in chunk.request.items):
             results = {i.segment_id: cached[i.segment_id] for i in chunk.request.items}
         else:
-            if translator is None:
-                translator = build_translator_for_config(run.config)
             try:
+                if translator is None:
+                    translator = build_pinned_translator(
+                        ctx,
+                        run.config,
+                        effective_model(run.profile.model, run.config.model),
+                        run.model_digest,
+                    )
+                    holder.append(translator)
                 results = _call(ctx, run, chunk, translator)
             except DependenciesStale:
                 stale.extend(chunk.targets)
@@ -275,9 +330,68 @@ def handle_translate(ctx: JobContext) -> HandlerOutcome:
     return HandlerOutcome("completed")
 
 
+def _store_results(
+    ctx: JobContext,
+    run: FrozenRun,
+    *,
+    request_hash: str,
+    results: dict[str, str],
+    model_reported: str | None,
+) -> None:
+    """Local path: validated items to an artifact and the cache (no ProviderRequest row)."""
+    path = _write_response(ctx, new_id(), request_hash, results, model_reported)
+    data = path.read_bytes()
+    with ctx.db.transaction() as tx:
+        artifact = insert_artifact(
+            tx,
+            Artifact(
+                id=new_id(),
+                project_id=_project_id(ctx),
+                source_video_id=run.source_video_id,
+                kind=ArtifactKind.translation,
+                path=path.relative_to(ctx.project_root).as_posix(),
+                sha256=sha256_bytes(data),
+                size_bytes=len(data),
+                producer_step=PRODUCER_STEP,
+                producer_config_hash=request_hash,
+                created_at=tx.now_iso,
+            ),
+        )
+        put_translation_cache(
+            tx, request_hash, results, provider_request_id=None, artifact_id=artifact.id
+        )
+
+
+def _call_local(
+    ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, translator: Translator
+) -> dict[str, str]:
+    request = chunk.request
+
+    def pre_check(tx: Transaction) -> None:
+        if not _chunk_unchanged(tx.conn, run, chunk, chunk.targets):
+            raise DependenciesStale("Translation inputs changed before sending")
+
+    response = run_local_call(
+        ctx,
+        pre_check=pre_check,
+        call=lambda: translator.translate(request, idempotency_key=None),
+    )
+    results = validate_translation_response(request, response.items)
+    _store_results(
+        ctx,
+        run,
+        request_hash=request.request_hash(),
+        results=results,
+        model_reported=response.model_reported,
+    )
+    return results
+
+
 def _call(
     ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, translator: Translator
 ) -> dict[str, str]:
+    if is_local_config(run.config):
+        return _call_local(ctx, run, chunk, translator)
     request = chunk.request
     request_hash = request.request_hash()
     key = (
@@ -388,7 +502,10 @@ def _attach(ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, results: dict[s
             )
             return False
         ids = list(chunk.targets)
+        local = is_local_config(run.config)
         for sid in ids:
+            # A local model may leave Chinese in a line: attach it, but never silently accept.
+            review = ReviewStatus.needs_review if local and has_cjk(results[sid]) else None
             attach_segment_result(
                 tx,
                 segment_id=sid,
@@ -396,6 +513,7 @@ def _attach(ctx: JobContext, run: FrozenRun, chunk: FrozenChunk, results: dict[s
                 update=SegmentResultUpdate(
                     translated_text=results[sid],
                     translation_status=TranslationStatus.complete,
+                    **({"review_status": review} if review else {}),
                 ),
             )
         voices = [

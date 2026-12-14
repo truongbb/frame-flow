@@ -42,13 +42,26 @@ class ExtractionDefaults(DomainModel):
 
 
 class VoiceSettings(DomainModel):
-    provider: str = "local"
+    provider: str = "f5"
     model: str = "default"
     voice_id: str = "default"
+    # Preset level: the uploaded reference voice (a voice_reference preset asset).
+    reference_asset_id: UUIDStr | None = None
+    # Source level (frozen at batch intake): the project copy, its hash and its transcript.
+    reference_artifact_id: UUIDStr | None = None
+    reference_sha256: Sha256Hex | None = None
+    reference_text: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+
+    @model_validator(mode="after")
+    def reference_complete(self) -> Self:
+        frozen = (self.reference_artifact_id, self.reference_sha256, self.reference_text)
+        if any(v is not None for v in frozen) and any(v is None for v in frozen):
+            raise ValueError("A frozen reference voice needs its artifact, hash and transcript")
+        return self
 
 
 class TranslationProfile(DomainModel):
-    provider: str = "local"
+    provider: str = "ollama"
     model: str = "default"
     prompt_revision: PositiveMs = 1
     glossary: dict[str, str] = Field(default_factory=dict)
@@ -94,6 +107,8 @@ class PresetAsset(DomainModel):
     sha256: Sha256Hex
     size_bytes: Ms
     created_at: UtcTimestamp
+    # Required (1-500 characters) for voice_reference assets, null for every other kind.
+    transcript: str | None = None
 
 
 def default_preset_value() -> PresetValue:
