@@ -46,6 +46,20 @@ def test_source_build_allowance_is_exact_and_hash_pinned():
     assert "antlr4-python3-runtime==4.9.3" in source and "encodec==0.1.1" in source
     with pytest.raises(ValueError):
         split_source_build_requirements(good.replace("encodec==0.1.1", "encodec==0.1.2"))
+
+
+def test_pyinstaller_tts_local_is_rejected_before_output_cleanup(tmp_path, monkeypatch):
+    import build_runtime as module
+
+    config = BuildConfig("pyinstaller", "Packaging mechanism: pyinstaller", ("tts-local",), {})
+    resources = tmp_path / "resources"
+    marker = resources / "runtime" / "keep"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("keep")
+    monkeypatch.setattr(module, "host_target", lambda: "aarch64-apple-darwin")
+    with pytest.raises(BuildConfigUndecided, match="tts-local"):
+        module.build_runtime(config, "aarch64-apple-darwin", repo_root=tmp_path, resources_dir=resources, build_dir=tmp_path / "build")
+    assert marker.read_text() == "keep"
     for mechanism, target, argv0 in (("pyinstaller", "x86_64-pc-windows-msvc", "runtime/sidecar/frameflow-sidecar.exe"), ("pbs-uv", "aarch64-apple-darwin", "runtime/python/bin/python3"), ("pbs-uv", "x86_64-pc-windows-msvc", "runtime/python/python.exe")):
         manifest = runtime_manifest(cfg(mechanism), target, "0.1.0")
         assert manifest["sidecar_argv"][0] == argv0 and manifest["bundled_tools_dir"] == "tools"
