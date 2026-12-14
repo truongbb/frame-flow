@@ -123,10 +123,14 @@ remove music, choose voice with a sample, watermark text/logo (optionally scroll
 - **Snapshot compatibility (required before adding any field reachable from `RenderSnapshotBody`).**
   `get_render_snapshot` re-dumps the parsed model and compares `sha256_json(s.body)` with the stored
   hash (`db/repositories/snapshots.py:41-44`); a new defaulted field changes the dump, so every
-  existing snapshot would raise `SnapshotCorrupt`. Change verification to hash the stored raw JSON
-  (canonical JSON of the row's `body_json` as stored, not the re-dumped model), keep creation hashing
-  the dumped body, and add replay tests that load snapshots created before the new fields. Do this as
-  task B6.0, before tasks that add fields.
+  existing snapshot would raise `SnapshotCorrupt`; `ensure_snapshot_artifact` re-canonicalizes the
+  parsed model too (`media/render/execute.py:159-164`). Fix end to end: the repository reads the
+  stored body as raw JSON, verifies `sha256(canonical_json(raw))` against the stored hash, and
+  returns the parsed model together with those raw canonical bytes (`RenderSnapshot.canonical_bytes`,
+  not persisted); every consumer that writes or hashes the snapshot (`ensure_snapshot_artifact`, the
+  render manifest, cleanup checks) uses those bytes, never `canonical_json(model)`. Creation still
+  hashes the dumped body. Replay tests: a snapshot row written before the new fields loads, renders
+  and publishes `snapshots/<id>.json` byte-identical to the stored body. Task B6.0, before any field.
 - `PresetValue`: `extraction_defaults.region` becomes optional for OCR (remove the validator that
   raises "OCR requires region"); presets may carry `render_spec_defaults.subtitle_box`. No
   migration is needed for presets (JSON values; new fields are defaulted). Existing presets with a
@@ -164,14 +168,20 @@ before subtitles (`media/render/plan.py`), so the Vietnamese line is drawn over 
 ### 4.3 One save for the setup page
 New `PUT /sources/{id}/setup` with body `{expected_editor_revision, expected_active_extraction_id
 (nullable), expected_extraction_config_revision (nullable when no config exists), render_spec,
-extraction_region}`. One transaction: (1) `cas_editor_revision` with editor revision and active
-extraction id (`db/editor_revision.py:9-27`); (2) compare the extraction config revision
-(`api/routes/sources.py:165-180`); any mismatch → 409 `REVISION_CONFLICT` with all current
-revisions; (3) write RenderSpec (subtitle box, its mask, logo masks, watermarks, style, audio,
-transform); (4) write the extraction region only when it differs, bumping the extraction config
-revision exactly as `PUT /sources/{id}/extraction-config` does. A no-op save (nothing changed) bumps
-no revision and returns 200 with the current revisions. Response: `{editor_revision,
-extraction_config_revision, render_spec_revision}`. Validation: box inside [0,1], width and
+extraction_region}`. Body also carries `localization_settings` (voice incl. reference, translation profile, fitting).
+One `BEGIN IMMEDIATE` transaction:
+(1) read the source and compare all expected values (editor revision, active extraction id,
+extraction config revision); any mismatch → 409 `REVISION_CONFLICT` with all current revisions;
+(2) diff the request against stored RenderSpec, localization settings and extraction region;
+(3) nothing changed → return 200 with the current revisions, no write, no bump;
+(4) otherwise `cas_editor_revision` (it always increments, `db/editor_revision.py:9-27`), then write
+RenderSpec (its own revision increments on write, `db/repositories/render_specs.py:21-28`) and
+localization settings when they changed, and the extraction region only when it changed, bumping the
+extraction config revision exactly as `PUT /sources/{id}/extraction-config` does.
+Response: `{editor_revision, extraction_config_revision, render_spec_revision}` as stored after the
+transaction. When the source has no `localization_settings` and the request omits them, the save
+fills them from the seeded defaults (`ollama` translation, `f5` voice, default fitting) so a
+preset-less video always has settings; Start requires them (see §4.4). Validation: box inside [0,1], width and
 height ≥ 1% of the frame. Rationale: two separate saves could leave OCR region and render box
 disagreeing.
 
@@ -179,18 +189,28 @@ disagreeing.
 New `POST /sources/{id}/start` `{expected_editor_revision, expected_extraction_config_revision,
 until: "voiced" | "preview_rendered"}`. Preconditions: source downloaded; region present for
 OCR/hybrid modes; revisions match (409 otherwise).
-- **Chain identity**: `sha256_json({"chain": "source-start", "source_id", "extraction_config_revision",
-  "editor_revision", "until"})` stored as the first job's `input_snapshot_hash`. In the same
-  transaction: if any job of this source is in `created|queued|running|waiting_review`, return 200
-  with that chain's job ids and `{"started": false}` (no new jobs); otherwise create the chain and
-  return 202 `{"started": true, job_ids}`. A finished (completed/failed/cancelled) chain never blocks a
-  new start; a new start after a change creates new jobs (revisions differ).
-- **Chain construction**: a new `chain_kinds_for_source(source, until)` reads the source's own frozen
-  settings (`localization_settings`, render spec `audio.music_mode`, the source's frozen separation
-  policy copied at intake; default `auto`) instead of a batch preset; separation is included when the
-  policy allows it, music mode ≠ original and no separation artifacts exist yet; the dialogue stream
-  is selected as in M3 (`select_dialogue_stream`). `build_chain` gains a source-level entry that does
-  not require `applied_preset` (`jobs/chains.py:95-142`).
+- **Uniqueness**: inside one `BEGIN IMMEDIATE` transaction (SQLite serializes writers, so the check
+  and the insert are atomic): if any job of this source is in `created|queued|running|
+  waiting_review`, return 200 `{"started": false, job_ids}` of those jobs and create nothing;
+  otherwise create the chain and return 202 `{"started": true, job_ids}`. Finished chains never
+  block a new start. No new column or index is needed. The chain key
+  `sha256_json({"chain": "source-start", "source_id", "extraction_config_revision", "editor_revision",
+  "until"})` is recorded in the first job's input for diagnostics only.
+- **Frozen inputs at Start**: the extract job is created with its input already prepared from the
+  extraction config whose revision was just checked (M3 `prepare_extract_input` +
+  `enqueue_extraction` with `expected_config_revision`), not as a deferred chain job that reads the
+  config when the worker starts (`media/extraction/service.py:261-275`,
+  `media/extraction/handler.py:94-116`); later config edits therefore never change a started
+  extraction. Translate/voice/preview jobs stay deferred as today, since they freeze the source's
+  current state on their first attempt and are protected by editor-revision checks.
+- **Preconditions** also include `localization_settings` present (409
+  `DEPENDENCIES_STALE` with `field_errors.localization_settings` otherwise).
+- **Chain construction**: a new `chain_kinds_for_source(source, until)` reads only the source's own
+  state — no preset and no new policy column: separation is included exactly when the source's
+  RenderSpec `audio.music_mode` ≠ `original` and the source has no ready separation artifacts (the
+  music-mode choice on the setup page *is* the policy); the dialogue stream is selected as in M3
+  (`select_dialogue_stream`). `build_chain` gains a source-level entry that does not require
+  `applied_preset` (`jobs/chains.py:95-142`).
 - `POST /batches/{id}/start-ready` applies the same function to each source whose setup status is
   `ready_to_start`, returning per-source results.
 
