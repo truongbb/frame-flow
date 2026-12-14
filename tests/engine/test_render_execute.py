@@ -40,6 +40,31 @@ from render_fixtures import RENDERER, build_render_ready_source, build_voices, s
 pytestmark = pytest.mark.requires_ffmpeg
 
 
+def test_legacy_snapshot_replays_exact_stored_canonical_bytes(
+    app_db, worker_with_render, project, project_root, render_ready_source, full_render
+):
+    from frameflow.db.repositories.snapshots import get_render_snapshot
+    from frameflow.domain.hashing import canonical_json, sha256_bytes
+
+    original, pending = enqueue(app_db, project, render_ready_source.source)
+    raw = json.loads(app_db.connection().execute("SELECT body_json FROM render_snapshots WHERE id=?", (original.id,)).fetchone()[0])
+    del raw["render_spec"]["transform"]["mirror"]
+    canonical = canonical_json(raw)
+    legacy_id = new_id()
+    with app_db.transaction() as tx:
+        cancel_job(tx, pending.id)
+        tx.conn.execute("INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,?,?,created_at FROM render_snapshots WHERE id=?", (legacy_id, canonical.decode(), sha256_bytes(canonical), original.id))
+        job = create_job(tx, kind="render", project_id=project.id, source_video_id=render_ready_source.source.id, input_snapshot_hash=sha256_bytes(canonical))
+        set_job_input(tx, job.id, {"snapshot_id": legacy_id, "purpose": "final"})
+        enqueue_job(tx, job.id)
+    worker_with_render.run_once()
+    completed = get_job(app_db.connection(), job.id)
+    assert completed.state == "completed", completed.error_detail
+    restored = get_render_snapshot(app_db.connection(), legacy_id)
+    assert restored.canonical_bytes == canonical
+    assert (project_root / "snapshots" / f"{legacy_id}.json").read_bytes() == canonical
+
+
 class CrashForTest(BaseException):
     """Escapes run_handler like a process crash would."""
 

@@ -9,6 +9,7 @@ from build_runtime import (
     check_requirements_hashed,
     load_build_config,
     runtime_manifest,
+    split_source_build_requirements,
 )
 
 
@@ -36,6 +37,15 @@ def test_decided_requires_exact_ref_and_known_extras(tmp_path: Path):
 def test_requirements_hashes_and_manifest():
     text = "fastapi==1.0 --hash=sha256:" + "a" * 64 + "\nuvicorn==1.0\n"
     assert check_requirements_hashed(text) == ["uvicorn==1.0"]
+
+
+def test_source_build_allowance_is_exact_and_hash_pinned():
+    good = "antlr4-python3-runtime==4.9.3 --hash=sha256:" + "a" * 64 + "\n" + "encodec==0.1.1 --hash=sha256:" + "b" * 64 + "\nfastapi==1.0 --hash=sha256:" + "c" * 64 + "\n"
+    wheel, source = split_source_build_requirements(good)
+    assert "fastapi==1.0" in wheel
+    assert "antlr4-python3-runtime==4.9.3" in source and "encodec==0.1.1" in source
+    with pytest.raises(ValueError):
+        split_source_build_requirements(good.replace("encodec==0.1.1", "encodec==0.1.2"))
     for mechanism, target, argv0 in (("pyinstaller", "x86_64-pc-windows-msvc", "runtime/sidecar/frameflow-sidecar.exe"), ("pbs-uv", "aarch64-apple-darwin", "runtime/python/bin/python3"), ("pbs-uv", "x86_64-pc-windows-msvc", "runtime/python/python.exe")):
         manifest = runtime_manifest(cfg(mechanism), target, "0.1.0")
         assert manifest["sidecar_argv"][0] == argv0 and manifest["bundled_tools_dir"] == "tools"

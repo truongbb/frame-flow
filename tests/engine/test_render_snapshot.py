@@ -104,6 +104,48 @@ def test_snapshot_and_job_created_atomically(app_db, project, render_ready_sourc
     assert any(a.artifact_id for a in snap.body.assets)
 
 
+def test_legacy_snapshot_hash_uses_stored_json_not_new_model_defaults(
+    app_db, project, render_ready_source
+):
+    import json
+
+    from frameflow.db.repositories.snapshots import get_render_snapshot, list_render_snapshots
+    from frameflow.domain.hashing import canonical_json, sha256_bytes
+    from frameflow.errors import SnapshotCorrupt
+
+    snapshot, _ = _create(app_db, project, render_ready_source.source)
+    raw = json.loads(
+        app_db.connection()
+        .execute("SELECT body_json FROM render_snapshots WHERE id=?", (snapshot.id,))
+        .fetchone()[0]
+    )
+    del raw["render_spec"]["transform"]["mirror"]
+    old_bytes = canonical_json(raw)
+    legacy_id = new_id()
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,?, ?,created_at FROM render_snapshots WHERE id=?",
+            (legacy_id, old_bytes.decode(), sha256_bytes(old_bytes), snapshot.id),
+        )
+    restored = get_render_snapshot(app_db.connection(), legacy_id)
+    assert restored.body.render_spec.transform.mirror is False
+    assert restored.canonical_bytes == old_bytes
+    assert (
+        list_render_snapshots(app_db.connection(), render_ready_source.source.id)[
+            -1
+        ].canonical_bytes
+        == old_bytes
+    )
+    corrupt_id = new_id()
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO render_snapshots SELECT ?,project_id,source_video_id,schema_version,body_json,?,created_at FROM render_snapshots WHERE id=?",
+            (corrupt_id, "0" * 64, snapshot.id),
+        )
+    with pytest.raises(SnapshotCorrupt):
+        get_render_snapshot(app_db.connection(), corrupt_id)
+
+
 def test_preview_purpose_creates_preview_render_job(app_db, project, render_ready_source):
     _snap, job = _create(app_db, project, render_ready_source.source, purpose="preview")
     assert job.kind == "preview_render"

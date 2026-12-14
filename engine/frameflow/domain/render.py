@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 from frameflow.domain.enums import (
     CropPreset,
@@ -169,3 +169,12 @@ class RenderSnapshot(DomainModel):
     body: RenderSnapshotBody
     canonical_sha256: Sha256Hex
     created_at: UtcTimestamp
+    _canonical_bytes: bytes | None = PrivateAttr(default=None)
+
+    @property
+    def canonical_bytes(self) -> bytes:
+        if self._canonical_bytes is None:
+            from frameflow.domain.hashing import canonical_json
+
+            return canonical_json(self.body)
+        return self._canonical_bytes

@@ -22,6 +22,8 @@ from pins import TARGETS, load_pins, stage_artifact
 Mechanism = Literal["pyinstaller", "pbs-uv"]
 RUNTIME_MANIFEST_SCHEMA_VERSION = 1
 ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers", "tts-local"}
+SOURCE_BUILD_PACKAGES = {"antlr4-python3-runtime": "4.9.3", "encodec": "0.1.1"}
+SOURCE_BUILD_CONSTRAINTS = "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2\n"
 
 
 class BuildConfigUndecided(ValueError):
@@ -101,6 +103,26 @@ def check_requirements_hashed(requirements_text: str) -> list[str]:
         ):
             bad.append(requirement)
     return bad
+
+
+def split_source_build_requirements(requirements_text: str) -> tuple[str, str]:
+    wheel_lines: list[str] = []
+    source_lines: list[str] = []
+    for raw in re.sub(r"\\\r?\n", " ", requirements_text).splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            wheel_lines.append(raw)
+            continue
+        requirement = re.split(r"\s+--hash=", line)[0].strip()
+        match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s]+)$", requirement)
+        name = match.group(1).lower() if match else ""
+        if name in SOURCE_BUILD_PACKAGES:
+            if not match or match.group(2) != SOURCE_BUILD_PACKAGES[name] or not re.search(r"--hash=sha256:[0-9a-f]{64}(?=\s|$)", line):
+                raise ValueError(f"Source-build requirement must be pinned and hashed: {line}")
+            source_lines.append(raw)
+        else:
+            wheel_lines.append(raw)
+    return "\n".join(wheel_lines).rstrip() + "\n", "\n".join(source_lines).rstrip() + "\n"
 
 
 def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict[str, object]:
@@ -190,6 +212,8 @@ def build_runtime(
         raise CrossTargetRefused(f"Target {target} does not match build host {host_target()}")
     if config.mechanism not in {"pyinstaller", "pbs-uv"}:
         raise BuildConfigUndecided("Record the Phase-0 packaging mechanism first")
+    if config.mechanism == "pyinstaller" and "tts-local" in config.extras:
+        raise BuildConfigUndecided("PyInstaller does not support the tts-local extra; use the selected pbs-uv mechanism")
     ledger = (repo_root / "docs/phase-1-feasibility-results.md").read_text(encoding="utf-8")
     if config.decision_ref not in ledger.splitlines():
         raise BuildConfigUndecided(
@@ -245,9 +269,18 @@ def build_runtime(
         ],
         repo_root,
     )
-    bad = check_requirements_hashed(requirements.read_text(encoding="utf-8"))
+    requirements_text = requirements.read_text(encoding="utf-8")
+    bad = check_requirements_hashed(requirements_text)
     if bad:
         raise ValueError(f"Unhashed runtime requirements: {bad}")
+    wheel_requirements = requirements
+    source_requirements: Path | None = None
+    if "tts-local" in config.extras:
+        wheel_text, source_text = split_source_build_requirements(requirements_text)
+        wheel_requirements = build_dir / "requirements.wheel-only.lock.txt"
+        source_requirements = build_dir / "requirements.source-build.lock.txt"
+        wheel_requirements.write_text(wheel_text, encoding="utf-8")
+        source_requirements.write_text(source_text, encoding="utf-8")
     windows = target == "x86_64-pc-windows-msvc"
     if config.mechanism == "pbs-uv":
         stage_artifact(
@@ -271,7 +304,7 @@ def build_runtime(
         "--only-binary",
         ":all:",
         "-r",
-        str(requirements),
+        str(wheel_requirements),
     ]
     if config.mechanism == "pbs-uv":
         install.extend(("--compile-bytecode", "--no-cache"))
@@ -279,6 +312,12 @@ def build_runtime(
         install.extend(("-r", str(pyinstaller_reqs)))
     install.extend(config.targets[target].uv_extra_args)
     _run(install, repo_root)
+    if source_requirements is not None:
+        constraints = build_dir / "source-build-constraints.txt"
+        constraints.write_text(SOURCE_BUILD_CONSTRAINTS, encoding="utf-8")
+        source_install = ["uv", "pip", "install", "--python", str(python), "--require-hashes", "--no-deps", "--no-binary", ",".join(SOURCE_BUILD_PACKAGES), "--build-constraints", str(constraints), "-r", str(source_requirements)]
+        source_install.extend(config.targets[target].uv_extra_args)
+        _run(source_install, repo_root)
     dist = build_dir / "dist"
     shutil.rmtree(dist, ignore_errors=True)
     _run(["uv", "build", "--wheel", "--out-dir", str(dist)], repo_root)
