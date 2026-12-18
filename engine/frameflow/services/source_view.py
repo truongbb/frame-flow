@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from typing import Literal
 
 from frameflow.db.repositories.artifacts import get_artifact_by_path
-from frameflow.db.repositories.extractions import get_extraction, get_extraction_config
+from frameflow.db.repositories.extractions import (
+    get_extraction,
+    get_extraction_config,
+    get_pending_extraction,
+)
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, JobState
 from frameflow.domain.job import Job
@@ -89,6 +93,9 @@ def compute_source_review(conn: sqlite3.Connection, source: SourceVideo) -> Sour
         reasons = ["cancelled"]
     elif frontier.next_job_id:
         state = "processing"
+    elif frontier.kind == JobKind.translate:
+        state = "needs_attention"
+        reasons = ["VIETSUB_REVIEW_REQUIRED"]
     else:
         state = "ready"
     if state == "ready" and _segments_need_review(conn, source):
@@ -123,6 +130,7 @@ class SourceSummary:
     proxy_artifact_id: str | None
     thumbnail_artifact_id: str | None
     active_extraction_status: ExtractionStatus | None
+    pending_extraction_id: str | None
     current_job: Job | None
     latest_render: LatestRender | None
     setup_status: SetupStatus
@@ -202,6 +210,8 @@ def compute_setup_status(
         active and all(j.kind in _DOWNLOAD_KINDS for j in active)
     ):
         return "downloading"
+    if any(j.state in (JobState.queued, JobState.running) for j in active):
+        return "processing"
     if any(j.state == JobState.waiting_review for j in active):
         return "review"
     if active:
@@ -226,6 +236,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     extraction = (
         get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
     )
+    pending_extraction = get_pending_extraction(conn, source.id)
     review = compute_source_review(conn, source)
     return SourceSummary(
         source=source,
@@ -234,6 +245,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         proxy_artifact_id=_artifact_id(conn, source.project_id, source.proxy_path),
         thumbnail_artifact_id=_artifact_id(conn, source.project_id, source.thumbnail_path),
         active_extraction_status=ExtractionStatus(extraction.status) if extraction else None,
+        pending_extraction_id=pending_extraction.id if pending_extraction else None,
         current_job=current_job(jobs),
         latest_render=latest_render(conn, jobs),
         setup_status=compute_setup_status(conn, source, jobs, review),

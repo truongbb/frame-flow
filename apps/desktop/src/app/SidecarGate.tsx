@@ -1,5 +1,4 @@
 import { useEffect, type ReactNode } from "react";
-import { Link } from "react-router";
 import { useBridges, type ApiFactory, type SidecarBridge } from "./providers";
 import { sameConnection, useConnectionStore } from "@/lib/connection-store";
 import type { SidecarState } from "@/lib/sidecar";
@@ -18,79 +17,99 @@ export async function refreshSidecarConnection(sidecar: SidecarBridge, createApi
   else store.setConnection(conn, createApi(conn));
 }
 
-/** Owns the sidecar connection lifecycle. Children stay mounted in every sidecar state; `EngineGate` overlays them. */
+export const MAX_ENGINE_RESTARTS = 5;
+export const ENGINE_RETRY_DELAY_MS = 1500;
+const STABLE_CONNECTION_MS = 30_000;
+
+/** Owns connection adoption and one bounded recovery loop; screens stay mounted. */
 export function SidecarGate({ children }: { children: ReactNode }) {
   const { sidecar, createApi } = useBridges();
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let seq = 0;
+    let attempts = 0;
+    let restarting = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stableTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearRetry = () => { clearTimeout(retryTimer); retryTimer = undefined; };
+    const observe = (state: SidecarState) => {
+      if (disposed) return;
+      if (state.state !== "ready") { clearTimeout(stableTimer); stableTimer = undefined; }
+      if (state.state !== "unavailable") clearRetry();
+      if (state.state === "ready" && !stableTimer) {
+        // A crash loop must not gain a fresh budget just by briefly reporting Ready.
+        stableTimer = setTimeout(() => {
+          attempts = 0;
+          useConnectionStore.setState({ recoveryAttempts: 0 });
+          stableTimer = undefined;
+        }, STABLE_CONNECTION_MS);
+      }
+      if (state.state === "unavailable" && !restarting && retryTimer === undefined && attempts < MAX_ENGINE_RESTARTS) {
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          attempts++;
+          restart(false);
+        }, ENGINE_RETRY_DELAY_MS);
+      }
+    };
     const adopt = () => {
       const mine = ++seq;
-      refreshSidecarConnection(sidecar, createApi, () => !disposed && mine === seq).catch(() => {
-        // The native command fails while the engine is not ready; the state event stream reports why.
+      void refreshSidecarConnection(sidecar, createApi, () => !disposed && mine === seq).then(() => {
+        if (!disposed && mine === seq) observe(useConnectionStore.getState().sidecar);
+      }).catch(() => {
+        // State events carry native startup errors. Keep a known failure eligible for recovery.
+        if (!disposed && mine === seq) observe(useConnectionStore.getState().sidecar);
       });
     };
-    void sidecar.onState((state) => {
+    const receive = (state: SidecarState) => {
       if (disposed) return;
+      ++seq; // Invalidate an older connection read even when the new state is not Ready.
       useConnectionStore.getState().setSidecar(state);
+      observe(state);
       if (state.state === "ready") adopt();
-    }).then((off) => { if (disposed) off(); else unlisten = off; });
+    };
+    const restart = (manual: boolean) => {
+      if (disposed || restarting) return;
+      clearRetry();
+      if (manual) attempts = 0;
+      restarting = true;
+      ++seq;
+      useConnectionStore.setState({ restarting: true, recoveryAttempts: attempts, sidecar: { state: "starting" } });
+      void sidecar.restart().then(receive).catch(() => {
+        receive({ state: "unavailable", reason: "The local engine could not be restarted.", exit_code: null, stderr_tail: [] });
+      }).finally(() => {
+        if (disposed) return;
+        restarting = false;
+        useConnectionStore.setState({ restarting: false });
+        observe(useConnectionStore.getState().sidecar);
+      });
+    };
+    const manualRestart = () => restart(true);
+    useConnectionStore.setState({ restartEngine: manualRestart, restarting: false, recoveryAttempts: 0 });
+    void sidecar.onState(receive).then((off) => { if (disposed) off(); else unlisten = off; });
     adopt();
-    return () => { disposed = true; unlisten?.(); };
+    return () => {
+      disposed = true;
+      clearRetry();
+      clearTimeout(stableTimer);
+      unlisten?.();
+      if (useConnectionStore.getState().restartEngine === manualRestart) useConnectionStore.setState({ restartEngine: null, restarting: false });
+    };
   }, [sidecar, createApi]);
   return <>{children}</>;
 }
 
-function overlayCopy(state: SidecarState): { title: string; body?: ReactNode } {
-  switch (state.state) {
-    case "starting":
-    case "ready":
-      return { title: "Starting FrameFlow engine…" };
-    case "shutting_down":
-      return { title: "Shutting down…" };
-    case "incompatible":
-      return { title: `Engine version mismatch (expected API ${state.expected_api_version}, got ${state.actual_api_version}). Reinstall FrameFlow.` };
-    case "unavailable":
-      return {
-        title: "Engine stopped",
-        body: <>
-          <p className="gate-reason">{state.reason}</p>
-          {state.exit_code !== null && state.exit_code !== undefined && <p className="gate-exit">Exit code {state.exit_code}</p>}
-          {state.stderr_tail.length > 0 && <pre className="gate-stderr">{state.stderr_tail.slice(-20).join("\n")}</pre>}
-        </>,
-      };
-  }
-}
-
 export function RestartEngineButton({ className = "button primary" }: { className?: string }) {
-  const { sidecar, createApi } = useBridges();
-  return <button type="button" className={className} onClick={() => {
-    void sidecar.restart().then((state) => {
-      useConnectionStore.getState().setSidecar(state);
-      if (state.state === "ready") return refreshSidecarConnection(sidecar, createApi);
-    }).catch(() => undefined);
-  }}>Restart engine</button>;
+  const restart = useConnectionStore((s) => s.restartEngine);
+  const restarting = useConnectionStore((s) => s.restarting);
+  return <button type="button" className={className} disabled={restarting || !restart} onClick={() => restart?.()}>Restart engine</button>;
 }
 
-/** Covers engine-dependent content with a modal overlay and makes it inert while the engine is not ready. */
+/** Engine failures keep the screen and draft mounted, with data-changing controls disabled. */
 export function EngineGate({ children }: { children: ReactNode }) {
   const sidecar = useConnectionStore((s) => s.sidecar);
   const hasApi = useConnectionStore((s) => s.api !== null);
   const ready = sidecar.state === "ready" && hasApi;
-  const copy = overlayCopy(sidecar);
-  return <>
-    <div className="engine-root" inert={!ready}>{hasApi ? children : null}</div>
-    {!ready && <div className="gate-backdrop">
-      <div className="gate-panel" role="dialog" aria-modal="true" aria-labelledby="gate-title">
-        {(sidecar.state === "starting" || sidecar.state === "ready" || sidecar.state === "shutting_down") && <span className="loading-indicator" aria-hidden="true" />}
-        <h2 id="gate-title">{copy.title}</h2>
-        {copy.body}
-        <div className="gate-actions">
-          {sidecar.state === "unavailable" && <RestartEngineButton />}
-          <Link className="button secondary" to="/diagnostics">Open diagnostics</Link>
-        </div>
-      </div>
-    </div>}
-  </>;
+  return <fieldset className="engine-root" disabled={!ready} aria-busy={!ready}>{children}</fieldset>;
 }

@@ -4,7 +4,7 @@ from pathlib import Path
 from frameflow.db.connection import Database
 from frameflow.errors import SchemaTooNew
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 10
 FK_OFF_DIRECTIVE = "-- frameflow:foreign-keys-off"
 MIGRATIONS = sorted((Path(__file__).parent / "migrations").glob("*.sql"))
 

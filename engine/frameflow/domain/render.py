@@ -42,6 +42,18 @@ class SubtitleStyle(DomainModel):
     margin_vertical_px: Ms = 60
 
 
+class MaskKeyframe(DomainModel):
+    start_ms: Ms
+    end_ms: PositiveMs
+    rect: NormalizedRect
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        if self.end_ms <= self.start_ms:
+            raise ValueError("Mask interval must have positive duration")
+        return self
+
+
 class Mask(DomainModel):
     id: UUIDStr
     rect: NormalizedRect
@@ -49,9 +61,12 @@ class Mask(DomainModel):
     blur_radius: Annotated[int, Field(ge=1, le=100)] | None = None
     fill_rgba: Color | None = None
     enabled: bool = True
+    keyframes: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
+        if any(a.end_ms > b.start_ms for a, b in zip(self.keyframes, self.keyframes[1:])):
+            raise ValueError("Mask intervals must be ordered and non-overlapping")
         if self.mode == "blur" and (self.blur_radius is None or self.fill_rgba is not None):
             raise ValueError("Blur needs radius only")
         if self.mode == "solid" and (self.fill_rgba is None or self.blur_radius is not None):

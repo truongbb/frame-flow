@@ -7,6 +7,8 @@ import { draftFromState, patchSegment } from "@/features/editor/model";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import type { JobEvent } from "@/lib/api/types";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
+import { generateAllVoices } from "@/features/editor/actions";
+import { createMockApi } from "../../support/mock-api";
 
 function fixture() {
   let state = fixtureEditorState();
@@ -39,6 +41,79 @@ function fixture() {
 }
 afterEach(() => vi.useRealTimers());
 describe("editor store safety", () => {
+  it("finishes opening when a stopped voice job refreshes during the initial load", async () => {
+    vi.useFakeTimers();
+    const { store, p } = fixture();
+    let resolve!: (value: ReturnType<typeof fixtureEditorState>) => void;
+    p.load = vi.fn()
+      .mockImplementationOnce(() => new Promise((done) => { resolve = done; }))
+      .mockResolvedValue(fixtureEditorState());
+    const loading = store.getState().load();
+    store.getState().onJobEvent({ source_video_id: "src-1", state: "failed" });
+    await vi.advanceTimersByTimeAsync(50);
+    resolve(fixtureEditorState());
+    await loading;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().history?.present.segments).toHaveLength(3);
+    store.getState().dispose();
+  });
+  it("saves reviewed Vietsub before queuing all voices with the saved revision", async () => {
+    const { store, p } = fixture();
+    const api = createMockApi().on("POST", "/sources/src-1/voice", { job_id: "voice1", segment_ids: ["a"] });
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "Reviewed Vietnamese" }));
+    await generateAllVoices(api, store, "proj-1", "src-1");
+    expect(p.save).toHaveBeenCalledOnce();
+    expect(api.calls).toEqual([expect.objectContaining({ path: "/sources/src-1/voice", body: { expected_editor_revision: 5, segment_ids: ["a", "b", "c"], acknowledge_possible_charge: false } })]);
+    store.getState().dispose();
+  });
+  it("generates only enabled segments that have Vietnamese text", async () => {
+    const { store, update } = fixture();
+    const state = fixtureEditorState();
+    state.segments[1].voice_enabled = false;
+    state.segments[2].translated_text = "  ";
+    update(state);
+    const api = createMockApi().on("POST", "/sources/src-1/voice", { job_id: "voice1", segment_ids: ["a"] });
+    await store.getState().load();
+    await generateAllVoices(api, store, "proj-1", "src-1");
+    expect(api.calls[0].body).toMatchObject({ segment_ids: ["a"] });
+    store.getState().dispose();
+  });
+  it("does not generate voice when saving the reviewed text conflicts", async () => {
+    const { store, p } = fixture();
+    const api = createMockApi();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "Reviewed Vietnamese" }));
+    p.save = vi.fn(async () => ({ kind: "conflict" as const, currentRevision: 9 }));
+    await expect(generateAllVoices(api, store, "proj-1", "src-1")).rejects.toBeInstanceOf(EditorConflictError);
+    expect(api.calls).toHaveLength(0);
+    store.getState().dispose();
+  });
+  it("clears an old backup after undo returns to the saved draft", async () => {
+    vi.useFakeTimers();
+    const { store, p } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "temporary" }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(p.stash).toHaveBeenCalled();
+    store.getState().undo();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(p.clearStash).toHaveBeenCalled();
+    store.getState().dispose();
+  });
+  it("refreshes clean text and per-line voice after a job finishes at the same editor revision", async () => {
+    vi.useFakeTimers();
+    const { store, update } = fixture();
+    await store.getState().load();
+    const next = fixtureEditorState();
+    next.segments[0] = { ...next.segments[0], translated_text: "shortened", voice: { state: "ready", voice_artifact_id: "row", artifact_id: "audio", duration_ms: 1000 } };
+    update(next);
+    store.getState().onJobEvent({ source_video_id: "src-1", state: "waiting_review" } as JobEvent);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(store.getState().history?.present.segments[0]).toMatchObject({ translated_text: "shortened", committed: { voice: { artifact_id: "audio" } } });
+    store.getState().dispose();
+  });
   it("restores a persisted dirty draft and flags conflict against a newer revision", async () => {
     const { store, p } = fixture();
     const dirty = patchSegment(

@@ -51,7 +51,7 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
     const create = api.calls.find((c) => c.method === "POST" && c.path === "/projects/p1/batches")!;
-    expect(create.body).toEqual({ inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.MP4" }], preset_id: "pr1" });
+    expect(create.body).toEqual({ name: null, inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.MP4" }], preset_id: "pr1" });
     expect(create.projectId).toBe("p1");
     expect(api.calls.find((c) => c.path === "/batches/b1/start")).toMatchObject({ method: "POST", projectId: "p1" });
   });

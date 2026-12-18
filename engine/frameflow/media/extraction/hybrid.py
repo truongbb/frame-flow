@@ -102,4 +102,6 @@ def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcom
         asr_input=label,
         candidates=match.candidates,
         unmatched_ocr=match.unmatched_ocr,
+        subtitle_bounds=ocr_outcome.subtitle_bounds,
+        subtitle_keyframes=ocr_outcome.subtitle_keyframes,
     )

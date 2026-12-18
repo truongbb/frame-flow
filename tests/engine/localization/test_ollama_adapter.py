@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from copy import deepcopy
 
 import httpx
 import pytest
@@ -36,8 +37,16 @@ def fake_ollama():
 
 @pytest.fixture
 def policy(fake_ollama):
+    from frameflow.media.local_resources import ResourceSnapshot
+
     lease = HeavyModelLease(start_timers=False, release_memory=lambda: None)
-    p = LocalResourcePolicy(lease, ollama_unload=ollama.OllamaDaemon(fake_ollama.url).unload_all)
+    p = LocalResourcePolicy(
+        lease,
+        ollama_unload=ollama.OllamaDaemon(fake_ollama.url).unload_all,
+        resource_probe=lambda path: ResourceSnapshot(
+            16 * 2**30, 8 * 2**30, 8 * 2**30, 0, 32 * 2**30
+        ),
+    )
     configure_local_resources(p)
     yield p
     configure_local_resources(None)
@@ -143,7 +152,11 @@ def test_translate_job_request_body_alias_and_cleanup(
     (chat,) = ollama_provider.chats()
     alias = f"frameflow-{job.id}"
     assert chat["model"] == alias
-    assert chat["format"] == TRANSLATION_SCHEMA and chat["think"] is False
+    expected_schema = deepcopy(TRANSLATION_SCHEMA)
+    translations = expected_schema["properties"]["translations"]
+    translations["minItems"] = translations["maxItems"] = len(segs)
+    translations["items"]["properties"]["id"]["enum"] = [s.id for s in segs]
+    assert chat["format"] == expected_schema and chat["think"] is False
     assert chat["stream"] is False and chat["keep_alive"] == "60s"
     assert chat["options"] == {"temperature": 0, "seed": 42, "num_ctx": 8192}
     assert chat["messages"][0] == {"role": "system", "content": SUPPORTED_PROMPT_REVISIONS[1]}
@@ -157,6 +170,37 @@ def test_translate_job_request_body_alias_and_cleanup(
     assert frozen["model_digest"] == DIGEST
     seg = get_segment(app_db.connection(), segs[0].id)
     assert seg.translated_text.startswith("Bản dịch") and seg.review_status != "needs_review"
+
+
+@pytest.mark.parametrize("mode,count", [("translate", 2), ("shorten", 1)])
+def test_chat_schema_limits_response_ids_and_count_without_shared_mutation(mode, count):
+    from frameflow.providers.base import TranslationItem, TranslationRequest
+
+    original_schema = deepcopy(TRANSLATION_SCHEMA)
+    ids = [f"00000000-0000-4000-8000-{n:012d}" for n in range(1, count + 1)]
+    request = TranslationRequest(
+        provider_id="ollama", adapter="ollama_local", model="qwen3:8b", options={},
+        prompt_revision=1, mode=mode, glossary=[], context_before=[], context_after=[],
+        items=[TranslationItem(segment_id=segment_id, source_text="一", target_syllables=2)
+               for segment_id in ids],
+    )
+    schema = ollama.chat_body(request, "qwen3:8b")["format"]
+    translations = schema["properties"]["translations"]
+    assert translations["minItems"] == translations["maxItems"] == count
+    assert translations["items"]["properties"]["id"]["enum"] == ids
+    # Changing a completed request must not alter the shared schema or later requests.
+    translations["items"]["properties"]["text"]["type"] = "number"
+    next_id = "00000000-0000-4000-8000-000000000099"
+    following = request.model_copy(update={
+        "items": [request.items[0].model_copy(update={"segment_id": next_id})],
+    })
+    next_schema = ollama.chat_body(following, "qwen3:8b")["format"]
+    next_rows = next_schema["properties"]["translations"]
+    assert next_rows["minItems"] == next_rows["maxItems"] == 1
+    assert next_rows["items"]["properties"] == {
+        "id": {"type": "string", "enum": [next_id]}, "text": {"type": "string"},
+    }
+    assert TRANSLATION_SCHEMA == original_schema
 
 
 def test_line_with_chinese_left_is_attached_as_needs_review(

@@ -151,6 +151,29 @@ def test_bilibili_download_with_fake_ytdlp_sets_platform_id_and_title(
     assert (s.width, s.height) == (640, 480)
 
 
+def test_source_title_is_saved_before_network_transfer_starts(
+    app_db, fake_ytdlp, source_services, job_context, url_source, download_job
+):
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(
+        src.source_ref,
+        inspect={"info": {"id": "BV1GJ411x7h7", "title": "Video title", "duration": 2}},
+        download={"exit_code": 1, "stderr": "ERROR: connection timed out"},
+    )
+    ctx = job_context(download_job(src))
+    observed = []
+
+    def before(argv):
+        if "-o" in argv:
+            observed.append(get_source_video(app_db.connection(), src.id).title)
+
+    ctx.before_subprocess = before
+    out = handle_download(ctx, services=source_services)
+    assert observed == ["Video title"]
+    assert out.error_code == "SOURCE_NETWORK_ERROR"
+    assert get_source_video(app_db.connection(), src.id).title == "Video title"
+
+
 @pytest.mark.requires_ffmpeg
 def test_cancel_between_inspect_and_download_downloads_nothing(
     app_db,
@@ -380,6 +403,7 @@ def test_second_start_does_not_scrub_live_cookie_file(sidecar_settings, app_data
     live.write_text("live cookie for a running download")
     # M5 now installs recovery: model the first live worker's OS lease.
     from frameflow.jobs.lock import WorkerLock
+
     held = WorkerLock(app_data_dir)
     held.acquire()
     try:

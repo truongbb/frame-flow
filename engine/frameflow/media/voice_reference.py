@@ -140,6 +140,8 @@ def store_reference_upload(
             <= MAX_REFERENCE_MS + DURATION_TOLERANCE_MS
         ):
             raise AssetInvalid("The reference voice must be 3 to 15 seconds long")
+        # Word rate cannot establish whether a transcript matches audio. In
+        # Vietnamese, whitespace separates syllables and fast speech is valid.
         dest = dest_dir / f"{asset_id}.wav"
         if dest.exists():
             raise AssetInvalid("Asset already exists")

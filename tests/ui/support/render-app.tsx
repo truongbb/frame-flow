@@ -11,6 +11,7 @@ import { createFakeNative } from "./fake-native";
 
 type UserEvent = ReturnType<typeof userEvent.setup>;
 export interface RenderAppOptions {
+  onboarding?: boolean;
   route: string;
   api?: MockApi | ((conn: Pick<SidecarConnection, "base_url" | "token">) => MockApi);
   sidecar?: ReturnType<typeof createFakeSidecar>;
@@ -20,6 +21,8 @@ export interface RenderAppOptions {
   userOptions?: Parameters<typeof userEvent.setup>[0];
 }
 export function renderApp(opts: RenderAppOptions): RenderResult & { user: UserEvent; location(): string; events: ReturnType<typeof createFakeEvents> } {
+  if (opts.onboarding) localStorage.removeItem("frameflow.model-onboarding.v1");
+  else localStorage.setItem("frameflow.model-onboarding.v1", "seen");
   const api = opts.api ?? createMockApi();
   const createApi = typeof api === "function" ? api : () => api;
   const sidecar = opts.sidecar ?? createFakeSidecar({ state: "ready", port: 5000 });

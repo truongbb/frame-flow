@@ -29,6 +29,7 @@ from frameflow.jobs.handlers import CancelToken, JobCancelled
 from frameflow.media.local_resources import (
     HeavyModelLease,
     LocalResourcePolicy,
+    ResourceSnapshot,
     configure_local_resources,
 )
 from frameflow.media.localization.fitting import raw_tts_key
@@ -119,7 +120,12 @@ class FakeModels:
 
 @pytest.fixture
 def lease_policy():
-    policy = LocalResourcePolicy(HeavyModelLease(start_timers=False, release_memory=lambda: None))
+    policy = LocalResourcePolicy(
+        HeavyModelLease(start_timers=False, release_memory=lambda: None),
+        resource_probe=lambda path: ResourceSnapshot(
+            16 * 2**30, 8 * 2**30, 8 * 2**30, 0, 32 * 2**30
+        ),
+    )
     configure_local_resources(policy)
     yield policy
     configure_local_resources(None)
@@ -213,6 +219,24 @@ def test_synthesis_runs_chunks_sequentially_with_cancel_checks(tmp_path, f5):
     assert len(f5.loads) == 1 and f5.runtime.models.pins == 1
 
 
+def test_synthesis_without_speed_uses_vietnamese_checkpoint_rate(tmp_path, f5):
+    synth = tts_f5.F5Synthesizer(_config())
+    synth.synthesize(_request(tmp_path, "Xin chào bạn."), idempotency_key=None)
+    assert [event[2] for event in f5.log if event[0] == "chunk"] == [0.65]
+
+
+def test_default_speed_change_does_not_reuse_slow_audio_cache(monkeypatch):
+    voice = _voice()
+    monkeypatch.setattr(identity, "DEFAULT_SPEED", 0.65)
+    old_default_key = raw_tts_key(text="Xin chào", config=_config(), voice=voice)
+    explicit_slow_key = raw_tts_key(text="Xin chào", config=_config(speed="0.65"), voice=voice)
+    monkeypatch.setattr(identity, "DEFAULT_SPEED", 1.0)
+    assert raw_tts_key(text="Xin chào", config=_config(), voice=voice) != old_default_key
+    assert (
+        raw_tts_key(text="Xin chào", config=_config(speed="0.65"), voice=voice) == explicit_slow_key
+    )
+
+
 def test_cancel_between_chunks_stops_after_the_running_chunk(tmp_path, f5):
     cancel = CancelToken()
     f5.state["cancel_after"] = cancel
@@ -227,18 +251,103 @@ def test_cancel_between_chunks_stops_after_the_running_chunk(tmp_path, f5):
 def test_out_of_memory_releases_the_lease_and_is_user_actionable(tmp_path, f5, lease_policy):
     f5.state["oom_on"] = 1
     synth = tts_f5.F5Synthesizer(_config())
-    with pytest.raises(TtsLocalOom):
+    with pytest.raises(TtsLocalOom, match="Metal.*generating voice"):
         synth.synthesize(_request(tmp_path, "Một."), idempotency_key=None)
     assert lease_policy.lease.resident is None and f5.state["engine"].closed
 
 
-def test_other_engine_failures_are_tts_local_failed(tmp_path, f5):
+def test_model_load_oom_reports_metal_loading_stage_without_native_exception(
+    tmp_path, f5, lease_policy
+):
+    def out_of_memory(_):
+        raise RuntimeError("MPS backend out of memory: private native details")
+
+    f5.runtime.load_engine = out_of_memory
+    with pytest.raises(TtsLocalOom, match="Metal.*loading the voice model") as error:
+        tts_f5.F5Synthesizer(_config()).synthesize(_request(tmp_path, "Một."), idempotency_key=None)
+    assert "private native details" not in str(error.value)
+    assert lease_policy.lease.resident is None
+
+
+def test_metal_oom_recovers_on_cpu_without_regenerating_finished_chunks(tmp_path, f5, lease_policy):
+    from types import SimpleNamespace
+
+    from frameflow.media.local_resources import job_resource_scope
+
+    original_load = f5.runtime.load_engine
+    f5.state["oom_on"] = 2
+
+    def load_metal(directory):
+        engine = original_load(directory)
+        engine.device = "mps"
+        return engine
+
+    cpu = FakeEngine(f5.log)
+    f5.runtime.load_engine = load_metal
+    f5.runtime.load_cpu_engine = lambda _: cpu
+    text = " ".join(f"Câu thứ {i} " + "nội dung " * 6 + "." for i in range(6))
+    chunks = split_text(text)
+    ctx = SimpleNamespace(
+        job=SimpleNamespace(kind="tts"),
+        project_root=tmp_path,
+        cancel=CancelToken(),
+        progress=lambda *_: None,
+    )
+    with job_resource_scope(ctx):
+        audio = tts_f5.F5Synthesizer(_config()).synthesize(
+            _request(tmp_path, text), idempotency_key=None
+        )
+    assert audio.data and cpu.closed
+    assert [event[1] for event in f5.log if event[0] == "chunk"] == [
+        chunks[0],
+        chunks[1],
+        *chunks[1:],
+    ]
+
+
+def test_critical_memory_pressure_refuses_f5_before_model_load(tmp_path, f5, lease_policy):
+    from types import SimpleNamespace
+
+    lease_policy.resource_probe = lambda path: SimpleNamespace(
+        available_memory_bytes=512 * 2**20,
+        total_memory_bytes=16 * 2**30,
+        swap_total_bytes=8 * 2**30,
+        swap_used_bytes=7.5 * 2**30,
+        free_disk_bytes=32 * 2**30,
+        memory_pressure="critical",
+        dynamic_swap=True,
+    )
+    with pytest.raises(TtsLocalOom, match="memory"):
+        tts_f5.F5Synthesizer(_config()).synthesize(_request(tmp_path, "Một."), idempotency_key=None)
+    assert f5.loads == [] and f5.log == []
+
+
+def test_memory_pressure_between_chunks_stops_and_releases_resident_engine(
+    tmp_path, f5, lease_policy
+):
+    healthy = ResourceSnapshot(16 * 2**30, 8 * 2**30, 8 * 2**30, 0, 32 * 2**30)
+    pressure = ResourceSnapshot(
+        16 * 2**30, 2**30, 8 * 2**30, 0, 32 * 2**30, memory_pressure="critical"
+    )
+    lease_policy.resource_probe = lambda _: (
+        pressure if any(e[0] == "chunk" for e in f5.log) else healthy
+    )
+    with pytest.raises(TtsLocalOom):
+        tts_f5.F5Synthesizer(_config()).synthesize(
+            _request(tmp_path, " ".join(["từ"] * 70)), idempotency_key=None
+        )
+    assert len([e for e in f5.log if e[0] == "chunk"]) == 1
+    assert lease_policy.lease.resident is None and f5.state["engine"].closed
+
+
+def test_other_engine_failures_are_tts_local_failed(tmp_path, f5, caplog):
     def broken(directory):
         raise ValueError("boom")
 
     f5.runtime.load_engine = broken
-    with pytest.raises(TtsLocalFailed):
+    with pytest.raises(TtsLocalFailed, match=r"loading the voice model \(ValueError\)"):
         tts_f5.F5Synthesizer(_config()).synthesize(_request(tmp_path, "Một."), idempotency_key=None)
+    assert any(record.exc_info is not None for record in caplog.records)
 
 
 def test_missing_model_extra_or_reference(tmp_path, f5):
@@ -337,8 +446,8 @@ def test_identity_is_content_based_and_static(monkeypatch):
         != key
     )
     assert raw_tts_key(text="Một", config=_config(speed="0.8"), voice=voice) != key
-    # The default speed is part of the effective options: explicit 0.65 is the same audio.
-    ident = identity.synthesis_identity(_config(speed="0.65"), voice)
+    # An explicit default rate has the same synthesis identity as the implicit rate.
+    ident = identity.synthesis_identity(_config(speed=str(identity.DEFAULT_SPEED)), voice)
     assert ident == identity.synthesis_identity(config, voice)
     spec = identity.f5_catalog_spec(None)
     bumped = tuple(
@@ -381,7 +490,7 @@ def test_paid_raw_keys_are_unchanged():
 def f5_source(app_db, localized_source, localization_runtime, project, project_root, f5):
     localization_runtime.registry.register(tts_f5.F5_ADAPTER_SPEC)
 
-    def make(cues, *, fitting=None):
+    def make(cues, *, fitting=None, reference_text="Xin chào"):
         src, segs = localized_source(cues, fitting=fitting)
         data = ref_wav()
         rel = f"assets/{new_id()}.wav"
@@ -409,7 +518,7 @@ def f5_source(app_db, localized_source, localization_runtime, project, project_r
                 voice_id="reference",
                 reference_artifact_id=art.id,
                 reference_sha256=art.sha256,
-                reference_text="Xin chào",
+                reference_text=reference_text,
             )
             set_localization_settings(tx, src.id, current.model_copy(update={"voice": voice}))
             configs = [
@@ -427,8 +536,14 @@ def f5_source(app_db, localized_source, localization_runtime, project, project_r
     return make
 
 
-def test_tts_job_synthesizes_from_the_frozen_project_reference(app_db, f5_source, run_job, f5):
-    src, segs = f5_source([(0, 3000, "一")])
+@pytest.mark.parametrize(
+    "reference_text",
+    ["Xin chào", "Mình tin chắc là đến chín mươi phần trăm anh em đều thích ăn món đậu nưa"],
+)
+def test_tts_job_synthesizes_from_the_frozen_project_reference(
+    app_db, f5_source, run_job, f5, reference_text
+):
+    src, segs = f5_source([(0, 3000, "一")], reference_text=reference_text)
     set_translations(app_db, segs, ["Xin chao ban"])
     job = new_tts_job(app_db, src, None)
     outcome = run_job(job.id)
@@ -502,7 +617,63 @@ def test_shortening_inside_a_tts_job_moves_memory_f5_ollama_f5(
         # Loaded for the long line, released for Ollama, reloaded for the shortened line.
         assert len(f5.loads) == 2
         unloads = [b for m, p, b in fake.requests if p == "/api/generate"]
-        assert unloads == [{"model": f"frameflow-{job.id}", "keep_alive": 0}]
+        # Release once before F5 reload, then explicitly unload at job cleanup.
+        assert unloads == [{"model": f"frameflow-{job.id}", "keep_alive": 0}] * 2
+        assert f"frameflow-{job.id}:latest" not in fake.models
+        assert provider_rows(app_db) == []
+    finally:
+        fake.stop()
+
+
+def test_multiple_overflows_batch_model_switches(
+    app_db, f5_source, run_job, f5, lease_policy, localization_runtime
+):
+    """R2-6: F5 -> Ollama (F5 released) -> F5 (Ollama unloaded before the reload)."""
+    fake = FakeOllama(models={"m1:latest": "d" * 64}).start()
+    chunk_counts = []
+    fake.on_chat = lambda body: chunk_counts.append(sum(e[0] == "chunk" for e in f5.log))
+    try:
+        lease_policy.ollama_unload = ollama.OllamaDaemon(fake.url).unload_all
+        localization_runtime.registry.register(ollama.OLLAMA_ADAPTER_SPEC)
+        src, segs = f5_source(
+            [(1000, 2000, "一"), (2300, 3300, "二")],
+            fitting=FittingOptions(auto_shorten=True, allow_gap_borrow=False),
+        )
+        with app_db.transaction() as tx:
+            replace_provider_configs(
+                tx,
+                [
+                    ProviderConfig(
+                        provider_id=TTS,
+                        role="tts",
+                        adapter="f5_local",
+                        model=None,
+                        updated_at=tx.now_iso,
+                    ),
+                    ProviderConfig(
+                        provider_id=LLM,
+                        role="translation",
+                        adapter="ollama_local",
+                        model="m1",
+                        options={"base_url": fake.url},
+                        updated_at=tx.now_iso,
+                    ),
+                ],
+            )
+        set_translations(app_db, segs, ["a b c d e f g h i j", "k l m n o p q r s t"])
+        job = new_tts_job(app_db, src, None)
+        outcome = run_job(job.id)
+        assert outcome.state == "completed", outcome
+        assert len(fake.chats()) == 2 and fake.chats()[0]["model"] == f"frameflow-{job.id}"
+        # Loaded for the long line, released for Ollama, reloaded for the shortened line.
+        assert chunk_counts == [
+            2,
+            2,
+        ]  # all original voices, then all shortening, then shortened voices
+        assert len(f5.loads) == 2
+        unloads = [b for m, p, b in fake.requests if p == "/api/generate"]
+        # Release once before F5 reload, then explicitly unload at job cleanup.
+        assert unloads == [{"model": f"frameflow-{job.id}", "keep_alive": 0}] * 2
         assert f"frameflow-{job.id}:latest" not in fake.models
         assert provider_rows(app_db) == []
     finally:

@@ -77,7 +77,7 @@ export function useJob(jobId: string | null | undefined, fallback?: JobLike | nu
   return useMemo(() => {
     if (stored || !fallback || fallback.id !== jobId) return stored;
     const job = toJobLike(fallback);
-    return { revision: job.revision, complete: true, job, state: job.state, step: job.step, progress: null, batchId: null, projectId: job.project_id };
+    return { revision: job.revision, complete: true, job, state: job.state, step: job.step, progress: null, batchId: null, projectId: job.project_id, startedAt: job.state === "running" ? job.started_at ?? null : null };
   }, [stored, fallback, jobId]);
 }
 

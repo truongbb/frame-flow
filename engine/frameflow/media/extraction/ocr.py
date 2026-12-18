@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import math
+import re
 import shutil
+import unicodedata
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from frameflow.domain.render import MaskKeyframe
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import ErrorCode, MediaTranscodeFailed
 from frameflow.media.extraction.backends import OcrResult
@@ -61,7 +66,33 @@ def classify_ocr_result(t_ms: int, result: OcrResult) -> OcrSample:
         return OcrSample(t_ms, "blank", "", None)
     if result.confidence is not None and result.confidence < OCR_MIN_SAMPLE_CONFIDENCE:
         return OcrSample(t_ms, "unreadable", clean_text(result.text), result.confidence)
-    return OcrSample(t_ms, "text", clean_text(result.text), result.confidence)
+    text = clean_ocr_text(result.text)
+    if not any(c.isalnum() for c in text):
+        return OcrSample(t_ms, "unreadable", text, result.confidence)
+    return OcrSample(t_ms, "text", text, result.confidence)
+
+
+def clean_ocr_text(text: str) -> str:
+    # Preserve Chinese-only source subtitles for translation. In bilingual OCR,
+    # keep the Latin caption and discard Han fragments / parallel Chinese rows.
+    words = re.findall(r"[^\W\d_]+", text)
+    latin_words = [
+        word
+        for word in words
+        if len(word) >= 2 and all("LATIN" in unicodedata.name(c, "") for c in word)
+    ]
+    # A brand/model name inside a Chinese sentence is not a Vietnamese caption.
+    has_latin = len(latin_words) >= 2
+    if has_latin:
+        text = "".join(
+            c
+            for c in text
+            if not (
+                "CJK UNIFIED" in unicodedata.name(c, "")
+                or "CJK COMPATIBILITY IDEOGRAPH" in unicodedata.name(c, "")
+            )
+        )
+    return clean_text(text)
 
 
 def preprocess_frame(image: np.ndarray) -> np.ndarray:
@@ -84,10 +115,94 @@ class _Open:
     end_ms: int
     text: str
     confidences: list[float] = field(default_factory=list)
+    variants: dict[str, tuple[str, int, float]] = field(default_factory=dict)
+    jitter: bool = False
+
+    def observe(self, sample: OcrSample) -> None:
+        key = normalize_for_compare(sample.text)
+        confidence = sample.confidence if sample.confidence is not None else -1.0
+        prior = self.variants.get(key)
+        text = sample.text if prior is None or confidence > prior[2] else prior[0]
+        self.variants[key] = (
+            text,
+            (prior[1] if prior else 0) + 1,
+            max(confidence, prior[2] if prior else -1.0),
+        )
+        if sample.confidence is not None:
+            self.confidences.append(sample.confidence)
+
+    def representative(self) -> str:
+        # Use an observed, repeatedly supported reading; never invent corrected text.
+        return max(
+            self.variants.values(),
+            key=lambda value: (value[1], value[2], len(normalize_for_compare(value[0]))),
+        )[0]
+
+
+def _same_ocr_text(anchor: str, candidate: str) -> bool:
+    def compare_key(text: str) -> str:
+        # RapidOCR intermittently inserts or drops the particle 一 before 下
+        # (and can duplicate it). Treat only this known OCR jitter as equal;
+        # numeric phrases such as 一斤 remain protected by the checks below.
+        lines = []
+        for line in text.splitlines() or [text]:
+            key = normalize_for_compare(line)
+            key = re.sub(r"了一+下", "了下", key)
+            key = re.sub(r"了一$", "了", key)
+            lines.append(key)
+        return "".join(lines)
+
+    def line_bag(text: str) -> Counter[str] | None:
+        lines = [compare_key(line) for line in text.splitlines() if compare_key(line)]
+        if len(lines) < 2:
+            return None
+        return Counter("".join(lines))
+
+    a, b = compare_key(anchor), compare_key(candidate)
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 12:
+        return False
+    # Protect semantic changes even when most of a long subtitle is unchanged.
+    numbers = r"\d+|[零〇一二三四五六七八九十百千万萬亿億两兩]+"
+    # In the Chinese particle 一下, OCR may miss or repeat 一; quantities elsewhere
+    # still have to match exactly (including Chinese numerals).
+    if re.findall(numbers, re.sub(r"一+(?=下)", "", a)) != re.findall(
+        numbers, re.sub(r"一+(?=下)", "", b)
+    ):
+        return False
+    if [c for c in a if c in "不没无無未非"] != [c for c in b if c in "不没无無未非"]:
+        return False
+    negation = r"\b(?:not|no|never|without)\b"
+    if re.findall(negation, anchor.lower()) != re.findall(negation, candidate.lower()):
+        return False
+    # The detector can return the same two or three subtitle rows in a different
+    # vertical order, occasionally collapsing one repeated character while doing
+    # so. Compare their character bag only after the semantic guards above.
+    left_bag, right_bag = line_bag(anchor), line_bag(candidate)
+    if left_bag is not None and right_bag is not None:
+        delta = sum((left_bag - right_bag).values()) + sum((right_bag - left_bag).values())
+        if delta <= 1:
+            return True
+    matcher = SequenceMatcher(None, a, b, autojunk=False)
+    if matcher.ratio() < 0.95:
+        return False
+    edits = 0
+    for operation, a0, a1, b0, b1 in matcher.get_opcodes():
+        if operation == "replace":
+            return False
+        if operation != "equal":
+            edits += max(a1 - a0, b1 - b0)
+    return edits <= 2
 
 
 def merge_ocr_samples(
-    samples: Sequence[OcrSample], *, fps: float, merge_gap_ms: int, duration_ms: int | None
+    samples: Sequence[OcrSample],
+    *,
+    fps: float,
+    merge_gap_ms: int,
+    duration_ms: int | None,
+    min_duration_ms: int = 0,
 ) -> list[Cue]:
     cues: list[Cue] = []
 
@@ -103,7 +218,11 @@ def merge_ocr_samples(
         if cur.start_ms >= end:
             return
         conf = sum(cur.confidences) / len(cur.confidences) if cur.confidences else None
-        cues.append(Cue(cur.start_ms, end, cur.text, conf))
+        cues.append(
+            Cue(
+                cur.start_ms, end, cur.representative(), conf, ("ocr_jitter",) if cur.jitter else ()
+            )
+        )
 
     cur: _Open | None = None
     for s in samples:
@@ -114,18 +233,60 @@ def merge_ocr_samples(
             continue
         elif (
             cur is not None
-            and normalize_for_compare(s.text) == normalize_for_compare(cur.text)
+            and _same_ocr_text(cur.text, s.text)
             and s.t_ms - cur.end_ms <= merge_gap_ms
         ):
             cur.end_ms = next_t(s)
-            if s.confidence is not None:
-                cur.confidences.append(s.confidence)
+            cur.jitter = (
+                cur.jitter
+                or _same_ocr_text(cur.text, s.text)
+                and normalize_for_compare(s.text) != normalize_for_compare(cur.text)
+            )
+            cur.observe(s)
         else:
             close(cur)
             cur = _Open(s.t_ms, next_t(s), s.text)
-            if s.confidence is not None:
-                cur.confidences.append(s.confidence)
+            cur.observe(s)
     close(cur)
+    if min_duration_ms:
+        # A brief bad reading must not cut a stable caption into two spoken cues.
+        # Only bridge matching neighbours; a real blank always ends the caption.
+        stable: list[Cue] = []
+        gap_limit = max(merge_gap_ms, min_duration_ms)
+
+        def connected(left: Cue, right: Cue) -> bool:
+            return (
+                right.start_ms - left.end_ms <= gap_limit
+                and _same_ocr_text(left.text, right.text)
+                and not any(
+                    s.kind == "blank" and left.end_ms <= s.t_ms < right.start_ms for s in samples
+                )
+            )
+
+        for index, cue in enumerate(cues):
+            prior = stable[-1] if stable else None
+            joins_prior = prior is not None and connected(prior, cue)
+            if cue.end_ms - cue.start_ms <= min_duration_ms and not joins_prior:
+                supported = False
+                for following in cues[index + 1 :]:
+                    if following.start_ms - cue.end_ms > gap_limit:
+                        break
+                    if connected(cue, following):
+                        supported = True
+                        break
+                if not supported:
+                    continue
+            if prior is not None and joins_prior:
+                stable[-1] = Cue(
+                    prior.start_ms,
+                    cue.end_ms,
+                    prior.text,
+                    prior.confidence,
+                    tuple(dict.fromkeys((*prior.flags, *cue.flags, "ocr_jitter"))),
+                )
+            else:
+                stable.append(cue)
+        return [cue for cue in stable if cue.end_ms - cue.start_ms > min_duration_ms]
     return cues
 
 
@@ -174,15 +335,20 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
         raise RuntimeError("OCR mode needs an OCR backend")
     region = env.input.region or NormalizedRect(x=0.0, y=0.75, width=1.0, height=0.25)
     rect = region_to_pixels(region, width, height)
+    detect_subtitles = getattr(env.ocr, "recognize_subtitles", None)
+    # Geometry-aware adapters inspect the entire display frame on every sample,
+    # so captions can move between scenes. Legacy adapters keep their crop.
+    decode_rect = PixelRect(0, 0, width, height) if detect_subtitles else rect
     fps = env.input.sample_fps
     duration = env.probe.duration_ms or None
     frames = [
         (n, p)
-        for n, p in _decode_frames(env, rect, fps)
+        for n, p in _decode_frames(env, decode_rect, fps)
         if duration is None or sample_time_ms(n, fps) < duration
     ]
     observe = getattr(env.ocr, "observe_raw", None)
     samples: list[OcrSample] = []
+    positions: list[tuple[int, NormalizedRect]] = []
     for i, (n, path) in enumerate(frames):
         env.cancel.raise_if_cancelled()
         raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
@@ -190,13 +356,62 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
             raise MediaTranscodeFailed("A sampled frame could not be read")
         if observe is not None:
             observe(raw)
-        samples.append(
-            classify_ocr_result(sample_time_ms(n, fps), env.ocr.recognize(preprocess_frame(raw)))
-        )
+        image = preprocess_frame(raw)
+        result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
+        samples.append(classify_ocr_result(sample_time_ms(n, fps), result))
+        bounds = getattr(env.ocr, "last_subtitle_bounds", None)
+        if isinstance(bounds, NormalizedRect) and samples[-1].kind == "text":
+            positions.append((sample_time_ms(n, fps), bounds))
         env.progress((i + 1) / max(1, len(frames)), "Reading on-screen text")
     cues = merge_ocr_samples(
-        samples, fps=fps, merge_gap_ms=env.input.ocr_merge_gap_ms, duration_ms=duration
+        samples,
+        fps=fps,
+        merge_gap_ms=env.input.ocr_merge_gap_ms,
+        duration_ms=duration,
+        min_duration_ms=500,
     )
     if not cues:
         return ModeOutcome("no_content", (), warnings=("no_text_found",), models=(env.ocr.used,))
-    return ModeOutcome("complete", tuple(cues), models=(env.ocr.used,))
+    keyframes = []
+    for cue in cues:
+        rects = [r for t, r in positions if cue.start_ms <= t < cue.end_ms]
+        if not rects:
+            continue
+        left, top = min(r.x for r in rects), min(r.y for r in rects)
+        right = max(r.x + r.width for r in rects)
+        bottom = max(r.y + r.height for r in rects)
+        keyframes.append(
+            MaskKeyframe(
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+                rect=NormalizedRect(x=left, y=top, width=right - left, height=bottom - top),
+            )
+        )
+    # Filtering a fleeting cue removes it from translation, not from the source picture.
+    # Cover confident detected text even when its reading is too brief to keep as a cue.
+    step_ms = max(1, sample_time_ms(1, fps))
+    for t, brief_rect in positions:
+        if any(cue.start_ms <= t < cue.end_ms for cue in cues):
+            continue
+        end = min(t + step_ms, duration) if duration else t + step_ms
+        following = [k.start_ms for k in keyframes if k.start_ms > t]
+        if following:
+            end = min(end, min(following))
+        if end > t:
+            keyframes.append(MaskKeyframe(start_ms=t, end_ms=end, rect=brief_rect))
+    keyframes.sort(key=lambda k: k.start_ms)
+    kept_positions = [k.rect for k in keyframes]
+    subtitle_bounds = None
+    if kept_positions:
+        left = min(r.x for r in kept_positions)
+        top = min(r.y for r in kept_positions)
+        right = max(r.x + r.width for r in kept_positions)
+        bottom = max(r.y + r.height for r in kept_positions)
+        subtitle_bounds = NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+    return ModeOutcome(
+        "complete",
+        tuple(cues),
+        models=(env.ocr.used,),
+        subtitle_bounds=subtitle_bounds,
+        subtitle_keyframes=tuple(keyframes),
+    )

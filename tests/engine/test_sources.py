@@ -7,7 +7,8 @@ import pytest
 from frameflow.db.repositories.source_credentials import get_source_credential
 from frameflow.domain.enums import Platform
 from frameflow.errors import ErrorCode, SourceFailureError, ToolNotInstalled
-from frameflow.jobs.handlers import JobCancelled
+from frameflow.jobs.handlers import CancelToken, JobCancelled
+from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
 from frameflow.media.sources.base import SourceInput, SourceMetadata, parse_source_input
 from frameflow.media.sources.bilibili import BilibiliAdapter
 from frameflow.media.sources.douyin import DouyinAdapter
@@ -15,6 +16,7 @@ from frameflow.media.sources.errors import classify_ytdlp_failure
 from frameflow.media.sources.local import LocalFileAdapter
 from frameflow.media.sources.rednote import PLUGIN_DIR, RedNoteAdapter
 from frameflow.media.sources.services import adapter_for
+from frameflow.media.sources.ytdlp_adapter import report_download_progress
 
 BILI_COOKIES = ".bilibili.com\tTRUE\t/\tTRUE\t1893456000\tSESSDATA\tsess-value-abc123\n"
 
@@ -93,6 +95,15 @@ def test_classification_detail_strips_signed_query_strings():
     assert "sign=abc" not in f.detail and "https://cdn.example/v.mp4" in f.detail
 
 
+def test_media_403_is_access_denied_with_actionable_copy_not_extractor_failure():
+    failure = classify_ytdlp_failure(
+        "ERROR: unable to download video data: HTTP Error 403: Forbidden", had_cookies=False
+    )
+    assert failure.code == ErrorCode.SOURCE_AUTH_REQUIRED
+    assert "denied access" in failure.message
+    assert "cookies" in failure.suggestion and "Settings" in failure.suggestion
+
+
 def _ref(value):
     return parse_source_input(SourceInput(kind="url", value=value))
 
@@ -105,6 +116,103 @@ def _bili(services):
     return BilibiliAdapter(
         tool=services.tool, credentials=services.credentials, ffmpeg=services.ffmpeg
     )
+
+
+def test_download_reports_transfer_bytes_speed_and_eta_before_completion(
+    fake_ytdlp, source_services, job_context, make_job, tmp_path
+):
+    ref = _ref("https://www.bilibili.com/video/BV1GJ411x7h7")
+    media = tmp_path / "transfer.mp4"
+    media.write_bytes(b"test video")
+    fake_ytdlp.scenario(
+        ref.source_ref,
+        media=str(media),
+        progress=[
+            {
+                "downloaded_bytes": 1048576,
+                "total_bytes": 4194304,
+                "speed": 524288,
+                "eta": 6,
+            }
+        ],
+    )
+    ctx = _ctx(job_context, make_job)
+    _bili(source_services).download(ref, ctx, ctx.work_dir / "download")
+    assert any(
+        "1.0 MiB / 4.0 MiB" in message and "512.0 KiB/s" in message and "6s remaining" in message
+        for _, message in ctx.progress_calls
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ordinary stdout",
+        "frameflow-progress:not-json",
+        "frameflow-progress:[]",
+        'frameflow-progress:{"downloaded_bytes": true, "total_bytes": "bad"}',
+    ],
+)
+def test_invalid_progress_does_not_crash_or_expose_untrusted_fields(job_context, make_job, line):
+    ctx = _ctx(job_context, make_job)
+    report_download_progress(ctx, line)
+    assert all(
+        0 <= fraction <= 1 and "bad" not in message for fraction, message in ctx.progress_calls
+    )
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_subprocess_reports_live_lines_on_calling_thread_before_child_exits(tmp_path, stream):
+    sentinel = tmp_path / "continue"
+    owner = threading.get_ident()
+    seen = []
+    script = (
+        "import pathlib,sys,time\n"
+        f"sentinel=pathlib.Path({str(sentinel)!r})\n"
+        f"print('transfer-live',file=sys.{stream},flush=True)\n"
+        "deadline=time.monotonic()+2\n"
+        "while not sentinel.exists() and time.monotonic()<deadline: time.sleep(.01)\n"
+        "sys.exit(0 if sentinel.exists() else 9)\n"
+    )
+
+    def on_line(line):
+        seen.append((threading.get_ident(), line))
+        sentinel.touch()
+
+    result = run_cancellable_subprocess(
+        [sys.executable, "-c", script],
+        cancel=CancelToken(),
+        timeout_s=3,
+        on_output_line=on_line,
+    )
+    assert result.returncode == 0
+    assert seen == [(owner, "transfer-live")]
+
+
+def test_subprocess_ignores_oversized_callback_line_but_keeps_following_progress():
+    seen = []
+    result = run_cancellable_subprocess(
+        [sys.executable, "-c", "import sys;sys.stderr.write('x'*200000+'\\nprogress-ok\\n')"],
+        cancel=CancelToken(),
+        timeout_s=3,
+        on_output_line=seen.append,
+    )
+    assert result.returncode == 0 and seen == ["progress-ok"]
+    assert len(result.stderr) == 200013
+
+
+def test_rednote_download_prefers_published_stream_with_original_fallback(
+    fake_ytdlp, source_services, job_context, make_job, tmp_path
+):
+    ref = _ref("https://xhslink.com/o/8bcv3loYQUW")
+    media = tmp_path / "published.mp4"
+    media.write_bytes(b"published video")
+    fake_ytdlp.scenario(ref.source_ref, media=str(media))
+    adapter = adapter_for(Platform.rednote, source_services)
+    ctx = _ctx(job_context, make_job)
+    adapter.download(ref, ctx, ctx.work_dir / "download")
+    argv = fake_ytdlp.calls()[-1]["argv"]
+    assert argv[argv.index("-f") + 1] == "b[format_id!=direct]/b"
 
 
 def test_ytdlp_inspect_argv_has_double_dash_and_per_call_cookie_file(

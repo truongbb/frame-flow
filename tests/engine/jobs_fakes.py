@@ -64,8 +64,11 @@ class FakeJobContext:
         *,
         timeout_s: float | None = None,
         env: dict[str, str] | None = None,
+        on_output_line: Callable[[str], None] | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         self.subprocess_calls.append(list(argv))
         if self.before_subprocess is not None:
             self.before_subprocess(argv)
-        return run_cancellable_subprocess(argv, cancel=self.cancel, timeout_s=timeout_s, env=env)
+        return run_cancellable_subprocess(
+            argv, cancel=self.cancel, timeout_s=timeout_s, env=env, on_output_line=on_output_line
+        )

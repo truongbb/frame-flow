@@ -28,6 +28,7 @@ Phase 2 adds remote intake and administration without changing the phase-1 media
 
 - Browser editor for subtitle text/timing, watermark and blur regions.
 - Proxy video preview and WebSocket progress.
+- Time-based subtitle regions: allow multiple subtitle boxes, each with start/end times, because burned-in source subtitles may move during a video. Coordinate OCR sampling, masks and output placement against those intervals. Deferred from the 14 December 2026 usability feedback at the user's request.
 - Approve, reject, regenerate voice and render-again actions.
 - Telegram notifications and signed callback buttons; web remains the source of truth.
 
@@ -50,6 +51,28 @@ Phase 2 adds remote intake and administration without changing the phase-1 media
 - Audit log, encrypted provider credentials, rate limits and per-device quotas.
 - Storage cleanup, backup restore drills and observability.
 - Rights/attribution metadata and a review gate for content whose rights are unknown.
+
+## Deferred: AI operation modes and MCP (16 December 2026)
+
+User decision: improve and verify the existing engine first. AI orchestration does
+not repair poor OCR, subtitle timing, translation, voice fitting or rendering.
+Neither AI mode nor an MCP server is part of the current repair work.
+
+- AI orchestration: expose the existing typed pipeline as tools, optionally through
+  an MCP server, so an assistant can inspect sources, extract subtitles, translate,
+  generate voice from a reference, review results and request rendering.
+- AI processing: evaluate model/API services for subtitle reading/OCR, translation
+  and reference-voice generation, with the engine owning timeline validation,
+  artifact handling and final video rendering. Compare quality, latency and cost
+  against the verified local pipeline before choosing providers.
+- Offer Manual and AI-assisted operation separately from Local, API and mixed
+  execution. An AI-assisted run may still use local OCR or TTS.
+- Add provider settings for base URL, API key, model, connection checks and sign-in
+  where supported; keep reference audio and transcript with voice settings.
+- Define review checkpoints, cancellation, resumability, spending limits and
+  credential handling before enabling autonomous processing.
+- Entry gate: demonstrate reliable OCR across moving subtitle regions, stable cue
+  timing, usable editing/review, voice fitting and complete renders on real videos.
 
 ## Phase-2 exit criteria
 

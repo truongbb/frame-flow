@@ -44,6 +44,8 @@ def main(argv):
     scenario.update(scenario.pop(mode, {}) or {})
     scenario.pop("inspect", None)
     scenario.pop("download", None)
+    for progress in scenario.get("progress", []):
+        print("frameflow-progress:" + json.dumps(progress), flush=True)
     if scenario.get("sleep_s"):
         time.sleep(float(scenario["sleep_s"]))
     if scenario.get("echo_cookies_to_stderr") and cookie_path:

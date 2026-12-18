@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { ModelState } from "@/lib/api/types";
@@ -9,6 +9,8 @@ import { jobStateLabel } from "@/features/jobs/states";
 import type { JobEntry } from "@/features/jobs/sync-store";
 import { installModel, listModels } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
+import { useModelInstallStore } from "./model-install-store";
+import { JobProgress } from "@/lib/ui/JobProgress";
 
 const AREAS: { area: ModelState["area"]; label: string; title: string }[] = [
   { area: "tts", label: "TTS", title: "Voice synthesis (TTS)" },
@@ -22,16 +24,15 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
 }) {
   const installing = jobId !== null;
   const nonCommercial = model.area === "tts" && /NC|non.?commercial/i.test(model.license);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const licenseKey = `frameflow.model-license:${model.model_id}:${model.version}`;
+  const [acknowledged, setAcknowledged] = useState(() => localStorage.getItem(licenseKey) === "accepted");
   return <div role="group" aria-label={`Model ${model.model_id}`} className="model-row">
     <div className="model-main">
       <div className="model-title"><strong className="mono">{model.model_id}</strong>{model.default && <span className="chip">Default</span>}</div>
       <div className="model-meta"><span>{model.backend}</span><span>v{model.version}</span><span>{formatBytes(model.size_bytes)}</span><span>{model.license}</span></div>
-      {installing && <div className="job-progress">
-        <span>Installing · {jobStateLabel(entry?.state ?? "queued")}{entry?.step ? ` · ${entry.step}` : ""}</span>
-        {entry && entry.progress !== null && <progress value={entry.progress} max={1} aria-label={`${model.model_id} install progress`} />}
-      </div>}
-      {nonCommercial && <label className="check-row"><input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />I acknowledge this model is for non-commercial use only ({model.license}).</label>}
+      {installing && <JobProgress label={`${model.model_id} install progress`} progress={entry?.state === "running" ? entry.progress : null} startedAt={entry?.startedAt} />}
+      {installing && <span className="field-help">Installing · {jobStateLabel(entry?.state ?? "queued")}{entry?.step ? ` · ${entry.step}` : ""}</span>}
+      {nonCommercial && <label className="check-row"><input type="checkbox" checked={acknowledged} onChange={(e) => { setAcknowledged(e.target.checked); localStorage.setItem(licenseKey, e.target.checked ? "accepted" : ""); }} />I acknowledge this model is for non-commercial use only ({model.license}).</label>}
       {failed && !installing && <p className="field-error">Install failed</p>}
     </div>
     <div className="model-status">
@@ -55,9 +56,10 @@ export function ModelsSection() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const models = res.data ?? [];
+  const globallyStarted = useModelInstallStore((s) => s.jobs);
 
   const jobFor = (m: ModelState): string | null => {
-    const id = started[m.model_id] ?? m.install_job_id ?? null;
+    const id = started[m.model_id] ?? globallyStarted[m.model_id] ?? m.install_job_id ?? null;
     return id && !ended.has(id) ? id : null;
   };
   const ids = models.map(jobFor).filter((id): id is string => id !== null);
@@ -68,6 +70,13 @@ export function ModelsSection() {
     if (model) setFailedModels((s) => { const next = new Set(s); if (state === "failed") next.add(model); else next.delete(model); return next; });
     void res.reload();
   }, () => void reconcile());
+  useEffect(() => {
+    if (!ids.length) return;
+    const timer = setInterval(() => { void reconcile(); }, 5000);
+    return () => clearInterval(timer);
+    // Reconciliation uses the current response/started map; remount the timer on every adopted model list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids.join(","), res.data]);
 
   async function reconcile() {
     const observed = started;
@@ -92,6 +101,7 @@ export function ModelsSection() {
       const r = await installModel(api, modelId);
       if (r.status === "installed" || !r.job_id) await res.reload();
       else { const jobId = r.job_id; setStarted((s) => ({ ...s, [modelId]: jobId })); }
+      if (r.job_id) useModelInstallStore.getState().track(modelId, r.job_id);
     } catch (e) { setError(toApiError(e)); }
     finally { setBusy(null); }
   }
@@ -108,7 +118,7 @@ export function ModelsSection() {
         <h3 className="subheading">{title}</h3>
         {group.map((m) => {
           const jobId = jobFor(m);
-          return <ModelRow key={m.model_id} model={m} jobId={jobId} entry={jobId ? entries[jobId] : undefined} failed={failedModels.has(m.model_id)}
+          return <ModelRow key={`${m.model_id}:${m.version}`} model={m} jobId={jobId} entry={jobId ? entries[jobId] : undefined} failed={failedModels.has(m.model_id)}
             busy={busy !== null} onInstall={() => void install(m.model_id)} />;
         })}
       </div>;

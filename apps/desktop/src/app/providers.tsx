@@ -5,6 +5,7 @@ import type { ApiLike } from "@/lib/api/api-like";
 import { getSidecarConnection, isDesktop, onSidecarState, restartSidecar, type SidecarConnection, type SidecarState } from "@/lib/sidecar";
 import { defaultNative } from "@/lib/native";
 import { SyncProvider } from "@/features/jobs/sync-context";
+import { devEngine } from "@/lib/dev-engine";
 
 export type { ApiLike } from "@/lib/api/api-like";
 
@@ -33,8 +34,11 @@ const BROWSER_PREVIEW: SidecarState = {
   state: "unavailable", reason: "Browser preview: open the FrameFlow desktop app to connect to the local engine.", exit_code: null, stderr_tail: [],
 };
 /** Backed by M1 `sidecar.ts`. Outside the desktop shell it reports an honest "unavailable" state instead of invoking Tauri. */
+const DEV_ENGINE = devEngine();
 export const defaultSidecar: SidecarBridge = {
-  getConnection: () => (isDesktop() ? getSidecarConnection() : Promise.resolve({ base_url: "", ws_url: "", token: "", state: BROWSER_PREVIEW })),
+  getConnection: () => (isDesktop() ? getSidecarConnection()
+    : DEV_ENGINE ? Promise.resolve({ ...DEV_ENGINE, state: { state: "ready", port: Number(new URL(DEV_ENGINE.base_url).port) } })
+      : Promise.resolve({ base_url: "", ws_url: "", token: "", state: BROWSER_PREVIEW })),
   onState: (cb) => (isDesktop() ? onSidecarState(cb) : Promise.resolve(() => undefined)),
   restart: () => (isDesktop() ? restartSidecar() : Promise.resolve(BROWSER_PREVIEW)),
 };

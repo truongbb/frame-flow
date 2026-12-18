@@ -15,6 +15,7 @@ from frameflow.services.source_view import SetupStatus, SourceReview
 
 
 class BatchCreate(ApiModel):
+    name: str | None = Field(default=None, max_length=120)
     inputs: list[SourceInput] = Field(min_length=1, max_length=500)
     preset_id: UUIDStr | None = None
 
@@ -62,3 +63,9 @@ class BatchSourceItem(ApiModel):
 class BatchView(ApiModel):
     batch: Batch
     sources: list[BatchSourceItem]
+
+
+class BatchPage(ApiModel):
+    items: list[Batch]
+    next_cursor: str | None
+    total: int

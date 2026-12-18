@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { createFakeEvents } from "../../support/fake-events";
+import { createFakeSidecar } from "../../support/fake-sidecar";
 import { fx } from "../../support/fixtures";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
@@ -21,45 +22,50 @@ function mixed(): BatchView {
     item("s5", { state: "pending", reasons: [], job_id: null, job_kind: null, job_state: null, job_revision: null }),
   ] });
 }
-const baseApi = (view: BatchView = mixed()): MockApi => createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/batches/b1", view);
-const group = (name: string) => screen.getByRole("region", { name: new RegExp(`^${name}`) });
-
+const baseApi = (view: BatchView = mixed()): MockApi => createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/batches/b1", view)
+  .on("GET", "/projects/p1/sources?offset=0&limit=24&batch_id=b1", { items: view.sources.map((item) => fx.sourceSummary({ source: item.source, review: item.review, setup_status: item.setup_status })), total: view.sources.length, next_cursor: null });
 describe("batch review", () => {
-  it("groups sources by review state with reason labels", async () => {
+  it("keeps the batch visible and disables actions while the engine restarts", async () => {
+    const sidecar = createFakeSidecar({ state: "ready", port: 5000 });
+    renderApp({ route: ROUTE, api: baseApi(), sidecar });
+    await screen.findByRole("article", { name: "s2" });
+    act(() => sidecar.setState({ state: "starting" }));
+    expect(screen.getByRole("heading", { name: "Batch 1" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Render all ready (1)" })).toBeDisabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => sidecar.setState({ state: "ready", port: 5001 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Render all ready (1)" })).toBeEnabled());
+  });
+  it("shows batch summary and source cards with clear error reasons", async () => {
     renderApp({ route: ROUTE, api: baseApi() });
-    const attention = await screen.findByRole("region", { name: /^Needs attention/ });
-    expect(within(attention).getByText("Voice too long for its slot")).toBeVisible();
-    expect(within(attention).getByText(/Provider request outcome unknown/)).toBeVisible();
-    const failed = group("Failed");
-    expect(within(failed).getByText("Login or fresh cookies required")).toBeVisible();
-    expect(within(failed).getByText("SOURCE_AUTH_REQUIRED")).toBeVisible();
-    const progress = group("In progress");
-    expect(within(progress).getByText("s4")).toBeVisible();
-    expect(within(progress).getByText("s5")).toBeVisible();
-    expect(within(group("Ready")).getByText("s2")).toBeVisible();
-    expect(screen.getByText(/2 of 5 done/)).toHaveTextContent("Preset: Douyin 9:16");
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent?.replace(/\d+$/, "").trim());
-    expect(headings).toEqual(["Needs attention", "Ready", "Failed", "In progress"]);
+    const sources = await screen.findByRole("region", { name: "Videos" });
+    expect(await within(sources).findAllByRole("article")).toHaveLength(5);
+    expect(within(sources).getByText(/Voice is too long.*regenerate subtitles if needed/)).toBeVisible();
+    expect(within(sources).getByText(/The video host denied access/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "Batch progress" })).toBeVisible();
+    expect(screen.getByText("Preset: Douyin 9:16")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Batch progress" })).toHaveTextContent("1 completed · 1 failed · 5 total");
+    expect(screen.getByRole("region", { name: "Batch summary" }).querySelectorAll(".stat-tile")).toHaveLength(4);
   });
   it("updates readiness when the last job completes after the initial GET", async () => {
     const first = fx.batchView({ batch: { revision: 1, status: "running" }, sources: [item("s1", { state: "processing", job_id: "j1", job_kind: "preview_render", job_state: "running", job_revision: 2 })] });
     const api = baseApi(first);
     const events = createFakeEvents({ autoAuthenticate: true });
     renderApp({ route: ROUTE, api, events });
-    await screen.findByRole("region", { name: /^In progress/ });
+    await screen.findByRole("region", { name: "Batch progress" });
     expect(screen.getByRole("button", { name: "Render all ready (0)" })).toBeDisabled();
     api.on("GET", "/jobs/j1", fx.jobView({ revision: 3, state: "completed", kind: "preview_render" }));
     api.on("GET", "/batches/b1", fx.batchView({ batch: { revision: 2, status: "completed" }, sources: [item("s1", { state: "ready", job_id: "j1", job_kind: "preview_render", job_state: "completed", job_revision: 3 })] }));
     act(() => events.sockets[0].emit({ job_id: "j1", job_revision: 3, state: "completed", batch_id: "b1", batch_revision: 2 }));
-    expect(await screen.findByRole("region", { name: /^Ready/ })).toHaveTextContent("s1");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Render all ready (1)" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "Render all ready (1)" })).toBeEnabled();
     expect(api.calls.some((c) => c.path === "/jobs/j1" && c.projectId === "p1")).toBe(true);
   });
   it("opens the acknowledgement dialog for an outcome-unknown row", async () => {
     const api = baseApi();
     const { user } = renderApp({ route: ROUTE, api });
-    const attention = await screen.findByRole("region", { name: /^Needs attention/ });
-    await user.click(within(attention).getByRole("button", { name: "Retry" }));
+    const attention = await screen.findByRole("article", { name: "s1" });
+    await user.click(within(attention).getByRole("button", { name: /^Retry / }));
     expect(screen.getByRole("dialog", { name: "Retry may charge again" })).toBeVisible();
     expect(api.calls.some((c) => c.path.includes("/retry"))).toBe(false);
   });
@@ -77,7 +83,7 @@ describe("batch review", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.calls.find((c) => c.path === "/batches/b1/render-ready")).toMatchObject({ method: "POST", body: { source_ids: null }, projectId: "p1" });
     expect(await screen.findByText(/Not rendered: dependencies changed/)).toHaveTextContent("1 item");
-    expect(screen.getByText("Rendering")).toBeVisible();
+    expect(screen.getByText("s2: Rendering")).toBeVisible();
     await waitFor(() => expect(api.calls.filter((c) => c.path === "/batches/b1").length).toBe(before + 1));
   });
   it("disables render all ready when nothing is ready", async () => {
@@ -86,10 +92,10 @@ describe("batch review", () => {
     renderApp({ route: ROUTE, api: baseApi(view) });
     expect(await screen.findByRole("button", { name: "Render all ready (0)" })).toBeDisabled();
   });
-  it("opens a source in the editor", async () => {
+  it("opens source details from the video title", async () => {
     const { user, location } = renderApp({ route: ROUTE, api: baseApi() });
-    await user.click(within(await screen.findByRole("region", { name: /^Ready/ })).getByRole("link", { name: "Open in editor" }));
-    await waitFor(() => expect(location()).toBe("/projects/p1/sources/s2/editor"));
+    await user.click(within(await screen.findByRole("article", { name: "s2" })).getByRole("link", { name: "s2" }));
+    await waitFor(() => expect(location()).toBe("/projects/p1/sources/s2/setup"));
   });
   it("shows import results and the start error with a retry start button", async () => {
     const api = baseApi().fail("POST", "/batches/b1/start", { status: 409, code: "INVALID_STATE_TRANSITION" })
@@ -101,7 +107,7 @@ describe("batch review", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     const results = await screen.findByRole("region", { name: "Import results" });
     expect(results).toHaveTextContent("Row 2: Duplicate in this batch");
-    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("INVALID_STATE_TRANSITION"))!;
+    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("Invalid state transition"))!;
     const fetchesBefore = api.calls.filter((c) => c.path === "/batches/b1").length;
     await user.click(within(alert).getByRole("button", { name: "Retry start" }));
     expect(api.calls.filter((c) => c.path === "/batches/b1/start")).toHaveLength(2);

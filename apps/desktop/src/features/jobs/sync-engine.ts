@@ -31,7 +31,7 @@ interface Scope { life: number; sock: number; req: number; project: string | nul
 
 /**
  * Runs the canonical reconnect protocol: buffer events from `authenticated` until every tracked batch/job was fetched,
- * apply only newer revisions, refetch on terminal/review events, and poll non-terminal batches.
+ * apply only newer revisions, refetch on terminal/review events, and poll active batches/jobs.
  */
 export class SyncEngine {
   readonly #deps: SyncEngineDeps;
@@ -120,7 +120,10 @@ export class SyncEngine {
     this.#invalidateRequests();
     // An initial sync in flight is now stale: rerun it for the new project so the buffer still drains and polling starts.
     if (this.#status === "syncing" && this.#buffering && this.#socket) { void this.#initialSync(); return; }
-    if (this.#status === "live") for (const id of this.#batches.keys()) this.refetchBatch(id).catch(() => undefined);
+    if (this.#status === "live") {
+      for (const id of this.#batches.keys()) this.refetchBatch(id).catch(() => undefined);
+      for (const id of this.#jobs.keys()) this.refetchJob(id).catch(() => undefined);
+    }
   }
 
   // ---- internals -------------------------------------------------------------------------------------------------
@@ -287,6 +290,14 @@ export class SyncEngine {
         }, () => {
           if (life === this.#life && sock === this.#sock && !this.#stopped && this.#status === "live") { this.#degraded = true; this.#setStatus("syncing"); }
         });
+      }
+      // A second sidecar may own the worker and its process-local event bus.
+      // Reconcile tracked jobs even while this websocket remains connected.
+      const jobs = useSyncStore.getState().jobs;
+      for (const id of this.#jobs.keys()) {
+        if (!jobs[id] || !JOB_TERMINAL_OR_REVIEW.has(jobs[id].state)) {
+          this.refetchJob(id).catch(() => undefined);
+        }
       }
     }, this.#poll);
   }

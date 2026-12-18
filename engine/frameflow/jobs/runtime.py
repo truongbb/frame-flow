@@ -16,6 +16,7 @@ from frameflow.jobs.lock import WorkerLock, WorkerLocked
 from frameflow.jobs.recovery import recover_on_startup
 from frameflow.jobs.worker import JobWorker
 from frameflow.security.paths import resolve_project_path
+from frameflow.services.deletion import resume_file_deletions
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ def acquire_worker_and_recover_hook(ctx: AppContext) -> None:
         return
     ctx.worker_lock = lock
     try:
+        resume_file_deletions(ctx.db)
         interrupted = [
             (job, list_job_attempts(ctx.db.connection(), job.id))
             for job in list_jobs(ctx.db.connection(), state=JobState.running)

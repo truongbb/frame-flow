@@ -179,15 +179,22 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
     try:
         ref = reference_from_source(source)
         adapter = adapter_for(Platform(source.platform), services)
+        ctx.progress(0.02, "Reading video details")
         meta = adapter.inspect(ref, ctx)
-        ctx.progress(0.15, "Inspected source")
         ctx.cancel.raise_if_cancelled()
         pid = meta.platform_source_id or source.platform_source_id
         dup = _other_duplicate(conn, source, platform_source_id=pid, source_hash=None)
         if dup is not None:
             return _fail(ctx, source, ErrorCode.DUPLICATE_SOURCE, existing=dup.id)
+        if meta.title:
+            with ctx.db.transaction() as tx:
+                _fence(ctx, tx.conn)
+                # Show the real title during a long transfer, without claiming its unique
+                # platform identity before the final download/hash deduplication.
+                update_source_video(tx, source.id, title=meta.title)
+        ctx.progress(0.15, "Downloading video")
         dl = adapter.download(ref, ctx, ctx.work_dir / "download")
-        ctx.progress(0.7, "Downloaded")
+        ctx.progress(0.7, "Checking downloaded video")
         ctx.cancel.raise_if_cancelled()
         dup = _other_duplicate(conn, source, platform_source_id=None, source_hash=dl.sha256)
         if dup is not None:

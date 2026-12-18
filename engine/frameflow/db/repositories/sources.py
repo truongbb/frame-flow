@@ -59,16 +59,9 @@ def insert_source_video(tx: Transaction, source: SourceVideo) -> SourceVideo:
         raise
 
 
-def list_sources_for_project(
-    conn: Connection,
-    project_id: str,
-    *,
-    limit: int,
-    after: tuple[str, str] | None = None,
-    batch_id: str | None = None,
-    status: SourceStatus | None = None,
-) -> list[SourceVideo]:
-    """Newest first; ``after`` is the (created_at, id) of the last row already returned."""
+def _source_filter(
+    project_id: str, batch_id: str | None, status: SourceStatus | None, search: str
+) -> tuple[list[str], list[object]]:
     where = ["project_id=?"]
     args: list[object] = [project_id]
     if batch_id is not None:
@@ -77,15 +70,51 @@ def list_sources_for_project(
     if status is not None:
         where.append("source_status=?")
         args.append(SourceStatus(status))
-    if after is not None:
+    if search.strip():
+        where.append("instr(lower(coalesce(title, '') || ' ' || source_ref), lower(?))>0")
+        args.append(search.strip())
+    return where, args
+
+
+def list_sources_for_project(
+    conn: Connection,
+    project_id: str,
+    *,
+    limit: int,
+    after: tuple[str, str] | None = None,
+    offset: int | None = None,
+    batch_id: str | None = None,
+    status: SourceStatus | None = None,
+    search: str = "",
+) -> list[SourceVideo]:
+    """Newest first; ``after`` is the (created_at, id) of the last row already returned, ``offset`` a row skip."""
+    where, args = _source_filter(project_id, batch_id, status, search)
+    if after is not None and offset is None:
         where.append("(created_at<? OR (created_at=? AND id<?))")
         args.extend([after[0], after[0], after[1]])
+    tail = " LIMIT ? OFFSET ?" if offset is not None else " LIMIT ?"
+    page: tuple[object, ...] = (limit, offset) if offset is not None else (limit,)
     rows = conn.execute(
         f"SELECT * FROM source_videos WHERE {' AND '.join(where)} "
-        "ORDER BY created_at DESC, id DESC LIMIT ?",
-        (*args, limit),
+        f"ORDER BY created_at DESC, id DESC{tail}",
+        (*args, *page),
     ).fetchall()
     return [s for s in (decode(SourceVideo, r) for r in rows) if s is not None]
+
+
+def count_sources_for_project(
+    conn: Connection,
+    project_id: str,
+    *,
+    batch_id: str | None = None,
+    status: SourceStatus | None = None,
+    search: str = "",
+) -> int:
+    where, args = _source_filter(project_id, batch_id, status, search)
+    row = conn.execute(
+        f"SELECT count(*) FROM source_videos WHERE {' AND '.join(where)}", args
+    ).fetchone()
+    return int(row[0])
 
 
 def find_source_by_ref(

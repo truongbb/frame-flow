@@ -34,6 +34,7 @@ class VoiceDependencyReport:
     missing_segment_ids: list[str] = field(default_factory=list)
     overflow_segment_ids: list[str] = field(default_factory=list)
     voice_track: Artifact | None = None
+    overflow_artifacts: dict[str, VoiceArtifact] = field(default_factory=dict)
 
     @property
     def ready(self) -> bool:
@@ -72,6 +73,7 @@ def check_voice_dependencies(
     voices: dict[str, VoiceArtifact] = {}
     missing: list[str] = []
     overflow: list[str] = []
+    overflow_artifacts: dict[str, VoiceArtifact] = {}
     for i, seg in enumerate(active):
         if not seg.voice_enabled:
             continue
@@ -98,6 +100,7 @@ def check_voice_dependencies(
             missing.append(seg.id)
         elif va.status == VoiceArtifactStatus.failed:
             overflow.append(seg.id)
+            overflow_artifacts[seg.id] = va
         else:
             voices[seg.id] = va
     track: Artifact | None = None
@@ -111,4 +114,4 @@ def check_voice_dependencies(
             == voice_track_config_hash(active, list(voices.values()))
         ):
             track = artifact
-    return VoiceDependencyReport(source.id, voices, missing, overflow, track)
+    return VoiceDependencyReport(source.id, voices, missing, overflow, track, overflow_artifacts)

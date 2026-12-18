@@ -56,6 +56,7 @@ def create_batch_from_inputs(
     preset_id: str | None,
     app_data_dir: Path,
     disabled_platforms: frozenset[Platform],
+    name: str | None = None,
 ) -> IntakeResult:
     refs: dict[int, SourceReference] = {}
     items: dict[int, IntakeItemResult] = {}
@@ -136,6 +137,7 @@ def create_batch_from_inputs(
             project=project,
             input_count=len(accepted),
             prepared=prepared if isinstance(prepared, PreparedFreeze) else None,
+            name=name,
         )
         for index in accepted:
             ref = refs[index]

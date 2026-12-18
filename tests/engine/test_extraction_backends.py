@@ -1,10 +1,101 @@
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 from extraction_fixtures import FakeAsrBackend, FakeOcrBackend, fake_backends
 from frameflow.errors import BackendUnavailable, ErrorCode
 from frameflow.media.extraction.backends import BackendRegistry, default_backend_registry
+from frameflow.media.extraction.backends.rapidocr import RapidOcrBackend
+
+
+def _ocr_box(x, y, width, height, text, confidence):
+    return ([[x, y], [x + width, y], [x + width, y + height], [x, y + height]], text, confidence)
+
+
+def test_subtitle_detection_follows_captions_outside_initial_region():
+    from frameflow.domain.types import NormalizedRect
+
+    backend = object.__new__(RapidOcrBackend)
+    region = NormalizedRect(x=0.1, y=0.64, width=0.8, height=0.10)
+    for y in (650, 780, 480):
+        boxes = [
+            _ocr_box(20, 20, 100, 20, "Watermark", 0.99),
+            _ocr_box(150, y, 700, 30, "Hôm nay chúng ta cùng nấu ăn", 0.95),
+            _ocr_box(200, y + 35, 600, 25, "今天我们一起做饭", 0.96),
+        ]
+        backend._engine = lambda image, detected=boxes: (detected, None)
+        result = backend.recognize_subtitles(np.zeros((1000, 1000), dtype=np.uint8), region)
+        assert result.text == "Hôm nay chúng ta cùng nấu ăn"
+
+
+def test_subtitle_detection_keeps_chinese_only_captions_for_translation():
+    from frameflow.domain.types import NormalizedRect
+
+    backend = object.__new__(RapidOcrBackend)
+    backend._engine = lambda image: ([_ocr_box(150, 780, 700, 30, "今天我们一起做饭", 0.96)], None)
+    result = backend.recognize_subtitles(
+        np.zeros((1000, 1000), dtype=np.uint8),
+        NormalizedRect(x=0.1, y=0.64, width=0.8, height=0.10),
+    )
+    assert result.text == "今天我们一起做饭"
+
+
+def test_subtitle_band_does_not_absorb_large_printed_text_below_caption():
+    from frameflow.domain.types import NormalizedRect
+
+    backend = object.__new__(RapidOcrBackend)
+    # Actual boxes from sampled frame 47 of the moving-caption QA clip.
+    boxes = [
+        _ocr_box(271, 976, 176, 45, "这个是包菜", .998),
+        _ocr_box(400, 1103, 181, 93, "椒", .56),
+    ]
+    backend._engine = lambda image: (boxes, None)
+    result = backend.recognize_subtitles(
+        np.zeros((1280, 720), dtype=np.uint8),
+        NormalizedRect(x=.095, y=.617, width=.839, height=.077),
+    )
+    assert result.text == "这个是包菜"
+    assert backend.last_subtitle_bounds.height < .06
+
+
+def test_rapidocr_reads_jittered_boxes_in_rows_then_left_to_right():
+    backend = object.__new__(RapidOcrBackend)
+    boxes = [
+        _ocr_box(100, 25, 90, 10, "不要太好吃", 0.8),
+        _ocr_box(120, 10, 30, 10, "一下", 0.9),
+        _ocr_box(0, 27, 70, 10, "简直", 1.0),
+        _ocr_box(0, 12, 110, 10, "槐花里面我妈还用辣椒油拌了", 0.7),
+    ]
+    backend._engine = lambda image: (boxes, None)
+    result = backend.recognize(np.zeros((50, 200), dtype=np.uint8))
+    assert result.text == "槐花里面我妈还用辣椒油拌了 一下\n简直 不要太好吃"
+    assert result.confidence == pytest.approx(0.85)
+
+
+def test_rapidocr_does_not_join_close_but_distinct_rows_or_blank_boxes():
+    backend = object.__new__(RapidOcrBackend)
+    boxes = [
+        _ocr_box(0, 22, 90, 10, "Second row", 0.6),
+        _ocr_box(100, 8, 20, 30, " ", 0.1),
+        _ocr_box(0, 10, 90, 10, "First row", 0.9),
+    ]
+    backend._engine = lambda image: (boxes, None)
+    result = backend.recognize(np.zeros((50, 200), dtype=np.uint8))
+    assert result.text == "First row\nSecond row"
+    assert result.confidence == pytest.approx(0.75)
+
+
+def test_rapidocr_row_jitter_does_not_chain_into_the_next_row():
+    backend = object.__new__(RapidOcrBackend)
+    boxes = [
+        _ocr_box(0, 18, 100, 10, "Next row", 0.9),
+        _ocr_box(110, 14, 50, 10, "ending", 0.9),
+        _ocr_box(0, 10, 100, 10, "First row", 0.9),
+    ]
+    backend._engine = lambda image: (boxes, None)
+    result = backend.recognize(np.zeros((50, 200), dtype=np.uint8))
+    assert result.text == "First row ending\nNext row"
 
 
 def test_registry_loads_backend_named_by_spec(fake_registry):

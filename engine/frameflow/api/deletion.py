@@ -1,0 +1,30 @@
+"""Delete only alongside a worker whose actual ownership is known."""
+
+from frameflow.api.context import AppContext
+from frameflow.errors import ProjectBusy, WorkerLocked
+from frameflow.jobs.lock import WorkerLock
+from frameflow.services.deletion import DeletionResult, delete_workspace
+
+
+def delete_from_context(
+    ctx: AppContext, project_id: str, *, batch_id: str | None = None
+) -> DeletionResult:
+    temporary_lock = None
+    if ctx.worker_lock is None:
+        temporary_lock = WorkerLock(ctx.settings.app_data_dir)
+        try:
+            temporary_lock.acquire()
+        except WorkerLocked:
+            raise ProjectBusy(
+                "Another FrameFlow window owns the worker. Delete from that window or close it first"
+            ) from None
+    try:
+        return delete_workspace(
+            ctx.db,
+            project_id,
+            batch_id=batch_id,
+            current_job_id=lambda: ctx.worker.current_job_id if ctx.worker else None,
+        )
+    finally:
+        if temporary_lock:
+            temporary_lock.release()

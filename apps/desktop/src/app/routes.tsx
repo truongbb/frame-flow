@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from "react";
+import { Component, useEffect, type ReactNode } from "react";
 import {
   HashRouter,
+  Link,
   MemoryRouter,
   Route,
   Routes,
@@ -14,6 +15,8 @@ import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
 import { ExtractionSetupPage } from "@/features/sources/ExtractionSetupPage";
 import { VideoSetupRoute } from "@/features/sources/VideoSetupPage";
+import { SourceLayout } from "@/features/sources/SourceLayout";
+import { SourceLogsPage } from "@/features/sources/SourceLogsPage";
 import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
@@ -42,12 +45,15 @@ export function projectChildRoutes(): ReactNode {
       <Route index element={<LibraryPage />} />
       <Route path="batches/new" element={<BatchIntakePage />} />
       <Route path="batches/:batchId" element={<BatchReviewPage />} />
-      <Route path="sources/:sourceId/setup" element={<VideoSetupRoute />} />
+      <Route path="sources/:sourceId" element={<SourceLayout />}>
+      <Route path="setup" element={<VideoSetupRoute />} />
       <Route
-        path="sources/:sourceId/extraction"
+        path="extraction"
         element={<ExtractionSetupPage />}
       />
-      <Route path="sources/:sourceId/editor" element={<EditorRoute />} />
+      <Route path="editor" element={<EditorRoute />} />
+      <Route path="logs" element={<SourceLogsPage />} />
+      </Route>
     </>
   );
 }
@@ -80,6 +86,27 @@ function LocationReporter({ onChange }: { onChange?(path: string): void }) {
   return null;
 }
 
+/**
+ * Catches render errors and errors thrown by cleanups while leaving a screen. It is not re-keyed per route (a keyed
+ * boundary unmounts with the screen and lets cleanup errors blank the whole app); it resets when the path changes.
+ */
+class RouteErrorBoundary extends Component<{ children: ReactNode; resetKey: string }, { failedAt: string | null }> {
+  state: { failedAt: string | null } = { failedAt: null };
+  static getDerivedStateFromError() { return { failedAt: "__pending__" }; }
+  componentDidCatch() { this.setState({ failedAt: this.props.resetKey }); }
+  componentDidUpdate(prev: { resetKey: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.failedAt !== null && this.state.failedAt !== this.props.resetKey) this.setState({ failedAt: null });
+  }
+  render() {
+    if (this.state.failedAt !== null) return <section className="empty-state" role="alert"><h2>This screen could not be displayed</h2><p>Your saved project is still available. Return to Projects and reopen the video.</p><Link className="button primary" to="/">Back to Projects</Link></section>;
+    return this.props.children;
+  }
+}
+function RecoverableRoutes({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return <RouteErrorBoundary resetKey={location.pathname}>{children}</RouteErrorBoundary>;
+}
+
 export function AppRouter({
   router = "hash",
   initialEntries,
@@ -99,7 +126,7 @@ export function AppRouter({
             path="*"
             element={
               <EngineGate>
-                <GatedRoutes />
+                <RecoverableRoutes><GatedRoutes /></RecoverableRoutes>
               </EngineGate>
             }
           />

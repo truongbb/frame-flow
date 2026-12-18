@@ -249,7 +249,11 @@ def verify_macos_signatures(resources: Path) -> list[str]:
         return []
     problems: list[str] = []
     for path in resources.rglob("*"):
-        if path.is_file() and path.read_bytes()[:4] in {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}:
+        if not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            magic = stream.read(4)
+        if magic in {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}:
             result = subprocess.run(["codesign", "--verify", "--strict", str(path)], check=False, capture_output=True, text=True)
             if result.returncode:
                 problems.append(f"unsigned Mach-O: {path.relative_to(resources)}")

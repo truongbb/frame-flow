@@ -1,9 +1,10 @@
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import StringConstraints
 
+from frameflow.api.deletion import delete_from_context
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.common import ApiModel
@@ -12,7 +13,8 @@ from frameflow.db.repositories.projects import get_project, insert_project, list
 from frameflow.domain.project import Project
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
-from frameflow.errors import NotFound, ProjectRootInvalid
+from frameflow.errors import AcknowledgementRequired, NotFound, ProjectRootInvalid
+from frameflow.services.deletion import DeletionResult
 
 router = APIRouter(tags=["projects"])
 
@@ -63,8 +65,17 @@ def create_project(body: ProjectCreate, ctx: ContextDep) -> Project:
 
 
 @router.get("/projects", response_model=list[Project], responses=ERROR_RESPONSES)
-def projects(ctx: ContextDep) -> list[Project]:
-    return list_projects(ctx.db.connection())
+def projects(ctx: ContextDep, activity: Literal["downloading", "rendering"] | None = None) -> list[Project]:
+    conn = ctx.db.connection()
+    projects = list_projects(conn)
+    if activity is None:
+        return projects
+    kinds = ("download",) if activity == "downloading" else ("render", "preview_render")
+    ids = {row[0] for row in conn.execute(
+        f"SELECT DISTINCT project_id FROM jobs WHERE state IN ('queued', 'running') AND kind IN ({','.join('?' for _ in kinds)})",
+        kinds,
+    )}
+    return [p for p in projects if p.id in ids]
 
 
 @router.get("/projects/{project_id}", response_model=Project, responses=ERROR_RESPONSES)
@@ -73,3 +84,13 @@ def project(project_id: str, ctx: ContextDep) -> Project:
     if value is None:
         raise NotFound("Project not found")
     return value
+
+
+@router.delete("/projects/{project_id}", response_model=DeletionResult, responses=ERROR_RESPONSES)
+def delete_project(
+    project_id: str, ctx: ContextDep,
+    delete_files: Annotated[bool, Query()],
+) -> DeletionResult:
+    if not delete_files:
+        raise AcknowledgementRequired("Confirm deletion of the project and its generated files")
+    return delete_from_context(ctx, project_id)

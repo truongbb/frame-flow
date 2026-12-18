@@ -1,7 +1,7 @@
 import type { ApiLike } from "@/lib/api/api-like";
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
-import { renderPreview } from "./actions";
+import { rebuildVoiceTrack, renderPreview } from "./actions";
 import { useState } from "react";
 import { useStore } from "zustand";
 export function ApproximationNotice({
@@ -17,10 +17,12 @@ export function ApproximationNotice({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const preview = useStore(
     store,
     (s) => s.derivedResources?.preview.dependencies.preview_render,
   );
+  const voiceTrack = useStore(store, (s) => s.derivedResources?.preview.dependencies.voice_track);
   return (
     <aside role="note" className="approximation-notice">
       <p>
@@ -32,9 +34,15 @@ export function ApproximationNotice({
         {preview?.job_state ? ` · ${preview.job_state}` : ""}
       </p>
       {error && <p role="alert">{error}</p>}
+      {voiceTrack?.state === "stale" && <button type="button" className="button secondary" disabled={voiceBusy} onClick={() => {
+        setVoiceBusy(true); setError(null);
+        void rebuildVoiceTrack(api, store, projectId, sourceId)
+          .catch((e) => setError(e instanceof Error ? e.message : "Voice track could not be rebuilt"))
+          .finally(() => setVoiceBusy(false));
+      }}>{voiceBusy ? "Rebuilding voice…" : "Rebuild voice track"}</button>}
       <button
         type="button"
-        className="button secondary"
+        className="button primary"
         disabled={busy}
         onClick={() => {
           setBusy(true);

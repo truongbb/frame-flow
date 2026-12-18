@@ -1,0 +1,61 @@
+/* Compact desktop workspace. Keep the established FrameFlow palette and mark. */
+.app-shell{height:100dvh;min-height:0;overflow:hidden}
+.sidebar{width:220px;flex-basis:220px;height:100dvh;position:relative;overflow:hidden;transition:width .18s,flex-basis .18s}
+.sidebar nav{padding:0 10px;gap:6px;overflow:auto;min-height:0;scrollbar-width:thin}
+.nav-item{font-size:14px;padding:10px 12px;min-height:42px;gap:10px}
+.nav-submenu{display:flex;flex-direction:column;gap:2px;margin:2px 0 9px 31px;border-left:1px solid var(--border);padding-left:8px}
+.nav-submenu a{font-size:13px;color:var(--muted-strong);padding:6px 10px;border-radius:5px}
+.nav-submenu a:hover,.nav-submenu a.is-active{color:var(--accent);background:var(--surface-3)}
+.sidebar-footer{min-height:43px;padding:0 14px;font-size:11px;flex-shrink:0}
+.main-shell{height:100dvh;min-height:0;overflow:hidden}
+.topbar{height:48px;min-height:48px;padding:0 22px;gap:18px;flex-shrink:0}
+.breadcrumb{font-size:14px;align-items:center;gap:10px;min-width:0}
+.breadcrumb strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sync-badge{display:inline-flex;align-items:center;gap:7px;font-size:13px;padding:4px 10px;white-space:nowrap}
+.loading-indicator.mini{display:inline-block;width:15px;height:15px;margin:0;flex:0 0 15px}
+main#main-content{max-width:none;width:100%;padding:20px 22px 24px;margin:0;overflow:auto;min-height:0;flex:1;scrollbar-gutter:stable}
+.engine-root{min-height:100%}
+.page-heading{margin-bottom:20px;gap:16px;align-items:center}
+.page-heading h1{font-size:29px;line-height:1.2;letter-spacing:-.7px}
+.page-heading p{font-size:14px;line-height:1.5;margin-top:6px}
+.eyebrow{font-size:11px;margin-bottom:6px}
+.back-button{font-size:14px;margin-bottom:12px;min-height:24px}
+.button,.button.small{font-size:14px;min-height:38px;padding:8px 14px;line-height:1.25;border-radius:6px}
+.icon-button{width:34px;height:34px}
+.text-link,.text-button{font-size:14px}
+.form-label{font-size:14px;line-height:1.4;margin:12px 0 7px;color:var(--text-body)}
+.form-input{font-size:14px;min-height:40px;padding:9px 12px;line-height:1.4;border-radius:6px}
+textarea.form-input{min-height:100px;resize:vertical}
+select.form-input,select{font:inherit;font-size:14px;min-height:40px;line-height:1.4;appearance:none;-webkit-appearance:none;padding:9px 36px 9px 12px;border:1px solid var(--border-strong);border-radius:6px;background-color:var(--surface);color:var(--text-strong);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%237868A6' stroke-width='1.7'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;width:100%;max-width:100%}
+select:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+select:disabled{opacity:.6;cursor:not-allowed}
+.field-help,.field-error{font-size:13px;line-height:1.5;margin-top:6px}
+.section-heading{font-size:17px;margin-bottom:12px}
+.subheading{font-size:14px}
+.library-toolbar{gap:16px;margin-bottom:14px;flex-wrap:wrap}
+.section-title{font-size:16px}
+.search-field{height:42px;min-width:min(320px,100%);padding:0 12px;gap:10px}
+.search-field input{width:100%;min-width:200px;font-size:14px}
+.project-row{padding:14px 18px;grid-template-columns:minmax(180px,1fr) minmax(240px,1.3fr);gap:18px}
+.project-name strong{font-size:16px;line-height:1.4}
+.project-path,.project-root{font-size:13px!important}
+.panel,.editor-section,.settings-section{padding:16px 18px;margin-bottom:16px}
+.editor-section h2,.settings-section h2{font-size:18px}
+.settings-section>.muted,.setting-row p,.provider-meta,.model-meta{font-size:13px;line-height:1.6}
+.settings-nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px}
+.settings-nav-item{font-size:14px;padding:9px 14px;min-height:38px;border-radius:6px;background:transparent;color:var(--muted-strong)}
+.settings-nav-item:hover,.settings-nav-item.is-active{background:var(--surface-3);color:var(--accent)}
+.settings-tabs-body{min-width:0}
+.settings-tabs-body>[hidden]{display:none!important}
+.settings-section .section-actions{position:sticky;bottom:-16px;background:var(--surface);padding:12px 0;border-top:1px solid var(--border);z-index:2}
+.setting-row{padding:12px 0;gap:18px}
+.setting-row h3{font-size:14px}
+.setting-row>span{font-size:13px}
+.source-body{padding:14px;gap:10px}
+.source-status,.reason-list,.job-progress{font-size:13px;line-height:1.5}
+.platform-badge,.review-pill,.setup-pill,.status-pill,.job-chip{font-size:12px}
+.background-progress{position:fixed;right:20px;bottom:18px;z-index:40;width:330px;max-width:calc(100vw - 40px);padding:13px 16px;border:1px solid var(--border);border-radius:8px;background:var(--surface);box-shadow:0 8px 24px rgb(var(--shadow-rgb) / 0.08);display:flex;flex-direction:column;gap:8px;font-size:14px}
+.background-progress>a{font-weight:600;color:var(--accent)}
+@media(max-width:1100px){.sidebar{width:196px;flex-basis:196px}.brand{font-size:21px;margin-left:15px;gap:8px}.topbar{padding:0 18px}main#main-content{padding:18px}.nav-submenu{margin-left:26px}.project-row{grid-template-columns:minmax(170px,1fr) minmax(160px,1fr)}}
+@media(max-width:850px){.sidebar{width:174px;flex-basis:174px}.brand{font-size:19px;margin-left:12px}.brand-meta{font-size:7px}.nav-item{font-size:14px}.nav-submenu a{font-size:12px;padding-left:6px}.sidebar-controls{flex-wrap:wrap}.project-path{display:block}.project-row{grid-template-columns:1fr}.page-heading h1{font-size:26px}}
+@media(prefers-reduced-motion:reduce){.sidebar{transition:none}}

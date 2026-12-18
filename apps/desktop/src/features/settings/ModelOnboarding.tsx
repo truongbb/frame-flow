@@ -1,0 +1,91 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router";
+import { useApi, useGeneration } from "@/lib/api/context";
+import { useResource, toApiError } from "@/lib/use-resource";
+import { notify } from "@/lib/ui/notifications";
+import { JobProgress } from "@/lib/ui/JobProgress";
+import { formatBytes } from "@/lib/format";
+import { getHealth, getProviderSettings, installModel, listModels } from "./api";
+import { useJobEntries, useJobEnds } from "./job-progress";
+import { useModelInstallStore } from "./model-install-store";
+
+const CONSENT_KEY = "frameflow.model-onboarding.v1";
+export function ModelOnboarding() {
+  const api = useApi();
+  const generation = useGeneration();
+  const res = useResource(() => listModels(api), [api, generation]);
+  const readiness = useResource(() => getHealth(api), [api, generation]);
+  const providers = useResource(() => getProviderSettings(api), [api, generation]);
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(CONSENT_KEY) === "seen");
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const started = useModelInstallStore((s) => s.jobs);
+  const models = res.data ?? [];
+  const recommended = models.filter((m) => m.default && m.status !== "installed" && !m.install_job_id && !started[m.model_id]);
+  const ids = [...new Set([...Object.values(started), ...models.flatMap((m) => m.install_job_id ? [m.install_job_id] : [])])];
+  const entries = useJobEntries(ids);
+  const active = ids.filter((id) => !["completed", "failed", "cancelled"].includes(entries[id]?.state ?? "queued"));
+  const reloadHealth = readiness.reload;
+  const reloadModels = res.reload;
+  useEffect(() => {
+    if (readiness.data?.probes_complete || readiness.error) return;
+    const timer = setInterval(() => { void reloadHealth(); void reloadModels(); }, 1500);
+    return () => clearInterval(timer);
+  }, [readiness.data?.probes_complete, readiness.error, reloadHealth, reloadModels]);
+  async function reconcile() {
+    const observed = useModelInstallStore.getState().jobs;
+    const latest = await res.reloadAndGet();
+    if (!latest) return;
+    for (const [modelId, jobId] of Object.entries(observed)) {
+      if (useModelInstallStore.getState().jobs[modelId] !== jobId) continue;
+      const model = latest.find((m) => m.model_id === modelId);
+      if (model && !model.install_job_id) useModelInstallStore.getState().forget(jobId);
+      else if (model?.install_job_id && model.install_job_id !== jobId) useModelInstallStore.getState().track(modelId, model.install_job_id);
+    }
+  }
+  useJobEnds(ids, (id, state) => {
+    useModelInstallStore.getState().forget(id);
+    void res.reload();
+    if (state === "failed") notify("A model could not be installed. Open Settings → Models to retry.", "error");
+    if (state === "completed") notify("Model installed.");
+  }, () => void reconcile());
+  useEffect(() => {
+    if (!active.length) return;
+    const timer = setInterval(() => { void reconcile(); }, 5000);
+    return () => clearInterval(timer);
+    // Reconcile reads the latest tracked jobs; only the stable loader and active count own the timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active.length, res.reloadAndGet]);
+  const close = () => { setDismissed(true); localStorage.setItem(CONSENT_KEY, "seen"); };
+  async function install() {
+    setBusy(true);
+    try {
+      // A second window or a background install may have changed readiness while
+      // consent was open. Never issue an install from that stale list.
+      const latest = await listModels(api);
+      const missing = recommended.filter((m) => latest.some((live) => live.model_id === m.model_id && live.status !== "installed" && !live.install_job_id));
+      for (const m of missing) {
+        if (/NC|non.?commercial/i.test(m.license)) localStorage.setItem(`frameflow.model-license:${m.model_id}:${m.version}`, "accepted");
+        const r = await installModel(api, m.model_id);
+        if (r.job_id) useModelInstallStore.getState().track(m.model_id, r.job_id);
+      }
+      close(); await res.reload(); notify(missing.length ? "Model installation started. You can continue using the workspace." : "The required models are already installed.");
+    } catch (e) { notify(toApiError(e).message, "error"); }
+    finally { setBusy(false); }
+  }
+  const needsAck = recommended.some((m) => /NC|non.?commercial/i.test(m.license));
+  return <>
+    {!dismissed && readiness.data?.probes_complete && !res.loading && !providers.loading && !res.error && recommended.length > 0 && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="models-welcome-title">
+      <h2 id="models-welcome-title">Prepare local processing</h2><p>Your installed models and providers have been checked. Only the missing models below will be downloaded.</p>
+      {models.some((m) => m.status === "installed") && <p className="field-help">{models.filter((m) => m.status === "installed").length} models already installed — ready to use.</p>}
+      {providers.data?.providers.filter((p) => p.capabilities.local && p.availability?.available).map((p) => <p key={p.provider_id} className="field-help">{p.provider_id}: ready on this computer.</p>)}
+      <ul className="plain-list">{recommended.map((m) => <li key={m.model_id}>{m.model_id} · {formatBytes(m.size_bytes)} · {m.license}</li>)}</ul>
+      {needsAck && <label className="check-row"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />I accept the listed non-commercial model license restrictions.</label>}
+      <p className="field-help">Local voice cloning also needs a reference audio clip in each video’s Setup. Translation through Ollama needs Ollama running with the selected model.</p>
+      <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={close}>Later</button><button className="button primary" disabled={busy || (needsAck && !ack)} onClick={() => void install()}>{busy ? "Starting installs…" : "Install default models"}</button></div>
+    </section></div>}
+    {active.length > 0 && <aside className="background-progress" aria-label="Model installation"><Link to="/settings?section=models">Installing models ({active.length})</Link>
+      <JobProgress label={entries[active[0]]?.step ?? "Queued for installation"} progress={entries[active[0]]?.state === "running" ? entries[active[0]]?.progress : null} startedAt={entries[active[0]]?.startedAt} />
+    </aside>}
+  </>;
+}

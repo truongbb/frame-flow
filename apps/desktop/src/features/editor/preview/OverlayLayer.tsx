@@ -25,6 +25,7 @@ export interface OverlayLayerProps {
   masks: readonly S["Mask"][];
   watermarks: readonly S["Watermark"][];
   selectedId: string | null;
+  positionMs?: number;
   onSelect(id: string | null): void;
   onMaskChange(m: S["Mask"], key: string): void;
   onWatermarkChange(w: S["Watermark"], key: string): void;
@@ -109,7 +110,7 @@ function RectBox({
         top: box.y,
         width: box.width,
         height: box.height,
-        border: selected ? "2px solid #7868A6" : "1px dashed #7868A6",
+        border: selected ? "2px solid var(--accent)" : "1px dashed var(--accent)",
         opacity: enabled ? 1 : 0.3,
         pointerEvents: "auto",
         touchAction: "none",
@@ -127,7 +128,7 @@ function RectBox({
               position: "absolute",
               width: 8,
               height: 8,
-              background: "#7868A6",
+              background: "var(--accent-solid)",
               left: handle.includes("w") ? -4 : undefined,
               right: handle.includes("e") ? -4 : undefined,
               top: handle.includes("n") ? -4 : undefined,
@@ -162,10 +163,15 @@ export function SourceOverlay(p: OverlayLayerProps) {
       }}
     >
       {masks.map((m) => {
-        const a = sourceNormToDisplay(l, g, { x: m.rect.x, y: m.rect.y }),
+        if (!m.enabled) return null;
+        const frames = m.keyframes ?? [];
+        const frame = frames.find((k) => k.start_ms <= (p.positionMs ?? 0) && (p.positionMs ?? 0) < k.end_ms);
+        if (frames.length && !frame) return null;
+        const rect = frame?.rect ?? m.rect;
+        const a = sourceNormToDisplay(l, g, { x: rect.x, y: rect.y }),
           b = sourceNormToDisplay(l, g, {
-            x: m.rect.x + m.rect.width,
-            y: m.rect.y + m.rect.height,
+            x: rect.x + rect.width,
+            y: rect.y + rect.height,
           });
         const box = {
           x: Math.min(a.x, b.x) - clip.x,
@@ -201,9 +207,10 @@ export function SourceOverlay(p: OverlayLayerProps) {
               onMaskChange(
                 {
                   ...m,
+                  keyframes: [],
                   rect: mirroredHandle
-                    ? resizeRect(m.rect, mirroredHandle, d.dx, d.dy)
-                    : moveRect(m.rect, d.dx, d.dy),
+                    ? resizeRect(rect, mirroredHandle, d.dx, d.dy)
+                    : moveRect(rect, d.dx, d.dy),
                 },
                 key,
               );

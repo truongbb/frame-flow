@@ -9,18 +9,30 @@ from pydantic import Field
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.routes.jobs import view as job_view
 from frameflow.api.routes.tools import RegistryDep
 from frameflow.api.schemas.common import ApiModel
-from frameflow.api.schemas.sources import SourceDetail, SourcePage, SourceSummaryModel
+from frameflow.api.schemas.sources import (
+    SourceDetail,
+    SourceLogs,
+    SourcePage,
+    SourceSummaryModel,
+    VideoLogEntry,
+)
 from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.db.repositories.extractions import get_extraction_config, upsert_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
-from frameflow.db.repositories.sources import get_source_video_for_project, list_sources_for_project
+from frameflow.db.repositories.sources import (
+    count_sources_for_project,
+    get_source_video_for_project,
+    list_sources_for_project,
+)
 from frameflow.domain.enums import ExtractionModeField, SourceStatus
 from frameflow.domain.extraction import ExtractionConfig
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import NormalizedRect, Sha256Hex, UUIDStr
 from frameflow.errors import NotFound, RevisionConflict, SourceHashMismatch, ValidationFailed
+from frameflow.jobs.video_logs import read_video_logs
 from frameflow.media.extraction.service import (
     activate_extraction,
     build_extraction_view,
@@ -42,21 +54,29 @@ def list_sources(
     ctx: ContextDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
     batch_id: UUIDStr | None = None,
     status: SourceStatus | None = None,
+    search: str = "",
 ) -> SourcePage:
+    """Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter."""
     if project_id != project.id:
         raise NotFound("Project not found")
     conn = ctx.db.connection()
-    after = decode_cursor(cursor) if cursor else None
+    after = decode_cursor(cursor) if cursor and offset is None else None
     rows = list_sources_for_project(
-        conn, project.id, limit=limit + 1, after=after, batch_id=batch_id, status=status
+        conn, project.id, limit=limit + 1, after=after, offset=offset,
+        batch_id=batch_id, status=status, search=search,
+    )
+    total = count_sources_for_project(
+        conn, project.id, batch_id=batch_id, status=status, search=search
     )
     more = len(rows) > limit
     rows = rows[:limit]
     return SourcePage(
         items=[SourceSummaryModel.of(build_source_summary(conn, s)) for s in rows],
         next_cursor=encode_cursor(rows[-1].created_at, rows[-1].id) if more and rows else None,
+        total=total,
     )
 
 
@@ -84,6 +104,22 @@ def source_detail(source_id: str, project: ProjectDep, ctx: ContextDep) -> Sourc
 
 
 # --- M3: extraction and separation ---
+
+
+@router.get("/sources/{source_id}/logs", response_model=SourceLogs, responses=ERROR_RESPONSES)
+def source_logs(source_id: str, project: ProjectDep, ctx: ContextDep) -> SourceLogs:
+    conn = ctx.db.connection()
+    source = get_source_video_for_project(conn, source_id, project.id)
+    if source is None:
+        raise NotFound("Source not found")
+    jobs = sorted(list_jobs(conn, source_video_id=source.id), key=lambda j: (j.created_at, j.id), reverse=True)
+    entries, truncated = read_video_logs(ctx.settings.app_data_dir, source.id)
+    return SourceLogs(
+        source_id=source.id,
+        jobs=[job_view(ctx, job, project.id) for job in jobs[:50]],
+        entries=[VideoLogEntry.model_validate(row) for row in entries],
+        truncated=truncated or len(jobs) > 50,
+    )
 
 
 class ExtractionConfigPut(ApiModel):

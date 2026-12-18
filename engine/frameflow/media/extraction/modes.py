@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from frameflow.domain.render import MaskKeyframe
+from frameflow.domain.types import NormalizedRect
 from frameflow.errors import ErrorCode
 from frameflow.jobs.handlers import CancelToken
 from frameflow.media.audio import RunFn
@@ -52,3 +54,5 @@ class ModeOutcome:
     asr_input: str | None = None
     candidates: tuple[HybridCandidate, ...] | None = None
     unmatched_ocr: tuple[Cue, ...] = ()
+    subtitle_bounds: NormalizedRect | None = None
+    subtitle_keyframes: tuple[MaskKeyframe, ...] = ()

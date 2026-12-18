@@ -9,6 +9,7 @@ descendants are killed even after the direct child has exited.
 from __future__ import annotations
 
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -25,6 +26,8 @@ from frameflow.jobs.handlers import CancelToken, JobCancelled
 POLL_S = 0.1
 EOF_GRACE_S = 1.0
 STDERR_TAIL_BYTES = 1024 * 1024
+MAX_CALLBACK_LINE_BYTES = 64 * 1024
+MAX_PENDING_CALLBACK_LINES = 128
 
 
 class SubprocessOutputTooLarge(RuntimeError):
@@ -172,7 +175,14 @@ def kill_process_tree(
 
 
 class _Reader(threading.Thread):
-    def __init__(self, stream: IO[bytes], *, cap: int | None, tail: int | None) -> None:
+    def __init__(
+        self,
+        stream: IO[bytes],
+        *,
+        cap: int | None,
+        tail: int | None,
+        lines: queue.Queue[str] | None = None,
+    ) -> None:
         super().__init__(daemon=True)
         self.stream = stream
         self.cap = cap
@@ -182,8 +192,29 @@ class _Reader(threading.Thread):
         self.overflow = False
         self.error: BaseException | None = None
         self.eof = threading.Event()
+        self.lines = lines
+
+    def _emit_line(self, line: bytes) -> None:
+        if self.lines is None:
+            return
+        value = line.decode("utf-8", "replace").rstrip("\r")
+        try:
+            self.lines.put_nowait(value)
+        except queue.Full:
+            # A noisy child must not block pipe draining or grow memory without bound.
+            # Callback lines are advisory; captured stdout/stderr still retain their normal contract.
+            try:
+                self.lines.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.lines.put_nowait(value)
+            except queue.Full:
+                pass
 
     def run(self) -> None:
+        pending = b""
+        dropping_line = False
         try:
             while True:
                 block = self.stream.read1(65536) if hasattr(self.stream, "read1") else b""
@@ -194,6 +225,16 @@ class _Reader(threading.Thread):
                     self.overflow = True
                     break
                 self.chunks.append(block)
+                if self.lines is not None:
+                    pending += block
+                    while b"\n" in pending:
+                        line, pending = pending.split(b"\n", 1)
+                        if not dropping_line and len(line) <= MAX_CALLBACK_LINE_BYTES:
+                            self._emit_line(line)
+                        dropping_line = False
+                    if len(pending) > MAX_CALLBACK_LINE_BYTES:
+                        pending = b""
+                        dropping_line = True
                 if self.tail is not None:
                     data = b"".join(self.chunks)
                     if len(data) > self.tail:
@@ -202,6 +243,8 @@ class _Reader(threading.Thread):
         except (OSError, ValueError) as exc:
             self.error = exc
         finally:
+            if pending and not dropping_line:
+                self._emit_line(pending)
             self.eof.set()
 
     def data(self) -> bytes:
@@ -248,6 +291,7 @@ def run_cancellable_subprocess(
     cwd: Path | None = None,
     max_stdout_bytes: int = 64 * 1024 * 1024,
     on_spawn: Callable[[int], None] | None = None,
+    on_output_line: Callable[[str], None] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise TypeError("argv must be a non-empty list of strings")
@@ -256,8 +300,11 @@ def run_cancellable_subprocess(
     deadline = start + timeout_s if timeout_s is not None else None
     proc, ownership = _spawn(argv, env, cwd)
     assert proc.stdout is not None and proc.stderr is not None
-    out = _Reader(proc.stdout, cap=max_stdout_bytes, tail=None)
-    err = _Reader(proc.stderr, cap=None, tail=STDERR_TAIL_BYTES)
+    lines: queue.Queue[str] | None = (
+        queue.Queue(maxsize=MAX_PENDING_CALLBACK_LINES) if on_output_line else None
+    )
+    out = _Reader(proc.stdout, cap=max_stdout_bytes, tail=None, lines=lines)
+    err = _Reader(proc.stderr, cap=None, tail=STDERR_TAIL_BYTES, lines=lines)
     out.start()
     err.start()
     if on_spawn is not None:
@@ -269,6 +316,13 @@ def run_cancellable_subprocess(
             if cancel.is_cancelled():
                 kill_process_tree(proc.pid, grace_s=1.0, ownership=ownership)
                 raise JobCancelled()
+            # Run callbacks on the worker thread: SQLite connections cannot move to a pipe reader.
+            if lines is not None and on_output_line is not None:
+                for _ in range(MAX_PENDING_CALLBACK_LINES):
+                    try:
+                        on_output_line(lines.get_nowait())
+                    except queue.Empty:
+                        break
             if out.overflow or out.error or err.error:
                 kill_process_tree(proc.pid, grace_s=1.0, ownership=ownership)
                 if out.overflow:
@@ -281,6 +335,9 @@ def run_cancellable_subprocess(
                 if exited_at is None:
                     exited_at = now
                 if out.eof.is_set() and err.eof.is_set():
+                    if lines is not None and on_output_line is not None:
+                        while not lines.empty():
+                            on_output_line(lines.get_nowait())
                     break
                 if now - exited_at >= EOF_GRACE_S:
                     # A descendant inherited the pipes and outlived the direct child.

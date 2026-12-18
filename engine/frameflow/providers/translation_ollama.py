@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from typing import Any
 
 import httpx
@@ -229,11 +230,18 @@ def chat_body(request: TranslationRequest, model: str) -> dict[str, object]:
     from frameflow.media.localization.translation import SUPPORTED_PROMPT_REVISIONS
     from frameflow.providers.translation_anthropic import TRANSLATION_SCHEMA
 
+    schema: dict[str, Any] = deepcopy(TRANSLATION_SCHEMA)
+    translations = schema["properties"]["translations"]
+    translations["minItems"] = translations["maxItems"] = len(request.items)
+    if request.items:
+        translations["items"]["properties"]["id"]["enum"] = [
+            item.segment_id for item in request.items
+        ]
     return {
         "model": model,
         "stream": False,
         "think": False,
-        "format": TRANSLATION_SCHEMA,
+        "format": schema,
         "keep_alive": KEEP_ALIVE,
         "options": {"temperature": 0, "seed": SEED, "num_ctx": NUM_CTX},
         "messages": [
@@ -311,6 +319,7 @@ class OllamaTranslator:
         if self._active == job_id:
             self._active = None
         try:
+            self._daemon.unload(alias_for(job_id))
             self._daemon.delete(alias_for(job_id))
         except Exception:
             log.debug("Could not delete the Ollama job alias", exc_info=True)
@@ -337,7 +346,10 @@ class OllamaTranslator:
     ) -> TranslationResponse:
         target = self._target(request)
         # Hold arbitration across the complete daemon request, not just setup.
-        with self._policy().ollama_scope():
+        def model_loaded() -> bool:
+            return _canonical_name(target) in {_canonical_name(name) for name in self._daemon.loaded()}
+
+        with self._policy().ollama_scope(model_loaded=model_loaded):
             response = self._daemon.chat(chat_body(request, target))
         if response.status_code == 404:
             raise LocalModelMissing(

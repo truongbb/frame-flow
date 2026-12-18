@@ -32,7 +32,8 @@ export function AudioInspector({
   return (
     <section aria-label="Audio" className="editor-inspector">
       <h3>Audio mix</h3>
-      <label>
+      <div className="inspector-group">
+      <label className="editor-field">
         Music mode
         <select
           value={audio.music_mode}
@@ -53,7 +54,8 @@ export function AudioInspector({
           </option>
         </select>
       </label>
-      {missing && <p className="muted">Requires separated audio</p>}
+      <p className="field-help">Balance the source soundtrack and generated voice independently.</p>
+      {missing && <p className="field-help">Background modes require separated audio.</p>}
       {(
         [
           "original_volume",
@@ -63,12 +65,15 @@ export function AudioInspector({
             : []),
         ] as const
       ).map((key) => (
-        <label key={key}>
-          {key === "original_volume"
+        <label key={key} className="editor-range-field">
+          <span>{key === "original_volume"
             ? "Original volume"
             : key === "voice_volume"
               ? "Voice volume"
-              : "Vocals volume"}
+              : "Vocals volume"}</span>
+          <output>
+            {Math.round((audio[key as keyof typeof audio] as number) * 100)}%
+          </output>
           <input
             aria-label={
               key === "original_volume"
@@ -91,21 +96,18 @@ export function AudioInspector({
                 )
             }
           />
-          <output>
-            {Math.round((audio[key as keyof typeof audio] as number) * 100)}%
-          </output>
         </label>
       ))}
+      </div>
       {settings && (
-        <fieldset>
-          <legend>Voice & translation</legend>
-          <p className="muted">
-            Changing voice rebuilds all voices. Translation or glossary changes
-            mark translations stale. Fitting changes rebuild voice assembly.
-          </p>
+        <>
+        <fieldset className="inspector-group">
+          <legend>Voice</legend>
+          <p className="field-help">Changing these settings rebuilds every generated voice.</p>
+          <div className="editor-field-grid">
           {(["provider", "model", "voice_id"] as const).map((key) => (
-            <label key={key}>
-              Voice {key.replace("_", " ")}
+            <label key={key} className="editor-field">
+              {key === "voice_id" ? "Voice ID" : key === "provider" ? "Voice provider" : "Voice model"}
               <input
                 value={settings.voice[key]}
                 onChange={(e) =>
@@ -114,6 +116,11 @@ export function AudioInspector({
               />
             </label>
           ))}
+          </div>
+        </fieldset>
+        <fieldset className="inspector-group">
+          <legend>Translation glossary</legend>
+          <p className="field-help">Keep names and terms consistent. Changes mark existing translations for regeneration.</p>
           <GlossaryEditor
             rows={rowsFromGlossary(settings.translation_profile.glossary ?? {})}
             onChange={(rows) => {
@@ -131,7 +138,11 @@ export function AudioInspector({
               });
             }}
           />
-          <label>
+        </fieldset>
+        <fieldset className="inspector-group">
+          <legend>Voice timing</legend>
+          <p className="field-help">Fit the generated voice into each subtitle’s time slot.</p>
+          <label className="editor-field">
             Max voice speed
             <input
               type="number"
@@ -141,13 +152,15 @@ export function AudioInspector({
               value={settings.fitting.max_speed}
               onChange={(e) => {
                 const n = Number(e.target.value);
-                if (n >= 1 && n <= 1.5)
+                if (n >= 1 && n <= 1.5) {
+                  setError(null);
                   edit({ fitting: { ...settings.fitting, max_speed: n } });
+                }
                 else setError("Max voice speed must be between 1.0 and 1.5");
               }}
             />
           </label>
-          <label>
+          <label className="editor-toggle" title="Use nearby silence when a spoken sentence needs more time">
             <input
               type="checkbox"
               checked={settings.fitting.allow_gap_borrow}
@@ -162,7 +175,7 @@ export function AudioInspector({
             />
             Borrow gaps between sentences
           </label>
-          <label>
+          <label className="editor-toggle" title="Shorten a translation when it is too long for its time slot">
             <input
               type="checkbox"
               checked={settings.fitting.auto_shorten}
@@ -178,6 +191,7 @@ export function AudioInspector({
             Automatically shorten long translations
           </label>
         </fieldset>
+        </>
       )}
       {error && <p role="alert">{error}</p>}
     </section>

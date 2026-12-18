@@ -77,10 +77,11 @@ function ReferenceVoiceField({ presetId, assetId, onUploaded }: { presetId: stri
     <input id={`${id}-file`} type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg" disabled={!presetId || busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); }} />
     {file && <p className="field-help">Ready to upload: {file.name}</p>}
     <label className="form-label" htmlFor={`${id}-text`}>Reference transcript</label>
-    <textarea id={`${id}-text`} className="form-input" value={transcript} maxLength={500} disabled={!presetId || busy} onChange={(e) => setTranscript(e.target.value)} />
+    <textarea id={`${id}-text`} aria-describedby={`${id}-count`} className="form-input" value={transcript} maxLength={500} disabled={!presetId || busy} onChange={(e) => setTranscript(e.target.value)} />
+    <p id={`${id}-count`} className="char-count">{transcript.length} / 500 characters maximum</p>
     {!presetId && <p className="field-help">Save the preset first to upload a reference voice</p>}
     <button type="button" className="button secondary small" disabled={!presetId || busy} onClick={() => void upload()}>{busy ? "Uploading…" : "Upload reference voice"}</button>
-    {assetId && <button type="button" className="button secondary small" disabled={busy} onClick={() => onUploaded("")}>Remove reference voice</button>}
+    {assetId && <button type="button" className="button danger small" disabled={busy} onClick={() => onUploaded("")}>Remove reference voice</button>}
     {error && <p className="field-error" role="alert">{error}</p>}
   </div>;
 }

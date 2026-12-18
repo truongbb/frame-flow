@@ -40,6 +40,21 @@ async function storeWith(count = 3) {
   return store;
 }
 describe("subtitle timeline", () => {
+  it("approves all, edits timing and deletes directly with undo", async () => {
+    const store = await storeWith();
+    render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Approve all" }));
+    expect(store.getState().history?.present.segments.every((s) => s.review_status === "approved")).toBe(true);
+    const end = screen.getByRole("textbox", { name: "End subtitle 1" });
+    fireEvent.change(end, { target: { value: "00:00.800" } });
+    fireEvent.blur(end);
+    expect(store.getState().history?.present.segments[0].end_ms).toBe(800);
+    fireEvent.click(screen.getByRole("button", { name: "Delete subtitle 2" }));
+    expect(store.getState().history?.present.segments.map((s) => s.id)).toEqual(["s0", "s2"]);
+    store.getState().undo();
+    expect(store.getState().history?.present.segments).toHaveLength(3);
+    store.getState().dispose();
+  });
   it("virtualizes 5000 segments and keyboard seeks to the new selection", async () => {
     const store = await storeWith(5000);
     const seek = vi.fn();
@@ -51,8 +66,8 @@ describe("subtitle timeline", () => {
         onSeek={seek}
       />,
     );
-    expect(screen.getAllByRole("option").length).toBeLessThanOrEqual(20);
-    const list = screen.getByRole("listbox");
+    expect(screen.getAllByRole("row").length).toBeLessThanOrEqual(20);
+    const list = screen.getByRole("grid");
     fireEvent.keyDown(list, { key: "ArrowDown" });
     fireEvent.keyDown(list, { key: "ArrowDown" });
     expect(list).toHaveAttribute("aria-activedescendant", "subtitle-s2");

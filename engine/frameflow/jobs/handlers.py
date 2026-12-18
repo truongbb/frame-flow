@@ -83,6 +83,7 @@ class JobContext(Protocol):
         *,
         timeout_s: float | None = None,
         env: dict[str, str] | None = None,
+        on_output_line: Callable[[str], None] | None = None,
     ) -> subprocess.CompletedProcess[bytes]: ...
 
 

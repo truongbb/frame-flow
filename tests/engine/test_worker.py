@@ -31,6 +31,24 @@ def test_run_once_returns_false_when_queue_empty(worker):
     assert worker.run_once() is False
 
 
+def test_job_model_cleanup_precedes_publishing_completed(app_db, worker, fake_handlers, make_job, monkeypatch):
+    from frameflow.media import local_resources as resources
+    lease = resources.HeavyModelLease(start_timers=False, release_memory=lambda: None)
+    monkeypatch.setattr(resources, "local_resources", lambda: resources.LocalResourcePolicy(lease))
+    observed = []
+    job = make_job(kind="tts", state="queued")
+
+    def handle(ctx):
+        with lease.use("f5", object, close=lambda _: observed.append(_job(app_db, job.id).state)):
+            pass
+        return HandlerOutcome("completed")
+
+    fake_handlers["tts"] = handle
+    worker.run_once()
+    assert observed == [JobState.running]
+    assert lease.resident is None and _job(app_db, job.id).state == JobState.completed
+
+
 def test_fifo_order_across_two_projects(
     app_db, worker, fake_handlers, make_project, make_job, make_source_video
 ):

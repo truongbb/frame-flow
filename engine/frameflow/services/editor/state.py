@@ -167,7 +167,16 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
                 duration_ms=v.duration_ms,
             )
         elif s.id in report.overflow_segment_ids:
-            vs = SegmentVoiceState(state="failed")
+            failed_voice = report.overflow_artifacts.get(s.id)
+            a = get_artifact(conn, failed_voice.artifact_id) if failed_voice else None
+            vs = SegmentVoiceState(
+                state="failed",
+                voice_artifact_id=failed_voice.id if failed_voice else None,
+                artifact_id=a.id
+                if a and a.project_id == project.id and a.status == ArtifactStatus.ready
+                else None,
+                duration_ms=failed_voice.duration_ms if failed_voice else None,
+            )
         elif s.id in report.missing_segment_ids:
             vs = SegmentVoiceState(
                 state="stale" if list_voice_artifacts(conn, [s.id]) else "missing"

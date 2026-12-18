@@ -70,7 +70,8 @@ export function SubtitleLayer({
   box: Box;
   createRenderer?: CreateSubtitleRenderer;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null),
+  const host = useRef<HTMLDivElement>(null),
+    canvas = useRef<HTMLCanvasElement | null>(null),
     renderer = useRef<SubtitleRenderer | null>(null);
   const latestAss = useRef(ass);
   const [error, setError] = useState<string | null>(null);
@@ -80,22 +81,34 @@ export function SubtitleLayer({
   }, [ass]);
   const fontKey = JSON.stringify(fonts);
   useEffect(() => {
-    if (!canvas.current) return;
+    if (!host.current) return;
+    // A canvas hands its control to the renderer's worker only once, so every renderer gets a fresh canvas
+    // (re-created fonts, Strict Mode re-runs and remounts would otherwise fail on the old one).
+    const el = document.createElement("canvas");
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+    el.width = Math.max(1, Math.round(box.width));
+    el.height = Math.max(1, Math.round(box.height));
+    host.current.appendChild(el);
+    canvas.current = el;
     try {
-      const r = createRenderer(canvas.current, {
+      const r = createRenderer(el, {
         ass: latestAss.current ?? "",
         fonts,
         fallbackFont,
       });
       renderer.current = r;
+      queueMicrotask(() => setError(null));
       return () => {
-        r.destroy();
+        try { r.destroy(); } catch { /* A renderer that failed to start has nothing to release. */ }
         renderer.current = null;
+        el.remove();
       };
     } catch (e) {
+      el.remove();
       queueMicrotask(() =>
         setError(
-          e instanceof Error ? e.message : "Subtitle preview unavailable",
+          e instanceof Error && e.message ? e.message : "This system cannot draw the subtitle preview.",
         ),
       );
     }
@@ -127,8 +140,8 @@ export function SubtitleLayer({
   }, [video]);
   return (
     <>
-      <canvas
-        ref={canvas}
+      <div
+        ref={host}
         style={{
           position: "absolute",
           left: box.x,
@@ -140,7 +153,7 @@ export function SubtitleLayer({
         aria-label="Subtitles"
       />
       {error && (
-        <span role="status">Subtitle preview unavailable: {error}</span>
+        <span role="status" className="preview-badge" title={error}>Subtitle preview unavailable</span>
       )}
     </>
   );

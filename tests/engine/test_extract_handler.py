@@ -525,6 +525,103 @@ def test_ocr_end_to_end_with_fake_backend(app_db, app_data_dir, downloaded_sourc
     ]
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("pending", [True, False])
+def test_ocr_activation_covers_moved_subtitles_without_moving_output_box(
+    enabled, pending, app_db, app_data_dir, downloaded_source, extract_setup, monkeypatch
+):
+    from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
+    from frameflow.domain.render import Mask, MaskKeyframe, RenderSpec, default_render_spec_value
+    from frameflow.domain.types import NormalizedRect, new_id
+    from frameflow.media.extraction.cues import Cue
+    from frameflow.media.extraction.handler import ExtractHandler
+    from frameflow.media.extraction.modes import ModeOutcome
+
+    original = NormalizedRect(x=0.1, y=0.6, width=0.8, height=0.1)
+    detected = NormalizedRect(x=0.2, y=0.78, width=0.6, height=0.06)
+    if pending:
+        save_config(app_db, downloaded_source.id, mode="ocr", region=original)
+        first_job, first_ext = enqueue(app_db, downloaded_source, registry=extract_setup.registry)
+        _, first_out = run(
+            app_db,
+            app_data_dir,
+            extract_setup,
+            first_job,
+            ocr=FakeOcrBackend([OcrResult("原字幕", 0.9)] * 2),
+        )
+        apply_outcome_as_worker(app_db, first_job.id, first_out)
+        with app_db.transaction() as tx:
+            first = list_active_segments(tx.conn, first_ext.id)[0]
+            update_segment(tx, first.model_copy(update={"review_status": ReviewStatus.approved}))
+    cover = Mask(id=new_id(), rect=original, mode="blur", blur_radius=12, enabled=enabled)
+    spec = default_render_spec_value().model_copy(
+        update={
+            "subtitle_box": original,
+            "subtitle_box_mask_id": cover.id,
+            "masks": [cover],
+        }
+    )
+    with app_db.transaction() as tx:
+        source = get_source_video(tx.conn, downloaded_source.id)
+        upsert_render_spec(
+            tx,
+            RenderSpec(
+                id=new_id(),
+                source_video_id=source.id,
+                revision=source.editor_revision,
+                value=spec,
+                updated_at=tx.now_iso,
+            ),
+        )
+    save_config(app_db, downloaded_source.id, mode="ocr", region=original)
+    job, extraction = enqueue(app_db, downloaded_source, registry=extract_setup.registry)
+    monkeypatch.setattr(
+        ExtractHandler,
+        "_run_mode",
+        lambda *args: ModeOutcome(
+            "complete",
+            (Cue(0, 1000, "字幕"),),
+            subtitle_bounds=detected,
+            subtitle_keyframes=(MaskKeyframe(start_ms=0, end_ms=1000, rect=detected),),
+        ),
+    )
+    _, out = run(app_db, app_data_dir, extract_setup, job)
+    if pending:
+        assert out.state == "waiting_review"
+        assert (
+            get_render_spec(app_db.connection(), downloaded_source.id).value.masks[0].rect
+            == original
+        )
+        apply_outcome_as_worker(app_db, job.id, out)
+        with app_db.transaction() as tx:
+            source = get_source_video(tx.conn, downloaded_source.id)
+            activate_extraction(
+                tx,
+                project_id=source.project_id,
+                source_video_id=source.id,
+                extraction_id=extraction.id,
+                expected_active_extraction_id=source.active_extraction_id,
+                expected_editor_revision=source.editor_revision,
+                replace_edited=True,
+            )
+    else:
+        assert out.state == "completed"
+    current = get_render_spec(app_db.connection(), downloaded_source.id)
+    assert current.value.subtitle_box == original
+    mask = current.value.masks[0]
+    assert len(mask.keyframes) == (1 if enabled else 0)
+    if enabled:
+        assert mask.keyframes[0].rect == detected
+    assert mask.id == cover.id
+    assert mask.rect.y == original.y
+    assert mask.rect.y + mask.rect.height == pytest.approx(0.84 if enabled else 0.7)
+    if enabled:
+        assert (
+            current.revision
+            == get_source_video(app_db.connection(), downloaded_source.id).editor_revision
+        )
+
+
 def test_hybrid_end_to_end_flags_disagreement(
     app_db, app_data_dir, downloaded_source, extract_setup, project
 ):

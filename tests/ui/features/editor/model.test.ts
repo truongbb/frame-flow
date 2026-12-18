@@ -165,6 +165,13 @@ it("merges adjacent segments joining texts", () => {
   );
   expect(allNull.draft.segments[0].translated_text).toBeNull();
 });
+it("merges repeated captions keeping one reading and the entire display interval", () => {
+  const d = patchSegment(draftFromState(state), "b", { source_text: "甲", translated_text: "một" });
+  const { draft, id } = mergeSegments(d, ["a", "b"]);
+  const segment = draft.segments.find((s) => s.id === id)!;
+  expect([segment.start_ms, segment.end_ms, segment.source_text, segment.translated_text]).toEqual([0, 2000, "甲", "một"]);
+  expect(draft.commands.at(-1)).toMatchObject({ op: "merge", source_text: "甲", translated_text: "một" });
+});
 it("creates and deletes segments through the command log", () => {
   const { draft, id } = createSegment(draftFromState(state), {
     start_ms: 2100,

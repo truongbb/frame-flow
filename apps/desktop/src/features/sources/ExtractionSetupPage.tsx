@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { paths } from "@/app/paths";
 import { useApi, useGeneration } from "@/lib/api/context";
@@ -18,6 +18,10 @@ import { useSyncStore } from "@/features/jobs/sync-store";
 import { listModels } from "@/features/settings/api";
 import { activateExtraction, getSource, saveExtractionConfig, startExtraction } from "./api";
 import { formFromConfig, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue } from "./extraction-form";
+import { Icon } from "@/lib/ui/Icon";
+import { WorkspaceActions } from "./SourceLayout";
+import { JobProgress } from "@/lib/ui/JobProgress";
+import "./extraction-logs.css";
 
 const ACTIVE = new Set(["queued", "running"]);
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
@@ -69,8 +73,18 @@ export function ExtractionSetupPage() {
   const extractJobs = (detail?.jobs ?? []).filter((j) => j.kind === "extract");
   const storeJobs = useSyncStore((s) => s.jobs);
   const runningExtract = extractJobs.some((j) => ACTIVE.has(storeJobs[j.id]?.state ?? j.state));
-  const started = useJob(startedJob);
+  const trackedJobId = startedJob ?? extractJobs.find((j) => ACTIVE.has(j.state))?.id ?? null;
+  const started = useJob(trackedJobId, extractJobs.find((j) => j.id === trackedJobId) ?? null);
   const startedRunning = started ? ACTIVE.has(started.state) || started.state === "created" : false;
+  const reloadedJob = useRef<string | null>(null);
+  const reloadSource = data.reload;
+  useEffect(() => {
+    if (!trackedJobId || !started || !["completed", "waiting_review", "failed", "cancelled"].includes(started.state)) return;
+    const key = `${trackedJobId}:${started.revision}`;
+    if (reloadedJob.current === key) return;
+    reloadedJob.current = key;
+    void reloadSource();
+  }, [trackedJobId, started, reloadSource]);
 
   if (data.error && !detail) return <ErrorBanner error={data.error} onRetry={() => void data.reload()} />;
   if (!detail || !form || !baseline) return <div className="empty-state" role="status"><span className="loading-indicator" /><h3>Loading source…</h3></div>;
@@ -129,25 +143,37 @@ export function ExtractionSetupPage() {
       {models.filter((m) => m.area === area).map((m) => <option key={m.model_id} value={m.model_id} disabled={m.status !== "installed"}>{modelLabel(m)}</option>)}
     </select>}</Field>;
 
-  return <div className="editor-page">
-    <Link className="text-link back-button" to={paths.project(project.id)}>← {project.name}</Link>
-    <div className="page-heading"><div><div className="eyebrow">EXTRACTION SETUP</div><h1>{source.title ?? "Subtitle extraction"}</h1><p title={source.source_ref}>{source.source_ref}</p></div></div>
+  return <div className="editor-page extraction-workspace">
+    <div className="page-heading compact"><div><h1 title={source.title ?? undefined}>{source.title ?? "Subtitle extraction"}</h1><p title={source.source_ref}>{source.source_ref}</p></div></div>
+    <WorkspaceActions>
+      <button type="button" className="button secondary" disabled={busy || !dirty} onClick={() => void save()}><Icon name="save" size={16} />Save settings</button>
+      <button type="button" className="button primary" disabled={!canStart} onClick={() => void start()}><Icon name="play" size={15} />Start extraction</button>
+    </WorkspaceActions>
     {conflict !== null && <div className="warn-banner" role="alert"><span>Settings changed elsewhere (now revision {conflict}).</span>
       <button type="button" className="button secondary" onClick={() => { setConflict(null); setForm(null); setAdoptedFrom(null); void data.reload(); }}>Reload</button></div>}
     {notice && <div className="warn-banner" role="alert"><span>{notice}</span></div>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
-    {pending && <section className="replacement-panel" aria-label="Replacement review">
-      <p>A new extraction is ready. You have edits in the current subtitles.</p>
+    {pending && <section className="extraction-status extraction-status-pending" aria-label="Replacement review">
+      <div><h2>Approve new subtitles</h2>
+      <p>A new extraction is ready. Use it to replace the current subtitles, then rerun Translation and Voice.</p></div>
       <div className="heading-actions">
         <button type="button" className="button primary" disabled={busy} onClick={() => void resolvePending(() => activateExtraction(api, project.id, sourceId, pending.id, {
-          expected_active_extraction_id: source.active_extraction_id ?? null, expected_editor_revision: source.editor_revision ?? 1, replace_edited: true }))}>Use new extraction</button>
+          expected_active_extraction_id: source.active_extraction_id ?? null, expected_editor_revision: source.editor_revision ?? 1, replace_edited: true }))}>Use new subtitles</button>
         {pending.job_id && <button type="button" className="button secondary" disabled={busy} onClick={() => void resolvePending(() => cancelJob(api, project.id, pending.job_id!))}>Keep current subtitles</button>}
       </div>
     </section>}
+    {!pending && source.active_extraction_id && <section className="extraction-status" aria-label="Current subtitles">
+      <span className="status-dot online" aria-hidden="true" />
+      <div><h2>Current subtitles are active</h2>
+      <p>No replacement approval is pending. Review text and timing in the Editor.</p></div>
+      <Link className="button secondary small" to={paths.editor(project.id, sourceId)}>Review subtitles in Editor</Link>
+    </section>}
 
-    <section className="editor-section" aria-label="Extraction settings">
-      <div className="field-grid">
+    <section className="extraction-layout" aria-label="Extraction settings">
+      <div className="editor-section extraction-options">
+      <div className="extraction-section-heading"><h2>Extraction settings</h2><p className="field-help">Choose how to read the original subtitles.</p></div>
+      <div className="field-grid extraction-fields">
         <Field label="Mode">{(id) => <select id={id} className="form-input" value={form.mode} onChange={(e) => {
           const mode = e.target.value as ExtractionFormValue["mode"];
           setForm((f) => (f ? withDefaultModels({ ...f, mode }, models) : f));
@@ -158,22 +184,21 @@ export function ExtractionSetupPage() {
         {regionNeeded && modelSelect("ocr", "ocr_model_id", "OCR model")}
       </div>
       {(["sample_fps", "ocr_merge_gap_ms", "asr_model_id", "ocr_model_id", "mode"] as const).map((k) => <FieldErrors key={k} errors={errors} path={k} />)}
-      <h3 className="subheading">Subtitle region</h3>
-      <FramePicker projectId={project.id} thumbnailArtifactId={detail.thumbnail_artifact_id} videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}
-        width={source.width ?? null} height={source.height ?? null}>
-        {(frame) => <RegionEditor label="Subtitle region" frame={frame} rects={form.region ? [{ id: "region", rect: form.region, label: "Subtitle region" }] : []}
-          selectedId={selected} onSelect={setSelected} onChange={(r) => set("region", r[0]?.rect ?? null)} createId={() => "region"} />}
-      </FramePicker>
-      <FieldErrors errors={errors} path="region" />
-      <div className="heading-actions">
-        <button type="button" className="button secondary" disabled={busy || !dirty} onClick={() => void save()}>Save settings</button>
-        <button type="button" className="button primary" disabled={!canStart} onClick={() => void start()}>Start extraction</button>
-      </div>
       {dirty && <p className="field-help">Save settings before starting</p>}
       {!dirty && hashMissing && <p className="field-help">Waiting for download</p>}
       {!dirty && (runningExtract || startedRunning) && <p className="field-help">An extraction is already running</p>}
-      {started && <div className="job-progress" role="group" aria-label="Extraction job"><span>Extraction · {jobStateLabel(started.state)}{started.step ? ` · ${started.step}` : ""}</span>
-        {started.progress !== null && <progress value={started.progress} max={1} aria-label="Extraction progress" />}</div>}
+      {started && <div role="group" aria-label="Extraction job"><span>Extraction · {jobStateLabel(started.state)}</span>
+        <JobProgress label="Extraction progress" progress={started.state === "running" ? started.progress : null} detail={started.step ?? jobStateLabel(started.state)} startedAt={started.state === "running" ? started.startedAt : null} /></div>}
+      </div>
+      <div className="editor-section extraction-preview">
+      <div className="extraction-section-heading"><h2>Subtitle region</h2><p className="field-help">Mark a subtitle area as a hint. RapidOCR checks the full frame for captions that move between scenes. Text visible for 0.5 seconds or less is removed.</p></div>
+      <FramePicker projectId={project.id} thumbnailArtifactId={detail.thumbnail_artifact_id} videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}
+        width={source.width ?? null} height={source.height ?? null}>
+        {(frame) => <div className="extraction-frame" style={{ "--extraction-frame-ratio": frame.width / frame.height } as CSSProperties}><RegionEditor label="Subtitle region" frame={frame} rects={form.region ? [{ id: "region", rect: form.region, label: "Subtitle region" }] : []}
+          selectedId={selected} onSelect={setSelected} onChange={(r) => set("region", r[0]?.rect ?? null)} createId={() => "region"} /></div>}
+      </FramePicker>
+      <FieldErrors errors={errors} path="region" />
+      </div>
     </section>
   </div>;
 }

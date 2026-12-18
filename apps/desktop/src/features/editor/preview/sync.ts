@@ -16,7 +16,7 @@ export class AvSync {
   private readonly slaves = new Set<MediaLike>();
   private readonly cleanups: (() => void)[] = [];
   private readonly timer: ReturnType<typeof setInterval>;
-  private readonly clear: typeof clearInterval;
+  private readonly clear: (id: ReturnType<typeof setInterval>) => void;
   constructor(
     private readonly master: MediaLike,
     opts: {
@@ -25,7 +25,10 @@ export class AvSync {
     } = {},
   ) {
     const set = opts.setInterval ?? setInterval;
-    this.clear = opts.clearInterval ?? clearInterval;
+    // Never keep the bare global: calling it as this.clear(...) makes the AvSync instance its receiver, and
+    // browsers reject that with "Illegal invocation" — which used to blank the app when leaving the editor.
+    const clear = opts.clearInterval ?? clearInterval;
+    this.clear = (id) => clear(id);
     this.timer = set(() => {
       if (!master.paused) this.check();
     }, DRIFT_CHECK_INTERVAL_MS);

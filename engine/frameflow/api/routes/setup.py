@@ -63,6 +63,7 @@ def post_source_start(
         expected_editor_revision=body.expected_editor_revision,
         expected_extraction_config_revision=body.expected_extraction_config_revision,
         until=body.until,
+        start_from=body.start_from,
         registry=registry,
         after_commit=ctx.worker.wake if ctx.worker else None,
     )

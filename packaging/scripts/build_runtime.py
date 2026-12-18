@@ -134,7 +134,7 @@ def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict
         cli = sidecar[:]
     else:
         executable = "runtime/python/python.exe" if windows else "runtime/python/bin/python3"
-        sidecar = [executable, "-I", "-X", "utf8", "-m", "frameflow.sidecar"]
+        sidecar = [executable, "-I", "-B", "-X", "utf8", "-m", "frameflow.sidecar"]
         cli = [*sidecar[:-1], "frameflow"]
     return {
         "schema_version": RUNTIME_MANIFEST_SCHEMA_VERSION,

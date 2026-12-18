@@ -33,15 +33,23 @@ class WorkerJobContext:
     clock: Clock
     monotonic: Callable[[], float] = field(default=lambda: 0.0)
     _last_progress: float | None = field(default=None, init=False, repr=False)
+    last_work_fraction: float = field(default=0.0, init=False)
+    _initializing: bool = field(default=False, init=False, repr=False)
 
     def progress(self, fraction: float, message: str) -> None:
         """Persist a checkpoint at most once per second; ValueError outside [0, 1]."""
         if not 0.0 <= fraction <= 1.0:
             raise ValueError("progress fraction must be within [0, 1]")
         now = self.monotonic()
-        if self._last_progress is not None and now - self._last_progress < PROGRESS_INTERVAL_S:
+        initializing = message.startswith("Initializing")
+        changed_mode = initializing != self._initializing
+        if not initializing:
+            self.last_work_fraction = fraction
+        if self._last_progress is not None and now - self._last_progress < PROGRESS_INTERVAL_S and not changed_mode:
             return
+        self._initializing = initializing
         self._last_progress = now
+        logging.getLogger("frameflow.jobs.progress").info("%s · %.0f%%", message, fraction * 100)
         try:
             with self.db.transaction() as tx:
                 checkpoint_job(
@@ -59,7 +67,13 @@ class WorkerJobContext:
         *,
         timeout_s: float | None = None,
         env: dict[str, str] | None = None,
+        on_output_line: Callable[[str], None] | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         return run_cancellable_subprocess(
-            argv, cancel=self.cancel, timeout_s=timeout_s, env=env, cwd=self.work_dir
+            argv,
+            cancel=self.cancel,
+            timeout_s=timeout_s,
+            env=env,
+            cwd=self.work_dir,
+            on_output_line=on_output_line,
         )

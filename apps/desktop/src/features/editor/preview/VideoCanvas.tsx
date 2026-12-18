@@ -25,6 +25,7 @@ export interface VideoCanvasHandle {
   toggle(): void;
 }
 export interface VideoCanvasProps {
+  fillAvailableHeight?: boolean;
   projectId: string;
   manifest: PreviewManifest;
   draft: EditorDraft;
@@ -51,6 +52,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       renderedArtifactId,
       onTime,
       createRenderer,
+      fillAvailableHeight = false,
     } = props;
     const native = useNative();
     const video = useRef<HTMLVideoElement>(null);
@@ -67,12 +69,15 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         if (width && width > 0)
           setSize({
             width,
-            height: Math.max(240, Math.min(540, (width * 9) / 16)),
+            height: fillAvailableHeight
+              ? Math.max(180, entries[0]?.contentRect.height ?? 360)
+              : Math.max(240, Math.min(540, (width * 9) / 16)),
           });
       });
-      observer.observe(el);
+      observer.observe(fillAvailableHeight && el.parentElement ? el.parentElement : el);
       return () => observer.disconnect();
-    }, []);
+    }, [fillAvailableHeight]);
+    const [positionMs, setPositionMs] = useState(0);
     const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
     const bindVideo = useCallback((el: HTMLVideoElement | null) => {
       video.current = el;
@@ -137,6 +142,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       ref,
       () => ({
         seek(ms) {
+          setPositionMs(ms);
           if (video.current) video.current.currentTime = ms / 1000;
         },
         play() {
@@ -178,7 +184,9 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         : draft.render_spec.transform.speed;
       videoEl.preservesPitch = true;
       videoEl.muted = stemMode;
-      videoEl.volume = previewVolume(draft.render_spec.audio.original_volume);
+      // A rendered file already contains the mixed voice/music levels. Applying
+      // the source gain again would mute its voice when original audio is off.
+      videoEl.volume = renderedArtifactId ? 1 : previewVolume(draft.render_spec.audio.original_volume);
       if (voice.current)
         voice.current.volume = previewVolume(
           draft.render_spec.audio.voice_volume,
@@ -251,6 +259,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       geometry,
       projectId,
       masks: draft.render_spec.masks,
+      positionMs,
       watermarks: draft.render_spec.watermarks,
       selectedId: props.selectedOverlayId,
       onSelect: props.onSelectOverlay,
@@ -265,7 +274,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
           position: "relative",
           width: "100%",
           height: size.height,
-          background: "#191721",
+          background: "var(--media-bg)",
         }}
       >
         {!initialId && <p className="muted">Media missing</p>}
@@ -276,7 +285,11 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
           playsInline
           aria-label="Video preview"
           onError={() => void onError()}
-          onTimeUpdate={(e) => onTime(e.currentTarget.currentTime * 1000)}
+          onTimeUpdate={(e) => {
+            const ms = e.currentTarget.currentTime * 1000;
+            setPositionMs(ms);
+            onTime(ms);
+          }}
           onLoadedMetadata={(e) => {
             if (remembered.current)
               e.currentTarget.currentTime = remembered.current;

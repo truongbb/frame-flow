@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
@@ -22,6 +22,39 @@ const lastPut = (api: MockApi) => api.calls.filter((c) => c.method === "PUT").at
 const startButton = () => screen.getByRole("button", { name: "Start extraction" });
 
 describe("extraction setup", () => {
+  it("restores progress and completion review when reopening a running extraction", async () => {
+    const job = fx.job({ id: "jx", kind: "extract", state: "running", step: "Reading on-screen text" });
+    const api = setup(fx.sourceDetail({ source: { active_extraction_id: "e1" }, extraction_config: config(), jobs: [job] }))
+      .on("GET", "/jobs/jx", fx.jobView({ ...job, revision: 2 }));
+    const { events } = renderApp({ route: ROUTE, api });
+    await screen.findByRole("progressbar", { name: "Extraction progress" });
+    await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+    act(() => events.sockets[0].emit({ job_id: "jx", job_revision: 2, state: "running", step: "Reading on-screen text", progress: 0.4 }));
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: "Extraction progress" })).toHaveAttribute("value", "0.4"));
+    api.on("GET", "/sources/s1", fx.sourceDetail({ source: { active_extraction_id: "e1" }, extraction_config: config(), pending_extraction: { id: "e2", job_id: "jx", source_video_id: "s1", config_revision: 2, mode: "ocr", status: "complete", created_at: "" } }));
+    act(() => useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "jx", kind: "extract", state: "waiting_review", revision: 3, error_code: "EXTRACTION_REPLACEMENT_PENDING" })));
+    expect(await screen.findByRole("button", { name: "Use new subtitles" })).toBeVisible();
+  });
+  it("reveals replacement approval when a newly started extraction finishes", async () => {
+    const api = setup(fx.sourceDetail({ source: { active_extraction_id: "e1" }, extraction_config: config() }))
+      .on("POST", "/sources/s1/extract", { job_id: "jx", extraction_id: "e2" })
+      .on("GET", "/jobs/jx", fx.jobView({ id: "jx", kind: "extract", state: "running", revision: 2 }));
+    const { user } = renderApp({ route: ROUTE, api });
+    await screen.findByLabelText("OCR model");
+    await user.click(startButton());
+    await waitFor(() => expect(api.calls.some((call) => call.path === "/jobs/jx")).toBe(true));
+    api.on("GET", "/sources/s1", fx.sourceDetail({ source: { active_extraction_id: "e1" }, extraction_config: config(), pending_extraction: { id: "e2", job_id: "jx", source_video_id: "s1", config_revision: 2, mode: "ocr", status: "complete", created_at: "" } }));
+    act(() => useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "jx", kind: "extract", state: "waiting_review", revision: 3, error_code: "EXTRACTION_REPLACEMENT_PENDING" })));
+    expect(await screen.findByRole("button", { name: "Use new subtitles" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Current subtitles" })).toBeNull();
+  });
+  it("explains automatic activation instead of asking for an approval that does not exist", async () => {
+    renderApp({ route: ROUTE, api: setup(fx.sourceDetail({ source: { active_extraction_id: "e2" }, extraction_config: config() })) });
+    const panel = await screen.findByRole("region", { name: "Current subtitles" });
+    expect(panel).toHaveTextContent("No replacement approval is pending");
+    expect(within(panel).getByRole("link", { name: "Review subtitles in Editor" })).toHaveAttribute("href", "/projects/p1/sources/s1/editor");
+    expect(screen.queryByRole("button", { name: "Use new subtitles" })).toBeNull();
+  });
   it("requires a region for OCR and an installed model of the right area", async () => {
     const { user } = renderApp({ route: ROUTE, api: setup(fx.sourceDetail({ extraction_config: config({ region: null, ocr_model_id: null }) })) });
     const ocr = await screen.findByLabelText("OCR model");
@@ -53,7 +86,7 @@ describe("extraction setup", () => {
     await waitFor(() => expect(api.calls.find((c) => c.path === "/sources/s1/extract")?.body).toEqual({ config_revision: 3, source_hash: "h" }));
     await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
     events.sockets[0].emit({ job_id: "jx", job_revision: 5, state: "running", step: "ocr", progress: 0.25 });
-    expect(await screen.findByRole("progressbar", { name: "Extraction progress" })).toHaveAttribute("value", "0.25");
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: "Extraction progress" })).toHaveAttribute("value", "0.25"));
   });
   it("sends expected_revision null when the source has no config yet", async () => {
     const api = setup(fx.sourceDetail({ extraction_config: null })).on("PUT", "/sources/s1/extraction-config", config({ revision: 1 }));
@@ -93,9 +126,9 @@ describe("extraction setup", () => {
       .on("POST", "/sources/s1/extractions/e2/activate", { source_video_id: "s1", active_extraction_id: "e2", editor_revision: 8 });
     const { user } = renderApp({ route: ROUTE, api });
     const panel = await screen.findByRole("region", { name: "Replacement review" });
-    expect(panel).toHaveTextContent("A new extraction is ready. You have edits in the current subtitles.");
+    expect(panel).toHaveTextContent("Approve new subtitles");
     const before = api.calls.filter((c) => c.path === "/sources/s1").length;
-    await user.click(within(panel).getByRole("button", { name: "Use new extraction" }));
+    await user.click(within(panel).getByRole("button", { name: "Use new subtitles" }));
     await waitFor(() => expect(api.calls.find((c) => c.path.endsWith("/activate"))?.body).toEqual({ expected_active_extraction_id: "e1", expected_editor_revision: 7, replace_edited: true }));
     await waitFor(() => expect(api.calls.filter((c) => c.path === "/sources/s1").length).toBe(before + 1));
   });

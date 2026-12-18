@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AudioInspector } from "@/features/editor/AudioInspector";
@@ -7,6 +7,31 @@ import { createEditorStore } from "@/features/editor/store";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
 import { createMockApi } from "../../support/mock-api";
+import { SubtitleInspector } from "@/features/editor/SubtitleInspector";
+import { renderWithApi } from "../../support/render-with-api";
+import { createFakeNative } from "../../support/fake-native";
+import { ApproximationNotice } from "@/features/editor/ApproximationNotice";
+import { patchSegment } from "@/features/editor/model";
+
+it("saves pending edits then rebuilds a stale track from existing audio without requesting synthesis", async () => {
+  const initial = fixtureEditorState();
+  initial.dependencies.voice_track = { state: "stale", artifact_id: "old-track" };
+  const { store, persistence } = storeFor(initial);
+  await store.getState().load();
+  store.getState().apply((d) => patchSegment(d, "a", { voice_enabled: false }));
+  vi.mocked(persistence.save).mockResolvedValue({ kind: "saved", state: { ...initial, editor_revision: 5 }, idMap: {} });
+  const api = createMockApi();
+  const pending = api.defer("POST", "/sources/src-1/voice");
+  render(<ApproximationNotice store={store} api={api} projectId="proj-1" sourceId="src-1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild voice track" }));
+  expect(screen.getByRole("button", { name: "Rebuilding voice…" })).toBeDisabled();
+  await waitFor(() => expect(api.calls).toHaveLength(1));
+  expect(persistence.save).toHaveBeenCalledOnce();
+  expect(api.calls[0]).toMatchObject({ path: "/sources/src-1/voice", body: { expected_editor_revision: 5, segment_ids: [], acknowledge_possible_charge: false } });
+  pending.resolve({ job_id: "job", segment_ids: [] });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeEnabled());
+  store.getState().dispose();
+});
 
 function storeFor(overrides: Parameters<typeof fixtureEditorState>[0] = {}) {
   const state = fixtureEditorState(overrides);
@@ -23,8 +48,61 @@ function storeFor(overrides: Parameters<typeof fixtureEditorState>[0] = {}) {
   const store = createEditorStore({ persistence, sourceId: state.source_id });
   return { store, persistence };
 }
+it("plays the media artifact rather than requesting the voice database row as a file", async () => {
+  const state = fixtureEditorState();
+  state.segments[0].voice = { state: "ready", voice_artifact_id: "voice-row", artifact_id: "audio-file", duration_ms: 1000 };
+  const { store } = storeFor(state);
+  await store.getState().load();
+  const requestMediaUrl = vi.fn(async () => "asset://voice.wav");
+  renderWithApi(<SubtitleInspector store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" player={{ current: null }} currentMs={0} />, createMockApi(), createFakeNative({ requestMediaUrl }));
+  await waitFor(() => expect(requestMediaUrl).toHaveBeenCalledWith("proj-1", "audio-file"));
+  expect(await screen.findByLabelText("Segment voice")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve voice" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Reject voice" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Play voice" })).toBeNull();
+  store.getState().dispose();
+});
+it("keeps the newly merged subtitle selected instead of jumping to the first line", async () => {
+  const { store } = storeFor();
+  await store.getState().load();
+  store.getState().select({ segmentId: "b" });
+  renderWithApi(<SubtitleInspector store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" player={{ current: null }} currentMs={1500} />, createMockApi());
+  fireEvent.click(screen.getByRole("button", { name: "Merge with next" }));
+  const selected = store.getState().selection.segmentId;
+  expect(store.getState().history?.present.segments.find((s) => s.id === selected)?.translated_text).toBe("hai ba");
+  expect(screen.getByRole("textbox", { name: "Translated text" })).toHaveValue("hai ba");
+  store.getState().dispose();
+});
 
 describe("overlay inspector", () => {
+  it("keeps typed video speed and slider in sync while rejecting out-of-range values", async () => {
+    const user = userEvent.setup();
+    const { store } = storeFor();
+    await store.getState().load();
+    render(<OverlayInspector store={store} api={createMockApi()} projectId="proj-1" onModeChange={vi.fn()} />);
+    const input = screen.getByRole("spinbutton", { name: "Video speed multiplier" });
+    const slider = screen.getByRole("slider", { name: "Video speed" });
+
+    await user.clear(input);
+    await user.type(input, "1.3");
+    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.3);
+    expect(slider).toHaveValue("1.3");
+    await user.clear(input);
+    await user.type(input, "1.5");
+    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.5);
+
+    await user.clear(input);
+    await user.type(input, "3");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("between 0.5 and 2");
+    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.5);
+
+    fireEvent.change(slider, { target: { value: "0.75" } });
+    expect(input).toHaveValue(0.75);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(store.getState().history?.present.render_spec.transform.speed).toBe(0.75);
+    store.getState().dispose();
+  });
   it("adds a default mask, switches crop mode and edits mirror/speed", async () => {
     const user = userEvent.setup();
     const { store } = storeFor();

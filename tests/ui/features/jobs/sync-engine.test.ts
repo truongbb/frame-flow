@@ -22,6 +22,23 @@ beforeEach(() => { useSyncStore.getState().reset(); vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("SyncEngine reconnect protocol", () => {
+  it("polls a tracked job to review when no websocket event arrives", async () => {
+    const { api, events, engine } = setup();
+    api.on("GET", "/jobs/j1", fx.jobView({ revision: 2, state: "queued" }));
+    const untrack = engine.trackJob("j1");
+    engine.start();
+    events.sockets[0].authenticate();
+    await flush();
+    api.on("GET", "/jobs/j1", fx.jobView({ revision: 5, state: "waiting_review", error_code: "DEPENDENCIES_STALE" }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(useSyncStore.getState().jobs.j1).toMatchObject({ revision: 5, state: "waiting_review" });
+    expect(gets(api, "/jobs/j1")).toBe(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(gets(api, "/jobs/j1")).toBe(2);
+    untrack();
+    engine.stop();
+  });
+
   it("sends no GET before authentication and GETs tracked state after it", async () => {
     const { api, events, engine } = setup();
     api.on("GET", "/batches/b1", fx.batchView());

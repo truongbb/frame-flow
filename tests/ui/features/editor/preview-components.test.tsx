@@ -6,6 +6,8 @@ import {
   type CreateSubtitleRenderer,
   type SubtitleRenderer,
 } from "@/features/editor/preview/SubtitleLayer";
+import { SourceOverlay } from "@/features/editor/preview/OverlayLayer";
+import { computeStageLayout } from "@/features/editor/preview/geometry";
 import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
 import { draftFromState } from "@/features/editor/model";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
@@ -159,6 +161,7 @@ describe("video preview composition", () => {
     );
     expect(container.querySelector("audio")).toBeNull();
     expect(screen.queryByLabelText("Subtitles")).toBeNull();
+    expect(container.querySelector("video")?.volume).toBe(1);
   });
   it("shows a visible unavailable voice state when no voice artifact exists", () => {
     const p = props();
@@ -166,4 +169,27 @@ describe("video preview composition", () => {
     render(bridge(<VideoCanvas {...p} />));
     expect(screen.getByText("Voice preview unavailable")).toBeVisible();
   });
+});
+
+
+it("moves the OCR cover with source time and hides it in gaps", () => {
+  const g = { source_width: 320, source_height: 240, crop_x: 0, crop_y: 0,
+    crop_width: 320, crop_height: 240, output_width: 320, output_height: 240,
+    content_x: 0, content_y: 0, content_width: 320, content_height: 240 };
+  const top = { x: .1, y: .5, width: .8, height: .08 };
+  const bottom = { ...top, y: .72 };
+  const props = { geometry: g, layout: computeStageLayout(g, false, { width: 320, height: 240 }, "output"),
+    projectId: "proj", selectedId: null, watermarks: [], onSelect: vi.fn(),
+    onMaskChange: vi.fn(), onWatermarkChange: vi.fn(), masks: [{ id: "mask", rect: top,
+      mode: "blur" as const, blur_radius: 12, enabled: true,
+      keyframes: [{ start_ms: 1000, end_ms: 2000, rect: top },
+        { start_ms: 4000, end_ms: 5000, rect: bottom }] }] };
+  const { rerender } = render(<SourceOverlay {...props} positionMs={1500} />);
+  expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "120px" });
+  rerender(<SourceOverlay {...props} positionMs={2000} />);
+  expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
+  rerender(<SourceOverlay {...props} positionMs={4500} />);
+  expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "172.79999999999998px" });
+  rerender(<SourceOverlay {...props} masks={props.masks.map(m => ({ ...m, enabled: false }))} positionMs={4500} />);
+  expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
 });
