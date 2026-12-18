@@ -37,6 +37,7 @@ export interface EditorStoreState {
   }>;
   reloadDiscardingDraft(): Promise<void>;
   copyDraftText(): string;
+  refreshResources(): void;
   onJobEvent(e: Pick<JobEvent, "source_video_id" | "state">): void;
   select(sel: Partial<EditorStoreState["selection"]>): void;
   dispose(): void;
@@ -305,6 +306,9 @@ export function createEditorStore({
           )
         )
           return;
+        get().refreshResources();
+      },
+      refreshResources() {
         if (get().saving || get().status === "loading") {
           deferred = true;
           return;

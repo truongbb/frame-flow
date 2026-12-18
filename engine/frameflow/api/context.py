@@ -30,3 +30,5 @@ class AppContext:
     # M5: the single job worker and the app-data lock it runs under (None when not held).
     worker: JobWorker | None = None
     worker_lock: WorkerLock | None = None
+    # AI coordinator has its own lease/thread and never occupies the media worker.
+    ai_coordinator: object | None = None

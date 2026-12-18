@@ -1,0 +1,268 @@
+import json
+
+import httpx
+import pytest
+from frameflow.ai.connections import create_connection, set_credential
+from frameflow.ai.runtime import generate_turn, list_models, probe_connection
+from frameflow.api.schemas.ai_connections import AIConnectionCreate
+from frameflow.errors import ErrorCode, FrameFlowError
+
+KEY = "test-credential-123456789"
+MEDIA = [
+    {"type": "image", "mime_type": "image/png", "data_base64": "aW1hZ2U="},
+    {"type": "audio", "mime_type": "audio/wav", "data_base64": "YXVkaW8="},
+]
+MESSAGES = [
+    {"role": "system", "content": "System instruction"},
+    {"role": "user", "content": [{"type": "text", "text": "Inspect this"}, *MEDIA]},
+]
+TOOLS = [
+    {
+        "name": "inspect",
+        "description": "Inspect the evidence",
+        "parameters": {"type": "object", "properties": {"frame": {"type": "integer"}}},
+    }
+]
+
+
+def _connect(ctx, protocol="gemini_native"):
+    view = create_connection(
+        ctx,
+        AIConnectionCreate(
+            label="Test", protocol=protocol, model="model-test", base_url="https://api.example/v1"
+        ),
+    )
+    return set_credential(ctx, view.id, KEY)
+
+
+def _native(*parts):
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [{"finishReason": "STOP", "content": {"parts": parts}}],
+            "usageMetadata": {
+                "promptTokenCount": 5,
+                "candidatesTokenCount": 1,
+                "totalTokenCount": 6,
+            },
+        },
+    )
+
+
+def test_gemini_preserves_parts_signatures_and_parallel_tool_results(app_context):
+    view = _connect(app_context)
+    wire_parts = [
+        {
+            "functionCall": {"name": "inspect", "args": {"frame": 1}},
+            "thoughtSignature": "opaque-signature",
+        },
+        {"functionCall": {"id": "native-id", "name": "inspect", "args": {"frame": 2}}},
+    ]
+    requests = []
+
+    def provider(request):
+        assert str(request.url) == "https://api.example/v1/models/model-test:generateContent"
+        assert request.headers["x-goog-api-key"] == KEY
+        assert "authorization" not in request.headers
+        assert request.extensions["timeout"]["read"] == 60
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            return _native(*wire_parts)
+        return _native({"text": "Finished"})
+
+    transport = httpx.MockTransport(provider)
+    turn = generate_turn(app_context, view.id, MESSAGES, TOOLS, view.revision, transport=transport)
+    assert turn.tool_calls[1] == {"id": "native-id", "name": "inspect", "arguments": {"frame": 2}}
+    assert turn.usage == {"input_tokens": 5, "output_tokens": 1, "total_tokens": 6}
+    tool_messages = [
+        {
+            "role": "tool",
+            "name": call["name"],
+            "tool_call_id": call["id"],
+            "content": {"success": True},
+        }
+        for call in turn.tool_calls
+    ]
+    final = generate_turn(
+        app_context,
+        view.id,
+        [*MESSAGES, turn.assistant_message, *tool_messages],
+        TOOLS,
+        view.revision,
+        transport=transport,
+    )
+    assert final.assistant_message["content"] == "Finished"
+    assert requests[0]["systemInstruction"]["parts"] == [{"text": "System instruction"}]
+    assert requests[0]["contents"][0]["parts"][1:] == [
+        {"inlineData": {"mimeType": part["mime_type"], "data": part["data_base64"]}}
+        for part in MEDIA
+    ]
+    assert (
+        requests[0]["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"]
+        == (TOOLS[0]["parameters"])
+    )
+    assert requests[1]["contents"][1] == {"role": "model", "parts": wire_parts}
+    results = requests[1]["contents"][2]["parts"]
+    assert results == [
+        {"functionResponse": {"name": "inspect", "response": {"success": True}}},
+        {"functionResponse": {"name": "inspect", "id": "native-id", "response": {"success": True}}},
+    ]
+
+
+def test_openai_tool_and_media_round_trip(app_context):
+    view = _connect(app_context, "openai_chat_completions")
+    call = {
+        "type": "function",
+        "id": "call-1",
+        "function": {"name": "inspect", "arguments": '{"frame":7}'},
+        "extra_content": {"google": {"thought_signature": "opaque"}},
+    }
+    requests = []
+
+    def handler(request):
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["authorization"] == f"Bearer {KEY}"
+        requests.append(json.loads(request.content))
+        message = (
+            {"content": None, "tool_calls": [call], "reasoning_content": "opaque-history"}
+            if len(requests) == 1
+            else {"content": "done"}
+        )
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    transport = httpx.MockTransport(handler)
+    result = generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=transport)
+    assert result.tool_calls == [{"id": "call-1", "name": "inspect", "arguments": {"frame": 7}}]
+    generate_turn(
+        app_context,
+        view.id,
+        [
+            *MESSAGES,
+            result.assistant_message,
+            {"role": "tool", "tool_call_id": "call-1", "name": "inspect", "content": {"ok": True}},
+        ],
+        TOOLS,
+        transport=transport,
+    )
+    user = requests[0]["messages"][1]["content"]
+    assert user[1]["image_url"]["url"] == "data:image/png;base64,aW1hZ2U="
+    assert user[2]["input_audio"] == {"format": "wav", "data": "YXVkaW8="}
+    assert requests[1]["messages"][2]["tool_calls"] == [call]
+    assert requests[1]["messages"][2]["reasoning_content"] == "opaque-history"
+    assert json.loads(requests[1]["messages"][3]["content"]) == {"ok": True}
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (302, ErrorCode.PROVIDER_REQUEST_FAILED),
+        (401, ErrorCode.PROVIDER_AUTH_FAILED),
+        (429, ErrorCode.PROVIDER_RATE_LIMITED),
+        (500, ErrorCode.PROVIDER_OUTCOME_UNKNOWN),
+        (200, ErrorCode.PROVIDER_OUTCOME_UNKNOWN),
+    ],
+)
+def test_single_request_and_provider_body_is_never_exposed(app_context, status, code):
+    view = _connect(app_context)
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.url.host)
+        return httpx.Response(
+            status,
+            headers={"Location": "https://untrusted.example/"},
+            json={"candidates": [{"content": {"parts": [{"text": f"the key is {KEY}"}]}}]},
+        )
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(handler))
+    assert exc.value.code == code
+    assert KEY not in str(exc.value)
+    assert attempts == ["api.example"]
+
+
+def test_timeout_is_ambiguous_and_stale_revision_never_calls_provider(app_context):
+    view = _connect(app_context)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        raise httpx.ReadTimeout("provider response timed out")
+
+    transport = httpx.MockTransport(handler)
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=transport)
+    assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    updated = set_credential(app_context, view.id, "test-credential-rotated")
+    assert updated.revision == view.revision + 1
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(app_context, view.id, MESSAGES, TOOLS, view.revision, transport=transport)
+    assert exc.value.code == ErrorCode.REVISION_CONFLICT
+    assert len(calls) == 1
+
+
+def test_gemini_models_pagination_stays_on_origin(app_context):
+    view = _connect(app_context)
+
+    def handler(request):
+        assert request.url.path == "/v1/models"
+        assert request.headers["x-goog-api-key"] == KEY
+        if request.url.params:
+            assert request.url.params["pageToken"] == "https://different.example/token"
+            return httpx.Response(200, json={"models": [{"name": "models/second"}]})
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {"name": "models/first", "displayName": "First"},
+                    {"name": "models/embedding", "supportedGenerationMethods": ["embedContent"]},
+                ],
+                "nextPageToken": "https://different.example/token",
+            },
+        )
+
+    models = list_models(app_context, view.id, transport=httpx.MockTransport(handler))
+    assert [(model.id, model.label) for model in models] == [
+        ("first", "First"),
+        ("second", "second"),
+    ]
+
+
+def test_probe_observes_tool_continuation_and_media_independently(app_context):
+    view = _connect(app_context)
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if len(bodies) == 1:
+            return _native({"text": "ready"})
+        if len(bodies) == 2:
+            return _native(
+                {"functionCall": {"name": "frameflow_probe"}, "thoughtSignature": "signed"}
+            )
+        parts = body["contents"][-1]["parts"]
+        if len(bodies) == 3:
+            value = parts[0]["functionResponse"]["response"]["verification"]
+            assert body["contents"][-2]["parts"][0]["thoughtSignature"] == "signed"
+            return _native({"text": value})
+        if parts[1]["inlineData"]["mimeType"] == "image/png":
+            return _native({"text": "red"})
+        if parts[1]["inlineData"]["mimeType"] == "video/mp4":
+            return _native({"text": "red"})
+        return httpx.Response(400)
+
+    probed = probe_connection(app_context, view.id, transport=httpx.MockTransport(handler))
+    assert len(bodies) == 6
+    assert probed.revision == view.revision
+    assert probed.probe_status == "ok"
+    assert probed.capabilities == {
+        "text": True,
+        "tools": True,
+        "continuation": True,
+        "image": True,
+        "audio": False,
+        "video": True,
+        "usage": True,
+    }

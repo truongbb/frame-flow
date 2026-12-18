@@ -6,7 +6,7 @@ import json
 import sqlite3
 
 from frameflow.api.schemas.editor import EditorSaveRequest, EditorSaveResponse
-from frameflow.db.connection import Database
+from frameflow.db.connection import Database, Transaction
 from frameflow.db.editor_revision import cas_editor_revision
 from frameflow.db.repositories.artifacts import get_artifact_for_project
 from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
@@ -26,10 +26,12 @@ from frameflow.domain.enums import ArtifactKind, ArtifactStatus, VoiceArtifactSt
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.project import Project
 from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
+from frameflow.domain.segment import Segment
+from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.jobs.batch_status import refresh_batch_status
-from frameflow.services.editor.commands import apply_segment_commands
+from frameflow.services.editor.commands import CommandResult, apply_segment_commands
 from frameflow.services.editor.invalidation import plan_invalidations
 from frameflow.services.editor.state import load_editor_state
 
@@ -123,6 +125,74 @@ def validate_voice_reference(
         raise ValidationFailed("Invalid reference voice", field_errors=errors)
 
 
+def persist_segment_changes(
+    tx: Transaction,
+    source: SourceVideo,
+    active: list[Segment],
+    result: CommandResult,
+    *,
+    new_settings: LocalizationSettings | None = None,
+    mark_user_edits: bool = True,
+) -> None:
+    plan = plan_invalidations(
+        active,
+        result,
+        old_settings=source.localization_settings,
+        new_settings=new_settings,
+    )
+    if result.tombstoned_ids and mark_user_edits:
+        for row in active:
+            if row.id in result.tombstoned_ids:
+                update_segment(
+                    tx,
+                    row.model_copy(update={"user_edited_at": row.user_edited_at or tx.now_iso}),
+                )
+    if result.tombstoned_ids:
+        tombstone_segments(tx, result.tombstoned_ids)
+    for row in result.updated:
+        old = next((s for s in active if s.id == row.id), None)
+        if old and old.ordinal != row.ordinal:
+            update_segment(tx, old.model_copy(update={"ordinal": row.ordinal + 1_000_000}))
+    created_ids = {r.id for r in result.created}
+    updated_ids = {r.id for r in result.updated}
+    for row in result.segments:
+        if row.id not in created_ids and (
+            row.id in updated_ids or row.id in plan.translation_status
+        ):
+            update_segment(
+                tx,
+                row.model_copy(
+                    update={
+                        "translation_status": plan.translation_status.get(
+                            row.id, row.translation_status
+                        )
+                    }
+                ),
+            )
+    insert_segments(
+        tx,
+        [
+            r.model_copy(
+                update={
+                    "translation_status": plan.translation_status.get(r.id, r.translation_status)
+                }
+            )
+            for r in result.created
+        ],
+    )
+    if plan.stale_voice_segment_ids:
+        vids = [
+            v.id
+            for v in list_voice_artifacts(
+                tx.conn, list(plan.stale_voice_segment_ids), status=VoiceArtifactStatus.ready
+            )
+        ]
+        if vids:
+            set_voice_artifact_status(tx, vids, VoiceArtifactStatus.stale)
+    if plan.voice_track_stale:
+        mark_voice_track_stale(tx, source.id)
+
+
 def save_editor_draft(
     db: Database, *, project: Project, source_id: str, request: EditorSaveRequest
 ) -> EditorSaveResponse:
@@ -163,64 +233,9 @@ def save_editor_draft(
             validate_voice_reference(
                 tx.conn, project_id=project.id, settings=request.localization_settings
             )
-        plan = plan_invalidations(
-            active,
-            result,
-            old_settings=source.localization_settings,
-            new_settings=request.localization_settings,
+        persist_segment_changes(
+            tx, source, active, result, new_settings=request.localization_settings
         )
-        if result.tombstoned_ids:
-            for row in active:
-                if row.id in result.tombstoned_ids:
-                    update_segment(
-                        tx,
-                        row.model_copy(update={"user_edited_at": row.user_edited_at or tx.now_iso}),
-                    )
-            tombstone_segments(tx, result.tombstoned_ids)
-        for row in result.updated:
-            old = next((s for s in active if s.id == row.id), None)
-            if old and old.ordinal != row.ordinal:
-                update_segment(tx, old.model_copy(update={"ordinal": row.ordinal + 1_000_000}))
-        created_ids = {r.id for r in result.created}
-        updated_ids = {r.id for r in result.updated}
-        for row in result.segments:
-            if row.id not in created_ids and (
-                row.id in updated_ids or row.id in plan.translation_status
-            ):
-                update_segment(
-                    tx,
-                    row.model_copy(
-                        update={
-                            "translation_status": plan.translation_status.get(
-                                row.id, row.translation_status
-                            )
-                        }
-                    ),
-                )
-        insert_segments(
-            tx,
-            [
-                r.model_copy(
-                    update={
-                        "translation_status": plan.translation_status.get(
-                            r.id, r.translation_status
-                        )
-                    }
-                )
-                for r in result.created
-            ],
-        )
-        if plan.stale_voice_segment_ids:
-            vids = [
-                v.id
-                for v in list_voice_artifacts(
-                    tx.conn, list(plan.stale_voice_segment_ids), status=VoiceArtifactStatus.ready
-                )
-            ]
-            if vids:
-                set_voice_artifact_status(tx, vids, VoiceArtifactStatus.stale)
-        if plan.voice_track_stale:
-            mark_voice_track_stale(tx, source.id)
         old_spec = get_render_spec(tx.conn, source.id)
         upsert_render_spec(
             tx,

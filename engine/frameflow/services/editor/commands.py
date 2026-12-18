@@ -253,6 +253,7 @@ def apply_segment_commands(
     duration_ms: int | None,
     now_iso: str,
     id_factory: Callable[[], str] = new_id,
+    mark_user_edits: bool = True,
 ) -> CommandResult:
     """Apply commands in order; collect every error into one ValidationFailed."""
     eng = _Engine(active)
@@ -295,7 +296,9 @@ def apply_segment_commands(
             continue
         # Sticky manual-edit provenance (R30): set on content edits, kept on status-only changes.
         user_edited_at: str | None
-        if orig is None:
+        if not mark_user_edits:
+            user_edited_at = orig.user_edited_at if orig else None
+        elif orig is None:
             user_edited_at = now_iso
         elif content_changed:
             user_edited_at = orig.user_edited_at or now_iso

@@ -1,0 +1,88 @@
+#editor-panel-ai[hidden] {
+  display: none;
+}
+
+.ai-run-panel > form,
+.ai-run-summary {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-run-panel .field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ai-run-panel h2,
+.ai-run-panel h3,
+.ai-run-panel p {
+  margin: 0;
+}
+
+.ai-run-entries ul {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.ai-run-entries li {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.ai-run-panel dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.ai-run-entry-field {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(0, 2fr);
+  gap: 8px;
+}
+
+.ai-run-entry-field dt {
+  text-transform: capitalize;
+}
+.ai-run-entry-field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-content-history,
+.ai-change-card {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-content-history summary {
+  cursor: pointer;
+}
+
+.ai-content-diffs {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ai-content-diff {
+  width: 100%;
+  margin-top: 4px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.ai-content-diff th,
+.ai-content-diff td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

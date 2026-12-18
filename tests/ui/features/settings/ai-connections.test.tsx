@@ -1,0 +1,61 @@
+import { screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { AI_CONNECTIONS } from "@/features/ai/ai-api";
+import { SettingsPage } from "@/features/settings/SettingsPage";
+import { connection } from "../ai/fixtures";
+import { renderWithApi } from "../../support/render-with-api";
+import { settingsApi } from "./settings-support";
+
+it("creates Gemini settings, stores a key separately, and displays probe capabilities", async () => {
+  const saved = connection();
+  const path = `${AI_CONNECTIONS}/${saved.id}`;
+  const withKey = connection({ key_present: true, revision: 2 });
+  const api = settingsApi()
+    .on("GET", AI_CONNECTIONS, { connections: [] })
+    .on("POST", AI_CONNECTIONS, saved)
+    .on("PUT", `${path}/credential`, withKey)
+    .on("POST", `${path}/probe`, { ...withKey, probe_status: "ok", capabilities: { text: true, tools: true, audio: null, image: false } });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  await user.click(await screen.findByRole("button", { name: "Add Gemini connection" }));
+  const form = within(screen.getByRole("group", { name: "New AI connection" }));
+  expect(form.getByLabelText("Protocol")).toHaveValue("gemini_native");
+  expect(form.getByLabelText("Base URL")).toHaveValue(saved.base_url);
+  await user.type(form.getByLabelText("Model ID"), saved.model);
+  await user.click(form.getByRole("button", { name: "Create connection" }));
+  expect(api.calls.find((c) => c.method === "POST" && c.path === AI_CONNECTIONS)?.body).toEqual({
+    label: "Gemini", provider: "gemini", protocol: "gemini_native", base_url: saved.base_url, model: saved.model, timeout_s: 60,
+  });
+
+  const card = () => within(screen.getByRole("group", { name: "Gemini" }));
+  const keyInput = card().getByLabelText("API key");
+  expect(keyInput).toHaveAttribute("type", "password");
+  await user.type(keyInput, "fake-test-only");
+  await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await card().findByText("Key saved")).toBeVisible();
+  expect(card().getByLabelText("API key")).toHaveValue("");
+  expect(api.calls.find((c) => c.path === `${path}/credential`)?.body).toEqual({ api_key: "fake-test-only", expected_revision: 1 });
+  expect(Object.values(localStorage).join(" ")).not.toContain("fake-test-only");
+
+  await user.click(screen.getByRole("button", { name: "Check connection" }));
+  expect(await screen.findByText("Probe passed")).toBeVisible();
+  expect(screen.getByText("Image input · Unavailable")).toBeVisible();
+  expect(screen.getByText("Audio input · Unverified")).toBeVisible();
+});
+
+it("uses the selected model and current revision when saving an existing connection", async () => {
+  const saved = connection({ revision: 4 });
+  const path = `${AI_CONNECTIONS}/${saved.id}`;
+  const api = settingsApi()
+    .on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("GET", `${path}/models`, { models: [{ id: "discovered", label: "Discovered" }] })
+    .on("PUT", path, connection({ revision: 5, model: "discovered" }));
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  await user.click(await screen.findByRole("button", { name: "List models" }));
+  await user.selectOptions(await screen.findByLabelText("Discovered models"), "discovered");
+  expect(screen.getByLabelText("Model ID")).toHaveValue("discovered");
+  await user.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(api.calls.find((c) => c.method === "PUT" && c.path === path)?.body).toMatchObject({ expected_revision: 4, model: "discovered" });
+  expect(await screen.findByRole("button", { name: "Save connection" })).toBeDisabled();
+});

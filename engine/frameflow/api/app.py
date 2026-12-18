@@ -19,6 +19,8 @@ from frameflow.api.middleware import (
 )
 from frameflow.api.routes import register_routers
 from frameflow.api.routes.events import EventAuthenticatedMessage, JobEventMessage
+from frameflow.ai.coordinator import start_ai_coordinator, stop_ai_coordinator
+from frameflow.ai.media_bridge import install_ai_media
 from frameflow.config import SidecarSettings
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate
@@ -65,12 +67,14 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     register_source_handlers_hook,
     install_media_services_hook,
     install_localization,
+    install_ai_media,
     install_render_handlers,
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
+    start_ai_coordinator,
 ]
 
-SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_job_worker_hook]
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_ai_coordinator, stop_job_worker_hook]
 
 
 def create_app(

@@ -1,0 +1,816 @@
+"""Scoped AI media operations using the existing worker, TTS providers and renderer."""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+from pathlib import Path
+
+from frameflow.db.repositories.artifacts import get_artifact_for_project, insert_artifact
+from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
+from frameflow.db.repositories.jobs import check_attempt_fence, get_job
+from frameflow.db.repositories.projects import get_project
+from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.domain.artifact import Artifact
+from frameflow.domain.enums import JobKind
+from frameflow.domain.hashing import sha256_file, sha256_json
+from frameflow.domain.types import new_id
+from frameflow.errors import DependenciesStale, NotFound, RevisionConflict, ValidationFailed
+from frameflow.jobs.handlers import HandlerOutcome, JobContext, get_handler, register_handler
+from frameflow.jobs.service import create_job, enqueue_job
+from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
+
+MAX_MEDIA_BYTES = 8 * 1024 * 1024
+
+
+def scoped_source(ctx, run: dict):
+    project = get_project(ctx.db.connection(), run["project_id"])
+    source = get_source_video_for_project(ctx.db.connection(), run["source_id"], run["project_id"])
+    if project is None or source is None:
+        raise NotFound("AI source not found")
+    if source.editor_revision != run["expected_editor_revision"]:
+        raise RevisionConflict(
+            current_revision=source.editor_revision,
+            current_active_extraction_id=source.active_extraction_id,
+        )
+    return project, source
+
+
+def _run(argv: list[str], *, timeout_s: float = 60):
+    return subprocess.run(argv, capture_output=True, check=False, timeout=timeout_s)
+
+
+def _artifact(
+    tx,
+    project_id: str,
+    source_id: str,
+    root: Path,
+    path: Path,
+    kind: str,
+    config_hash: str,
+    step: str = "ai_media",
+) -> Artifact:
+    return insert_artifact(
+        tx,
+        Artifact(
+            id=new_id(),
+            project_id=project_id,
+            source_video_id=source_id,
+            kind=kind,
+            path=path.relative_to(root).as_posix(),
+            sha256=sha256_file(path),
+            size_bytes=path.stat().st_size,
+            producer_step=step,
+            producer_config_hash=config_hash,
+            created_at=tx.now_iso,
+        ),
+    )
+
+
+def _speech(ctx, run):
+    from frameflow.ai.content import get_speech_plan
+
+    return get_speech_plan(ctx, run)
+
+
+def _media_file(ctx, run, artifact_id: str | None):
+    project, source = scoped_source(ctx, run)
+    root = Path(project.root_path)
+    if artifact_id:
+        artifact = get_artifact_for_project(ctx.db.connection(), artifact_id, project.id)
+        if artifact is None or artifact.source_video_id != source.id or artifact.status != "ready":
+            raise NotFound("Media artifact not available for this source")
+        # A run can inspect only its own outputs/evidence and this source's original media.
+        if artifact.kind != "source":
+            linked = (
+                ctx.db.connection()
+                .execute(
+                    "SELECT 1 FROM ai_evidence WHERE run_id=? AND artifact_id=? UNION ALL "
+                    "SELECT 1 FROM ai_audio_candidates WHERE run_id=? AND "
+                    "(raw_artifact_id=? OR fitted_artifact_id=?) UNION ALL "
+                    "SELECT 1 FROM ai_media_operations WHERE run_id=? AND result_json LIKE ?",
+                    (
+                        run["id"],
+                        artifact_id,
+                        run["id"],
+                        artifact_id,
+                        artifact_id,
+                        run["id"],
+                        f'%"{artifact_id}"%',
+                    ),
+                )
+                .fetchone()
+            )
+            if linked is None:
+                raise NotFound("Media artifact does not belong to this AI run")
+        return project, source, resolve_existing_project_file(root, artifact.path), artifact
+    if source.source_path is None:
+        raise DependenciesStale("Download/import the source video before starting AI")
+    return project, source, resolve_existing_project_file(root, source.source_path), None
+
+
+def _evidence(ctx, run, artifact: Artifact, kind: str, metadata: dict, subject_id: str = "") -> str:
+    from frameflow.ai.content import assert_run_write
+
+    speech = _speech(ctx, run)
+    metadata = {**metadata, "created_turn": run["turn_count"]}
+    with ctx.db.transaction() as tx:
+        assert_run_write(tx, run)
+        evidence_id = new_id()
+        tx.conn.execute(
+            "INSERT INTO ai_evidence VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                evidence_id,
+                run["id"],
+                run["expected_editor_revision"],
+                speech["revision"],
+                artifact.id,
+                kind,
+                subject_id,
+                json.dumps(metadata),
+                tx.now_iso,
+            ),
+        )
+    return evidence_id
+
+
+def _inline(path: Path, kind: str, mime: str) -> dict:
+    if path.stat().st_size > MAX_MEDIA_BYTES:
+        raise ValidationFailed("Media excerpt is too large; request a shorter excerpt")
+    return {
+        "type": kind,
+        "mime_type": mime,
+        "data_base64": base64.b64encode(path.read_bytes()).decode("ascii"),
+    }
+
+
+def get_frames(ctx, run, timestamps_ms: list[int], artifact_id: str | None = None) -> dict:
+    from frameflow.media.tools import resolve_ffmpeg_tools
+
+    if not timestamps_ms or len(timestamps_ms) > 8:
+        raise ValidationFailed("Request between one and eight frame timestamps")
+    project, source, video, _ = _media_file(ctx, run, artifact_id)
+    ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
+    root = Path(project.root_path)
+    frames, media = [], []
+    for timestamp in timestamps_ms:
+        if (
+            isinstance(timestamp, bool)
+            or not isinstance(timestamp, int)
+            or timestamp < 0
+            or (source.duration_ms is not None and timestamp >= source.duration_ms)
+        ):
+            raise ValidationFailed("Frame timestamp is outside the source")
+        path = resolve_project_path(root, f"ai/{run['id']}/evidence/{new_id()}.jpg")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        cp = _run(
+            [
+                str(ffmpeg),
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                str(timestamp / 1000),
+                "-i",
+                str(video),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=w='min(1280,iw)':h=-2",
+                "-q:v",
+                "3",
+                str(path),
+            ]
+        )
+        if cp.returncode or not path.is_file():
+            raise ValidationFailed("Could not extract the requested video frame")
+        block = _inline(path, "image", "image/jpeg")
+        with ctx.db.transaction() as tx:
+            artifact = _artifact(
+                tx,
+                project.id,
+                source.id,
+                root,
+                path,
+                "thumbnail",
+                sha256_json(
+                    {"input": artifact_id or source.source_path, "timestamp_ms": timestamp}
+                ),
+            )
+        eid = _evidence(
+            ctx,
+            run,
+            artifact,
+            "frame",
+            {"timestamp_ms": timestamp, "input_artifact_id": artifact_id},
+            artifact_id or source.id,
+        )
+        frames.append({"evidence_id": eid, "artifact_id": artifact.id, "timestamp_ms": timestamp})
+        media.append(block)
+    if sum(len(m["data_base64"]) for m in media) > MAX_MEDIA_BYTES * 4 // 3:
+        raise ValidationFailed("Too many large frames; request fewer frames")
+    return {"status": "ok", "frames": frames, "media": media, "coverage": "sampled frames only"}
+
+
+def audio_excerpt(
+    ctx,
+    run,
+    *,
+    artifact_id: str | None = None,
+    start_ms: int = 0,
+    end_ms: int = 10000,
+    candidate_id: str | None = None,
+) -> dict:
+    from frameflow.media.tools import resolve_ffmpeg_tools
+
+    if not 0 <= start_ms < end_ms or end_ms - start_ms > 30000:
+        raise ValidationFailed("Audio excerpt must be a positive interval of at most 30 seconds")
+    candidate = None
+    if candidate_id:
+        candidate = (
+            ctx.db.connection()
+            .execute(
+                "SELECT * FROM ai_audio_candidates WHERE id=? AND run_id=?",
+                (candidate_id, run["id"]),
+            )
+            .fetchone()
+        )
+        if candidate is None:
+            raise NotFound("Audio candidate not found")
+        artifact_id = candidate["fitted_artifact_id"] or candidate["raw_artifact_id"]
+    project, source, audio, original = _media_file(ctx, run, artifact_id)
+    ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
+    root = Path(project.root_path)
+    path = resolve_project_path(root, f"ai/{run['id']}/evidence/{new_id()}.wav")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cp = _run(
+        [
+            str(ffmpeg),
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            str(start_ms / 1000),
+            "-i",
+            str(audio),
+            "-t",
+            str((end_ms - start_ms) / 1000),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(path),
+        ]
+    )
+    if cp.returncode or not path.is_file():
+        raise ValidationFailed("Could not extract audio; the selected media may have no audio")
+    block = _inline(path, "audio", "audio/wav")
+    from frameflow.media.localization.wav import read_wav_info
+
+    info = read_wav_info(path)
+    actual_ms = round(info.frames * 1000 / info.sample_rate)
+    with ctx.db.transaction() as tx:
+        artifact = _artifact(
+            tx,
+            project.id,
+            source.id,
+            root,
+            path,
+            "voice",
+            sha256_json(
+                {
+                    "input": original.id if original else source.source_path,
+                    "start": start_ms,
+                    "end": end_ms,
+                }
+            ),
+        )
+    eid = _evidence(
+        ctx,
+        run,
+        artifact,
+        "audio",
+        {
+            "start_ms": start_ms,
+            "end_ms": start_ms + actual_ms,
+            "input_artifact_id": artifact_id,
+            "candidate_id": candidate_id,
+        },
+        candidate_id or artifact_id or source.id,
+    )
+    return {
+        "status": "ok",
+        "evidence_id": eid,
+        "media": [block],
+        "coverage": {"start_ms": start_ms, "end_ms": start_ms + actual_ms},
+    }
+
+
+def _operation(ctx, run, tool: str, payload: dict, create):
+    """Atomic enqueue/receipt; repeat tool delivery resolves the original child job."""
+    from frameflow.ai.content import assert_run_write
+
+    with ctx.db.transaction() as tx:
+        assert_run_write(tx, run)
+        row = tx.conn.execute(
+            "SELECT * FROM ai_media_operations WHERE run_id=? AND command_id=?",
+            (run["id"], run["command_id"]),
+        ).fetchone()
+        if row:
+            if row["tool"] != tool:
+                raise ValidationFailed("Operation token was reused for a different tool")
+            if row["result_json"]:
+                return json.loads(row["result_json"])
+            job = get_job(tx.conn, row["job_id"])
+            if job is None:
+                raise NotFound("AI media job not found")
+            if job.state in ("queued", "running", "created"):
+                return {"status": "waiting_job", "job_id": job.id}
+            if job.state != "completed":
+                return {
+                    "status": "error",
+                    "job_id": job.id,
+                    "error": job.error_detail or f"Media job {job.state}",
+                }
+            result = {"status": "ok", "job_id": job.id, "artifact_id": job.output_artifact_id}
+            tx.conn.execute(
+                "UPDATE ai_media_operations SET result_json=? WHERE id=?",
+                (json.dumps(result), row["id"]),
+            )
+            return result
+        job = create(tx)
+        tx.conn.execute(
+            "INSERT INTO ai_media_operations VALUES(?,?,?,?,?,?,?)",
+            (new_id(), run["id"], run["command_id"], tool, job.id, json.dumps(payload), None),
+        )
+        if ctx.worker is not None:
+            tx.after_commit(ctx.worker.wake)
+        return {"status": "waiting_job", "job_id": job.id}
+
+
+def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
+    from frameflow.db.repositories.localization import get_effective_provider_config
+    from frameflow.domain.localization import ProviderRole
+
+    project, source = scoped_source(ctx, run)
+    speech = _speech(ctx, run)
+    if not speech["utterances"] or speech.get("stale") or source.localization_settings is None:
+        raise ValidationFailed("Save a speech plan and configure the video's TTS/reference first")
+    voice = source.localization_settings.voice
+    config = get_effective_provider_config(ctx.db.connection(), voice.provider, ProviderRole.tts)
+    if config is None:
+        raise ValidationFailed("The selected TTS provider is not configured")
+    known = {u["id"] for u in speech["utterances"]}
+    if utterance_ids is not None and (not utterance_ids or set(utterance_ids) - known):
+        raise ValidationFailed("Select valid speech-plan utterances")
+    payload = {
+        "ai_operation": "utterance_tts",
+        "run_id": run["id"],
+        "source_id": source.id,
+        "editor_revision": source.editor_revision,
+        "connection_id": run["connection_id"],
+        "connection_revision": run["connection_revision"],
+        "speech_revision": speech["revision"],
+        "utterances": speech["utterances"],
+        "utterance_ids": utterance_ids,
+        "settings": source.localization_settings.model_dump(mode="json"),
+        "voice_config": config.model_dump(mode="json"),
+    }
+
+    def create(tx):
+        job = create_job(
+            tx,
+            kind=JobKind.tts,
+            project_id=project.id,
+            source_video_id=source.id,
+            input_snapshot_hash=sha256_json(payload),
+            max_attempts=1,
+        )
+        set_job_input(tx, job.id, payload)
+        return enqueue_job(tx, job.id)
+
+    result = _operation(ctx, run, "synthesize_utterances", payload, create)
+    if result["status"] == "ok":
+        result["candidates"] = candidate_views(ctx, run)
+    return result
+
+
+def candidate_views(ctx, run) -> list[dict]:
+    speech = _speech(ctx, run)
+    rows = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
+        "AND editor_revision=? ORDER BY rowid",
+            (run["id"], speech["revision"], run["expected_editor_revision"]),
+        )
+        .fetchall()
+    )
+    return [
+        {
+            "id": r["id"],
+            "utterance_id": r["utterance_id"],
+            "status": r["status"],
+            "artifact_id": r["fitted_artifact_id"] or r["raw_artifact_id"],
+            "duration_ms": r["duration_ms"],
+            "fit": json.loads(r["fit_json"]),
+            "technical_report": json.loads(r["report_json"]),
+        }
+        for r in rows
+    ]
+
+
+def enqueue_render(ctx, run, *, final: bool = False) -> dict:
+    from frameflow.api.routes.render import renderer
+    from frameflow.db.repositories.snapshots import insert_render_snapshot
+    from frameflow.services.render import build_snapshot_body, prepare_render_inputs
+
+    project, source = scoped_source(ctx, run)
+    speech = _speech(ctx, run)
+    track_row = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM ai_voice_tracks WHERE run_id=? AND editor_revision=? AND speech_revision=?",
+            (run["id"], source.editor_revision, speech["revision"]),
+        )
+        .fetchone()
+    )
+    if track_row is None:
+        raise DependenciesStale("Generate fitting voice audio for the current speech plan first")
+    track = get_artifact_for_project(ctx.db.connection(), track_row["artifact_id"], project.id)
+    if track is None:
+        raise DependenciesStale("AI voice track is missing")
+    candidates = []
+    for cid in json.loads(track_row["candidates_json"]):
+        row = (
+            ctx.db.connection()
+            .execute(
+                "SELECT fitted_artifact_id FROM ai_audio_candidates WHERE id=? AND run_id=?",
+                (cid, run["id"]),
+            )
+            .fetchone()
+        )
+        artifact = (
+            get_artifact_for_project(ctx.db.connection(), row[0], project.id) if row else None
+        )
+        if artifact is None:
+            raise DependenciesStale("A selected AI voice candidate is missing")
+        candidates.append(artifact)
+    prepared = prepare_render_inputs(ctx.db, project)
+    metadata = renderer(ctx)
+    purpose = "final" if final else "preview"
+
+    def create(tx):
+        body = build_snapshot_body(
+            tx.conn,
+            project=project,
+            source_id=source.id,
+            expected_editor_revision=source.editor_revision,
+            voice_artifact_ids=None,
+            prepared=prepared,
+            renderer={
+                **metadata,
+                "ai_run": run["id"],
+                "ai_speech_revision": str(speech["revision"]),
+            },
+            ai_voice=(track, candidates),
+        )
+        snapshot = insert_render_snapshot(
+            tx, project_id=project.id, source_video_id=source.id, body=body
+        )
+        job = create_job(
+            tx,
+            kind=JobKind.render if final else JobKind.preview_render,
+            project_id=project.id,
+            source_video_id=source.id,
+            input_snapshot_hash=snapshot.canonical_sha256,
+            max_attempts=1,
+        )
+        set_job_input(tx, job.id, {"snapshot_id": snapshot.id, "purpose": purpose})
+        return enqueue_job(tx, job.id)
+
+    return _operation(
+        ctx,
+        run,
+        "render_final" if final else "render_preview",
+        {"purpose": purpose, "speech_revision": speech["revision"]},
+        create,
+    )
+
+
+def _tts_fence(app, ctx, payload, conn=None):
+    from frameflow.domain.preset import LocalizationSettings
+
+    if conn is None:
+        conn = ctx.db.connection()
+    check_attempt_fence(
+        conn,
+        job_id=ctx.job.id,
+        attempt_id=ctx.attempt.id,
+        input_snapshot_hash=ctx.job.input_snapshot_hash,
+    )
+    row = conn.execute("SELECT * FROM ai_runs WHERE id=?", (payload["run_id"],)).fetchone()
+    if row is None or row["state"] not in ("running", "waiting_job"):
+        raise DependenciesStale("AI run is no longer active")
+    connection = conn.execute(
+        "SELECT revision FROM ai_connections WHERE id=?", (payload["connection_id"],)
+    ).fetchone()
+    if connection is None or connection[0] != payload["connection_revision"]:
+        raise DependenciesStale("AI connection changed while audio was being generated")
+    source = get_source_video_for_project(conn, payload["source_id"], ctx.job.project_id)
+    if source is None or source.editor_revision != payload["editor_revision"]:
+        raise DependenciesStale("Speech source changed while audio was being generated")
+    if source.localization_settings != LocalizationSettings.model_validate(payload["settings"]):
+        raise DependenciesStale("TTS settings changed during generation")
+    return source
+
+
+def _synthesize_one(app, ctx, payload, utterance, config, settings):
+    from frameflow.ai.quality import analyze_wav
+    from frameflow.domain.localization import effective_model
+    from frameflow.media.localization.fitting import borrow_limit_for, plan_fit, raw_tts_key
+    from frameflow.media.localization.wav import read_wav_info, wav_duration_ms, write_fitted
+    from frameflow.providers.base import ReferenceVoice, TTSRequest
+    from frameflow.providers.ledger import (
+        ProviderCallSpec,
+        idempotency_key_for,
+        provider_response_commit,
+        record_provider_success,
+        run_provider_call,
+    )
+    from frameflow.providers.runtime import (
+        build_tts_for_config,
+        current_localization_runtime,
+        is_local_config,
+    )
+
+    root = ctx.project_root
+    key = raw_tts_key(text=utterance["spoken_text"], config=config, voice=settings.voice)
+    # A new plan can reuse identical raw inference; fitting is recomputed for its new timing.
+    cached = (
+        ctx.db.connection()
+        .execute(
+            "SELECT raw_artifact_id FROM ai_audio_candidates WHERE run_id=? AND synthesis_hash=? "
+            "AND raw_artifact_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+            (payload["run_id"], key),
+        )
+        .fetchone()
+    )
+    raw = (
+        get_artifact_for_project(ctx.db.connection(), cached[0], ctx.job.project_id)
+        if cached
+        else None
+    )
+    if raw is not None:
+        try:
+            path = resolve_existing_project_file(root, raw.path)
+            if sha256_file(path) != raw.sha256:
+                raw = None
+        except (OSError, NotFound):
+            raw = None
+    audio = current_localization_runtime().audio
+    audio.ensure_available()
+    directory = ctx.work_dir / "ai-voice" / sha256_json(utterance["id"])[:24]
+    directory.mkdir(parents=True, exist_ok=True)
+    if raw is None:
+        provider = build_tts_for_config(config)
+        reference = None
+        v = settings.voice
+        if v.reference_artifact_id:
+            art = get_artifact_for_project(
+                ctx.db.connection(), v.reference_artifact_id, ctx.job.project_id
+            )
+            if art is None or art.sha256 != v.reference_sha256 or art.kind != "voice_reference":
+                raise DependenciesStale("Voice reference changed or is missing")
+            path = resolve_existing_project_file(root, art.path)
+            if sha256_file(path) != art.sha256:
+                raise DependenciesStale("Voice reference file changed")
+            reference = ReferenceVoice(
+                path=str(path), sha256=art.sha256, transcript=v.reference_text
+            )
+        request = TTSRequest(
+            provider_id=config.provider_id,
+            adapter=config.adapter,
+            model=effective_model(v.model, config.model),
+            options=config.options,
+            voice_id=v.voice_id,
+            text=utterance["spoken_text"],
+            reference=reference,
+        )
+
+        def persist(value):
+            src = directory / f"{new_id()}.{value.container}"
+            src.write_bytes(value.data)
+            dst = directory / f"{new_id()}.raw.wav"
+            audio.normalize(src, dst, run=ctx.run_subprocess)
+            _tts_fence(app, ctx, payload)
+            with ctx.db.transaction() as tx:
+                return _artifact(
+                    tx,
+                    ctx.job.project_id,
+                    payload["source_id"],
+                    root,
+                    dst,
+                    "voice",
+                    key,
+                    "ai_tts_raw",
+                )
+
+        _tts_fence(app, ctx, payload)
+        if is_local_config(config):
+            raw = persist(provider.synthesize(request, idempotency_key=None, cancel=ctx.cancel))
+        else:
+            idem = (
+                idempotency_key_for(ctx.job.id, key)
+                if provider.capabilities.supports_idempotency_key
+                else None
+            )
+            call = run_provider_call(
+                ctx.db,
+                attempt_id=ctx.attempt.id,
+                spec=ProviderCallSpec(
+                    config.provider_id, "tts", None, key, provider.billing_units(request), idem
+                ),
+                send=lambda: provider.synthesize(request, idempotency_key=idem, cancel=ctx.cancel),
+                pre_send_validate=lambda tx: _tts_fence(app, ctx, payload, tx.conn),
+            )
+            with provider_response_commit(ctx.db, call):
+                raw = persist(call.value)
+                with ctx.db.transaction() as tx:
+                    record_provider_success(
+                        tx,
+                        call.request.id,
+                        response_artifact_id=raw.id,
+                        response_hash=call.value.body_sha256,
+                    )
+    raw_path = resolve_existing_project_file(root, raw.path)
+    duration = wav_duration_ms(read_wav_info(raw_path))
+    ordered = sorted(payload["utterances"], key=lambda u: u["start_ms"])
+    following = next(
+        (
+            u["start_ms"]
+            for u in ordered
+            if u["start_ms"] >= utterance["end_ms"] and u["id"] != utterance["id"]
+        ),
+        None,
+    )
+    source = _tts_fence(app, ctx, payload)
+    fit = plan_fit(
+        raw_ms=duration,
+        start_ms=utterance["start_ms"],
+        end_ms=utterance["end_ms"],
+        borrow_limit_ms=borrow_limit_for(
+            utterance["end_ms"], following, source.duration_ms or utterance["end_ms"]
+        ),
+        options=settings.fitting,
+    )
+    report = analyze_wav(raw_path)
+    fitted = None
+    if fit.kind != "overflow" and report["status"] == "pass":
+        stretched = raw_path
+        if fit.speed > 1:
+            stretched = directory / f"{new_id()}.speed.wav"
+            audio.time_stretch(raw_path, stretched, fit.speed, run=ctx.run_subprocess)
+        dst = directory / f"{new_id()}.fitted.wav"
+        write_fitted(stretched, dst, target_ms=fit.voice_end_ms - fit.voice_start_ms)
+        with ctx.db.transaction() as tx:
+            fitted = _artifact(
+                tx,
+                ctx.job.project_id,
+                source.id,
+                root,
+                dst,
+                "voice",
+                sha256_json(fit.as_dict()),
+                "ai_tts_fitted",
+            )
+    _tts_fence(app, ctx, payload)
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO ai_audio_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                new_id(),
+                payload["run_id"],
+                source.id,
+                utterance["id"],
+                payload["speech_revision"],
+                payload["editor_revision"],
+                key,
+                raw.id,
+                fitted.id if fitted else None,
+                "ready" if fitted else "needs_repair",
+                duration,
+                json.dumps(fit.as_dict()),
+                json.dumps(report),
+                tx.now_iso,
+            ),
+        )
+
+
+def handle_ai_tts(app, ctx: JobContext, payload: dict) -> HandlerOutcome:
+    from frameflow.domain.localization import ProviderConfig
+    from frameflow.domain.preset import LocalizationSettings
+    from frameflow.media.localization.wav import TrackEntry, assemble_voice_track
+
+    config = ProviderConfig.model_validate(payload["voice_config"])
+    settings = LocalizationSettings.model_validate(payload["settings"])
+    enabled = [u for u in payload["utterances"] if u.get("voice_enabled", True)]
+    selected = set(payload["utterance_ids"] or [u["id"] for u in enabled])
+    for i, utterance in enumerate(enabled):
+        ctx.cancel.raise_if_cancelled()
+        if utterance["id"] in selected:
+            _synthesize_one(app, ctx, payload, utterance, config, settings)
+        ctx.progress((i + 1) / max(1, len(enabled)), f"AI voice {i + 1} / {len(enabled)}")
+    source = _tts_fence(app, ctx, payload)
+    rows = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
+        "AND editor_revision=? ORDER BY rowid",
+            (payload["run_id"], payload["speech_revision"], payload["editor_revision"]),
+        )
+        .fetchall()
+    )
+    latest = {r["utterance_id"]: r for r in rows}
+    # Reuse unchanged raw candidates across speech revisions without repeating TTS inference.
+    for u in enabled:
+        if u["id"] not in latest:
+            _synthesize_one(app, ctx, payload, u, config, settings)
+    rows = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
+        "AND editor_revision=? ORDER BY rowid",
+            (payload["run_id"], payload["speech_revision"], payload["editor_revision"]),
+        )
+        .fetchall()
+    )
+    latest = {r["utterance_id"]: r for r in rows}
+    if any(latest[u["id"]]["status"] != "ready" for u in enabled):
+        # Job succeeded at measuring candidates; the agent must repair overflow/technical issues.
+        return HandlerOutcome("completed")
+    entries = [
+        TrackEntry(
+            u["start_ms"],
+            resolve_existing_project_file(
+                ctx.project_root,
+                get_artifact_for_project(
+                    ctx.db.connection(), latest[u["id"]]["fitted_artifact_id"], ctx.job.project_id
+                ).path,
+            ),
+        )
+        for u in enabled
+    ]
+    path = ctx.work_dir / f"{new_id()}.ai-track.wav"
+    assemble_voice_track(
+        entries,
+        duration_ms=source.duration_ms or max((u["end_ms"] for u in enabled), default=0),
+        dst=path,
+    )
+    _tts_fence(app, ctx, payload)
+    with ctx.db.transaction() as tx:
+        ids = [latest[u["id"]]["id"] for u in enabled]
+        key = sha256_json({"candidates": ids, "plan": payload["speech_revision"]})
+        artifact = _artifact(
+            tx,
+            ctx.job.project_id,
+            source.id,
+            ctx.project_root,
+            path,
+            "voice_track",
+            key,
+            "ai_voice_track",
+        )
+        tx.conn.execute(
+            "INSERT OR REPLACE INTO ai_voice_tracks VALUES(?,?,?,?,?,?,?)",
+            (
+                payload["run_id"],
+                source.id,
+                source.editor_revision,
+                payload["speech_revision"],
+                artifact.id,
+                json.dumps(ids),
+                key,
+            ),
+        )
+    return HandlerOutcome("completed", output_artifact_id=artifact.id)
+
+
+def install_ai_media(ctx) -> None:
+    legacy = get_handler(JobKind.tts)
+
+    def dispatch(job_ctx):
+        payload = get_job_input(job_ctx.db.connection(), job_ctx.job.id)
+        if isinstance(payload, dict) and payload.get("ai_operation") == "utterance_tts":
+            return handle_ai_tts(ctx, job_ctx, payload)
+        return legacy(job_ctx)
+
+    register_handler(JobKind.tts, dispatch)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiLike } from "@/lib/api/api-like";
@@ -27,7 +27,10 @@ import { generateAllVoices } from "./actions";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { attentionLabel, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 import { getSource } from "@/features/sources/api";
+import { AIRunPanel } from "@/features/ai/AIRunPanel";
 import { useResource } from "@/lib/use-resource";
+
+const EDITOR_TABS = ["subtitles", "overlays", "audio", "ai"] as const;
 
 export function EditorRoute() {
   const { projectId = "", sourceId = "" } = useParams();
@@ -64,9 +67,15 @@ export function EditorPage({
     [api, projectId, sourceId],
   );
   const [state, setState] = useState(store.getState());
-  const [tab, setTab] = useState<"subtitles" | "overlays" | "audio">(
+  const [tab, setTab] = useState<(typeof EDITOR_TABS)[number]>(
     "subtitles",
   );
+  const [visitedAI, setVisitedAI] = useState(false);
+  const refreshResources = useCallback(() => store.getState().refreshResources(), [store]);
+  function selectTab(next: (typeof EDITOR_TABS)[number]) {
+    if (next === "ai") setVisitedAI(true);
+    setTab(next);
+  }
   const [currentMs, setCurrentMs] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [startingVoice, setStartingVoice] = useState(false);
@@ -122,7 +131,7 @@ export function EditorPage({
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       const tag = (e.target as HTMLElement)?.tagName;
-      const input = ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
+      const interactive = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY", "A"].includes(tag);
       if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
         save();
@@ -133,7 +142,7 @@ export function EditorPage({
       } else if (mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         store.getState().redo();
-      } else if (e.code === "Space" && !input) {
+      } else if (e.code === "Space" && !interactive) {
         e.preventDefault();
         player.current?.toggle();
       } else if (
@@ -295,7 +304,7 @@ export function EditorPage({
         <span className="chip">{isDirty(draft) ? "Unsaved" : "Saved"}</span>
       </div>
       <div role="tablist" aria-label="Editor panels" className="editor-tabs">
-        {(["subtitles", "overlays", "audio"] as const).map((t) => (
+        {EDITOR_TABS.map((t) => (
           <button
             role="tab"
             aria-selected={t === tab}
@@ -304,19 +313,19 @@ export function EditorPage({
             tabIndex={t === tab ? 0 : -1}
             key={t}
             type="button"
-            onClick={() => setTab(t)}
+            onClick={() => selectTab(t)}
             onKeyDown={(e) => {
-              const tabs = ["subtitles", "overlays", "audio"] as const;
               if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-              e.preventDefault(); const next = tabs[(tabs.indexOf(t) + (e.key === "ArrowRight" ? 1 : 2)) % 3];
-              setTab(next); document.getElementById(`editor-tab-${next}`)?.focus();
+              e.preventDefault(); const direction = e.key === "ArrowRight" ? 1 : -1;
+              const next = EDITOR_TABS[(EDITOR_TABS.indexOf(t) + direction + EDITOR_TABS.length) % EDITOR_TABS.length];
+              selectTab(next); document.getElementById(`editor-tab-${next}`)?.focus();
             }}
           >
-            {{ subtitles: "Subtitles", overlays: "Overlay", audio: "Audio" }[t]}
+            {{ subtitles: "Subtitles", overlays: "Overlay", audio: "Audio", ai: "AI Workflow" }[t]}
           </button>
         ))}
       </div>
-      <div className="editor-tab-content" role="tabpanel" id={`editor-panel-${tab}`} aria-labelledby={`editor-tab-${tab}`}>
+      {tab !== "ai" && <div className="editor-tab-content" role="tabpanel" id={`editor-panel-${tab}`} aria-labelledby={`editor-tab-${tab}`}>
       {tab === "subtitles" && (<>
       <SubtitleTimeline
         store={store}
@@ -351,7 +360,17 @@ export function EditorPage({
         />
       )}{" "}
       {tab === "audio" && <AudioInspector store={store} />}
-      </div>
+      </div>}
+      {visitedAI && <div className="editor-tab-content" role="tabpanel" id="editor-panel-ai" aria-labelledby="editor-tab-ai" hidden={tab !== "ai"}>
+        <AIRunPanel
+          api={api}
+          projectId={projectId}
+          sourceId={sourceId}
+          editorRevision={draft.expected_editor_revision}
+          draftBlocked={isDirty(draft) || state.saving || !!state.conflict || state.serverAhead || !!state.unsupportedStash}
+          onSourceChange={refreshResources}
+        />
+      </div>}
       </aside>
     </div>
   );

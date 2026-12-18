@@ -1,0 +1,589 @@
+"""Application tools: the model makes semantic decisions; the engine enforces scope."""
+
+from __future__ import annotations
+
+import json
+
+from frameflow.ai import media_bridge as media
+from frameflow.ai.prompts import WORKFLOW_PROMPT
+from frameflow.db.repositories.segments import list_active_segments
+from frameflow.errors import FrameFlowError, ValidationFailed
+
+
+def _definition(name, description, properties=None, required=None):
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": properties or {},
+            "required": required or [],
+            "additionalProperties": False,
+        },
+    }
+
+
+def tool_definitions() -> list[dict]:
+    string = {"type": "string"}
+    strings = {"type": "array", "items": string}
+    timestamp = {"type": "integer", "minimum": 0}
+    return [
+        _definition(
+            "get_source_context",
+            "Read current subtitles, source setup, speech plan and candidates.",
+        ),
+        _definition(
+            "get_frames",
+            "Inspect up to 8 source/output video frames at precise source timestamps.",
+            {
+                "timestamps_ms": {
+                    "type": "array",
+                    "items": timestamp,
+                    "minItems": 1,
+                    "maxItems": 8,
+                },
+                "artifact_id": string,
+            },
+            ["timestamps_ms"],
+        ),
+        _definition(
+            "get_audio_excerpt",
+            "Receive real source, candidate or rendered audio, maximum 30 seconds.",
+            {
+                "artifact_id": string,
+                "candidate_id": string,
+                "start_ms": timestamp,
+                "end_ms": timestamp,
+            },
+        ),
+        _definition(
+            "apply_segment_changes",
+            "Correct source text, translate, create/split/merge subtitle cues. "
+            "Commands follow editor schema; patch/split/delete use id; create uses draft_id.",
+            {
+                "commands": {"type": "array", "items": {"type": "object"}},
+                "reason": string,
+                "evidence_ids": strings,
+            },
+            ["commands", "reason", "evidence_ids"],
+        ),
+        _definition(
+            "save_speech_plan",
+            "Save separate spoken text; full utterance plan. "
+            "Do not alter display subtitles merely to change phrasing for TTS.",
+            {
+                "utterances": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": string,
+                            "segment_ids": strings,
+                            "spoken_text": string,
+                            "start_ms": timestamp,
+                            "end_ms": timestamp,
+                            "voice_enabled": {"type": "boolean"},
+                        },
+                        "required": [
+                            "id",
+                            "segment_ids",
+                            "spoken_text",
+                            "start_ms",
+                            "end_ms",
+                            "voice_enabled",
+                        ],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            ["utterances"],
+        ),
+        _definition(
+            "synthesize_utterances",
+            "Generate actual voice with the video's saved TTS/reference. "
+            "Returns a child job; unchanged raw audio is reused. Overflow needs speech repair.",
+            {"utterance_ids": strings},
+        ),
+        _definition(
+            "analyze_audio", "Read measured audio/timing reports. These do not prove naturalness."
+        ),
+        _definition(
+            "record_review",
+            "Record findings AFTER inspecting actual evidence. "
+            "Audio review subject_id is candidate ID; preview/final subject_id is rendered artifact ID. "
+            "Source/translation subject_id can be omitted. Never claim unobserved quality.",
+            {
+                "scope": {
+                    "type": "string",
+                    "enum": ["source", "translation", "audio", "preview", "final"],
+                },
+                "subject_id": string,
+                "evidence_ids": strings,
+                "outcome": {"type": "string", "enum": ["pass", "fail", "incomplete"]},
+                "summary": string,
+                "findings": {"type": "array", "items": {"type": "object"}},
+            },
+            ["scope", "evidence_ids", "outcome", "summary", "findings"],
+        ),
+        _definition("get_quality_report", "Read current revision's gates and unresolved issues."),
+        _definition(
+            "update_render_spec",
+            "Adjust subtitle placement/masks using a complete valid render_spec. "
+            "Preserve user setup, logo, voice/reference and locked content.",
+            {"render_spec": {"type": "object"}, "reason": string},
+            ["render_spec", "reason"],
+        ),
+        _definition(
+            "render_preview",
+            "Render a preview using current subtitles and selected utterance track.",
+        ),
+        _definition(
+            "inspect_preview",
+            "Receive rendered sample frames and mixed audio for preview/final review.",
+            {
+                "artifact_id": string,
+                "timestamps_ms": {"type": "array", "items": timestamp},
+                "audio_start_ms": timestamp,
+                "audio_end_ms": timestamp,
+            },
+            ["artifact_id", "timestamps_ms"],
+        ),
+        _definition(
+            "render_final",
+            "Render final output only after current source/translation/audio/preview gates pass.",
+        ),
+        _definition(
+            "request_review",
+            "Pause for user review when media capability, facts or quality remain uncertain.",
+            {"reason": string},
+            ["reason"],
+        ),
+        _definition(
+            "finish_run",
+            "Check final gates. Finishing requires reviewed final output, not model text.",
+        ),
+    ]
+
+
+def source_context(ctx, run) -> dict:
+    _, source = media.scoped_source(ctx, run)
+    active = (
+        list_active_segments(ctx.db.connection(), source.active_extraction_id)
+        if source.active_extraction_id
+        else []
+    )
+    from frameflow.ai.content import get_speech_plan
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    spec = get_render_spec(ctx.db.connection(), source.id)
+    return {
+        "status": "ok",
+        "source_id": source.id,
+        "duration_ms": source.duration_ms,
+        "editor_revision": source.editor_revision,
+        "segments": [s.model_dump(mode="json") for s in active],
+        "speech_plan": get_speech_plan(ctx, run),
+        "candidates": media.candidate_views(ctx, run),
+        "render_spec": spec.value.model_dump(mode="json") if spec else None,
+        "localization_settings": source.localization_settings.model_dump(mode="json")
+        if source.localization_settings
+        else None,
+        "command_schema": {
+            "create": {
+                "op": "create",
+                "draft_id": "unique draft token",
+                "start_ms": 0,
+                "end_ms": 1000,
+                "source_text": "...",
+                "translated_text": "...",
+            },
+            "patch": {"op": "patch", "id": "UUID", "source_text": "...", "translated_text": "..."},
+            "note": "Use existing segment IDs; source text and translations are editable separately.",
+        },
+    }
+
+
+def initial_context(ctx, run: dict) -> list[dict]:
+    return [
+        {"role": "system", "content": WORKFLOW_PROMPT},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "goal": run.get("goal")
+                    or "Localize, repair, render and review the final video.",
+                    "source": source_context(ctx, run),
+                    "limits": {"max_turns": run["max_turns"], "max_repairs": run["max_repairs"]},
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+
+
+def _latest_reports(ctx, run):
+    from frameflow.ai.content import get_speech_plan
+
+    speech = get_speech_plan(ctx, run)
+    rows = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM ai_quality_reports WHERE run_id=? AND editor_revision=? ORDER BY rowid",
+            (run["id"], run["expected_editor_revision"]),
+        )
+        .fetchall()
+    )
+    latest = {}
+    for row in rows:
+        if row["kind"] in ("source", "translation") or row["speech_revision"] == speech["revision"]:
+            latest[(row["kind"], row["subject_id"])] = json.loads(row["report_json"])
+    return latest
+
+
+def record_review(
+    ctx,
+    run,
+    *,
+    scope: str,
+    evidence_ids: list[str],
+    outcome: str,
+    summary: str,
+    findings: list[dict],
+    subject_id: str = "",
+) -> dict:
+    from frameflow.ai.content import assert_run_write, get_speech_plan
+    from frameflow.domain.types import new_id
+
+    if scope not in ("source", "translation", "audio", "preview", "final") or outcome not in (
+        "pass",
+        "fail",
+        "incomplete",
+    ):
+        raise ValidationFailed("Invalid quality review scope or outcome")
+    if not evidence_ids or not summary.strip() or len(summary) > 4000 or len(findings) > 100:
+        raise ValidationFailed("A review requires actual evidence and a short summary")
+    speech = get_speech_plan(ctx, run)
+    evidence = []
+    for eid in set(evidence_ids):
+        row = (
+            ctx.db.connection()
+            .execute("SELECT * FROM ai_evidence WHERE id=? AND run_id=?", (eid, run["id"]))
+            .fetchone()
+        )
+        if row is None or row["editor_revision"] != run["expected_editor_revision"]:
+            raise ValidationFailed("Review evidence is missing, stale or outside this run")
+        if scope not in ("source", "translation") and row["speech_revision"] != speech["revision"]:
+            raise ValidationFailed("Review evidence belongs to a different speech plan")
+        metadata = json.loads(row["metadata_json"])
+        if metadata.get("created_turn", -1) >= run["turn_count"]:
+            raise ValidationFailed("Inspect the returned media in a model turn before reviewing it")
+        evidence.append((row, metadata))
+    if scope in ("source", "translation"):
+        if not any(
+            row["kind"] == "frame" and row["subject_id"] == run["source_id"] for row, _ in evidence
+        ):
+            raise ValidationFailed("Source and translation reviews require source video frames")
+        subject_id = run["source_id"]
+    elif scope == "audio":
+        candidates = {c["id"]: c for c in media.candidate_views(ctx, run)}
+        candidate = candidates.get(subject_id)
+        if candidate is None:
+            raise ValidationFailed("Review a current audio candidate")
+        intervals = sorted(
+            (m["start_ms"], m["end_ms"])
+            for r, m in evidence
+            if r["kind"] == "audio" and m.get("candidate_id") == subject_id
+        )
+        end = 0
+        for start, stop in intervals:
+            if start > end + 100:
+                break
+            end = max(end, stop)
+        target = candidate["fit"]["voice_end_ms"] - candidate["fit"]["voice_start_ms"]
+        if end + 100 < min(target, candidate["duration_ms"]) or not intervals:
+            raise ValidationFailed(
+                "Listen to the complete candidate before recording audio quality"
+            )
+        if outcome == "pass" and candidate["status"] != "ready":
+            raise ValidationFailed("A technically invalid or overflowing candidate cannot pass")
+    else:
+        if not any(
+            r["kind"] == "frame" and m.get("input_artifact_id") == subject_id for r, m in evidence
+        ):
+            raise ValidationFailed("Preview/final review requires frames from that exact output")
+        if any(u.get("voice_enabled", True) for u in speech["utterances"]) and not any(
+            r["kind"] == "audio" and m.get("input_artifact_id") == subject_id for r, m in evidence
+        ):
+            raise ValidationFailed("Preview/final review requires the rendered mixed audio")
+    if findings and outcome == "pass":
+        raise ValidationFailed("Resolve findings before recording a passing review")
+    report = {
+        "status": outcome,
+        "scope": scope,
+        "subject_id": subject_id,
+        "summary": summary,
+        "issues": findings,
+        "evidence_ids": evidence_ids,
+        "coverage": "model review of the supplied samples; technical checks are separate",
+    }
+    with ctx.db.transaction() as tx:
+        assert_run_write(tx, run)
+        tx.conn.execute(
+            "INSERT INTO ai_quality_reports VALUES(?,?,?,?,?,?,?,?)",
+            (
+                new_id(),
+                run["id"],
+                run["expected_editor_revision"],
+                speech["revision"],
+                scope,
+                subject_id,
+                json.dumps(report, ensure_ascii=False),
+                tx.now_iso,
+            ),
+        )
+    return {
+        "status": "ok" if outcome == "pass" else "error",
+        "report": report,
+        "issues": findings
+        or ([] if outcome == "pass" else [{"type": f"{scope}_review", "detail": summary}]),
+    }
+
+
+def readiness(ctx, run, *, include_preview=False, include_final=False) -> dict:
+    from frameflow.ai.content import get_speech_plan
+
+    _, source = media.scoped_source(ctx, run)
+    speech = get_speech_plan(ctx, run)
+    reports = _latest_reports(ctx, run)
+    issues = []
+    for scope in ("source", "translation"):
+        if reports.get((scope, source.id), {}).get("status") != "pass":
+            issues.append(
+                {
+                    "type": f"{scope}_review_required",
+                    "detail": f"Review current {scope} against source evidence.",
+                }
+            )
+    segments = (
+        list_active_segments(ctx.db.connection(), source.active_extraction_id)
+        if source.active_extraction_id
+        else []
+    )
+    if not segments or any(
+        not s.translated_text or s.translation_status != "complete" for s in segments
+    ):
+        issues.append(
+            {
+                "type": "translation_incomplete",
+                "detail": "All active subtitles need current translations.",
+            }
+        )
+    if not speech["utterances"] or speech.get("stale"):
+        issues.append(
+            {"type": "speech_plan_required", "detail": "Save a speech plan for current subtitles."}
+        )
+    candidates = media.candidate_views(ctx, run)
+    latest = {c["utterance_id"]: c for c in candidates}
+    for utterance in speech["utterances"]:
+        if not utterance.get("voice_enabled", True):
+            continue
+        candidate = latest.get(utterance["id"])
+        if candidate is None or candidate["status"] != "ready":
+            issues.append(
+                {
+                    "type": "voice_needs_repair",
+                    "utterance_id": utterance["id"],
+                    "detail": "Generate fitting, technically valid voice audio.",
+                }
+            )
+        elif reports.get(("audio", candidate["id"]), {}).get("status") != "pass":
+            issues.append(
+                {
+                    "type": "audio_review_required",
+                    "candidate_id": candidate["id"],
+                    "detail": "Listen and compare against spoken_text; check pronunciation and pace.",
+                }
+            )
+    for scope, required in (("preview", include_preview), ("final", include_final)):
+        if not required:
+            continue
+        operation = (
+            ctx.db.connection()
+            .execute(
+                "SELECT * FROM ai_media_operations WHERE run_id=? AND tool=? ORDER BY rowid DESC LIMIT 1",
+                (run["id"], f"render_{scope}"),
+            )
+            .fetchone()
+        )
+        valid = False
+        if operation and operation["result_json"]:
+            artifact_id = json.loads(operation["result_json"]).get("artifact_id")
+            valid = bool(
+                artifact_id and reports.get((scope, artifact_id), {}).get("status") == "pass"
+            )
+        if not valid:
+            issues.append(
+                {
+                    "type": f"{scope}_review_required",
+                    "detail": f"Render and inspect the current {scope} output.",
+                }
+            )
+    return {
+        "status": "incomplete" if issues else "pass",
+        "issues": issues,
+        "reports": list(reports.values()),
+        "candidates": candidates,
+    }
+
+
+def check_completion(ctx, run: dict) -> dict:
+    return readiness(ctx, run, include_preview=True, include_final=True)
+
+
+def _update_render(ctx, run, render_spec: dict, reason: str):
+    from frameflow.ai.content import assert_run_write
+    from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
+    from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
+    from frameflow.services.editor.save import validate_render_spec_assets
+    from pydantic import ValidationError
+
+    try:
+        value = normalize_subtitle_box_masks(RenderSpecValue.model_validate(render_spec))
+    except ValidationError:
+        raise ValidationFailed("Render setup does not match the render schema") from None
+    if not reason.strip():
+        raise ValidationFailed("Explain the render setup correction")
+    # Render-only revisions are tracked by the change receipt; source text remains unchanged.
+    with ctx.db.transaction() as tx:
+        source = assert_run_write(tx, run)
+        prior = get_render_spec(tx.conn, source.id)
+        if prior is None:
+            raise ValidationFailed("Save the video's render setup first")
+        if (
+            value.transform != prior.value.transform
+            or value.watermarks != prior.value.watermarks
+            or value.audio != prior.value.audio
+        ):
+            raise ValidationFailed(
+                "AI may adjust subtitles/masks; preserve user transform, logos and audio setup"
+            )
+        validate_render_spec_assets(tx.conn, project_id=run["project_id"], spec=value)
+        # Same editor revision is intentional: immutable snapshots pin full render spec and
+        # reviews are invalidated explicitly on this change, without invalidating raw TTS.
+        upsert_render_spec(
+            tx,
+            RenderSpec(
+                id=prior.id,
+                source_video_id=source.id,
+                revision=prior.revision + 1,
+                value=value,
+                updated_at=tx.now_iso,
+            ),
+        )
+        tx.conn.execute(
+            "DELETE FROM ai_quality_reports WHERE run_id=? AND kind IN ('preview','final')",
+            (run["id"],),
+        )
+    return {"status": "ok", "render_spec_revision": prior.revision + 1, "reason": reason}
+
+
+def dispatch_tool(ctx, run: dict, name: str, arguments: dict) -> dict:
+    """Never trust model-provided project/run identifiers or filesystem paths."""
+    from frameflow.ai.content import apply_segment_changes, save_speech_plan
+
+    known = {t["name"]: t for t in tool_definitions()}
+    if name not in known or not isinstance(arguments, dict):
+        return {
+            "status": "error",
+            "issues": [{"type": "unknown_tool", "detail": "Tool is not allowed."}],
+        }
+    schema = known[name]["parameters"]
+    if set(arguments) - set(schema["properties"]) or set(schema["required"]) - set(arguments):
+        return {
+            "status": "error",
+            "issues": [{"type": "invalid_arguments", "detail": "Follow the tool argument schema."}],
+        }
+    try:
+        media.scoped_source(ctx, run)
+        if name == "get_source_context":
+            return source_context(ctx, run)
+        if name == "get_frames":
+            return media.get_frames(ctx, run, **arguments)
+        if name == "get_audio_excerpt":
+            return media.audio_excerpt(ctx, run, **arguments)
+        if name == "apply_segment_changes":
+            return {
+                "status": "ok",
+                **apply_segment_changes(ctx, run, command_id=run["command_id"], **arguments),
+            }
+        if name == "save_speech_plan":
+            return {
+                "status": "ok",
+                **save_speech_plan(ctx, run, command_id=run["command_id"], **arguments),
+            }
+        if name == "synthesize_utterances":
+            return media.synthesize(ctx, run, **arguments)
+        if name == "analyze_audio":
+            return {
+                "status": "ok",
+                "candidates": media.candidate_views(ctx, run),
+                "note": "Technical checks only; listen to actual audio for pronunciation/naturalness.",
+            }
+        if name == "record_review":
+            return record_review(ctx, run, **arguments)
+        if name == "get_quality_report":
+            return {
+                "status": "ok",
+                "report": readiness(ctx, run, include_preview=True, include_final=True),
+            }
+        if name == "update_render_spec":
+            return _update_render(ctx, run, **arguments)
+        if name == "render_preview":
+            return media.enqueue_render(ctx, run)
+        if name == "render_final":
+            gate = readiness(ctx, run, include_preview=True)
+            if gate["status"] != "pass":
+                return {"status": "error", "issues": gate["issues"]}
+            return media.enqueue_render(ctx, run, final=True)
+        if name == "inspect_preview":
+            result = media.get_frames(
+                ctx, run, arguments["timestamps_ms"], arguments["artifact_id"]
+            )
+            audio = media.audio_excerpt(
+                ctx,
+                run,
+                artifact_id=arguments["artifact_id"],
+                start_ms=arguments.get("audio_start_ms", 0),
+                end_ms=arguments.get("audio_end_ms", 10000),
+            )
+            return {
+                "status": "ok",
+                "frames": result["frames"],
+                "audio_evidence_id": audio["evidence_id"],
+                "media": result["media"] + audio["media"],
+                "coverage": "sampled frames/audio only",
+            }
+        if name == "request_review":
+            return {
+                "status": "waiting_review",
+                "issues": [{"type": "owner_review", "detail": arguments["reason"]}],
+            }
+        if name == "finish_run":
+            report = check_completion(ctx, run)
+            return {
+                "status": "ok" if report["status"] == "pass" else "error",
+                **report,
+                "completion_status": report["status"],
+            } | {"status": "ok" if report["status"] == "pass" else "error"}
+    except FrameFlowError as exc:
+        if exc.code in ("REVISION_CONFLICT", "ATTEMPT_FENCE_REJECTED"):
+            raise
+        return {"status": "error", "issues": [{"type": str(exc.code), "detail": exc.message}]}
+    except (ValueError, TypeError, KeyError):
+        return {
+            "status": "error",
+            "issues": [
+                {"type": "invalid_arguments", "detail": "Invalid tool arguments or media data."}
+            ],
+        }
+    raise AssertionError("Registered tool has no implementation")

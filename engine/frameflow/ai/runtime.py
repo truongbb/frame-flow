@@ -1,0 +1,356 @@
+"""Bounded, single-attempt provider requests and synthetic capability probes."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import wave
+from uuid import uuid4
+
+import httpx
+from frameflow.ai.connections import get_connection, record_probe, request_snapshot
+from frameflow.ai.contracts import AITurn
+from frameflow.ai.protocols import generation_request, parse_turn
+from frameflow.api.context import AppContext
+from frameflow.api.schemas.ai_connections import AIConnectionView, AIModelView, ProbeStatus
+from frameflow.errors import ErrorCode, FrameFlowError, ValidationFailed
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_REQUEST_BYTES = 20 * 1024 * 1024
+MAX_MODEL_PAGES = 8
+
+
+def _request_error(code: ErrorCode, message: str, status_code: int) -> FrameFlowError:
+    return FrameFlowError(code, message, status_code=status_code)
+
+
+def _failed_request(status: int, paid: bool) -> FrameFlowError:
+    if status in (401, 403):
+        return _request_error(ErrorCode.PROVIDER_AUTH_FAILED, "API credential rejected", 401)
+    if status in (402, 429):
+        return _request_error(
+            ErrorCode.PROVIDER_RATE_LIMITED, "API quota or rate limit reached", 429
+        )
+    if 300 <= status < 400:
+        return _request_error(
+            ErrorCode.PROVIDER_REQUEST_FAILED, "The API endpoint returned a redirect", 502
+        )
+    if status >= 500 or status == 408:
+        if paid:
+            return _unknown_outcome()
+        return _request_error(ErrorCode.PROVIDER_UNREACHABLE, "API endpoint unavailable", 502)
+    return _request_error(
+        ErrorCode.PROVIDER_REQUEST_FAILED, f"API request rejected (HTTP {status})", 502
+    )
+
+
+def _unknown_outcome() -> FrameFlowError:
+    return _request_error(
+        ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
+        "The model request outcome is unknown. Check provider usage before retrying.",
+        502,
+    )
+
+
+def _contains_secret(value: object, key: str) -> bool:
+    if isinstance(value, str):
+        if len(key) >= 8:
+            return key in value
+        return re.search(rf"(?<!\w){re.escape(key)}(?!\w)", value) is not None
+    if isinstance(value, dict):
+        return any(_contains_secret(k, key) or _contains_secret(v, key) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_secret(item, key) for item in value)
+    return False
+
+
+def _request_json(
+    connection: AIConnectionView,
+    key: str | None,
+    method: str,
+    url: str,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    body: dict | None = None,
+    params: dict | None = None,
+) -> dict:
+    paid = method == "POST"
+    headers = {"Accept": "application/json"}
+    if key:
+        if connection.protocol == "gemini_native":
+            headers["x-goog-api-key"] = key
+        else:
+            headers["Authorization"] = f"Bearer {key}"
+    request_bytes = None
+    if body is not None:
+        try:
+            request_bytes = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, RecursionError):
+            raise ValidationFailed("Invalid AI request payload") from None
+        if len(request_bytes) > MAX_REQUEST_BYTES:
+            raise ValidationFailed("AI request exceeded the inline evidence size limit")
+        headers["Content-Type"] = "application/json"
+    try:
+        with (
+            httpx.Client(
+                timeout=connection.timeout_s,
+                follow_redirects=False,
+                trust_env=False,
+                transport=transport,
+            ) as client,
+            client.stream(
+                method, url, headers=headers, content=request_bytes, params=params
+            ) as response,
+        ):
+            if not response.is_success:
+                raise _failed_request(response.status_code, paid)
+            raw = bytearray()
+            for chunk in response.iter_bytes():
+                if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
+                    raise ValueError
+                raw.extend(chunk)
+            data = json.loads(raw)
+            if not isinstance(data, dict) or (key and _contains_secret(data, key)):
+                raise ValueError
+            return data
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        raise _request_error(
+            ErrorCode.PROVIDER_UNREACHABLE, "Could not connect to the API endpoint", 502
+        ) from None
+    except (httpx.HTTPError, ValueError, UnicodeError, RecursionError):
+        if paid:
+            raise _unknown_outcome() from None
+        raise _request_error(
+            ErrorCode.PROVIDER_REQUEST_FAILED, "Could not read the API response", 502
+        ) from None
+
+
+def generate_turn(
+    ctx: AppContext,
+    connection_id: str,
+    messages: list[dict],
+    tools: list[dict],
+    expected_revision: int | None = None,
+    *,
+    transport: httpx.BaseTransport | None = None,
+) -> AITurn:
+    connection, key = request_snapshot(ctx, connection_id, expected_revision)
+    url, body = generation_request(connection, messages, tools)
+    data = _request_json(connection, key, "POST", url, body=body, transport=transport)
+    return parse_turn(connection, data)
+
+
+def list_models(
+    ctx: AppContext, connection_id: str, *, transport: httpx.BaseTransport | None = None
+) -> list[AIModelView]:
+    connection, key = request_snapshot(ctx, connection_id, None)
+    native = connection.protocol == "gemini_native"
+    found: dict[str, AIModelView] = {}
+    page_token = None
+    for _ in range(MAX_MODEL_PAGES):
+        data = _request_json(
+            connection,
+            key,
+            "GET",
+            f"{connection.base_url}/models",
+            transport=transport,
+            params={"pageToken": page_token} if page_token else None,
+        )
+        entries = data.get("models" if native else "data")
+        if not isinstance(entries, list):
+            raise _request_error(
+                ErrorCode.PROVIDER_REQUEST_FAILED, "The API did not return a model list", 502
+            )
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            model_id = entry.get("name" if native else "id")
+            if not isinstance(model_id, str) or not model_id:
+                continue
+            if native:
+                methods = entry.get("supportedGenerationMethods")
+                if isinstance(methods, list) and "generateContent" not in methods:
+                    continue
+                model_id = model_id.removeprefix("models/")
+            label = entry.get("displayName")
+            found[model_id] = AIModelView(
+                id=model_id, label=label if isinstance(label, str) and label else model_id
+            )
+        next_page = data.get("nextPageToken") if native else None
+        if not isinstance(next_page, str) or not next_page or next_page == page_token:
+            break
+        page_token = next_page
+    return sorted(found.values(), key=lambda item: item.id)
+
+
+def _probe_status(error: FrameFlowError) -> ProbeStatus:
+    if error.code == ErrorCode.PROVIDER_AUTH_FAILED:
+        return "auth_failed"
+    if error.code == ErrorCode.PROVIDER_RATE_LIMITED:
+        return "rate_limited"
+    if error.code == ErrorCode.PROVIDER_UNREACHABLE:
+        return "unreachable"
+    return "failed"
+
+
+def _user_message(content: str | list[dict]) -> dict:
+    return {"role": "user", "content": content}
+
+
+def _media_fixture(kind: str) -> dict:
+    if kind == "image":
+        # A synthetic red PNG that contains no user data.
+        return {
+            "type": "image",
+            "mime_type": "image/png",
+            "data_base64": (
+                "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAANUlEQVR4nO3QsQ0AMAzDsLT/"
+                "/9yeoCkbeYAN6LzZdZf3x0GSKEmUJEoSJYmSREmiJFGSaMoHo8QBPwYSAhsAAAAASUVORK5CYII="
+            ),
+        }
+    if kind == "video":
+        # One frame of solid red, encoded as H.264 MP4. No project content.
+        return {
+            "type": "video",
+            "mime_type": "video/mp4",
+            "data_base64": (
+                "AAAAJGZ0eXBpc29tAAACAGlzb21pc282aXNvMmF2YzFtcDQxAAAC7W1vb3YAAABsbXZoZAAAAAAA"
+                "AAAAAAAAAAAAA+gAAAAAAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAA"
+                "AAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAHwdHJhawAAAFx0a2hkAAAA"
+                "AwAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAA"
+                "AAAAAAAAAAAAAAAAQAAAAAAgAAAAIAAAAAABjG1kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAQAAA"
+                "AAAAVcQAAAAAAC1oZGxyAAAAAAAAAAB2aWRlAAAAAAAAAAAAAAAAVmlkZW9IYW5kbGVyAAAAATdt"
+                "aW5mAAAAFHZtaGQAAAABAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAA"
+                "AAEAAAD3c3RibAAAAKtzdHNkAAAAAAAAAAEAAACbYXZjMQAAAAAAAAABAAAAAAAAAAAAAAAAAAAA"
+                "AAAgACAASAAAAEgAAAAAAAAAARRMYXZjNjMuMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAABj//wAA"
+                "ADVhdmNDAWQACv/hABhnZAAKrNlJbARAAAADAEAAAAMAg8SJZYABAAZo6+PLIsD9+PgAAAAAEHBh"
+                "c3AAAAABAAAAAQAAABBzdHRzAAAAAAAAAAAAAAAQc3RzYwAAAAAAAAAAAAAAFHN0c3oAAAAAAAAA"
+                "AAAAAAAAAAAQc3RjbwAAAAAAAAAAAAAAKG12ZXgAAAAgdHJleAAAAAAAAAABAAAAAQAAAAAAAAAA"
+                "AAAAAAAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAA"
+                "AAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuMS4xMDIAAABwbW9vZgAAABBt"
+                "ZmhkAAAAAAAAAAEAAABYdHJhZgAAACR0ZmhkAAAAOQAAAAEAAAAAAAADEQAAQAAAAAAfAQEAAAAA"
+                "ABR0ZmR0AQAAAAAAAAAAAAAAAAAAGHRydW4AAAAFAAAAAQAAAHgCAAAAAAAAJ21kYXQAAAAbZYiE"
+                "ABX//uzPfgU2aOYvw/FFc458deN7oQ//AAAAQ21mcmEAAAArdGZyYQEAAAAAAAABAAAAAAAAAAEA"
+                "AAAAAAAAAAAAAAAAAAMRAQEBAAAAEG1mcm8AAAAAAAAAQw=="
+            ),
+        }
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        audio.writeframes(b"\x00\x00" * 8000)
+    return {
+        "type": "audio",
+        "mime_type": "audio/wav",
+        "data_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+    }
+
+
+def probe_connection(
+    ctx: AppContext, connection_id: str, *, transport: httpx.BaseTransport | None = None
+) -> AIConnectionView:
+    """Probe each exposed adapter capability without sending project data."""
+    connection = get_connection(ctx, connection_id)
+    capabilities: dict[str, bool | None] = dict.fromkeys(
+        ("text", "tools", "continuation", "image", "audio", "video", "usage")
+    )
+    if connection.protocol == "openai_chat_completions":
+        capabilities["video"] = False
+
+    def turn(messages: list[dict], tools: list[dict]) -> AITurn:
+        result = generate_turn(
+            ctx, connection_id, messages, tools, connection.revision, transport=transport
+        )
+        capabilities["usage"] = bool(result.usage) or bool(capabilities["usage"])
+        return result
+
+    def record(status: ProbeStatus) -> AIConnectionView:
+        return record_probe(ctx, connection_id, connection.revision, capabilities, status)
+
+    # Only explicit request rejection is evidence of a missing capability. Transient
+    # auth/quota/network/unknown-outcome errors stop further paid probe requests.
+    try:
+        result = turn([_user_message("Reply with one word: ready.")], [])
+        capabilities["text"] = bool(result.assistant_message.get("content"))
+    except FrameFlowError as error:
+        if error.code == ErrorCode.PROVIDER_REQUEST_FAILED:
+            capabilities["text"] = False
+        elif error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
+            raise
+        return record(_probe_status(error))
+
+    probe_tool = {
+        "name": "frameflow_probe",
+        "description": "Returns a random verification string for the connection check.",
+        "parameters": {"type": "object", "properties": {}},
+    }
+    history = [_user_message("Call frameflow_probe, then repeat its verification string exactly.")]
+    try:
+        response = turn(history, [probe_tool])
+        capabilities["tools"] = (
+            len(response.tool_calls) == 1
+            and response.tool_calls[0]["name"] == probe_tool["name"]
+            and not response.tool_calls[0]["arguments"]
+        )
+        if capabilities["tools"]:
+            call = response.tool_calls[0]
+            challenge = f"FRAMEFLOW-{uuid4().hex[:12]}"
+            history.extend(
+                [
+                    response.assistant_message,
+                    {
+                        "role": "tool",
+                        "name": call["name"],
+                        "tool_call_id": call["id"],
+                        "content": {"verification": challenge},
+                    },
+                ]
+            )
+            capabilities["continuation"] = False
+            response = turn(history, [probe_tool])
+            capabilities["continuation"] = challenge in (
+                response.assistant_message["content"] or ""
+            )
+    except FrameFlowError as error:
+        if error.code == ErrorCode.PROVIDER_REQUEST_FAILED:
+            if capabilities["tools"] is None:
+                capabilities["tools"] = False
+        elif error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
+            raise
+        else:
+            if capabilities["continuation"] is False:
+                capabilities["continuation"] = None
+            return record(_probe_status(error))
+
+    media_checks = [
+        ("image", "Reply with the dominant color in this image as one English word.", "red"),
+        ("audio", "Reply SILENT if this audio is silent or SOUND if you hear sound.", "silent"),
+    ]
+    if connection.protocol == "gemini_native":
+        media_checks.append(
+            ("video", "Reply with the dominant color in this video as one English word.", "red")
+        )
+    for kind, prompt, expected in media_checks:
+        try:
+            result = turn(
+                [
+                    _user_message(
+                        [
+                            {"type": "text", "text": prompt},
+                            _media_fixture(kind),
+                        ]
+                    )
+                ],
+                [],
+            )
+            answer = result.assistant_message.get("content") or ""
+            capabilities[kind] = answer.strip().strip(".!").casefold() == expected
+        except FrameFlowError as error:
+            if error.code == ErrorCode.PROVIDER_REQUEST_FAILED:
+                capabilities[kind] = False
+            elif error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
+                raise
+            else:
+                return record(_probe_status(error))
+    return record("ok" if capabilities["text"] else "failed")

@@ -1,0 +1,80 @@
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+AIRunState = Literal[
+    "queued",
+    "running",
+    "waiting_job",
+    "waiting_auth",
+    "waiting_quota",
+    "waiting_review",
+    "completed",
+    "failed",
+    "cancelled",
+]
+
+
+class AIRunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    connection_id: str = Field(min_length=1, max_length=100)
+    expected_editor_revision: int = Field(ge=0, strict=True)
+    max_turns: int = Field(default=20, ge=1, le=20, strict=True)
+    max_repairs: int = Field(default=3, ge=0, le=3, strict=True)
+    goal: str | None = Field(default=None, max_length=3000)
+
+
+class AIRunView(BaseModel):
+    id: str
+    source_id: str
+    connection_id: str
+    state: AIRunState
+    step: str
+    turn_count: int
+    repair_count: int
+    max_turns: int
+    max_repairs: int
+    error_detail: str | None
+    created_at: str
+    updated_at: str
+    issues: list[dict[str, Any]]
+    changes: list[dict[str, Any]]
+    usage: dict[str, int]
+
+
+class AIRunsView(BaseModel):
+    runs: list[AIRunView]
+
+
+class AIContentChange(BaseModel):
+    command_id: str
+    actor: Literal["ai", "user"]
+    kind: Literal["segments", "speech"]
+    base_editor_revision: int
+    base_extraction_id: str | None
+    reason: str
+    evidence_ids: list[str]
+    before: list[dict[str, Any]]
+    after: list[dict[str, Any]]
+    result: dict[str, Any]
+    created_at: str
+    reverts_command_id: str | None
+
+
+class AIContentChanges(BaseModel):
+    changes: list[AIContentChange]
+
+
+class AIRevertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    command_id: str = Field(min_length=1, max_length=100)
+    expected_editor_revision: int = Field(ge=0, strict=True)
+
+
+class AIRevertResponse(BaseModel):
+    command_id: str
+    kind: Literal["segments", "speech"]
+    applied_revision: int
+    speech_revision: int | None = None

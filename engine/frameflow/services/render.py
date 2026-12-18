@@ -230,6 +230,7 @@ def build_snapshot_body(
     voice_artifact_ids: Sequence[str] | None,
     prepared: PreparedRenderInputs,
     renderer: Mapping[str, str],
+    ai_voice: tuple[Artifact, Sequence[Artifact]] | None = None,
 ) -> RenderSnapshotBody:
     """Read-only dependency check and snapshot body (RevisionConflict | DependenciesStale | NotFound)."""
     source = get_source_video_for_project(conn, source_id, project.id)
@@ -269,15 +270,28 @@ def build_snapshot_body(
             TranslationStatus.context_stale,
         ):
             stale(seg.id)
-        if seg.voice_enabled and seg.review_status == ReviewStatus.needs_review:
+        if (
+            ai_voice is None
+            and seg.voice_enabled
+            and seg.review_status == ReviewStatus.needs_review
+        ):
             stale(seg.id)
 
     report = check_voice_dependencies(conn, source.id)
-    for sid in [*report.missing_segment_ids, *report.overflow_segment_ids]:
+    for sid in (
+        [] if ai_voice is not None else [*report.missing_segment_ids, *report.overflow_segment_ids]
+    ):
         stale(sid)
     pinned_voices: list[PinnedArtifact] = []
     voice_track: PinnedArtifact | None = None
-    if voice_enabled:
+    if ai_voice is not None:
+        track, candidates = ai_voice
+        for artifact in [track, *candidates]:
+            if _ready_in_project(conn, artifact.id, project.id) is None:
+                stale(artifact.id)
+        voice_track = _pin(track)
+        pinned_voices = [_pin(artifact) for artifact in candidates]
+    elif voice_enabled:
         ref = get_voice_track(conn, source.id)
         track = report.voice_track
         if (
