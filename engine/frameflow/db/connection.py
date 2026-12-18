@@ -54,27 +54,47 @@ class Database:
         self.clock = clock or SystemClock()
         self.busy_timeout_ms = busy_timeout_ms
         self._local = threading.local()
-        self._connections: list[sqlite3.Connection] = []
+        # Keep the owning thread with each connection. FastAPI/AnyIO may retire
+        # request-pool threads, but a thread-local value alone does not close its
+        # SQLite connection when that happens.
+        self._connections: list[tuple[threading.Thread, sqlite3.Connection]] = []
         self._lock = threading.Lock()
 
+    def _prune_dead_connections(self) -> None:
+        """Close SQLite connections owned by threads that have exited."""
+        live: list[tuple[threading.Thread, sqlite3.Connection]] = []
+        for owner, conn in self._connections:
+            if owner.is_alive():
+                live.append((owner, conn))
+                continue
+            conn.close()
+        self._connections = live
+
     def connection(self) -> sqlite3.Connection:
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(
-                self.path,
-                timeout=self.busy_timeout_ms / 1000,
-                isolation_level=None,
-                check_same_thread=False,
-            )
-            conn.row_factory = sqlite3.Row
-            conn.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            self._local.conn = conn
-            with self._lock:
-                self._connections.append(conn)
+        with self._lock:
+            # Prune before opening a replacement connection so recovery still
+            # works when the process is already at its FD limit.
+            self._prune_dead_connections()
+            conn = getattr(self._local, "conn", None)
+            if conn is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                conn = sqlite3.connect(
+                    self.path,
+                    timeout=self.busy_timeout_ms / 1000,
+                    isolation_level=None,
+                    check_same_thread=False,
+                )
+                try:
+                    conn.row_factory = sqlite3.Row
+                    conn.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+                    conn.execute("PRAGMA foreign_keys=ON")
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                except BaseException:
+                    conn.close()
+                    raise
+                self._local.conn = conn
+                self._connections.append((threading.current_thread(), conn))
         return cast(sqlite3.Connection, conn)
 
     @contextmanager
@@ -142,7 +162,7 @@ class Database:
 
     def close(self) -> None:
         with self._lock:
-            for conn in self._connections:
+            for _, conn in self._connections:
                 conn.close()
             self._connections.clear()
         self._local = threading.local()

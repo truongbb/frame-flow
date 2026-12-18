@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -68,6 +69,87 @@ def test_concurrent_writers_serialize_without_lock_errors(app_db):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(work, range(2)))
     assert app_db.connection().execute("SELECT n FROM counter").fetchone()[0] == 100
+
+
+def test_dead_request_threads_do_not_accumulate_database_connections(tmp_path):
+    db = Database(tmp_path / "thread-churn.db")
+    try:
+        db.connection().execute("CREATE TABLE probe(n INTEGER)")
+
+        def read_once():
+            with db.read() as conn:
+                conn.execute("SELECT count(*) FROM probe").fetchone()
+            return conn
+
+        completed_connections = []
+        for _ in range(30):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                completed_connections.append(pool.submit(read_once).result())
+
+        # Trigger the pruning pass from the long-lived caller thread. The
+        # completed request threads must not leave one SQLite connection each.
+        db.connection()
+        assert len(db._connections) == 1
+        for conn in completed_connections:
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                conn.execute("SELECT 1")
+    finally:
+        db.close()
+
+
+def test_pruning_keeps_live_thread_transaction_and_connection(app_db):
+    original = app_db.connection()
+    original.execute("CREATE TABLE counter(n INTEGER)")
+    started = threading.Event()
+    release = threading.Event()
+
+    def write():
+        with app_db.transaction() as tx:
+            tx.conn.execute("INSERT INTO counter VALUES(1)")
+            started.set()
+            assert release.wait(5)
+            assert app_db.connection() is tx.conn
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer = pool.submit(write)
+        try:
+            assert started.wait(5)
+            assert app_db.connection() is original
+            assert original.execute("SELECT count(*) FROM counter").fetchone()[0] == 0
+        finally:
+            release.set()
+        writer.result()
+    assert app_db.connection() is original
+    assert original.execute("SELECT count(*) FROM counter").fetchone()[0] == 1
+
+
+def test_failed_connection_initialization_closes_sqlite_handle(tmp_path, monkeypatch):
+    connect = sqlite3.connect
+    opened = []
+
+    class FailingConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if sql == "PRAGMA journal_mode=WAL":
+                raise sqlite3.OperationalError("initialization failed")
+            return super().execute(sql, *args, **kwargs)
+
+    def fail_connect(*args, **kwargs):
+        conn = connect(*args, **kwargs, factory=FailingConnection)
+        opened.append(conn)
+        return conn
+
+    db = Database(tmp_path / "initialization.db")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", fail_connect)
+            with pytest.raises(sqlite3.OperationalError, match="initialization failed"):
+                db.connection()
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            opened[0].execute("SELECT 1")
+        # A failed setup must not publish a broken connection to the thread.
+        assert db.connection().execute("SELECT 1").fetchone()[0] == 1
+    finally:
+        db.close()
 
 
 def test_lock_held_past_timeout_raises_database_busy(tmp_path):
