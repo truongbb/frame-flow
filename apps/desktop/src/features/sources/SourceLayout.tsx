@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { NavLink, Outlet, Link, useParams } from "react-router";
+import { NavLink, Outlet, Link, useLocation, useParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource } from "@/lib/use-resource";
 import { paths } from "@/app/paths";
@@ -36,6 +36,8 @@ function SourceWorkspace() {
   const batchId = source.data?.source.batch_id;
   const batch = useResource(() => batchId ? getBatch(api, project.id, batchId) : Promise.resolve(null), [api, generation, project.id, batchId]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const approving = new URLSearchParams(useLocation().search).get("view") === "approve";
+  const aiMode = !!source.data && source.data.effective_workflow_mode !== "manual";
   const parentSlot = useContext(NavigationSlot);
   const breadcrumbSlot = useContext(BreadcrumbSlot);
   const parentLink = <Link className="breadcrumb-parent" aria-label={batchId ? "Back to batch" : "Back to project"} title={batchId ? "Back to batch" : "Back to project"} to={batchId ? paths.batch(project.id, batchId) : paths.project(project.id)}><Icon name="chevron-left" size={16} /></Link>;
@@ -46,7 +48,8 @@ function SourceWorkspace() {
       <nav className="source-tabs" aria-label="Source work areas">
         <NavLink to={paths.setup(project.id, sourceId)}>Setup</NavLink>
         <NavLink to={paths.extraction(project.id, sourceId)}>Subtitle extraction</NavLink>
-        <NavLink to={paths.editor(project.id, sourceId)}>Editor</NavLink>
+        <NavLink to={paths.editor(project.id, sourceId)} className={({ isActive }) => isActive && !approving ? "active" : ""}>Editor</NavLink>
+        {aiMode && <NavLink to={`${paths.editor(project.id, sourceId)}?view=approve`} className={({ isActive }) => isActive && approving ? "active" : ""}>Duyệt</NavLink>}
         <NavLink to={paths.logs(project.id, sourceId)}>Logs</NavLink>
       </nav>
       <div className="source-workspace-actions" ref={setSlot} />

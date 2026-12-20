@@ -45,6 +45,7 @@ class BuildConfig:
     decision_ref: str
     extras: tuple[str, ...]
     targets: Mapping[str, TargetConfig]
+    lazy_extras: tuple[str, ...] = ()
 
 
 def load_build_config(path: Path) -> BuildConfig:
@@ -73,7 +74,14 @@ def load_build_config(path: Path) -> BuildConfig:
         if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
             raise ValueError(f"Invalid uv_extra_args for {target}")
         targets[target] = TargetConfig(tuple(args))
-    return BuildConfig(cast(Mechanism, mechanism), decision.strip(), tuple(extras), targets)
+    lazy_extras = runtime.get("lazy_extras", [])
+    if not isinstance(lazy_extras, list) or any(not isinstance(extra, str) for extra in lazy_extras):
+        raise ValueError("lazy_extras must be a list of strings")
+    if set(lazy_extras) - ALLOWED_EXTRAS:
+        raise ValueError(f"Unknown lazy_extras: {sorted(set(lazy_extras) - ALLOWED_EXTRAS)}")
+    if set(extras) & set(lazy_extras):
+        raise ValueError("An extra cannot be both bundled and lazy")
+    return BuildConfig(cast(Mechanism, mechanism), decision.strip(), tuple(extras), targets, tuple(lazy_extras))
 
 
 def host_target() -> str:
@@ -293,6 +301,18 @@ def build_runtime(
         venv = build_dir / "venv"
         _run(["uv", "venv", str(venv), "--python", "3.12"], repo_root)
         python = venv / ("Scripts/python.exe" if windows else "bin/python")
+    if config.lazy_extras:
+        optional_dir = runtime / "optional"
+        optional_dir.mkdir(parents=True, exist_ok=True)
+        for extra in config.lazy_extras:
+            lazy_lock = optional_dir / f"{extra}.lock.txt"
+            _run(
+                ["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--extra", extra,
+                 "--format", "requirements-txt", "-o", str(lazy_lock)], repo_root
+            )
+            bad_lazy = check_requirements_hashed(lazy_lock.read_text(encoding="utf-8"))
+            if bad_lazy:
+                raise ValueError(f"Unhashed lazy runtime requirements for {extra}: {bad_lazy}")
     install = [
         "uv",
         "pip",

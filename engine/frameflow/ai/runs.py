@@ -5,14 +5,24 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from frameflow.api.schemas.ai_runs import AIRunCreate, AIRunView
+from frameflow.api.schemas.ai_runs import (
+    AIReviewOutcome,
+    AIRunCreate,
+    AIRunResume,
+    AIRunSummary,
+    AIRunView,
+)
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.db.repositories.workflow import get_source_workflow, set_workflow_blocked
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
+from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
 from frameflow.errors import (
+    AIConfigMissing,
     AttemptFenceRejected,
     InvalidStateTransition,
     NotFound,
@@ -21,8 +31,18 @@ from frameflow.errors import (
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
+    from frameflow.api.schemas.ai_connections import AIConnectionView
 
 LEASE_SECONDS = 30
+# Opt-in that unlocks user-edited cues for a run (spec §5.6). Only user-authored text counts:
+# the video's AI note, the approval note or the Editor AI-tab goal, never AI-written text.
+ALLOW_USER_EDITS_TOKEN = "allow_user_edits"
+
+
+def user_opts_in(*texts: str | None) -> bool:
+    return any(text and ALLOW_USER_EDITS_TOKEN in text for text in texts)
+
+
 TERMINAL = {"completed", "failed", "cancelled"}
 JSON_FIELDS = ("connection_snapshot", "checkpoint", "issues", "changes", "usage")
 
@@ -32,6 +52,8 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     for key in JSON_FIELDS:
         if key in result:
             result[key] = json.loads(result[key])
+    if "checkpoint" in result:
+        result["request_timeout_s"] = result["checkpoint"].get("request_timeout_s")
     return result
 
 
@@ -72,6 +94,60 @@ def check_pins(tx: Transaction, run: dict[str, Any]) -> SourceVideo:
     return source
 
 
+def _active_run(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT id FROM ai_runs WHERE source_id=? "
+        "AND state NOT IN ('completed','failed','cancelled')",
+        (source_id,),
+    ).fetchone()
+
+
+def _insert_run(
+    tx: Transaction,
+    *,
+    source: SourceVideo,
+    connection: AIConnectionView,
+    mode: str,
+    max_turns: int,
+    max_repairs: int,
+    goal: str | None,
+    allow_user_edits: bool,
+) -> str:
+    run_id = new_id()
+    # A run is starting: a stale "AI config missing" flag no longer applies.
+    set_workflow_blocked(tx, source.id, None)
+    tx.conn.execute(
+        """INSERT INTO ai_runs (
+            id, project_id, source_id, connection_id, connection_revision,
+            connection_snapshot, expected_editor_revision, state, step,
+            max_turns, max_repairs, goal, checkpoint, created_at, updated_at, mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            run_id,
+            source.project_id,
+            source.id,
+            connection.id,
+            connection.revision,
+            json.dumps(connection.model_dump(mode="json")),
+            source.editor_revision,
+            max_turns,
+            max_repairs,
+            goal,
+            json.dumps(
+                {
+                    "initial_editor_revision": source.editor_revision,
+                    "initial_extraction_id": source.active_extraction_id,
+                    "allow_user_edits": allow_user_edits,
+                }
+            ),
+            tx.now_iso,
+            tx.now_iso,
+            mode,
+        ),
+    )
+    return run_id
+
+
 def create_run(ctx: AppContext, project_id: str, source_id: str, body: AIRunCreate) -> AIRunView:
     from frameflow.ai.connections import get_connection
 
@@ -83,46 +159,190 @@ def create_run(ctx: AppContext, project_id: str, source_id: str, body: AIRunCrea
                 current_revision=source.editor_revision,
                 current_active_extraction_id=source.active_extraction_id,
             )
-        active = tx.conn.execute(
-            "SELECT id FROM ai_runs WHERE source_id=? "
-            "AND state NOT IN ('completed','failed','cancelled')",
-            (source_id,),
-        ).fetchone()
-        if active:
+        if _active_run(tx.conn, source_id):
             raise InvalidStateTransition("This source already has an active AI run")
-        run_id = new_id()
-        snapshot = connection.model_dump(mode="json")
-        tx.conn.execute(
-            """INSERT INTO ai_runs (
-                id, project_id, source_id, connection_id, connection_revision,
-                connection_snapshot, expected_editor_revision, state, step,
-                max_turns, max_repairs, goal, checkpoint, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?)""",
-            (
-                run_id,
-                project_id,
-                source_id,
-                connection.id,
-                connection.revision,
-                json.dumps(snapshot),
-                source.editor_revision,
-                body.max_turns,
-                body.max_repairs,
-                body.goal,
-                json.dumps(
-                    {
-                        "initial_editor_revision": source.editor_revision,
-                        "initial_extraction_id": source.active_extraction_id,
-                    }
-                ),
-                tx.now_iso,
-                tx.now_iso,
-            ),
+        run_id = _insert_run(
+            tx,
+            source=source,
+            connection=connection,
+            mode=body.mode,
+            max_turns=body.max_turns,
+            max_repairs=body.max_repairs,
+            goal=body.goal,
+            allow_user_edits=user_opts_in(body.goal),  # typed by the user in the AI tab
         )
     return get_run(ctx, project_id, run_id)
 
 
-_VIEW_COLUMNS = ", ".join(AIRunView.model_fields)
+def start_mode_run(
+    tx: Transaction,
+    *,
+    source: SourceVideo,
+    mode: WorkflowMode,
+    settings: WorkflowSettings,
+    note: str | None,
+    allow_user_edits: bool | None = None,
+) -> str | None:
+    """Queue an AI run for a workflow mode; None when the source already has an active run.
+
+    ``note`` is the user's AI note unless the caller composed it; then the caller passes
+    ``allow_user_edits`` computed from the user-authored parts only.
+    """
+    from frameflow.ai.connections import get_connection_in
+
+    if mode not in (WorkflowMode.ai_review, WorkflowMode.ai_auto):
+        raise ValueError(f"Workflow mode {mode!r} does not start an AI run")
+    # An active run makes a repeated start a no-op, even if the connection was removed since.
+    if _active_run(tx.conn, source.id):
+        return None
+    if not settings.ai_connection_id:
+        raise AIConfigMissing("Choose an AI connection in workflow settings first")
+    try:
+        connection = get_connection_in(tx.conn, settings.ai_connection_id)
+    except (NotFound, ValueError) as exc:
+        raise AIConfigMissing("The workflow AI connection was removed or is invalid") from exc
+    return _insert_run(
+        tx,
+        source=source,
+        connection=connection,
+        mode=WorkflowMode(mode).value,
+        max_turns=settings.max_turns,
+        max_repairs=settings.max_repairs,
+        goal=note or None,
+        allow_user_edits=user_opts_in(note) if allow_user_edits is None else allow_user_edits,
+    )
+
+
+_GOAL_LIMIT = 3000
+
+
+def run_summary(ctx: AppContext, project_id: str, run_id: str) -> AIRunSummary:
+    """Read-only recap of a run: latest review per scope, distinct cues changed, translated, voice."""
+    conn = ctx.db.connection()
+    run = _scoped(conn, project_id, run_id)
+    latest: dict[str, AIReviewOutcome] = {}
+    for row in conn.execute(
+        "SELECT kind, report_json FROM ai_quality_reports WHERE run_id=? "
+        "ORDER BY created_at, rowid",
+        (run_id,),
+    ):
+        report = json.loads(row["report_json"])
+        latest[row["kind"]] = AIReviewOutcome(
+            scope=row["kind"], outcome=report["status"], summary=str(report.get("summary", ""))
+        )
+    touched: set[str] = set()
+    for row in conn.execute(
+        "SELECT before_value, after_value FROM ai_content_revisions "
+        "WHERE run_id=? AND kind='segments'",
+        (run_id,),
+    ):
+        for value in (row["before_value"], row["after_value"]):
+            for item in json.loads(value) or []:
+                if isinstance(item, dict) and item.get("id"):
+                    touched.add(str(item["id"]))
+    source = _source(conn, project_id, run["source_id"])
+    translated = conn.execute(
+        "SELECT COUNT(*) FROM segments WHERE source_video_id=? AND extraction_id IS ? "
+        "AND deleted_at IS NULL AND TRIM(COALESCE(translated_text, '')) <> ''",
+        (source.id, source.active_extraction_id),
+    ).fetchone()[0]
+    voice = source.localization_settings.voice if source.localization_settings else None
+    voice_chosen = None
+    if voice is not None and voice.reference_artifact_id:
+        art = conn.execute(
+            "SELECT path FROM artifacts WHERE id=?", (voice.reference_artifact_id,)
+        ).fetchone()
+        voice_chosen = Path(art["path"]).name if art else voice.reference_artifact_id
+    return AIRunSummary(
+        reviews=list(latest.values()),
+        cues_changed=len(touched),
+        cues_translated=translated,
+        voice_chosen=voice_chosen,
+    )
+
+
+def latest_ai_run(rows: list[AIRunView]) -> AIRunView | None:
+    """The newest run in an AI workflow mode (rows are newest first)."""
+    return next((r for r in rows if r.mode != "manual_tab"), None)
+
+
+def _continue_note(
+    ctx: AppContext,
+    project_id: str,
+    last: AIRunView,
+    note: str | None,
+    workflow_note: str | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Goal of a continued run and the user-authored text it actually contains.
+
+    Order: the approval note the user just typed, open issues, a recap of the previous run,
+    then the video's AI note. Only the video note is trimmed to fit the goal limit (the
+    issues are cut only if the first three alone exceed it), so the newest instructions
+    always reach the model.
+    """
+    approval = note.strip() if note and note.strip() else ""
+    reviews = ", ".join(
+        f"{r.scope}={r.outcome}" for r in run_summary(ctx, project_id, last.id).reviews
+    )
+    recap = f"Previous run: state={last.state}, step={last.step}"
+    if reviews:
+        recap += f", reviews: {reviews}"
+    issues = ""
+    if last.issues:
+        lines = [
+            "; ".join(f"{k}: {v}" for k, v in issue.items() if v not in (None, ""))
+            for issue in last.issues
+        ]
+        issues = "Open issues from the previous run:\n- " + "\n- ".join(lines)
+    sep = "\n\n"
+    fixed_without_issues = sep.join(p for p in (approval, recap) if p)
+    if issues:
+        room = _GOAL_LIMIT - len(fixed_without_issues) - len(sep)
+        issues = issues[: max(room, 0)].rstrip()
+    head = sep.join(p for p in (approval, issues, recap) if p)
+    video = (workflow_note or "").strip()
+    if video:
+        prefix = sep + "Video note: "
+        room = _GOAL_LIMIT - len(head) - len(prefix)
+        video = video[: max(room, 0)].rstrip()
+    goal = head + (prefix + video if video else "")
+    return goal[:_GOAL_LIMIT], tuple(t for t in (approval, video) if t)
+
+
+def continue_run(ctx: AppContext, project_id: str, source_id: str, note: str | None) -> AIRunView:
+    """Start a new run in the last run's AI mode, carrying the note, open issues and summary."""
+    from frameflow.db.repositories.workflow import get_workflow_settings
+
+    with ctx.db.transaction() as tx:
+        source = _source(tx.conn, project_id, source_id)
+        if _active_run(tx.conn, source_id):
+            raise InvalidStateTransition("This source already has an active AI run")
+        last = latest_ai_run(list_runs(ctx, project_id, source_id))
+        if last is None:
+            raise InvalidStateTransition("There is no previous AI run to continue")
+        mode = WorkflowMode(last.mode)
+        _, workflow_note = get_source_workflow(tx.conn, source.id)
+        goal, user_texts = _continue_note(ctx, project_id, last, note, workflow_note)
+        run_id = start_mode_run(
+            tx,
+            source=source,
+            mode=mode,
+            settings=get_workflow_settings(tx.conn),
+            note=goal,
+            # Only user-authored text the model actually receives can opt in.
+            allow_user_edits=user_opts_in(*user_texts),
+        )
+        if run_id is None:
+            raise InvalidStateTransition("This source already has an active AI run")
+    return get_run(ctx, project_id, run_id)
+
+
+_VIEW_COLUMNS = ", ".join(
+    "json_extract(checkpoint, '$.request_timeout_s') AS request_timeout_s"
+    if field == "request_timeout_s"
+    else field
+    for field in AIRunView.model_fields
+)
 
 
 def list_runs(ctx: AppContext, project_id: str, source_id: str) -> list[AIRunView]:
@@ -163,22 +383,62 @@ def cancel_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
         return AIRunView.model_validate(_scoped(tx.conn, project_id, run_id))
 
 
-def resume_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
+def resume_run(
+    ctx: AppContext, project_id: str, run_id: str, body: AIRunResume | None = None
+) -> AIRunView:
+    from frameflow.ai.prompts import BATCH_GUIDANCE
+
     with ctx.db.transaction() as tx:
         run = _scoped(tx.conn, project_id, run_id)
         if run["state"] not in {"waiting_auth", "waiting_quota", "waiting_review"}:
             raise InvalidStateTransition("This AI run is not paused")
         check_pins(tx, run)
-        if run["step"] in {"request_unknown", "tool_unknown"}:
+        retry_model = run["step"] == "request_unknown" and body and body.retry_model_request
+        if run["step"] == "tool_unknown" or (run["step"] == "request_unknown" and not retry_model):
             raise InvalidStateTransition(
                 "The previous operation has an unknown outcome. Cancel this run to start again."
             )
-        if run["step"] == "review_required" and run["turn_count"] >= run["max_turns"]:
-            raise InvalidStateTransition("The AI run exhausted its turn limit")
-        step = "gate" if run["state"] == "waiting_review" else run["step"]
+        max_turns = body.max_turns if body and body.max_turns is not None else run["max_turns"]
+        if max_turns < run["max_turns"]:
+            raise InvalidStateTransition("Cannot decrease this run's turn limit")
+        if run["turn_count"] >= max_turns:
+            raise InvalidStateTransition("Increase the maximum turns to resume this AI run")
+        max_repairs = (
+            body.max_repairs if body and body.max_repairs is not None else run["max_repairs"]
+        )
+        if max_repairs < run["max_repairs"]:
+            raise InvalidStateTransition("Cannot decrease this run's repair limit")
+        exhausted = run["turn_count"] >= run["max_turns"]
+        checkpoint = run["checkpoint"]
+        if body and body.request_timeout_s is not None:
+            checkpoint["request_timeout_s"] = body.request_timeout_s
+        checkpoint.setdefault("messages", []).append(
+            {
+                "role": "user",
+                "content": (
+                    f"Resume this existing run at turn {run['turn_count']} of {max_turns}. "
+                    "Keep all saved subtitles, speech plans, audio, evidence and completed work. "
+                    "Continue from the current checkpoint; do not restart completed stages. "
+                    + BATCH_GUIDANCE
+                ),
+            }
+        )
+        if exhausted or run["state"] == "waiting_review":
+            checkpoint.pop("repair_signature", None)
+        step = run["step"]
+        if exhausted or retry_model or run["state"] == "waiting_review":
+            step = "request"
         tx.conn.execute(
-            "UPDATE ai_runs SET state='queued', step=?, error_detail=NULL, updated_at=? WHERE id=?",
-            (step, tx.now_iso, run_id),
+            "UPDATE ai_runs SET state='queued', step=?, max_turns=?, max_repairs=?, "
+            "checkpoint=?, error_detail=NULL, updated_at=? WHERE id=?",
+            (
+                step,
+                max_turns,
+                max_repairs,
+                json.dumps(checkpoint, ensure_ascii=False),
+                tx.now_iso,
+                run_id,
+            ),
         )
         return AIRunView.model_validate(_scoped(tx.conn, project_id, run_id))
 

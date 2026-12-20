@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import math
 import os
+import wave
 from collections.abc import Callable
 from pathlib import Path
+
+import numpy as np
 
 from frameflow.jobs.handlers import CancelToken
 from frameflow.media.extraction.backends import AsrCue, DevicePreference, UsedModel
@@ -38,8 +41,10 @@ class FasterWhisperBackend:
         cancel: CancelToken,
         progress: Callable[[float], None],
     ) -> list[AsrCue]:
+        # Hand over decoded samples: faster-whisper's own file decoder calls PyAV with an
+        # argument newer PyAV releases removed, which fails every ASR job.
         segments, info = self._model.transcribe(
-            str(wav_16k_mono), language=language, vad_filter=True
+            _read_16k_mono(wav_16k_mono), language=language, vad_filter=True
         )
         duration = max(float(getattr(info, "duration", 0.0) or 0.0), 1e-6)
         cues: list[AsrCue] = []
@@ -51,6 +56,18 @@ class FasterWhisperBackend:
             )
             progress(min(1.0, float(seg.end) / duration))
         return cues
+
+
+def _read_16k_mono(path: Path) -> np.ndarray:
+    """The 16 kHz mono PCM16 WAV the extraction step writes, as float32 samples in [-1, 1]."""
+    with wave.open(str(path), "rb") as w:
+        if w.getnchannels() != 1 or w.getframerate() != 16000 or w.getsampwidth() != 2:
+            raise ValueError(
+                f"ASR input must be 16 kHz mono 16-bit PCM, got {w.getframerate()} Hz, "
+                f"{w.getnchannels()} channel(s), {8 * w.getsampwidth()}-bit"
+            )
+        frames = w.readframes(w.getnframes())
+    return np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def create_faster_whisper(

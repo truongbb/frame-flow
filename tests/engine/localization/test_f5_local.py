@@ -19,6 +19,7 @@ from frameflow.domain.preset import FittingOptions, VoiceSettings
 from frameflow.domain.types import new_id
 from frameflow.errors import (
     ArtifactMissing,
+    AssetInvalid,
     LocalModelMissing,
     LocalProviderUnavailable,
     ModelNotInstalled,
@@ -348,6 +349,27 @@ def test_other_engine_failures_are_tts_local_failed(tmp_path, f5, caplog):
     with pytest.raises(TtsLocalFailed, match=r"loading the voice model \(ValueError\)"):
         tts_f5.F5Synthesizer(_config()).synthesize(_request(tmp_path, "Một."), idempotency_key=None)
     assert any(record.exc_info is not None for record in caplog.records)
+
+
+def test_f5_refuses_reference_over_15s_before_inference(tmp_path, f5):
+    synth = tts_f5.F5Synthesizer(_config())
+    request = _request(tmp_path, "Một.", data=ref_wav(16.0))
+    with pytest.raises(AssetInvalid, match="3 to 15 seconds"):
+        synth.synthesize(request, idempotency_key=None)
+    assert not [e for e in f5.log if e[0] in ("ref", "chunk")]
+
+
+def test_f5_refuses_reference_under_3s_before_inference(tmp_path, f5):
+    request = _request(tmp_path, "Một.", data=ref_wav(2.0))
+    with pytest.raises(AssetInvalid):
+        tts_f5.F5Synthesizer(_config()).synthesize(request, idempotency_key=None)
+    assert not [e for e in f5.log if e[0] in ("ref", "chunk")]
+
+
+def test_f5_accepts_reference_at_the_15s_limit(tmp_path, f5):
+    request = _request(tmp_path, "Một.", data=ref_wav(15.0))
+    tts_f5.F5Synthesizer(_config()).synthesize(request, idempotency_key=None)
+    assert any(e[0] == "chunk" for e in f5.log)
 
 
 def test_missing_model_extra_or_reference(tmp_path, f5):

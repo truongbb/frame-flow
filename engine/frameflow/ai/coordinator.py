@@ -19,6 +19,21 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 _MAX_CALLS_PER_TURN = 8
 _MAX_MEDIA_PER_TURN = 14_000_000
+_EVIDENCE_TOOLS = {"get_frames", "get_audio_excerpt"}
+
+
+def _repeated_evidence(messages: list[dict[str, Any]]) -> bool:
+    seen: set[str] = set()
+    repeats = 0
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        calls = message.get("tool_calls") or []
+        keys = {json.dumps([c["name"], c["arguments"]], sort_keys=True) for c in calls}
+        only_evidence = bool(calls) and all(c["name"] in _EVIDENCE_TOOLS for c in calls)
+        repeats = repeats + 1 if only_evidence and keys <= seen else 0
+        seen.update(keys)
+    return repeats >= 2
 
 
 def _accumulate_usage(totals: dict[str, Any], usage: dict[str, Any]) -> dict[str, Any]:
@@ -89,14 +104,39 @@ class AICoordinator:
             tool_definitions = self.definitions
 
         checkpoint = run["checkpoint"]
-        definitions = tool_definitions()
-        self._checkpoint(run, step="request_inflight", turn_count=run["turn_count"] + 1)
+        # The default definitions are per run mode; injected test definitions take no mode.
+        definitions = (
+            tool_definitions(run.get("mode") or "manual_tab")
+            if self.definitions is None
+            else tool_definitions()
+        )
+        checkpoint["evidence_loop_blocked"] = _repeated_evidence(checkpoint["messages"])
+        if checkpoint["evidence_loop_blocked"]:
+            definitions = [d for d in definitions if d["name"] not in _EVIDENCE_TOOLS]
+            checkpoint["messages"].append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Repeated requests for the same evidence made no content progress. "
+                        "Source frame/audio fetching is disabled for this turn. Use the evidence "
+                        "already supplied to save supported findings/corrections in a batch, or "
+                        "request_review explaining what cannot be interpreted. Do not fabricate "
+                        "observations or pass reviews without evidence."
+                    ),
+                }
+            )
+        self._checkpoint(
+            run, step="request_inflight", turn_count=run["turn_count"] + 1, checkpoint=checkpoint
+        )
+        request_options = {"expected_revision": run["connection_revision"]}
+        if checkpoint.get("request_timeout_s") is not None:
+            request_options["timeout_s"] = checkpoint["request_timeout_s"]
         result = generate_turn(
             self.ctx,
             run["connection_id"],
             checkpoint["messages"],
             definitions,
-            expected_revision=run["connection_revision"],
+            **request_options,
         )
         messages = checkpoint["messages"]
         # Media is consumed by one model turn and discarded from prior messages.
@@ -105,16 +145,11 @@ class AICoordinator:
                 message["content"] = [
                     block for block in message["content"] if block.get("type") == "text"
                 ] or "[Previously submitted media]"
-        if len(result.tool_calls) > _MAX_CALLS_PER_TURN:
-            self._pause(
-                run,
-                "The model returned too many tools for one turn.",
-                step="review_required",
-                usage=_accumulate_usage(run["usage"], result.usage),
-            )
-            return
         checkpoint["messages"].append(result.assistant_message)
-        checkpoint["calls"] = result.tool_calls
+        # Run the first calls; the rest get a "deferred" result so the model can re-issue them
+        # next turn instead of the whole response (and its paid turn) being discarded.
+        checkpoint["calls"] = result.tool_calls[:_MAX_CALLS_PER_TURN]
+        checkpoint["deferred_calls"] = result.tool_calls[_MAX_CALLS_PER_TURN:]
         checkpoint["call_index"] = 0
         checkpoint["media_messages"] = []
         checkpoint["tool_failures"] = []
@@ -151,7 +186,21 @@ class AICoordinator:
         call = checkpoint["calls"][index]
         command_id = runs.command_id_for(run)
         self._checkpoint(run, step="tool_inflight")
-        result = self._dispatch(dict(run, command_id=command_id), call["name"], call["arguments"])
+        if checkpoint.get("evidence_loop_blocked") and call["name"] in _EVIDENCE_TOOLS:
+            result = {
+                "status": "waiting_review",
+                "issues": [
+                    {
+                        "type": "repeated_evidence",
+                        "detail": "The model repeatedly requested the same evidence without saving "
+                        "findings. Existing results are kept; review media support before resuming.",
+                    }
+                ],
+            }
+        else:
+            result = self._dispatch(
+                dict(run, command_id=command_id), call["name"], call["arguments"]
+            )
         status = result["status"]
         if status == "waiting_job":
             job_id = result["job_id"]
@@ -235,6 +284,21 @@ class AICoordinator:
         more = checkpoint["call_index"] < len(checkpoint["calls"])
         next_step = "tool"
         if not more:
+            for deferred in checkpoint.pop("deferred_calls", None) or []:
+                checkpoint["messages"].append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": deferred["id"],
+                        "name": deferred["name"],
+                        "content": json.dumps(
+                            {
+                                "status": "skipped",
+                                "reason": f"Not executed: at most {_MAX_CALLS_PER_TURN} tool "
+                                "calls run per turn. Request it again next turn if still needed.",
+                            }
+                        ),
+                    }
+                )
             checkpoint["messages"].extend(checkpoint.pop("media_messages"))
             if checkpoint["tool_failures"]:
                 next_step = "repair"
@@ -370,6 +434,11 @@ class AICoordinator:
         heartbeat.start()
         try:
             with self.ctx.db.transaction() as tx:
+                if run["step"] == "tool" and run["job_id"]:
+                    from frameflow.ai.setup_tools import adopt_extraction_revision
+
+                    # A finished run_extraction job activated its result (revision +1).
+                    adopt_extraction_revision(tx, run, job_id=run["job_id"])
                 runs.assert_run_write(tx, run)
             step = run["step"]
             if step == "repair":

@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 
 from frameflow.ai import media_bridge as media
-from frameflow.ai.prompts import WORKFLOW_PROMPT
+from frameflow.ai import setup_tools as setup
+from frameflow.ai.prompts import workflow_prompt
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.errors import FrameFlowError, ValidationFailed
 
@@ -23,7 +24,115 @@ def _definition(name, description, properties=None, required=None):
     }
 
 
-def tool_definitions() -> list[dict]:
+_BOX = {
+    "type": "object",
+    "description": "Normalized frame box (0-1): x, y, width, height.",
+    "properties": {k: {"type": "number"} for k in ("x", "y", "width", "height")},
+    "required": ["x", "y", "width", "height"],
+    "additionalProperties": False,
+}
+
+
+def _setup_definitions() -> list[dict]:
+    return [
+        _definition(
+            "run_extraction",
+            "Create subtitles from the video with OCR (burned-in text), ASR (speech) or hybrid. "
+            "Returns a child job. The new set becomes active unless the user edited cues; then "
+            "the run pauses for the user to approve it. OCR/hybrid need the subtitle region.",
+            {"mode": {"type": "string", "enum": list(setup.EXTRACTION_MODES)}, "region": _BOX},
+            ["mode"],
+        ),
+        _definition(
+            "run_separation",
+            "Separate background music from voices (child job) to keep the original music. "
+            "When it is ready, music_mode sets how the mix uses the stems: background_only "
+            "(default: drop the original voices, keep music) or background_plus_vocals.",
+            {"music_mode": {"type": "string", "enum": list(setup.SEPARATION_MUSIC_MODES)}},
+        ),
+        _definition(
+            "list_voice_references",
+            "List library reference voices (3-15 s) with duration, transcript and preset name.",
+        ),
+        _definition(
+            "select_voice_reference",
+            "Use a library voice for this video's F5 TTS (copied into the project).",
+            {"asset_id": {"type": "string"}},
+            ["asset_id"],
+        ),
+        _definition(
+            "set_subtitle_layout",
+            "Set the subtitle box, style fields (merged into the current style) and masks for "
+            "static logos or watermarks. Extraction already puts the box on the main caption "
+            "region: every Vietnamese line shows there and only that region is blurred while "
+            "captions show; captions elsewhere are left visible. When captions were detected "
+            "the box stays on that region whatever subtitle_box says. User masks are kept; this call's masks replace the ones an earlier "
+            "AI call added.",
+            {
+                "subtitle_box": _BOX,
+                "masks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "rect": _BOX,
+                            "mode": {"type": "string", "enum": ["blur", "solid"]},
+                            "blur_radius": {"type": "integer", "minimum": 1, "maximum": 100},
+                            "fill_rgba": {"type": "string", "description": "#RRGGBBAA"},
+                        },
+                        "required": ["rect", "mode"],
+                        "additionalProperties": False,
+                    },
+                },
+                "style": {
+                    "type": "object",
+                    "description": "SubtitleStyle fields, e.g. font_size_px, primary_color "
+                    "(#RRGGBBAA), outline_px, alignment (1-9), margin_vertical_px.",
+                },
+                "reason": {"type": "string"},
+            },
+            ["subtitle_box", "masks", "style", "reason"],
+        ),
+    ]
+
+
+_MODE_EXTRAS = {
+    "manual_tab": (),
+    "ai_review": ("run_separation", "set_subtitle_layout"),
+    "ai_auto": (
+        "run_extraction",
+        "run_separation",
+        "list_voice_references",
+        "select_voice_reference",
+        "set_subtitle_layout",
+    ),
+}
+
+
+def tool_definitions(mode: str = "manual_tab") -> list[dict]:
+    """Per-mode tool set. AI modes stop at an approved preview, so they never get render_final."""
+    if mode not in _MODE_EXTRAS:
+        raise ValueError(f"Unknown AI run mode {mode!r}")
+    base = _base_definitions()
+    if mode == "manual_tab":
+        return base
+    extras = [d for d in _setup_definitions() if d["name"] in _MODE_EXTRAS[mode]]
+    if mode != "ai_auto":
+        # Only AI auto chooses the mix; AI review keeps the user's audio setup.
+        extras = [_without_music_mode(d) if d["name"] == "run_separation" else d for d in extras]
+    base = [d for d in base if d["name"] != "render_final"]
+    tail = [d for d in base if d["name"] in ("request_review", "finish_run")]
+    return [d for d in base if d not in tail] + extras + tail
+
+
+def _without_music_mode(definition: dict) -> dict:
+    properties = {
+        k: v for k, v in definition["parameters"]["properties"].items() if k != "music_mode"
+    }
+    return {**definition, "parameters": {**definition["parameters"], "properties": properties}}
+
+
+def _base_definitions() -> list[dict]:
     string = {"type": "string"}
     strings = {"type": "array", "items": string}
     timestamp = {"type": "integer", "minimum": 0}
@@ -59,7 +168,8 @@ def tool_definitions() -> list[dict]:
         _definition(
             "apply_segment_changes",
             "Correct source text, translate, create/split/merge subtitle cues. "
-            "Commands follow editor schema; patch/split/delete use id; create uses draft_id.",
+            "Commands follow editor schema; patch/split/delete use id; create uses a unique "
+            "draft_id of the form draft:<name> (letters, digits, - or _).",
             {
                 "commands": {"type": "array", "items": {"type": "object"}},
                 "reason": string,
@@ -111,7 +221,9 @@ def tool_definitions() -> list[dict]:
             "record_review",
             "Record findings AFTER inspecting actual evidence. "
             "Audio review subject_id is candidate ID; preview/final subject_id is rendered artifact ID. "
-            "Source/translation subject_id can be omitted. Never claim unobserved quality.",
+            "Source/translation subject_id can be omitted. Never claim unobserved quality. "
+            "For outcome pass, findings may only contain fixes already applied, each with "
+            '"status": "resolved".',
             {
                 "scope": {
                     "type": "string",
@@ -191,7 +303,7 @@ def source_context(ctx, run) -> dict:
         "command_schema": {
             "create": {
                 "op": "create",
-                "draft_id": "unique draft token",
+                "draft_id": "draft:new-1",
                 "start_ms": 0,
                 "end_ms": 1000,
                 "source_text": "...",
@@ -203,15 +315,23 @@ def source_context(ctx, run) -> dict:
     }
 
 
+_AI_MODES = ("ai_review", "ai_auto")
+_DEFAULT_GOALS = {
+    "manual_tab": "Localize, repair, render and review the final video.",
+    "ai_review": "Review and repair the draft localization, then approve a preview.",
+    "ai_auto": "Prepare the source, localize it and approve a preview.",
+}
+
+
 def initial_context(ctx, run: dict) -> list[dict]:
+    mode = run.get("mode") or "manual_tab"
     return [
-        {"role": "system", "content": WORKFLOW_PROMPT},
+        {"role": "system", "content": workflow_prompt(mode)},
         {
             "role": "user",
             "content": json.dumps(
                 {
-                    "goal": run.get("goal")
-                    or "Localize, repair, render and review the final video.",
+                    "goal": run.get("goal") or _DEFAULT_GOALS[mode],
                     "source": source_context(ctx, run),
                     "limits": {"max_turns": run["max_turns"], "max_repairs": run["max_repairs"]},
                 },
@@ -270,8 +390,22 @@ def record_review(
             .execute("SELECT * FROM ai_evidence WHERE id=? AND run_id=?", (eid, run["id"]))
             .fetchone()
         )
-        if row is None or row["editor_revision"] != run["expected_editor_revision"]:
+        if row is None:
             raise ValidationFailed("Review evidence is missing, stale or outside this run")
+        if row["editor_revision"] != run["expected_editor_revision"]:
+            refresh = (
+                "get_frames and get_audio_excerpt for the current source"
+                if scope in ("source", "translation")
+                else "get_audio_excerpt for the current candidate"
+                if scope == "audio"
+                else "inspect_preview for the current rendered output"
+            )
+            raise ValidationFailed(
+                f"Review evidence is stale (revision {row['editor_revision']}; current "
+                f"{run['expected_editor_revision']}). Call {refresh}, inspect the returned "
+                "media in the next model turn, then record_review with the NEW evidence IDs. "
+                "Do not retry these stale IDs. Saved subtitles and speech plans are retained."
+            )
         if scope not in ("source", "translation") and row["speech_revision"] != speech["revision"]:
             raise ValidationFailed("Review evidence belongs to a different speech plan")
         metadata = json.loads(row["metadata_json"])
@@ -315,8 +449,14 @@ def record_review(
             r["kind"] == "audio" and m.get("input_artifact_id") == subject_id for r, m in evidence
         ):
             raise ValidationFailed("Preview/final review requires the rendered mixed audio")
-    if findings and outcome == "pass":
-        raise ValidationFailed("Resolve findings before recording a passing review")
+    open_findings = [
+        f for f in findings if not (isinstance(f, dict) and f.get("status") == "resolved")
+    ]
+    if open_findings and outcome == "pass":
+        raise ValidationFailed(
+            "A passing review may only list findings already fixed, each marked "
+            '"status": "resolved". Fix the open findings first, or record outcome "fail".'
+        )
     report = {
         "status": outcome,
         "scope": scope,
@@ -344,7 +484,7 @@ def record_review(
     return {
         "status": "ok" if outcome == "pass" else "error",
         "report": report,
-        "issues": findings
+        "issues": open_findings
         or ([] if outcome == "pass" else [{"type": f"{scope}_review", "detail": summary}]),
     }
 
@@ -437,13 +577,27 @@ def readiness(ctx, run, *, include_preview=False, include_final=False) -> dict:
 
 
 def check_completion(ctx, run: dict) -> dict:
-    return readiness(ctx, run, include_preview=True, include_final=True)
+    return readiness(ctx, run, include_preview=True, include_final=run.get("mode") not in _AI_MODES)
 
 
-def _update_render(ctx, run, render_spec: dict, reason: str):
+def _update_render(
+    ctx,
+    run,
+    render_spec: dict,
+    reason: str,
+    *,
+    allow_create: bool = False,
+    allow_music_mode: bool = False,
+):
     from frameflow.ai.content import assert_run_write
     from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
-    from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
+    from frameflow.domain.render import (
+        RenderSpec,
+        RenderSpecValue,
+        default_render_spec_value,
+        normalize_subtitle_box_masks,
+    )
+    from frameflow.domain.types import new_id
     from frameflow.services.editor.save import validate_render_spec_assets
     from pydantic import ValidationError
 
@@ -457,12 +611,18 @@ def _update_render(ctx, run, render_spec: dict, reason: str):
     with ctx.db.transaction() as tx:
         source = assert_run_write(tx, run)
         prior = get_render_spec(tx.conn, source.id)
-        if prior is None:
+        if prior is None and not allow_create:
             raise ValidationFailed("Save the video's render setup first")
+        base = prior.value if prior is not None else default_render_spec_value()
+        audio = (
+            value.audio.model_copy(update={"music_mode": base.audio.music_mode})
+            if allow_music_mode
+            else value.audio
+        )
         if (
-            value.transform != prior.value.transform
-            or value.watermarks != prior.value.watermarks
-            or value.audio != prior.value.audio
+            value.transform != base.transform
+            or value.watermarks != base.watermarks
+            or audio != base.audio
         ):
             raise ValidationFailed(
                 "AI may adjust subtitles/masks; preserve user transform, logos and audio setup"
@@ -470,12 +630,13 @@ def _update_render(ctx, run, render_spec: dict, reason: str):
         validate_render_spec_assets(tx.conn, project_id=run["project_id"], spec=value)
         # Same editor revision is intentional: immutable snapshots pin full render spec and
         # reviews are invalidated explicitly on this change, without invalidating raw TTS.
+        # The repository requires the spec revision to equal the editor revision.
         upsert_render_spec(
             tx,
             RenderSpec(
-                id=prior.id,
+                id=prior.id if prior is not None else new_id(),
                 source_video_id=source.id,
-                revision=prior.revision + 1,
+                revision=source.editor_revision,
                 value=value,
                 updated_at=tx.now_iso,
             ),
@@ -484,14 +645,14 @@ def _update_render(ctx, run, render_spec: dict, reason: str):
             "DELETE FROM ai_quality_reports WHERE run_id=? AND kind IN ('preview','final')",
             (run["id"],),
         )
-    return {"status": "ok", "render_spec_revision": prior.revision + 1, "reason": reason}
+    return {"status": "ok", "render_spec_revision": source.editor_revision, "reason": reason}
 
 
 def dispatch_tool(ctx, run: dict, name: str, arguments: dict) -> dict:
     """Never trust model-provided project/run identifiers or filesystem paths."""
     from frameflow.ai.content import apply_segment_changes, save_speech_plan
 
-    known = {t["name"]: t for t in tool_definitions()}
+    known = {t["name"]: t for t in tool_definitions(run.get("mode") or "manual_tab")}
     if name not in known or not isinstance(arguments, dict):
         return {
             "status": "error",
@@ -504,7 +665,18 @@ def dispatch_tool(ctx, run: dict, name: str, arguments: dict) -> dict:
             "issues": [{"type": "invalid_arguments", "detail": "Follow the tool argument schema."}],
         }
     try:
+        if name == "run_extraction":
+            # Scopes itself: on re-entry it first adopts the extract job's own revision bump.
+            return setup.run_extraction(ctx, run, **arguments)
         media.scoped_source(ctx, run)
+        if name == "run_separation":
+            return setup.run_separation(ctx, run, **arguments)
+        if name == "list_voice_references":
+            return setup.list_voice_references(ctx, run)
+        if name == "select_voice_reference":
+            return setup.select_voice_reference(ctx, run, **arguments)
+        if name == "set_subtitle_layout":
+            return setup.set_subtitle_layout(ctx, run, **arguments)
         if name == "get_source_context":
             return source_context(ctx, run)
         if name == "get_frames":
@@ -534,7 +706,7 @@ def dispatch_tool(ctx, run: dict, name: str, arguments: dict) -> dict:
         if name == "get_quality_report":
             return {
                 "status": "ok",
-                "report": readiness(ctx, run, include_preview=True, include_final=True),
+                "report": check_completion(ctx, run),
             }
         if name == "update_render_spec":
             return _update_render(ctx, run, **arguments)

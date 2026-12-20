@@ -8,7 +8,10 @@ from frameflow.api.schemas.ai_runs import (
     AIContentChanges,
     AIRevertRequest,
     AIRevertResponse,
+    AIRunContinue,
     AIRunCreate,
+    AIRunResume,
+    AIRunSummary,
     AIRunsView,
     AIRunView,
 )
@@ -28,14 +31,28 @@ def create_ai_run(
     return runs.create_run(ctx, project.id, source_id, body)
 
 
+@router.post("/sources/{source_id}/ai-runs/continue", status_code=201)
+def continue_ai_run(
+    source_id: str, body: AIRunContinue, project: ProjectDep, ctx: ContextDep
+) -> AIRunView:
+    return runs.continue_run(ctx, project.id, source_id, body.note)
+
+
+@router.get("/ai-runs/{run_id}/summary")
+def get_ai_run_summary(run_id: str, project: ProjectDep, ctx: ContextDep) -> AIRunSummary:
+    return runs.run_summary(ctx, project.id, run_id)
+
+
 @router.get("/ai-runs/{run_id}")
 def get_ai_run(run_id: str, project: ProjectDep, ctx: ContextDep) -> AIRunView:
     return runs.get_run(ctx, project.id, run_id)
 
 
 @router.post("/ai-runs/{run_id}/resume")
-def resume_ai_run(run_id: str, project: ProjectDep, ctx: ContextDep) -> AIRunView:
-    return runs.resume_run(ctx, project.id, run_id)
+def resume_ai_run(
+    run_id: str, project: ProjectDep, ctx: ContextDep, body: AIRunResume | None = None
+) -> AIRunView:
+    return runs.resume_run(ctx, project.id, run_id, body)
 
 
 @router.post("/ai-runs/{run_id}/cancel")

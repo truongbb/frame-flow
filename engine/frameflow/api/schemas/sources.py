@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from frameflow.api.schemas.batches import SourceReviewModel
 from frameflow.api.schemas.common import ApiModel
 from frameflow.api.schemas.jobs import JobView
@@ -7,7 +9,8 @@ from frameflow.domain.enums import ExtractionStatusField, JobStateField
 from frameflow.domain.extraction import Extraction, ExtractionConfig
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
-from frameflow.services.source_view import SetupStatus, SourceSummary
+from frameflow.domain.workflow import WorkflowModeField
+from frameflow.services.source_view import SetupStatus, SourceSummary, WorkflowStatus
 
 
 class VideoLogEntry(ApiModel):
@@ -34,6 +37,16 @@ class LatestRenderModel(ApiModel):
     snapshot_id: str | None
 
 
+class SourceAIRunModel(ApiModel):
+    id: str
+    mode: str
+    state: str
+    step: str
+    turn_count: int
+    max_turns: int
+    detail: str | None
+
+
 class SourceSummaryModel(ApiModel):
     source: SourceVideo
     review: SourceReviewModel
@@ -45,6 +58,11 @@ class SourceSummaryModel(ApiModel):
     pending_extraction_id: str | None
     current_job: Job | None
     latest_render: LatestRenderModel | None
+    workflow_mode: WorkflowModeField | None
+    effective_workflow_mode: WorkflowModeField
+    workflow_note: str | None
+    ai_run: SourceAIRunModel | None
+    workflow_status: WorkflowStatus
 
     @classmethod
     def fields_of(cls, s: SourceSummary) -> dict[str, object]:
@@ -58,6 +76,11 @@ class SourceSummaryModel(ApiModel):
             "active_extraction_status": s.active_extraction_status,
             "pending_extraction_id": s.pending_extraction_id,
             "current_job": s.current_job,
+            "workflow_mode": s.workflow_mode,
+            "effective_workflow_mode": s.effective_workflow_mode,
+            "workflow_note": s.workflow_note,
+            "workflow_status": s.workflow_status,
+            "ai_run": SourceAIRunModel.model_validate(asdict(s.ai_run)) if s.ai_run else None,
             "latest_render": LatestRenderModel(
                 job_id=s.latest_render.job_id,
                 state=s.latest_render.state,

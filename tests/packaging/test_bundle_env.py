@@ -38,3 +38,21 @@ def test_bundle_env_rejects_bad_manifest_resource(tmp_path):
     (root / "runtime/manifest.json").write_text(json.dumps(data))
     with pytest.raises(ValueError):
         configure_bundle_environment(resources=root)
+
+
+def test_bundle_env_starts_optional_install_into_app_data(tmp_path, monkeypatch):
+    root = manifest_tree(tmp_path)
+    optional = root / "runtime/optional"
+    optional.mkdir()
+    (optional / "tts-local.lock.txt").write_text("f5-tts==1.2.0 --hash=sha256:" + "a" * 64)
+    app = tmp_path / "app"
+    app.mkdir()
+    calls = []
+    monkeypatch.setattr("frameflow.optional_runtime.subprocess.run", lambda argv, **kwargs: calls.append(argv))
+    configure_bundle_environment(resources=root, app_data=app)
+    import time
+    for _ in range(20):
+        if calls:
+            break
+        time.sleep(0.01)
+    assert calls and str(app / "runtime-packages") in calls[0]

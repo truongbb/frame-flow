@@ -23,7 +23,7 @@ def test_draft_ass_places_subtitles_inside_source_box(api_client, project_header
         },
     )
     assert response.status_code == 200, response.text
-    assert "{\\an2\\pos(" in response.json()["ass"]
+    assert "{\\an5\\pos(" in response.json()["ass"]
 
 
 def _editor_url(source_id: str) -> str:
@@ -229,3 +229,49 @@ def test_editor_save_keeps_the_subtitle_box_mask(api_client, project_headers, ma
     assert saved["masks"] == [
         {**saved["masks"][0], "id": saved["subtitle_box_mask_id"], "rect": box, "mode": "blur"}
     ]
+
+
+def _store_keyframes(app_db, extraction_id, keyframes):
+    import json
+
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE extractions SET confidence_summary_json=? WHERE id=?",
+            (json.dumps({"subtitle_keyframes": keyframes}), extraction_id),
+        )
+
+
+def test_subtitle_region_recomputes_the_main_caption_area(
+    api_client, project_headers, make_active_set, app_db
+):
+    source = make_active_set(texts=("one",)).source
+
+    def kf(start, end, y):
+        return {
+            "start_ms": start,
+            "end_ms": end,
+            "rect": {"x": 0.3, "y": y, "width": 0.4, "height": 0.04},
+        }
+
+    _store_keyframes(
+        app_db,
+        source.active_extraction_id,
+        [kf(0, 3000, 0.71), kf(3000, 3500, 0.49), kf(4000, 9000, 0.712)],
+    )
+    response = api_client.get(f"/sources/{source.id}/subtitle-region", headers=project_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    box = body["subtitle_box"]
+    assert box["y"] < 0.71 and box["y"] + box["height"] > 0.752 and box["width"] >= 0.9
+    # Only the main region's caption times, each with the region itself as its rect.
+    assert [(k["start_ms"], k["end_ms"]) for k in body["keyframes"]] == [(0, 3000), (4000, 9000)]
+    assert all(k["rect"] == box for k in body["keyframes"])
+
+
+def test_subtitle_region_without_detected_captions_is_not_found(
+    api_client, project_headers, make_active_set
+):
+    source = make_active_set(texts=("one",)).source
+    response = api_client.get(f"/sources/{source.id}/subtitle-region", headers=project_headers)
+    assert response.status_code == 404
+    assert "caption" in response.json()["message"].lower()

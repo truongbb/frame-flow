@@ -96,4 +96,7 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
     explicit_models = models_dir or os.environ.get("FRAMEFLOW_MODELS_DIR")
     effective_models = Path(explicit_models).resolve() if explicit_models else configured.resolve() if configured else default_models
     os.environ.update({"FRAMEFLOW_RUNTIME_MECHANISM": mechanism, "FRAMEFLOW_FFMPEG_DIR": str(ffmpeg), "FRAMEFLOW_BUNDLED_TOOLS_DIR": str(tools), "FRAMEFLOW_APP_DATA": str(app_root), "FRAMEFLOW_MODELS_DIR": str(effective_models)})
+    from frameflow.optional_runtime import activate_runtime
+
+    activate_runtime(root, app_root)
     return root

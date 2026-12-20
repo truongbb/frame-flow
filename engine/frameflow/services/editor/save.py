@@ -31,6 +31,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.jobs.batch_status import refresh_batch_status
+from frameflow.services.ai_voice import carry_ai_voice_forward
 from frameflow.services.editor.commands import CommandResult, apply_segment_commands
 from frameflow.services.editor.invalidation import plan_invalidations
 from frameflow.services.editor.state import load_editor_state
@@ -193,6 +194,14 @@ def persist_segment_changes(
         mark_voice_track_stale(tx, source.id)
 
 
+def _content_unchanged(active: list[Segment], result: CommandResult) -> bool:
+    """No subtitle was created, removed, retimed, rewritten or had its voice toggled."""
+    if result.created or result.tombstoned_ids:
+        return False
+    before = {s.id: (s.content_hash, s.voice_enabled) for s in active}
+    return all(before.get(r.id) == (r.content_hash, r.voice_enabled) for r in result.updated)
+
+
 def save_editor_draft(
     db: Database, *, project: Project, source_id: str, request: EditorSaveRequest
 ) -> EditorSaveResponse:
@@ -247,11 +256,17 @@ def save_editor_draft(
                 updated_at=tx.now_iso,
             ),
         )
-        if (
+        settings_changed = (
             request.localization_settings is not None
             and request.localization_settings != source.localization_settings
-        ):
+        )
+        if settings_changed and request.localization_settings is not None:
             set_localization_settings(tx, source.id, request.localization_settings)
+        elif _content_unchanged(active, result):
+            # Layout, masks or style only: the AI's voice still matches every subtitle.
+            carry_ai_voice_forward(
+                tx.conn, source.id, old_revision=source.editor_revision, new_revision=new_revision
+            )
         if source.batch_id and (
             result.review_status_changed or result.created or result.tombstoned_ids
         ):

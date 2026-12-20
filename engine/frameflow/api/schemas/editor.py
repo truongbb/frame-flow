@@ -15,7 +15,7 @@ from frameflow.domain.enums import (
     TranslationStatusField,
 )
 from frameflow.domain.preset import LocalizationSettings
-from frameflow.domain.render import RenderSpecValue, SubtitleStyle, Transform
+from frameflow.domain.render import MaskKeyframe, RenderSpecValue, SubtitleStyle, Transform
 from frameflow.domain.types import Ms, NormalizedRect, UUIDStr
 
 DraftId = Annotated[str, StringConstraints(pattern=r"^draft:[A-Za-z0-9_-]{1,64}$")]
@@ -255,3 +255,10 @@ class PreviewAssRequest(ApiModel):
 class PreviewAssResponse(ApiModel):
     ass: str
     geometry: PreviewGeometry
+
+
+class SubtitleRegionResponse(ApiModel):
+    """The main caption region of the active extraction, to apply to an editor draft."""
+
+    subtitle_box: NormalizedRect
+    keyframes: list[MaskKeyframe]

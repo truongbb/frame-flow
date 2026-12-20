@@ -9,7 +9,7 @@ import { settingsApi } from "./settings-support";
 it("creates Gemini settings, stores a key separately, and displays probe capabilities", async () => {
   const saved = connection();
   const path = `${AI_CONNECTIONS}/${saved.id}`;
-  const withKey = connection({ key_present: true, revision: 2 });
+  const withKey = connection({ key_present: true, revision: 2, probe_detail: "Select OpenAI-compatible Chat Completions for this /v1 gateway." });
   const api = settingsApi()
     .on("GET", AI_CONNECTIONS, { connections: [] })
     .on("POST", AI_CONNECTIONS, saved)
@@ -41,6 +41,17 @@ it("creates Gemini settings, stores a key separately, and displays probe capabil
   expect(await screen.findByText("Probe passed")).toBeVisible();
   expect(screen.getByText("Image input · Unavailable")).toBeVisible();
   expect(screen.getByText("Audio input · Unverified")).toBeVisible();
+});
+
+it("shows a safe provider hint after a failed probe", async () => {
+  const saved = connection({ key_present: true });
+  const api = settingsApi()
+    .on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("POST", `${AI_CONNECTIONS}/${saved.id}/probe`, { ...saved, probe_status: "failed", probe_detail: "Select OpenAI-compatible Chat Completions for this /v1 gateway." });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  await user.click(await screen.findByRole("button", { name: "Check connection" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OpenAI-compatible Chat Completions");
 });
 
 it("uses the selected model and current revision when saving an existing connection", async () => {

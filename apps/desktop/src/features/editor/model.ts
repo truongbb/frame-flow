@@ -476,6 +476,22 @@ function upsertById<T extends { id: string }>(
 export function upsertMask(d: EditorDraft, mask: Mask): EditorDraft {
   return withSpec(d, "masks", upsertById(d.render_spec.masks, mask));
 }
+/** Put a detected subtitle region on the box and its linked blur (timed by the captions). */
+export function applySubtitleRegion(
+  d: EditorDraft,
+  region: Mask["rect"],
+  keyframes: NonNullable<Mask["keyframes"]>,
+): EditorDraft {
+  const spec = d.render_spec;
+  const linkedId = spec.subtitle_box_mask_id;
+  const linked = spec.masks.find((m) => m.id === linkedId);
+  const mask: Mask = linked
+    ? { ...linked, rect: region, keyframes: linked.enabled ? keyframes : [] }
+    : { id: crypto.randomUUID(), rect: region, mode: "blur", fill_rgba: null, blur_radius: 20, enabled: true, keyframes };
+  const withBox = withSpec(d, "subtitle_box", region);
+  const withMask = withSpec(withBox, "masks", upsertById(withBox.render_spec.masks, mask));
+  return withSpec(withMask, "subtitle_box_mask_id", mask.id);
+}
 export function removeMask(d: EditorDraft, id: string): EditorDraft {
   return withSpec(
     d,

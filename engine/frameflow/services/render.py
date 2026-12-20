@@ -58,6 +58,7 @@ from frameflow.media.localization.voice_deps import check_voice_dependencies
 from frameflow.media.render import fonts as bundled_fonts
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
+from frameflow.services.ai_voice import current_ai_voice
 
 RenderPurpose = Literal["final", "preview"]
 BUNDLED_FONT_STEP = "bundled_font"
@@ -262,6 +263,16 @@ def build_snapshot_body(
         for sid in _invalid_segment_ids(segments, source.duration_ms):
             stale(sid)
     voice_enabled = [s for s in segments if s.voice_enabled]
+    if (
+        ai_voice is None
+        and voice_artifact_ids is None
+        and voice_enabled
+        and not check_voice_dependencies(conn, source.id).ready
+    ):
+        # An Editor/chain render after an AI workflow uses its current voice track.
+        current = current_ai_voice(conn, source=source, project_id=project.id)
+        if current is not None and all(s.id in current.segment_ids for s in voice_enabled):
+            ai_voice = (current.track, current.candidates)
     for seg in segments:
         if not (
             seg.translated_text and seg.translated_text.strip()

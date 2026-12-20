@@ -18,6 +18,7 @@ from . import (
     sources,
     system,
     tools,
+    workflow,
 )
 
 ROUTERS = [
@@ -38,6 +39,7 @@ ROUTERS = [
     settings.router,
     setup.router,
     tools.router,
+    workflow.router,
 ]
 
 

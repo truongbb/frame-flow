@@ -9,6 +9,10 @@ from collections.abc import Mapping
 from frameflow.db.connection import Transaction
 from frameflow.errors import NotFound
 
+# Workflow hand-off marker (``{"mode": ...}``) merged into a chain's last job input. Typed job
+# inputs forbid extra keys, so their loaders drop it (see without_handoff).
+HANDOFF_KEY = "handoff"
+
 
 def set_job_input(tx: Transaction, job_id: str, value: Mapping[str, object]) -> None:
     """Upsert: replaces any existing input for the job."""
@@ -24,3 +28,13 @@ def get_job_input(conn: sqlite3.Connection, job_id: str) -> dict[str, object] | 
         return None
     value = json.loads(row[0])
     return value if isinstance(value, dict) else None
+
+
+def merge_job_input(tx: Transaction, job_id: str, extra: Mapping[str, object]) -> None:
+    """Add keys to a job's input, keeping every key it already has."""
+    current = get_job_input(tx.conn, job_id) or {}
+    set_job_input(tx, job_id, {**current, **extra})
+
+
+def without_handoff(value: dict[str, object]) -> dict[str, object]:
+    return {k: v for k, v in value.items() if k != HANDOFF_KEY}

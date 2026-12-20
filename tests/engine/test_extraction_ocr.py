@@ -32,7 +32,7 @@ def test_filtered_brief_text_still_gets_source_cover(ffmpeg_tools, tmp_path):
             return self.recognize(image)
 
     clip = make_clip(ffmpeg_tools, tmp_path / "brief.mp4", duration_s=2)
-    fake = Backend([OcrResult("你好", .9)] * 2 + [OcrResult("", None), OcrResult("再见", .9)])
+    fake = Backend([OcrResult("你好", 0.9)] * 2 + [OcrResult("", None), OcrResult("再见", 0.9)])
     out = run_ocr(mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=fake))
     assert [(c.start_ms, c.end_ms) for c in out.cues] == [(0, 1000)]
     assert [(k.start_ms, k.end_ms) for k in out.subtitle_keyframes] == [(0, 1000), (1500, 2000)]
@@ -99,7 +99,10 @@ def test_production_cleanup_drops_half_second_noise_and_preserves_caption_span()
 def test_temporal_support_keeps_caption_split_by_single_noisy_frame():
     cues = merge_ocr_samples(
         [S(0, "Xin chào"), S(500, "nhiễu"), S(1000, "Xin chào")],
-        fps=2, merge_gap_ms=300, duration_ms=1500, min_duration_ms=500,
+        fps=2,
+        merge_gap_ms=300,
+        duration_ms=1500,
+        min_duration_ms=500,
     )
     assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [(0, 1500, "Xin chào")]
 
@@ -396,3 +399,40 @@ def test_ocr_cancel_stops_between_frames(ffmpeg_tools, tmp_path):
             )
         )
     assert len(fake.shapes) < 4
+
+
+def test_main_caption_region_is_the_position_shown_longest():
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.domain.types import NormalizedRect
+    from frameflow.media.extraction.cover import main_caption_group, main_caption_region
+
+    def kf(start, end, y, x=0.3, w=0.4, h=0.04):
+        return MaskKeyframe(
+            start_ms=start, end_ms=end, rect=NormalizedRect(x=x, y=y, width=w, height=h)
+        )
+
+    narrator = [kf(0, 3000, 0.71), kf(4000, 9000, 0.715, x=0.25, w=0.5), kf(9000, 12000, 0.712)]
+    title = [kf(3000, 4000, 0.49)]  # a short caption elsewhere: left alone
+    group = main_caption_group(tuple(sorted(narrator + title, key=lambda k: k.start_ms)))
+    assert [k.start_ms for k in group] == [0, 4000, 9000]
+    region = main_caption_region(group)
+    assert region.y < 0.71 and region.y + region.height > 0.755
+    assert region.width == pytest.approx(0.9) and region.x == pytest.approx(0.05)
+
+
+def test_main_caption_region_ignores_noisy_tall_detections():
+    """Real OCR boxes from a 2:21 bakery clip: a few tall, brief false detections (up to 26% of
+    the frame) must not chain every caption into one frame-sized region."""
+    import json
+    from pathlib import Path
+
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import main_caption_group, main_caption_region
+
+    raw = json.loads((Path(__file__).parent / "data" / "caption_keyframes_bakery.json").read_text())
+    keyframes = tuple(MaskKeyframe.model_validate(k) for k in raw)
+    group = main_caption_group(keyframes)
+    assert all(0.72 <= k.rect.y + k.rect.height / 2 <= 0.74 for k in group)
+    region = main_caption_region(group)
+    assert 0.68 <= region.y <= 0.72 and region.y + region.height <= 0.78
+    assert region.height <= 0.09

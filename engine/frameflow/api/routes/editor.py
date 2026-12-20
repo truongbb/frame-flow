@@ -11,9 +11,12 @@ from frameflow.api.schemas.editor import (
     PreviewAssRequest,
     PreviewAssResponse,
     PreviewManifest,
+    SubtitleRegionResponse,
 )
+from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.errors import DependenciesStale, NotFound
+from frameflow.media.extraction.cover import main_region_keyframes, stored_keyframes
 from frameflow.media.render import resolve_render_geometry
 from frameflow.services.editor.preview import (
     build_preview_ass,
@@ -71,3 +74,31 @@ def preview_ass(
         ),
         geometry=to_preview_geometry(g),
     )
+
+
+@router.get(
+    "/sources/{source_id}/subtitle-region",
+    response_model=SubtitleRegionResponse,
+    responses=ERROR_RESPONSES,
+)
+def subtitle_region(source_id: str, project: ProjectDep, ctx: ContextDep) -> SubtitleRegionResponse:
+    """Recompute where captions sit most of the time; the editor applies it to its draft."""
+    conn = ctx.db.connection()
+    source = get_source_video_for_project(conn, source_id, project.id)
+    if source is None:
+        raise NotFound("Source not found")
+    extraction = (
+        get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
+    )
+    found = (
+        main_region_keyframes(stored_keyframes(extraction.confidence_summary))
+        if extraction
+        else None
+    )
+    if found is None:
+        raise NotFound(
+            "No caption positions were detected for this video. Run on-screen text (OCR) "
+            "extraction to find the subtitle region."
+        )
+    region, keyframes = found
+    return SubtitleRegionResponse(subtitle_box=region, keyframes=keyframes)

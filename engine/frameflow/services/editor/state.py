@@ -39,6 +39,7 @@ from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
 from frameflow.errors import NotFound
 from frameflow.media.localization.voice_deps import VoiceDependencyReport, check_voice_dependencies
+from frameflow.services.ai_voice import CurrentAIVoice, current_ai_voice
 from frameflow.services.render import get_render_job_input
 
 
@@ -79,8 +80,11 @@ def compute_dependencies(
     segments: Sequence[Segment],
     render_spec: RenderSpecValue,
     report: VoiceDependencyReport | None = None,
+    ai_voice: CurrentAIVoice | None = None,
 ) -> DependencyStatus:
     report = report or check_voice_dependencies(conn, source.id)
+    if ai_voice is None and report.voice_track is None:
+        ai_voice = current_ai_voice(conn, source=source, project_id=project.id)
     old_rows = {v.segment_id for v in list_voice_artifacts(conn, [s.id for s in segments])}
     stale_rows = old_rows.intersection(report.missing_segment_ids)
     pending = [s.id for s in segments if s.translation_status == TranslationStatus.pending]
@@ -88,11 +92,21 @@ def compute_dependencies(
     context = [s.id for s in segments if s.translation_status == TranslationStatus.context_stale]
     failed = [s.id for s in segments if s.translation_status == TranslationStatus.failed]
     ref = get_voice_track(conn, source.id)
-    track = (
-        VoiceTrackState(state="current", artifact_id=report.voice_track.id)
-        if report.voice_track
-        else VoiceTrackState(state="stale" if ref else "missing")
-    )
+    if report.voice_track:
+        track = VoiceTrackState(state="current", artifact_id=report.voice_track.id)
+    elif ai_voice is not None:
+        # The AI workflow's track supersedes per-segment legacy voices for this revision.
+        track = VoiceTrackState(state="current", artifact_id=ai_voice.track.id)
+        report = VoiceDependencyReport(
+            source.id,
+            missing_segment_ids=[
+                s.id for s in segments if s.voice_enabled and s.id not in ai_voice.segment_ids
+            ],
+            voice_track=ai_voice.track,
+        )
+        stale_rows = set()
+    else:
+        track = VoiceTrackState(state="stale" if ref else "missing")
     media = any(
         a is not None and a.status == ArtifactStatus.ready
         for a in (
@@ -152,11 +166,19 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
     spec_row = get_render_spec(conn, source.id)
     spec = spec_row.value if spec_row else default_render_spec_value()
     report = check_voice_dependencies(conn, source.id)
+    ai_voice = (
+        current_ai_voice(conn, source=source, project_id=project.id)
+        if report.voice_track is None
+        else None
+    )
     voices = report.voice_artifacts
     rows = []
     for s in segs:
         if not s.voice_enabled:
             vs = SegmentVoiceState(state="disabled")
+        elif ai_voice is not None:
+            # Voiced by the AI track (possibly merged with neighbours into one utterance).
+            vs = SegmentVoiceState(state="ready" if s.id in ai_voice.segment_ids else "missing")
         elif s.id in voices:
             v = voices[s.id]
             a = get_artifact(conn, v.artifact_id)
@@ -234,7 +256,13 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
         render_spec_revision=spec_row.revision if spec_row else None,
         localization_settings=source.localization_settings,
         dependencies=compute_dependencies(
-            conn, project=project, source=source, segments=segs, render_spec=spec, report=report
+            conn,
+            project=project,
+            source=source,
+            segments=segs,
+            render_spec=spec,
+            report=report,
+            ai_voice=ai_voice,
         ),
         assets=assets,
     )

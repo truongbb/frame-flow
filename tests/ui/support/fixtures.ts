@@ -63,6 +63,8 @@ function sourceSummary(o?: DeepPartial<SourceSummaryModel>): SourceSummaryModel 
   return merge<SourceSummaryModel>({
     source: source(), review: review(), source_artifact_id: "sa1", proxy_artifact_id: null, thumbnail_artifact_id: null,
     active_extraction_status: null, pending_extraction_id: null, current_job: null, latest_render: null, setup_status: "needs_setup",
+    workflow_mode: null, workflow_note: null, effective_workflow_mode: "manual",
+    ai_run: null, workflow_status: "none",
   }, o);
 }
 

@@ -233,7 +233,7 @@ def test_review_without_jobs(app_db, make_source_video):
 
 def test_review_needs_attention_for_segments_needing_review(app_db, source_with_active_set):
     src, seg = source_with_active_set
-    _chain(app_db, src, [("download", "completed")])
+    _chain(app_db, src, [("extract", "completed")])
     assert compute_source_review(app_db.connection(), src).state == "ready"
     app_db.connection().execute(
         "UPDATE segments SET review_status='needs_review' WHERE id=?", (seg.id,)

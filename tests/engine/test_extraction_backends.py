@@ -170,3 +170,66 @@ def test_default_registry_imports_without_optional_engines():
 )
 def test_selected_adapters_load_from_local_dir_only():
     pytest.skip("No production model is pinned in MODEL_CATALOG yet (Phase-0 gate)")
+
+
+def test_faster_whisper_gets_decoded_samples_not_a_path(tmp_path):
+    """faster-whisper's own decoder breaks on newer PyAV (open() lost metadata_errors);
+    the adapter hands it already-decoded 16 kHz float32 samples instead of a file path."""
+    import wave
+    from types import SimpleNamespace
+
+    from frameflow.media.extraction.backends.faster_whisper import FasterWhisperBackend
+
+    wav_path = tmp_path / "a.wav"
+    pcm = np.array([0, 16384, -16384, 32767, -32768], dtype="<i2")
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm.tobytes())
+
+    seen = {}
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            seen["audio"] = audio
+            seg = SimpleNamespace(start=0.0, end=0.0003, text=" 你好 ", avg_logprob=0.0)
+            return iter([seg]), SimpleNamespace(duration=0.0003)
+
+    backend = object.__new__(FasterWhisperBackend)
+    backend._model = FakeModel()
+    cues = backend.transcribe(
+        wav_path,
+        language="zh",
+        cancel=SimpleNamespace(raise_if_cancelled=lambda: None),
+        progress=lambda f: None,
+    )
+
+    audio = seen["audio"]
+    assert isinstance(audio, np.ndarray) and audio.dtype == np.float32
+    assert audio.shape == (5,)
+    assert np.allclose(audio, [0.0, 0.5, -0.5, 32767 / 32768, -1.0])
+    assert cues[0].text == "你好"
+
+
+def test_faster_whisper_rejects_wav_that_is_not_16k_mono_pcm16(tmp_path):
+    import wave
+    from types import SimpleNamespace
+
+    from frameflow.media.extraction.backends.faster_whisper import FasterWhisperBackend
+
+    wav_path = tmp_path / "b.wav"
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(b"\0\0\0\0")
+    backend = object.__new__(FasterWhisperBackend)
+    backend._model = SimpleNamespace(transcribe=lambda *a, **k: pytest.fail("must not transcribe"))
+    with pytest.raises(ValueError, match="16 kHz mono"):
+        backend.transcribe(
+            wav_path,
+            language="zh",
+            cancel=SimpleNamespace(raise_if_cancelled=lambda: None),
+            progress=lambda f: None,
+        )

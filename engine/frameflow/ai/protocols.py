@@ -141,6 +141,67 @@ def _chat_part(part: dict) -> dict:
     raise ValidationFailed("This chat protocol accepts images and WAV or MP3 audio")
 
 
+def _anthropic_part(part: dict) -> dict:
+    kind = part["type"]
+    if kind == "text":
+        return {"type": "text", "text": part["text"]}
+    if kind == "image":
+        mime, data = _media(part)
+        return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+    raise ValidationFailed("Anthropic Messages accepts text and image evidence")
+
+
+def _anthropic_messages(messages: list[dict]) -> tuple[str | None, list[dict]]:
+    system: list[str] = []
+    result: list[dict] = []
+    for message in messages:
+        role = message["role"]
+        if role == "system":
+            content = message["content"]
+            if isinstance(content, str):
+                system.append(content)
+            else:
+                system.extend(part["text"] for part in content if part["type"] == "text")
+            continue
+        if role == "tool":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": message["tool_call_id"],
+                "content": message["content"] if isinstance(message["content"], str) else _json(message["content"]),
+            }
+            if result and result[-1]["role"] == "user":
+                result[-1]["content"].append(block)
+            else:
+                result.append({"role": "user", "content": [block]})
+            continue
+        if role not in ("user", "assistant"):
+            raise ValidationFailed("Unsupported Anthropic conversation role")
+        if "provider_parts" in message and role == "assistant":
+            content = message["provider_parts"]
+        else:
+            content = [_anthropic_part(part) for part in _content_parts(message.get("content", ""))]
+            if role == "assistant":
+                content.extend(
+                    {"type": "tool_use", "id": call["id"], "name": call["name"], "input": call["arguments"]}
+                    for call in message.get("tool_calls", [])
+                )
+        result.append({"role": role, "content": content})
+    return ("\n".join(system) if system else None), result
+
+
+def _anthropic_request(messages: list[dict], tools: list[dict]) -> dict:
+    system, normalized = _anthropic_messages(messages)
+    body = {"messages": normalized, "max_tokens": 1024}
+    if system:
+        body["system"] = system
+    if tools:
+        body["tools"] = [
+            {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
+            for tool in tools
+        ]
+    return body
+
+
 def _chat_message(message: dict) -> dict:
     role = message["role"]
     content = message.get("content")
@@ -181,6 +242,10 @@ def generation_request(
             f"{connection.base_url}/models/{connection.model}:generateContent",
             _gemini_request(messages, tools),
         )
+    if connection.protocol == "anthropic_messages":
+        body = _anthropic_request(messages, tools)
+        body["model"] = connection.model
+        return f"{connection.base_url}/messages", body
     body = {
         "model": connection.model,
         "messages": [_chat_message(message) for message in messages],
@@ -194,7 +259,7 @@ def _token_counts(usage: dict, keys: tuple[str, ...]) -> dict:
     normalized = ("input_tokens", "output_tokens", "total_tokens")
     return {
         target: usage[source]
-        for source, target in zip(keys, normalized, strict=True)
+        for source, target in zip(keys, normalized)
         if type(usage.get(source)) is int and usage[source] >= 0
     }
 
@@ -271,9 +336,33 @@ def _chat_turn(data: dict) -> AITurn:
     return AITurn(assistant, calls, usage)
 
 
+def _anthropic_turn(data: dict) -> AITurn:
+    if data.get("stop_reason") not in (None, "end_turn", "tool_use", "max_tokens"):
+        raise ValueError
+    parts = data["content"]
+    calls = []
+    texts = []
+    for part in parts:
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        elif part.get("type") == "tool_use":
+            calls.append(_call(part["id"], part["name"], part.get("input", {})))
+    usage = _token_counts(data.get("usage") or {}, ("input_tokens", "output_tokens"))
+    return AITurn(
+        {"role": "assistant", "content": "\n".join(texts), "tool_calls": calls, "provider_parts": parts},
+        calls,
+        usage,
+    )
+
+
 def parse_turn(connection: AIConnectionView, data: dict) -> AITurn:
     try:
-        turn = _gemini_turn(data) if connection.protocol == "gemini_native" else _chat_turn(data)
+        if connection.protocol == "gemini_native":
+            turn = _gemini_turn(data)
+        elif connection.protocol == "anthropic_messages":
+            turn = _anthropic_turn(data)
+        else:
+            turn = _chat_turn(data)
         if len({call["id"] for call in turn.tool_calls}) != len(turn.tool_calls):
             raise ValueError
         if not turn.tool_calls and not (turn.assistant_message["content"] or "").strip():

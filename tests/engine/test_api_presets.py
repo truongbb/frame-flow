@@ -87,6 +87,69 @@ def test_upload_preset_asset_stores_under_app_data_and_returns_hash(
     assert a["rel_path"].startswith(f"presets/{p.id}/assets/")
 
 
+def _insert_reference(app_db, app_data_dir, preset, seconds, *, write=True):
+    import io
+    import wave
+
+    from frameflow.db.repositories.presets import insert_preset_asset
+    from frameflow.domain.preset import PresetAsset
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\x00\x00" * int(seconds * 24000))
+    content = buf.getvalue()
+    aid = new_id()
+    rel = f"presets/{preset.id}/assets/{aid}.wav"
+    if write:
+        (app_data_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (app_data_dir / rel).write_bytes(content)
+    with app_db.transaction() as tx:
+        return insert_preset_asset(
+            tx,
+            PresetAsset(
+                id=aid,
+                owner_preset_id=preset.id,
+                kind="voice_reference",
+                rel_path=rel,
+                sha256=sha256_bytes(content),
+                size_bytes=len(content),
+                created_at=tx.now_iso,
+                transcript="Xin chào",
+            ),
+        )
+
+
+def test_preset_asset_flags_long_reference(api_client, app_db, app_data_dir, make_preset):
+    p = make_preset()
+    long_ = _insert_reference(app_db, app_data_dir, p, 16.0)
+    ok = _insert_reference(app_db, app_data_dir, p, 5.0)
+    short = _insert_reference(app_db, app_data_dir, p, 2.0)
+    missing = _insert_reference(app_db, app_data_dir, p, 5.0, write=False)
+    r = api_client.get(f"/presets/{p.id}/assets")
+    assert r.status_code == 200, r.text
+    flags = {a["id"]: a["needs_replacement"] for a in r.json()}
+    assert flags == {long_.id: True, ok.id: False, short.id: True, missing.id: True}
+
+
+def test_preset_asset_view_is_false_for_other_kinds_and_fresh_uploads(api_client, make_preset):
+    p = make_preset()
+    r = api_client.post(
+        f"/presets/{p.id}/assets",
+        data={"kind": "watermark"},
+        files={"file": ("w.png", PNG, "image/png")},
+    )
+    assert r.status_code == 201 and r.json()["needs_replacement"] is False
+    listed = api_client.get(f"/presets/{p.id}/assets").json()
+    assert [a["needs_replacement"] for a in listed] == [False]
+
+
+def test_list_assets_of_unknown_preset_404(api_client):
+    assert api_client.get(f"/presets/{new_id()}/assets").status_code == 404
+
+
 def test_upload_preset_asset_rejects_svg_and_leaves_no_file(api_client, app_data_dir, make_preset):
     p = make_preset()
     r = api_client.post(

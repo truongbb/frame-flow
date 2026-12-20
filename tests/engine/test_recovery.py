@@ -124,7 +124,7 @@ def test_source_review_uses_insertion_order_for_equal_timestamps(
     with app_db.transaction() as tx:
         create_job(
             tx,
-            kind=JobKind.proxy,
+            kind=JobKind.extract,
             project_id=project.id,
             source_video_id=src.id,
             input_snapshot_hash=sha256_json({}),
@@ -133,7 +133,7 @@ def test_source_review_uses_insertion_order_for_equal_timestamps(
             tx,
             create_job(
                 tx,
-                kind=JobKind.proxy,
+                kind=JobKind.extract,
                 project_id=project.id,
                 source_video_id=src.id,
                 input_snapshot_hash=sha256_json({}),

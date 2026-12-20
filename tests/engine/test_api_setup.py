@@ -488,3 +488,32 @@ def test_advanced_extraction_edit_bumps_the_batch_revision(
     assert r.status_code == 200, r.text
     view = client.get(url, headers=project_headers).json()
     assert view["batch"]["revision"] > before
+
+
+def test_ai_auto_video_is_ready_to_start_without_setup(
+    client, project_headers, make_downloaded, app_db
+):
+    """AI auto picks every parameter itself: a downloaded video is ready, not "needs setup"."""
+    from frameflow.db.repositories.workflow import set_source_workflow
+
+    src = make_downloaded()
+    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
+    with app_db.transaction() as tx:
+        set_source_workflow(tx, src.id, mode="ai_auto", note=None)
+    assert _state(client, project_headers, src.id)[0]["setup_status"] == "ready_to_start"
+    with app_db.transaction() as tx:
+        set_source_workflow(tx, src.id, mode="ai_review", note=None)
+    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
+
+
+@pytest.mark.parametrize("kind", ["download", "proxy"])
+def test_finished_download_is_not_ready_to_render(
+    client, project_headers, make_job, app_db, kind
+):
+    from frameflow.services.source_view import compute_source_review
+
+    job = make_job(kind=kind, state="completed")
+    conn = app_db.connection()
+    source = get_source_video(conn, job.source_video_id)
+    review = compute_source_review(conn, source)
+    assert review.state == "pending"

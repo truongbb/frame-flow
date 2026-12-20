@@ -5,7 +5,7 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type {
   CropPreset, EditorState, LocalizationSettings, MusicMode, Preset, ProviderSettingsView, RenderSpecValue,
-  SourceDetail, SubtitleStyle,
+  SourceDetail, SubtitleStyle, WorkflowMode,
 } from "@/lib/api/types";
 import { useMediaUrl } from "@/lib/media-url";
 import { toApiError, useResource } from "@/lib/use-resource";
@@ -15,9 +15,9 @@ import { RegionEditor, type EditableRect, type RegionEditorProps } from "@/lib/u
 import { useCurrentProject } from "@/features/projects/project-store";
 import { completeRenderSpec } from "@/features/editor/model";
 import { createPreset, listPresets } from "@/features/presets/api";
-import { getProviderSettings } from "@/features/settings/api";
+import { getProviderSettings, getWorkflowSettings } from "@/features/settings/api";
 import {
-  clearSourceVoiceReference, getEditorState, getSource, saveSetup, startSource, uploadSourceVoiceReference,
+  clearSourceVoiceReference, getEditorState, getSource, putSourceWorkflow, saveSetup, startSource, uploadSourceVoiceReference,
 } from "./api";
 import {
   DEFAULT_FONT_SIZE_PX, SAMPLE_LINE, SETUP_STATUS_LABEL, fontSizeForBox, SUBTITLE_BOX_ID, applyBoxes, applyPreset, boxesFromSpec, canStartFrom,
@@ -35,6 +35,8 @@ import { Icon } from "@/lib/ui/Icon";
 import { WorkspaceActions } from "./SourceLayout";
 import { TRANSCRIPT_MAX, transcriptFromFile } from "./transcript-file";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
+import { WorkflowModePicker } from "./WorkflowModePicker";
+import { AIChosenSettings } from "./AIChosenSettings";
 
 export type { SetupBox, SetupBoxKind, SetupDraft } from "./video-setup-model";
 
@@ -73,6 +75,17 @@ function SubtitleSample({ style, rect, frameHeight }: { style: SubtitleStyle; re
   </div>;
 }
 
+/** One collapsible step of the setup form; `aiNote` marks a step the AI checks/fixes in AI review. */
+function SetupGroup({ title, aiNote = false, children }: { title: string; aiNote?: boolean; children: ReactNode }) {
+  return <details className="setup-group" open>
+    <summary>{title}</summary>
+    <div className="setup-group-body">
+      {aiNote && <p className="field-help setup-ai-note">AI sẽ kiểm tra/sửa</p>}
+      {children}
+    </div>
+  </details>;
+}
+
 export interface VideoSetupPageProps {
   title: string;
   frame: RegionEditorProps["frame"];
@@ -98,11 +111,17 @@ export interface VideoSetupPageProps {
   /** Progress and blocking reasons shown at the top of the inspector. */
   statusNotes?: ReactNode;
   startLabel?: string;
+  /** Effective workflow mode; manual (the default) keeps the full form, ai_review marks AI-checked steps, ai_auto shows only `modePicker` and `aiChosen`. */
+  mode?: WorkflowMode;
+  /** Mode radios + note (+ Bắt đầu in AI modes), shown at the top of the inspector. */
+  modePicker?: ReactNode;
+  /** Read-only AI-chosen settings (ai_auto). */
+  aiChosen?: ReactNode;
 }
 
 /** Controlled setup UI; the route owns loading, revision conflicts, persistence and job start. */
 export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart, busy = false, dirty = false, canStart = true,
-  statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start" }: VideoSetupPageProps) {
+  statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start", mode = "manual", modePicker, aiChosen }: VideoSetupPageProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [kind, setKind] = useState<SetupBoxKind>("subtitle");
   const spec = draft.render_spec;
@@ -142,6 +161,27 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
     if (mark) setSpec({ watermarks: (spec.watermarks ?? []).map((w) => (w.id === mark.id ? { ...w, ...patch } : w)) });
   };
   const style = spec.subtitle_style;
+  const aiAuto = mode === "ai_auto";
+  const aiReview = mode === "ai_review";
+  const header = <header className="setup-title"><h1 title={title}>{title}</h1>{statusLabel && <span className="status-pill">{statusLabel}</span>}</header>;
+  const status = <div className="setup-status" role="status">
+    <p className={`setup-readiness ${dirty ? "is-dirty" : canStart ? "is-ready" : ""}`}>{dirty ? "Unsaved changes — save setup before starting" : canStart ? "Ready to start" : statusLabel === SETUP_STATUS_LABEL.processing ? "Processing — follow the current step below." : "Complete the setup to start"}</p>
+    {statusNotes}
+  </div>;
+
+  if (aiAuto) return <div className="editor-page video-setup-page">
+    {backLink}
+    {conflict}
+    {error}
+    {notice}
+    <div className="setup-ai-auto">
+      {header}
+      {status}
+      {modePicker}
+      {aiChosen}
+    </div>
+    {retryAction && <WorkspaceActions>{retryAction}</WorkspaceActions>}
+  </div>;
 
   return <div className="editor-page video-setup-page">
     {backLink}
@@ -162,8 +202,14 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
         <p className="field-help">Drawing on empty space adds a {KIND[kind].label.toLowerCase()}. Arrow keys move the selected box; Shift + arrow resizes it.
           The sample line is an approximation — the preview render shows the exact result.</p>
       </section>
-      <div className="setup-boxes">
-        <section className="editor-section" aria-label="Boxes"><h2>Boxes</h2>
+      </div>
+      <aside className="setup-inspector">
+        {header}
+        {status}
+        {modePicker}
+        <div className="setup-sidebar">
+          <SetupGroup title="Trích sub">
+        <section className="editor-section" aria-label="Boxes">
           <div className="heading-actions">{(["subtitle", "logo"] as SetupBoxKind[]).map((k) => <button key={k} type="button"
             className={`button ${kind === k ? "primary" : "secondary"}`} aria-pressed={kind === k} disabled={busy}
             onClick={() => setKind(k)}>Draw {KIND[k].label.toLowerCase()}</button>)}</div>
@@ -177,28 +223,15 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
             <option value="blur">Blur</option><option value="solid">Solid fill</option></select>}</Field>}
           {errors.map((e) => <p key={e} className="field-error">{e}</p>)}
         </section>
-        <section className="editor-section" aria-label="Watermarks"><h2>Watermarks</h2>
-          <button type="button" className={`button ${kind === "watermark" ? "primary" : "secondary"}`} aria-pressed={kind === "watermark"} disabled={busy} onClick={() => setKind("watermark")}><Icon name="plus" size={16} />Draw watermark</button>
-          <ul className="setup-box-list watermark-list" aria-label="Watermark boxes">{boxes.filter((box) => box.kind === "watermark").map((box, i) => <li key={box.id}>
-            <button type="button" className={`setup-box-row ${selected === box.id ? "is-selected" : ""}`} disabled={busy} aria-pressed={selected === box.id} onClick={() => setSelected(box.id)}>{box.label}</button>
-            <button type="button" className="button danger icon-only" disabled={busy} aria-label={`Remove watermark ${i + 1}`} onClick={() => { remove(box.id); if (selected === box.id) setSelected(null); }}><Icon name="close" size={16} /></button>
-          </li>)}</ul>
-          {!mark && <p className="field-help">Draw a watermark box, then select it to edit its text.</p>}
-          {mark && mark.kind === "text" && <Field label="Watermark text">{(fid) => <input id={fid} className="form-input" disabled={busy} value={mark.text ?? ""}
-            maxLength={200} onChange={(e) => editMark({ text: e.target.value })} />}</Field>}
-          {mark && mark.kind === "image" && <p className="field-help">Image watermark (edit the image in the editor).</p>}
-          {mark && <Field label={`Opacity ${Math.round(mark.opacity * 100)}%`}>{(fid) => <input id={fid} type="range" min={0} max={1} step={0.05}
-            disabled={busy} value={mark.opacity} onChange={(e) => editMark({ opacity: Number(e.target.value) })} />}</Field>}
-        </section>
-      </div></div>
-      <aside className="setup-inspector">
-        <header className="setup-title"><h1 title={title}>{title}</h1>{statusLabel && <span className="status-pill">{statusLabel}</span>}</header>
-        <div className="setup-status" role="status">
-          <p className={`setup-readiness ${dirty ? "is-dirty" : canStart ? "is-ready" : ""}`}>{dirty ? "Unsaved changes — save setup before starting" : canStart ? "Ready to start" : statusLabel === SETUP_STATUS_LABEL.processing ? "Processing — follow the current step below." : "Complete the setup to start"}</p>
-          {statusNotes}
-        </div>
-        <div className="setup-sidebar">
-        <section className="editor-section" aria-label="Look and sound"><h2>Look &amp; sound</h2>
+          </SetupGroup>
+          <SetupGroup title="Dịch" aiNote={aiReview}>
+            <p className="field-help">Bản dịch được tạo từ phụ đề đã trích; chỉnh từng câu trong Editor.</p>
+          </SetupGroup>
+          <SetupGroup title="Giọng" aiNote={aiReview}>
+            <section className="editor-section" aria-label="Voice">{voicePanel}</section>
+          </SetupGroup>
+          <SetupGroup title="Hình ảnh & âm thanh">
+        <section className="editor-section" aria-label="Look and sound">
           <Field label="Subtitle size (px)">{(fid) => <input id={fid} className="form-input" type="number" min={8} max={200} disabled={busy}
             value={style.font_size_px} onChange={(e) => setStyle({ font_size_px: Math.min(200, Math.max(8, Math.round(Number(e.target.value) || 8))) })} />}</Field>
           <div className="setup-row">
@@ -227,14 +260,27 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
             {!CROPS.includes(spec.transform.crop_preset) && <option value={spec.transform.crop_preset}>{spec.transform.crop_preset}</option>}
           </select>}</Field>
         </section>
-        <section className="editor-section" aria-label="Voice"><h2>Voice</h2>{voicePanel}</section>
+        <section className="editor-section" aria-label="Watermarks">
+          <button type="button" className={`button ${kind === "watermark" ? "primary" : "secondary"}`} aria-pressed={kind === "watermark"} disabled={busy} onClick={() => setKind("watermark")}><Icon name="plus" size={16} />Draw watermark</button>
+          <ul className="setup-box-list watermark-list" aria-label="Watermark boxes">{boxes.filter((box) => box.kind === "watermark").map((box, i) => <li key={box.id}>
+            <button type="button" className={`setup-box-row ${selected === box.id ? "is-selected" : ""}`} disabled={busy} aria-pressed={selected === box.id} onClick={() => setSelected(box.id)}>{box.label}</button>
+            <button type="button" className="button danger icon-only" disabled={busy} aria-label={`Remove watermark ${i + 1}`} onClick={() => { remove(box.id); if (selected === box.id) setSelected(null); }}><Icon name="close" size={16} /></button>
+          </li>)}</ul>
+          {!mark && <p className="field-help">Draw a watermark box, then select it to edit its text.</p>}
+          {mark && mark.kind === "text" && <Field label="Watermark text">{(fid) => <input id={fid} className="form-input" disabled={busy} value={mark.text ?? ""}
+            maxLength={200} onChange={(e) => editMark({ text: e.target.value })} />}</Field>}
+          {mark && mark.kind === "image" && <p className="field-help">Image watermark (edit the image in the editor).</p>}
+          {mark && <Field label={`Opacity ${Math.round(mark.opacity * 100)}%`}>{(fid) => <input id={fid} type="range" min={0} max={1} step={0.05}
+            disabled={busy} value={mark.opacity} onChange={(e) => editMark({ opacity: Number(e.target.value) })} />}</Field>}
+        </section>
+          </SetupGroup>
         </div>
       </aside>
       <WorkspaceActions>
         {presetMenu}
         {retryAction}
         <button type="button" className="button secondary" aria-label="Save setup" aria-busy={busy} disabled={busy || !!conflict || !dirty || errors.length > 0} onClick={onSave}><Icon name="save" size={16} />{busy ? "Working…" : "Save setup"}</button>
-        <button type="button" className="button primary" disabled={busy || dirty || !!conflict || !canStart} onClick={onStart}><Icon name="play" size={15} />{startLabel}</button>
+        {!aiReview && <button type="button" className="button primary" disabled={busy || dirty || !!conflict || !canStart} onClick={onStart}><Icon name="play" size={15} />{startLabel}</button>}
       </WorkspaceActions>
     </div>
   </div>;
@@ -345,6 +391,12 @@ function PresetMenu({ presets, busy, onApply, onSaveAs }: {
 /** Route `sources/:sourceId/setup`: loads the source, saves with one CAS request and starts the rest of the pipeline. */
 export function VideoSetupRoute() {
   const { sourceId = "" } = useParams();
+  // React Router reuses the element when only :sourceId changes; the key gives each video its
+  // own state, so an unsaved AI note or draft never carries over to another video.
+  return <VideoSetupForSource key={sourceId} sourceId={sourceId} />;
+}
+
+function VideoSetupForSource({ sourceId }: { sourceId: string }) {
   const project = useCurrentProject();
   const api = useApi();
   const generation = useGeneration();
@@ -355,6 +407,8 @@ export function VideoSetupRoute() {
   }, [api, project.id, sourceId, generation]);
   const providers = useResource<ProviderSettingsView[] | null>(() => getProviderSettings(api).then((r) => r.providers).catch(() => null), [api, generation]);
   const presets = useResource<Preset[] | null>(() => listPresets(api).catch(() => null), [api, generation]);
+  const workflowDefaults = useResource(() => getWorkflowSettings(api).catch(() => null), [api, generation]);
+  const [noteEdit, setNoteEdit] = useState<string | null>(null);
   const [draft, setDraft] = useState<SetupDraft | null>(null);
   const [baseline, setBaseline] = useState<SetupDraft | null>(null);
   const [adoptedFrom, setAdoptedFrom] = useState<{ detail: SourceDetail; editor: EditorState } | null>(null);
@@ -391,7 +445,12 @@ export function VideoSetupRoute() {
   const dirty = draftDirty || pendingReference.file !== null;
   const voiceProvider = providers.data?.find((p) => p.provider_id === draft.localization_settings?.voice.provider);
   const retryable = !!detail.review.job_id && !!detail.review.job_state && ["failed", "cancelled", "waiting_review"].includes(detail.review.job_state);
-  const referenceMissing = (voiceProvider?.adapter === "f5_local" || draft.localization_settings?.voice.provider === "f5") && !draft.localization_settings?.voice.reference_artifact_id;
+  const mode = detail.effective_workflow_mode;
+  const noteText = noteEdit ?? detail.workflow_note ?? "";
+  const noteChanged = noteText !== (detail.workflow_note ?? "");
+  const aiAuto = mode === "ai_auto";
+  // ai_auto starts without any setup; the engine picks what to do from the effective mode.
+  const referenceMissing = !aiAuto && (voiceProvider?.adapter === "f5_local" || draft.localization_settings?.voice.provider === "f5") && !draft.localization_settings?.voice.reference_artifact_id;
 
   const run = async (work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -422,15 +481,23 @@ export function VideoSetupRoute() {
     } else { setNotice("Setup saved."); notify("Setup saved."); }
   });
   const start = (until: PipelineUntil) => run(async () => {
+    if (noteChanged) await putSourceWorkflow(api, project.id, sourceId, { mode: detail.workflow_mode, note: noteText || null });
     const r = await startSource(api, project.id, sourceId, {
       expected_editor_revision: editor.editor_revision,
       expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
       until,
     });
     await data.reload();
+    setNoteEdit(null);
     setStartDialog(false);
-    setNotice(r.started ? until === "translated" ? "Started: extract → translate → review Vietsub. Voice waits for you to continue." : "Started: extract → translate → voice → preview." : "This video is already processing.");
+    setNotice(r.started ? mode !== "manual" ? "Đã bắt đầu: AI sẽ làm và dừng ở preview chờ bạn duyệt." : until === "translated" ? "Started: extract → translate → review Vietsub. Voice waits for you to continue." : "Started: extract → translate → voice → preview." : "This video is already processing.");
   });
+  const changeMode = (next: WorkflowMode | null) => run(async () => {
+    await putSourceWorkflow(api, project.id, sourceId, { mode: next, note: noteText || null });
+    setNoteEdit(null);
+    await data.reload();
+  });
+  const startable = (aiAuto ? canStartFrom(detail.setup_status, true) : canStartFrom(detail.setup_status)) && (aiAuto || (setupErrors(draft).length === 0 && !referenceMissing));
   const reloadDiscarding = async () => {
     setConflict(false); setDraft(null); setBaseline(null); setAdoptedFrom(null);
     await data.reload();
@@ -456,7 +523,13 @@ export function VideoSetupRoute() {
       onStart={() => setStartDialog(true)}
       busy={busy || source.source_status !== "downloaded"}
       dirty={dirty}
-      canStart={canStartFrom(detail.setup_status) && setupErrors(draft).length === 0 && !referenceMissing}
+      canStart={startable}
+      mode={mode}
+      modePicker={<WorkflowModePicker mode={detail.workflow_mode} effectiveMode={mode} defaultMode={workflowDefaults.data?.default_mode ?? null}
+        note={noteText} busy={busy || source.source_status !== "downloaded"} onModeChange={(m) => void changeMode(m)} onNoteChange={setNoteEdit}
+        action={mode === "manual" ? null : <button type="button" className="button primary" disabled={busy || source.source_status !== "downloaded" || !!conflict || !startable || (!aiAuto && dirty)}
+          onClick={() => void start("preview_rendered")}><Icon name="play" size={15} />Bắt đầu</button>} />}
+      aiChosen={aiAuto ? <AIChosenSettings draft={draft} detail={detail} busy={busy} onSwitch={() => void changeMode("ai_review")} /> : null}
       statusLabel={SETUP_STATUS_LABEL[detail.setup_status]}
       conflict={conflict ? <div className="warn-banner" role="alert"><span>This video was changed elsewhere. Reload to continue (your unsaved changes are discarded).</span>
         <button type="button" className="button secondary" onClick={() => void reloadDiscarding()}>Reload</button></div> : null}

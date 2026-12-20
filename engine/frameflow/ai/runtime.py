@@ -81,6 +81,9 @@ def _request_json(
     if key:
         if connection.protocol == "gemini_native":
             headers["x-goog-api-key"] = key
+        elif connection.protocol == "anthropic_messages":
+            headers["x-api-key"] = key
+            headers["anthropic-version"] = "2023-06-01"
         else:
             headers["Authorization"] = f"Bearer {key}"
     request_bytes = None
@@ -135,8 +138,13 @@ def generate_turn(
     expected_revision: int | None = None,
     *,
     transport: httpx.BaseTransport | None = None,
+    timeout_s: int | None = None,
 ) -> AITurn:
     connection, key = request_snapshot(ctx, connection_id, expected_revision)
+    if timeout_s is not None:
+        if type(timeout_s) is not int or not 1 <= timeout_s <= 300:
+            raise ValidationFailed("AI request timeout must be between 1 and 300 seconds")
+        connection = connection.model_copy(update={"timeout_s": timeout_s})
     url, body = generation_request(connection, messages, tools)
     data = _request_json(connection, key, "POST", url, body=body, transport=transport)
     return parse_turn(connection, data)
@@ -255,7 +263,7 @@ def probe_connection(
     capabilities: dict[str, bool | None] = dict.fromkeys(
         ("text", "tools", "continuation", "image", "audio", "video", "usage")
     )
-    if connection.protocol == "openai_chat_completions":
+    if connection.protocol in ("openai_chat_completions", "anthropic_messages"):
         capabilities["video"] = False
 
     def turn(messages: list[dict], tools: list[dict]) -> AITurn:
@@ -265,8 +273,10 @@ def probe_connection(
         capabilities["usage"] = bool(result.usage) or bool(capabilities["usage"])
         return result
 
-    def record(status: ProbeStatus) -> AIConnectionView:
-        return record_probe(ctx, connection_id, connection.revision, capabilities, status)
+    def record(status: ProbeStatus, detail: str | None = None) -> AIConnectionView:
+        if detail and connection.protocol == "gemini_native" and status == "failed":
+            detail = f"{detail}. If this is an OpenAI-compatible /v1 gateway, select that protocol."
+        return record_probe(ctx, connection_id, connection.revision, capabilities, status, detail)
 
     # Only explicit request rejection is evidence of a missing capability. Transient
     # auth/quota/network/unknown-outcome errors stop further paid probe requests.
@@ -278,7 +288,7 @@ def probe_connection(
             capabilities["text"] = False
         elif error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
             raise
-        return record(_probe_status(error))
+        return record(_probe_status(error), error.message)
 
     probe_tool = {
         "name": "frameflow_probe",
@@ -321,7 +331,7 @@ def probe_connection(
         else:
             if capabilities["continuation"] is False:
                 capabilities["continuation"] = None
-            return record(_probe_status(error))
+            return record(_probe_status(error), error.message)
 
     media_checks = [
         ("image", "Reply with the dominant color in this image as one English word.", "red"),
@@ -331,6 +341,8 @@ def probe_connection(
         media_checks.append(
             ("video", "Reply with the dominant color in this video as one English word.", "red")
         )
+    if connection.protocol == "anthropic_messages":
+        media_checks = [media_checks[0]]
     for kind, prompt, expected in media_checks:
         try:
             result = turn(
@@ -352,5 +364,5 @@ def probe_connection(
             elif error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
                 raise
             else:
-                return record(_probe_status(error))
+                return record(_probe_status(error), error.message)
     return record("ok" if capabilities["text"] else "failed")

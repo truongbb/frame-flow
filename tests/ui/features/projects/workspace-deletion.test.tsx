@@ -16,7 +16,10 @@ describe("workspace deletion", () => {
       .on("GET", "/projects", () => removed ? [] : [fx.project()])
       .on("DELETE", "/projects/p1?delete_files=true", () => { removed = true; return { deleted: true, cleanup_pending: false }; });
     const { user } = renderApp({ route: "/", api });
-    await user.click(await screen.findByRole("button", { name: "Delete project Alpha" }));
+    const deleteButton = await screen.findByRole("button", { name: "Delete project Alpha" });
+    expect(deleteButton).toHaveClass("project-delete-button");
+    expect(deleteButton).toHaveAttribute("title", "Delete project Alpha");
+    await user.click(deleteButton);
     let dialog = screen.getByRole("dialog", { name: "Delete project?" });
     expect(dialog).toHaveTextContent("This cannot be undone");
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);

@@ -69,7 +69,9 @@ def post_source_start(
     )
     if not result.started:
         response.status_code = 200
-    return SourceStartResponse(started=result.started, job_ids=result.job_ids)
+    return SourceStartResponse(
+        started=result.started, job_ids=result.job_ids, ai_run_id=result.ai_run_id
+    )
 
 
 @router.post(

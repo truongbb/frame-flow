@@ -235,54 +235,72 @@ def set_source_voice_reference(
                 current_revision=source.editor_revision,
                 current_active_extraction_id=source.active_extraction_id,
             )
-        current = source.localization_settings or default_localization_settings()
-        if reference is None:
-            voice = current.voice.model_copy(
-                update={
-                    "reference_asset_id": None,
-                    "reference_artifact_id": None,
-                    "reference_sha256": None,
-                    "reference_text": None,
-                }
-            )
-        else:
-            artifact_id, rel_path, sha256, transcript, size_bytes = reference
-            insert_artifact(
-                tx,
-                Artifact(
-                    id=artifact_id,
-                    project_id=project_id,
-                    source_video_id=source.id,
-                    kind=ArtifactKind.voice_reference,
-                    path=rel_path,
-                    sha256=sha256,
-                    size_bytes=size_bytes,
-                    producer_step="source_voice_reference",
-                    producer_config_hash=sha256_json({"source_id": source.id, "version": 1}),
-                    status=ArtifactStatus.ready,
-                    created_at=tx.now_iso,
-                ),
-            )
-            voice = current.voice.model_copy(
-                update={
-                    "reference_asset_id": None,
-                    "reference_artifact_id": artifact_id,
-                    "reference_sha256": sha256,
-                    "reference_text": transcript,
-                }
-            )
-        settings = LocalizationSettings.model_validate(
-            current.model_copy(update={"voice": voice}).model_dump()
+        return freeze_source_voice_reference(tx, source, project_id=project_id, reference=reference)
+
+
+def freeze_source_voice_reference(
+    tx: Transaction,
+    source: SourceVideo,
+    *,
+    project_id: str,
+    reference: tuple[str, str, str, str, int] | None,
+    provider: str | None = None,
+) -> tuple[int, LocalizationSettings]:
+    """In-transaction body of ``set_source_voice_reference``; the caller checked the revision.
+
+    ``provider`` optionally switches the TTS provider in the same change (AI auto uses F5).
+    """
+    current = source.localization_settings or default_localization_settings()
+    provider_update = {} if provider is None else {"provider": provider}
+    if reference is None:
+        voice = current.voice.model_copy(
+            update={
+                **provider_update,
+                "reference_asset_id": None,
+                "reference_artifact_id": None,
+                "reference_sha256": None,
+                "reference_text": None,
+            }
         )
-        if settings == source.localization_settings:
-            return source.editor_revision, settings
-        new_editor = cas_editor_revision(
+    else:
+        artifact_id, rel_path, sha256, transcript, size_bytes = reference
+        insert_artifact(
             tx,
-            source.id,
-            expected_editor_revision=source.editor_revision,
-            expected_active_extraction_id=source.active_extraction_id,
+            Artifact(
+                id=artifact_id,
+                project_id=project_id,
+                source_video_id=source.id,
+                kind=ArtifactKind.voice_reference,
+                path=rel_path,
+                sha256=sha256,
+                size_bytes=size_bytes,
+                producer_step="source_voice_reference",
+                producer_config_hash=sha256_json({"source_id": source.id, "version": 1}),
+                status=ArtifactStatus.ready,
+                created_at=tx.now_iso,
+            ),
         )
-        apply_localization_change(tx, source, settings)
-        if source.batch_id:
-            bump_batch_revision(tx, source.batch_id)
-        return new_editor, settings
+        voice = current.voice.model_copy(
+            update={
+                **provider_update,
+                "reference_asset_id": None,
+                "reference_artifact_id": artifact_id,
+                "reference_sha256": sha256,
+                "reference_text": transcript,
+            }
+        )
+    settings = LocalizationSettings.model_validate(
+        current.model_copy(update={"voice": voice}).model_dump()
+    )
+    if settings == source.localization_settings:
+        return source.editor_revision, settings
+    new_editor = cas_editor_revision(
+        tx,
+        source.id,
+        expected_editor_revision=source.editor_revision,
+        expected_active_extraction_id=source.active_extraction_id,
+    )
+    apply_localization_change(tx, source, settings)
+    if source.batch_id:
+        bump_batch_revision(tx, source.batch_id)
+    return new_editor, settings

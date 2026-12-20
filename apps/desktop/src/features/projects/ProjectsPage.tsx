@@ -24,7 +24,7 @@ function ProjectRows({ projects, label, onDeleted }: { projects: Project[]; labe
           <span className="project-card-path" title={p.root_path}>{p.root_path}</span>
           <span className="project-card-action">Open project<Icon name="arrow" size={16} /></span>
         </Link>
-        <div className="project-card-actions"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} onDeleted={() => onDeleted(p.id)} /></div>
+        <div className="project-card-actions"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} /></div>
       </div>
     </li>)}
   </ul>;

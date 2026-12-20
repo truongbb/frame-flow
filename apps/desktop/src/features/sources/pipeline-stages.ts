@@ -19,6 +19,16 @@ const KIND_STAGE: Record<string, StageKey> = {
   preview_render: "render", render: "render",
 };
 const ORDER: StageKey[] = STAGES.map((s) => s.key);
+/** In the AI modes the last stage is the preview the AI stops at; final render is the user's decision. */
+const AI_LABEL: Partial<Record<StageKey, string>> = { render: "Preview" };
+const AI_ACTIVE = ["queued", "running", "waiting_job"];
+
+/** True for an AI-mode video that has an AI run in flight (`queued|running|waiting_job`). */
+export const aiRunActive = (summary: SourceSummaryModel): boolean =>
+  summary.effective_workflow_mode !== "manual" && !!summary.ai_run && AI_ACTIVE.includes(summary.ai_run.state);
+/** True for an AI-mode video whose latest AI run is active or completed; the stage strip then follows the run. */
+const followsAiRun = (summary: SourceSummaryModel): boolean =>
+  summary.effective_workflow_mode !== "manual" && !!summary.ai_run && (AI_ACTIVE.includes(summary.ai_run.state) || summary.ai_run.state === "completed");
 
 export const STAGE_TONE: Record<StageState, Tone> = {
   pending: "neutral", running: "info", done: "ok", review: "warn", failed: "danger", skipped: "neutral",
@@ -69,5 +79,26 @@ export function pipelineStages(summary: SourceSummaryModel, liveState?: JobState
     const r = fromJob(renderState);
     if (r !== "pending") states.render = r;
   }
-  return STAGES.map((s) => ({ ...s, state: states[s.key], detail: `${s.label}: ${STATE_TEXT[states[s.key]]}` }));
+  const ai = followsAiRun(summary);
+  let runDetail: string | null = null;
+  if (ai && summary.ai_run) {
+    // The summary does not expose translated cues or the AI voice track, so stages come from the job frontier and
+    // extraction status above. The run only adds: a preview job/render as evidence (it implies Translation and Voice),
+    // and, for an active run, the first unfinished stage as running once Download is done.
+    const previewDone = (review.job_kind === "preview_render" && (liveState ?? review.job_state) === "completed")
+      || summary.latest_render?.state === "completed";
+    if (previewDone) {
+      (["translate", "tts", "render"] as StageKey[]).forEach((k) => { if (states[k] !== "failed") states[k] = "done"; });
+    }
+    if (AI_ACTIVE.includes(summary.ai_run.state)) {
+      const open = ORDER.find((k) => k !== "download" && states[k] !== "done");
+      if (states.download === "done" && open && states[open] === "pending") states[open] = "running";
+      runDetail = summary.ai_run.detail?.trim() || null;
+    }
+  }
+  return STAGES.map((s) => {
+    const label = ai ? AI_LABEL[s.key] ?? s.label : s.label;
+    const text = states[s.key] === "running" && runDetail ? runDetail : STATE_TEXT[states[s.key]];
+    return { ...s, label, state: states[s.key], detail: `${label}: ${text}` };
+  });
 }

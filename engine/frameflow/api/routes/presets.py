@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
-from frameflow.api.schemas.presets import PresetUpdate
+from frameflow.api.schemas.presets import PresetAssetView, PresetUpdate
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.presets import (
     delete_preset,
@@ -18,6 +18,7 @@ from frameflow.db.repositories.presets import (
     get_preset_asset,
     insert_preset,
     insert_preset_asset,
+    list_preset_assets,
     list_presets,
     update_preset,
 )
@@ -27,7 +28,10 @@ from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.assets import store_validated_upload
 from frameflow.media.tools import resolve_ffmpeg_tools
-from frameflow.media.voice_reference import store_reference_upload
+from frameflow.media.voice_reference import (
+    reference_is_usable,
+    store_reference_upload,
+)
 from frameflow.services.presets import preset_asset_file
 
 router = APIRouter(tags=["presets"])
@@ -143,7 +147,7 @@ def remove_preset(preset_id: str, ctx: ContextDep) -> Response:
 @router.post(
     "/presets/{preset_id}/assets",
     status_code=201,
-    response_model=PresetAsset,
+    response_model=PresetAssetView,
     responses=ERROR_RESPONSES,
 )
 def upload_preset_asset(
@@ -152,7 +156,7 @@ def upload_preset_asset(
     file: Annotated[UploadFile, File()],
     ctx: ContextDep,
     transcript: Annotated[str | None, Form(max_length=2000)] = None,
-) -> PresetAsset:
+) -> PresetAssetView:
     if get_preset(ctx.db.connection(), preset_id) is None:
         raise NotFound("Preset not found")
     asset_id = new_id()
@@ -169,21 +173,33 @@ def upload_preset_asset(
         with ctx.db.transaction() as tx:
             if get_preset(tx.conn, preset_id) is None:
                 raise NotFound("Preset not found")
-            return insert_preset_asset(
-                tx,
-                PresetAsset(
-                    id=asset_id,
-                    owner_preset_id=preset_id,
-                    kind=PresetAssetKind(kind),
-                    rel_path=f"presets/{preset_id}/assets/{asset_id}{validated.ext}",
-                    sha256=validated.sha256,
-                    size_bytes=validated.size_bytes,
-                    created_at=tx.now_iso,
+            return _view(
+                ctx,
+                insert_preset_asset(
+                    tx,
+                    PresetAsset(
+                        id=asset_id,
+                        owner_preset_id=preset_id,
+                        kind=PresetAssetKind(kind),
+                        rel_path=f"presets/{preset_id}/assets/{asset_id}{validated.ext}",
+                        sha256=validated.sha256,
+                        size_bytes=validated.size_bytes,
+                        created_at=tx.now_iso,
+                    ),
                 ),
             )
     except BaseException:
         dest.unlink(missing_ok=True)
         raise
+
+
+def _view(ctx: ContextDep, asset: PresetAsset) -> PresetAssetView:
+    needs_replacement = False
+    if asset.kind == PresetAssetKind.voice_reference:
+        needs_replacement = not reference_is_usable(
+            preset_asset_file(ctx.settings.app_data_dir, asset)
+        )
+    return PresetAssetView(**asset.model_dump(), needs_replacement=needs_replacement)
 
 
 def _upload_reference(
@@ -193,7 +209,7 @@ def _upload_reference(
     file: UploadFile,
     transcript: str | None,
     directory: Path,
-) -> PresetAsset:
+) -> PresetAssetView:
     """Reference voice: FFmpeg probe (3-15 s), stored as 24 kHz mono PCM16 WAV + transcript."""
     stored = store_reference_upload(
         file.file, transcript, directory, asset_id, resolve_ffmpeg_tools(ctx.settings)
@@ -202,22 +218,37 @@ def _upload_reference(
         with ctx.db.transaction() as tx:
             if get_preset(tx.conn, preset_id) is None:
                 raise NotFound("Preset not found")
-            return insert_preset_asset(
-                tx,
-                PresetAsset(
-                    id=asset_id,
-                    owner_preset_id=preset_id,
-                    kind=PresetAssetKind.voice_reference,
-                    rel_path=f"presets/{preset_id}/assets/{asset_id}.wav",
-                    sha256=stored.sha256,
-                    size_bytes=stored.size_bytes,
-                    created_at=tx.now_iso,
-                    transcript=stored.transcript,
+            return _view(
+                ctx,
+                insert_preset_asset(
+                    tx,
+                    PresetAsset(
+                        id=asset_id,
+                        owner_preset_id=preset_id,
+                        kind=PresetAssetKind.voice_reference,
+                        rel_path=f"presets/{preset_id}/assets/{asset_id}.wav",
+                        sha256=stored.sha256,
+                        size_bytes=stored.size_bytes,
+                        created_at=tx.now_iso,
+                        transcript=stored.transcript,
+                    ),
                 ),
             )
     except BaseException:
         stored.path.unlink(missing_ok=True)
         raise
+
+
+@router.get(
+    "/presets/{preset_id}/assets",
+    response_model=list[PresetAssetView],
+    responses=ERROR_RESPONSES,
+)
+def list_preset_assets_route(preset_id: str, ctx: ContextDep) -> list[PresetAssetView]:
+    conn = ctx.db.connection()
+    if get_preset(conn, preset_id) is None:
+        raise NotFound("Preset not found")
+    return [_view(ctx, asset) for asset in list_preset_assets(conn, preset_id)]
 
 
 @router.get(

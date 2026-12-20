@@ -8,10 +8,12 @@ import {
   deleteAIConnection, listAIConnections, listAIModels, probeAIConnection, saveAIConnection, updateAICredential,
   type AICapability, type AIConnection, type AIConnectionInput, type AIModel, type AIProtocol,
 } from "@/features/ai/ai-api";
+import { Icon } from "@/lib/ui/Icon";
 import "@/app/workspace-settings.css";
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_COMPAT_URL = `${GEMINI_URL}/openai`;
+const ANTHROPIC_URL = "https://api.anthropic.com/v1";
 const INITIAL: AIConnectionInput = {
   label: "Gemini", provider: "gemini", protocol: "gemini_native", base_url: GEMINI_URL, model: "", timeout_s: 60,
 };
@@ -86,8 +88,8 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
           <span className={`chip ${connection.key_present ? "chip-ok" : "chip-warn"}`}>{connection.key_present ? "Key saved" : "No key"}</span>
         </>}
       </div>
-      <button type="button" className="provider-remove-button" disabled={busy} onClick={() => connection ? setConfirm("connection") : onRemove()}>
-        {connection ? "Remove connection" : "Discard new connection"}
+      <button type="button" className="button secondary small provider-remove-button" disabled={busy} onClick={() => connection ? setConfirm("connection") : onRemove()}>
+        <Icon name="close" size={14} />{connection ? "Remove connection" : "Discard"}
       </button>
     </div>
     <form onSubmit={submit}>
@@ -99,11 +101,12 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
           <select className="form-input" value={draft.protocol} disabled={busy} onChange={(e) => {
             const protocol = e.target.value as AIProtocol;
             const standardUrl = [GEMINI_URL, GEMINI_COMPAT_URL].includes(draft.base_url);
-            patch({ protocol, base_url: standardUrl ? (protocol === "gemini_native" ? GEMINI_URL : GEMINI_COMPAT_URL) : draft.base_url });
+            patch({ protocol, base_url: standardUrl ? (protocol === "gemini_native" ? GEMINI_URL : protocol === "openai_chat_completions" ? GEMINI_COMPAT_URL : ANTHROPIC_URL) : draft.base_url });
             setModels(null);
           }}>
             <option value="gemini_native">Gemini native</option>
             <option value="openai_chat_completions">OpenAI-compatible Chat Completions</option>
+            <option value="anthropic_messages">Anthropic Messages (x-api-key)</option>
           </select>
         </label>
         <div className="field"><label className="form-label" htmlFor={`${id}-url`}>Base URL</label>
@@ -133,6 +136,7 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
           setDraft(initial); setModels(null); setError(null);
         }}>Discard changes</button>}
       </div>
+      {connection?.probe_detail && <p className="field-error ai-probe-detail" role="alert">{connection.probe_detail}</p>}
     </form>
     {connection && <>
       <form className="key-form" onSubmit={(e) => {

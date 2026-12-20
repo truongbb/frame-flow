@@ -197,3 +197,25 @@ describe("editor store safety", () => {
     store.getState().dispose();
   });
 });
+
+describe("AI layout change under a dirty draft", () => {
+  it("a refresh at the same revision (e.g. on AI unlock) flags a layout conflict and blocks save", async () => {
+    vi.useFakeTimers();
+    const { store, p, update } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "sửa tay" }));
+    const server = fixtureEditorState();
+    update({ ...server, render_spec: { ...server.render_spec, subtitle_box: { x: 0.1, y: 0.8, width: 0.8, height: 0.1 } } });
+    store.getState().refreshResources();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.getState().layoutConflict).not.toBeNull();
+    await expect(store.getState().save()).rejects.toBeInstanceOf(EditorConflictError);
+    expect(p.save).not.toHaveBeenCalled();
+    store.getState().resolveLayoutConflict("take_server");
+    expect(store.getState().layoutConflict).toBeNull();
+    expect(store.getState().history?.present.render_spec.subtitle_box).toEqual({ x: 0.1, y: 0.8, width: 0.8, height: 0.1 });
+    await store.getState().save();
+    expect(p.save).toHaveBeenCalledTimes(1);
+    store.getState().dispose();
+  });
+});

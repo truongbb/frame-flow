@@ -72,3 +72,57 @@ it("recovers an existing run and retains a local subtitle edit when its server r
   expect(screen.queryByRole("heading", { name: "AI Workflow" })).toBeNull();
   expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
 });
+
+it("extends an exhausted run in place when resuming", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "review_required", turn_count: 20 })] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("POST", `${runPath}/resume`, aiRun({ max_turns: 60, turn_count: 20 }));
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const limit = await screen.findByLabelText("Total turn limit");
+  expect(limit).toHaveValue(40);
+  fireEvent.change(limit, { target: { value: "20" } });
+  expect(screen.getByRole("button", { name: "Resume run" })).toBeDisabled();
+  fireEvent.change(limit, { target: { value: "60" } });
+  await user.click(screen.getByRole("button", { name: "Resume run" }));
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)).toMatchObject({
+    projectId: "proj-1", method: "POST", body: { max_turns: 60 },
+  });
+  expect(api.calls.filter((c) => c.method === "POST" && c.path === sourceRuns)).toHaveLength(0);
+});
+
+it("requires an explicit choice to retry a missing model response with a longer timeout", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "request_unknown", turn_count: 21, max_turns: 40 })] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("POST", `${runPath}/resume`, aiRun({ max_turns: 40, turn_count: 21 }));
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const resume = await screen.findByRole("button", { name: "Resume run" });
+  expect(resume).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Request timeout (seconds)"), { target: { value: "300" } });
+  await user.click(screen.getByRole("checkbox", { name: /Retry unanswered model request/ }));
+  await user.click(resume);
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)).toMatchObject({
+    body: { max_turns: 40, retry_model_request: true, request_timeout_s: 300 },
+  });
+});
+
+it("raises an exhausted repair limit when resuming", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "review_required", turn_count: 28, max_turns: 40, repair_count: 3 })] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("POST", `${runPath}/resume`, aiRun({ max_turns: 40, turn_count: 28, repair_count: 3, max_repairs: 5 }));
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const repairs = await screen.findByLabelText("Total repair limit");
+  expect(repairs).toHaveValue(5);
+  fireEvent.change(repairs, { target: { value: "2" } });
+  expect(screen.getByRole("button", { name: "Resume run" })).toBeDisabled();
+  fireEvent.change(repairs, { target: { value: "5" } });
+  await user.click(screen.getByRole("button", { name: "Resume run" }));
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)).toMatchObject({
+    body: { max_turns: 40, max_repairs: 5 },
+  });
+});

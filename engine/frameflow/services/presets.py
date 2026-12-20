@@ -36,6 +36,45 @@ def preset_asset_file(app_data_dir: Path, asset: PresetAsset) -> Path:
     return Path(app_data_dir) / normalize_rel_path(asset.rel_path)
 
 
+def copy_preset_asset(
+    app_data_dir: Path, project: Project, asset: PresetAsset
+) -> tuple[str, str, Path]:
+    """Copy a verified library asset into the project as ``assets/<new id><suffix>``.
+
+    Returns ``(artifact_id, rel_path, dest)``; a failed copy leaves no file behind.
+    """
+    src = resolve_existing_project_file(app_data_dir, asset.rel_path)
+    if src.stat().st_size != asset.size_bytes or sha256_file(src) != asset.sha256:
+        raise PresetAssetCorrupt("Preset asset hash mismatch")
+    aid = new_id()
+    rel = f"assets/{aid}{src.suffix}"
+    dest = resolve_project_path(Path(project.root_path), rel)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Check again after mkdir, before opening either path.
+    dest = resolve_project_path(Path(project.root_path), rel)
+    tmp = dest.with_name(dest.name + ".tmp-" + new_id())
+    reserved = False
+    try:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "wb") as output, src.open("rb") as source:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            os.fsync(output.fileno())
+        reserve = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(reserve)
+        reserved = True
+        os.replace(tmp, dest)
+        if sha256_file(dest) != asset.sha256:
+            raise PresetAssetCorrupt("Copied asset hash mismatch")
+    except BaseException:
+        if reserved:
+            dest.unlink(missing_ok=True)
+        raise
+    finally:
+        tmp.unlink(missing_ok=True)
+    return aid, rel, dest
+
+
 class PreparedFreeze:
     def __init__(
         self,
@@ -109,30 +148,8 @@ def prepare_preset_freeze(
     remap: dict[str, str] = {}
     try:
         for asset in assets:
-            src = resolve_existing_project_file(app_data_dir, asset.rel_path)
-            if src.stat().st_size != asset.size_bytes or sha256_file(src) != asset.sha256:
-                raise PresetAssetCorrupt("Preset asset hash mismatch")
-            aid = new_id()
-            rel = f"assets/{aid}{src.suffix}"
-            dest = resolve_project_path(Path(project.root_path), rel)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            # Check again after mkdir, before opening either path.
-            dest = resolve_project_path(Path(project.root_path), rel)
-            tmp = dest.with_name(dest.name + ".tmp-" + new_id())
-            try:
-                fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                with os.fdopen(fd, "wb") as output, src.open("rb") as source:
-                    shutil.copyfileobj(source, output)
-                    output.flush()
-                    os.fsync(output.fileno())
-                reserve = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                os.close(reserve)
-                files.append(dest)
-                os.replace(tmp, dest)
-                if sha256_file(dest) != asset.sha256:
-                    raise PresetAssetCorrupt("Copied asset hash mismatch")
-            finally:
-                tmp.unlink(missing_ok=True)
+            aid, rel, dest = copy_preset_asset(app_data_dir, project, asset)
+            files.append(dest)
             remap[asset.id] = aid
             artifacts.append(
                 Artifact(

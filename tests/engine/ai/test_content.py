@@ -6,6 +6,8 @@ from frameflow.db.editor_revision import bump_editor_revision
 from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video
+from frameflow.db.repositories.workflow import put_workflow_settings
+from frameflow.domain.workflow import WorkflowSettings
 from frameflow.errors import AttemptFenceRejected, InvalidStateTransition, RevisionConflict
 
 pytest_plugins = ("tests.engine.ai.test_runs",)
@@ -188,3 +190,245 @@ def test_recovery_delivers_committed_tool_receipt_after_lost_checkpoint(
         get_source_video(ctx.db.connection(), source.id).editor_revision
         == source.editor_revision + 1
     )
+
+
+def _user_edit(ctx, project, src, cue_id, text):
+    from frameflow.api.schemas.editor import EditorSaveRequest
+    from frameflow.domain.render import RenderSpecValue
+    from frameflow.services.editor.save import save_editor_draft
+
+    current = get_source_video(ctx.db.connection(), src.id)
+    save_editor_draft(
+        ctx.db,
+        project=project,
+        source_id=src.id,
+        request=EditorSaveRequest(
+            expected_editor_revision=current.editor_revision,
+            expected_active_extraction_id=current.active_extraction_id,
+            commands=[{"op": "patch", "id": cue_id, "source_text": text}],
+            render_spec=RenderSpecValue(),
+        ),
+    )
+    return get_source_video(ctx.db.connection(), src.id)
+
+
+def _two_cues(ctx, run, src):
+    content.apply_segment_changes(
+        ctx,
+        run,
+        [
+            {
+                "op": "create",
+                "draft_id": "draft:1",
+                "start_ms": 1000,
+                "end_ms": 1900,
+                "source_text": "B",
+            },
+        ],
+        "Add second cue",
+        [],
+        "seed",
+    )
+    return list_active_segments(
+        ctx.db.connection(), get_source_video(ctx.db.connection(), src.id).active_extraction_id
+    )
+
+
+def test_user_edited_cue_is_locked_for_next_run(run_context, source_with_active_set, project):
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    first = create(src)
+    run = runs.claim(ctx.db)
+    cues = _two_cues(ctx, run, src)
+    other = next(row for row in cues if row.id != cue.id)
+    runs.cancel_run(ctx, project.id, first.id)
+    src = _user_edit(ctx, project, src, cue.id, "User wrote this")
+    edited = next(
+        row
+        for row in list_active_segments(ctx.db.connection(), src.active_extraction_id)
+        if row.id == cue.id
+    )
+    assert edited.user_edited_at is not None
+    create(src)
+    run2 = runs.claim(ctx.db)
+    with pytest.raises(
+        InvalidStateTransition,
+        # T3: cite the ids and raw ordinals the model sees in get_source_context.
+        match=rf"Segments {cue.id} \(ordinal {edited.ordinal}\) were edited",
+    ) as err:
+        content.apply_segment_changes(
+            ctx,
+            run2,
+            [
+                {"op": "patch", "id": cue.id, "source_text": "AI overwrite"},
+                {"op": "patch", "id": other.id, "source_text": "AI other"},
+            ],
+            "Try both",
+            [],
+            "1",
+        )
+    assert err.value.details["segment_ids"] == [cue.id]
+    texts = {
+        row.id: row.source_text
+        for row in list_active_segments(ctx.db.connection(), src.active_extraction_id)
+    }
+    assert texts[cue.id] == "User wrote this" and texts[other.id] == "B"
+    content.apply_segment_changes(
+        ctx,
+        run2,
+        [{"op": "patch", "id": other.id, "source_text": "AI other"}],
+        "Without locked cue",
+        [],
+        "2",
+    )
+    after = {
+        row.id: row.source_text
+        for row in list_active_segments(ctx.db.connection(), src.active_extraction_id)
+    }
+    assert after[other.id] == "AI other" and after[cue.id] == "User wrote this"
+
+
+def test_allow_user_edits_opt_in(run_context, source_with_active_set, project):
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    first = create(src)
+    run = runs.claim(ctx.db)
+    cues = _two_cues(ctx, run, src)
+    other = next(row for row in cues if row.id != cue.id)
+    runs.cancel_run(ctx, project.id, first.id)
+    src = _user_edit(ctx, project, src, cue.id, "User wrote this")
+    with ctx.db.transaction() as tx:
+        tx.conn.execute("UPDATE segments SET review_status='approved' WHERE id=?", (other.id,))
+    create(src, goal="Polish tone. allow_user_edits")
+    run2 = runs.claim(ctx.db)
+    with pytest.raises(InvalidStateTransition):
+        content.apply_segment_changes(
+            ctx,
+            run2,
+            [{"op": "patch", "id": other.id, "source_text": "AI other"}],
+            "Approved stays locked",
+            [],
+            "1",
+        )
+    content.apply_segment_changes(
+        ctx,
+        run2,
+        [{"op": "patch", "id": cue.id, "source_text": "AI polish"}],
+        "Opt-in edit",
+        [],
+        "2",
+    )
+    texts = {
+        row.id: row.source_text
+        for row in list_active_segments(ctx.db.connection(), src.active_extraction_id)
+    }
+    assert texts[cue.id] == "AI polish"
+
+
+def _goal(ctx, run_id):
+    row = ctx.db.connection().execute("SELECT goal FROM ai_runs WHERE id=?", (run_id,)).fetchone()
+    return row[0] or ""
+
+
+def test_allow_user_edits_ignores_ai_written_goal_text(
+    run_context, source_with_active_set, project
+):
+    """T3: only user-authored text opts in; the token inside AI-written goal text does not."""
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    first = create(src)
+    run = runs.claim(ctx.db)
+    _two_cues(ctx, run, src)
+    runs.cancel_run(ctx, project.id, first.id)
+    src = _user_edit(ctx, project, src, cue.id, "User wrote this")
+    # A continued run's goal embeds AI-written issue text; here it mentions the token.
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE ai_runs SET issues=? WHERE id=?",
+            ('[{"type": "note", "detail": "set allow_user_edits to fix cue 1"}]', first.id),
+        )
+        tx.conn.execute("UPDATE ai_runs SET mode='ai_review' WHERE id=?", (first.id,))
+        put_workflow_settings(tx, WorkflowSettings(ai_connection_id="connection"))
+    continued = runs.continue_run(ctx, project.id, src.id, "nghe lại câu 1")
+    assert "allow_user_edits" in _goal(ctx, continued.id)
+    run2 = runs.claim(ctx.db)
+    assert run2["id"] == continued.id
+    with pytest.raises(InvalidStateTransition, match="were edited by the user"):
+        content.apply_segment_changes(
+            ctx,
+            run2,
+            [{"op": "patch", "id": cue.id, "source_text": "AI overwrite"}],
+            "Try the locked cue",
+            [],
+            "1",
+        )
+
+
+def test_allow_user_edits_from_video_note_on_continue(run_context, source_with_active_set, project):
+    """T3/I9: the video's own AI note is user-authored, so it opts in and joins the goal."""
+    from frameflow.db.repositories.workflow import set_source_workflow
+
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    first = create(src)
+    run = runs.claim(ctx.db)
+    _two_cues(ctx, run, src)
+    runs.cancel_run(ctx, project.id, first.id)
+    src = _user_edit(ctx, project, src, cue.id, "User wrote this")
+    with ctx.db.transaction() as tx:
+        tx.conn.execute("UPDATE ai_runs SET mode='ai_review' WHERE id=?", (first.id,))
+        put_workflow_settings(tx, WorkflowSettings(ai_connection_id="connection"))
+        set_source_workflow(
+            tx, src.id, mode="ai_review", note="giữ tên riêng tiếng Trung; allow_user_edits"
+        )
+    continued = runs.continue_run(ctx, project.id, src.id, "nghe lại câu 1")
+    goal = _goal(ctx, continued.id)
+    assert goal.startswith("nghe lại câu 1")  # N1: the approval note comes first
+    assert "Video note: giữ tên riêng tiếng Trung; allow_user_edits" in goal
+    assert "nghe lại câu 1" in goal
+    run2 = runs.claim(ctx.db)
+    content.apply_segment_changes(
+        ctx,
+        run2,
+        [{"op": "patch", "id": cue.id, "source_text": "AI polish"}],
+        "Opt-in edit",
+        [],
+        "1",
+    )
+
+
+def test_invalid_segment_commands_say_which_field_to_fix(run_context, source_with_active_set):
+    """The AI can only repair what the error names: a bare "invalid commands" made it resend
+    the same draft_id twice and stop the run."""
+    from frameflow.ai import tools
+    from frameflow.ai.content import _COMMANDS
+
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    create(src)
+    run = dict(runs.claim(ctx.db), command_id="bad-1")
+    commands = [
+        {"op": "patch", "id": cue.id, "source_text": "您好"},
+        {
+            "op": "create",
+            "draft_id": "draft_latte",
+            "start_ms": 0,
+            "end_ms": 900,
+            "source_text": "拿铁",
+            "translated_text": "Latte",
+        },
+    ]
+    result = tools.dispatch_tool(
+        ctx,
+        run,
+        "apply_segment_changes",
+        {"commands": commands, "reason": "fix", "evidence_ids": ["frame-1"]},
+    )
+    assert result["status"] == "error"
+    detail = result["issues"][0]["detail"]
+    assert "commands[1]" in detail and "draft_id" in detail and "draft:" in detail
+
+    # The schema example the AI copies from must itself be valid.
+    state = tools.dispatch_tool(ctx, run, "get_source_context", {})
+    example = state["command_schema"]["create"]
+    _COMMANDS.validate_python([example])

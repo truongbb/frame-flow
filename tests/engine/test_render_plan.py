@@ -68,8 +68,9 @@ def test_timed_mask_only_covers_its_source_intervals(make_snapshot_body):
         preview=False,
     )
     graph = graph_of(compile_plan(plan))
-    assert "enable='gte(t,1.000)*lt(t,2.000)'" in graph
-    assert "enable='gte(t,4.000)*lt(t,5.000)'" in graph
+    # Each keyframe plus the OCR sampling slack (0.5 s either side).
+    assert "enable='gte(t,0.500)*lt(t,2.500)'" in graph
+    assert "enable='gte(t,3.500)*lt(t,5.500)'" in graph
     assert graph.index("enable=") < graph.index("setpts=PTS/2")
 
 
@@ -954,3 +955,155 @@ def test_early_source_audio_preroll_is_trimmed_when_another_stream_starts_first(
     ).stderr.decode("utf-8", "replace")
     max_volume = float(re.search(r"max_volume: (-?[0-9.]+|-inf) dB", stats).group(1))
     assert max_volume < -40, stats[-800:]
+
+
+def _tracking_mask(count: int) -> Mask:
+    """A caption-tracking blur mask: one keyframe per caption, as OCR produces them."""
+    return Mask.model_validate(
+        {
+            "id": new_id(),
+            "rect": {"x": 0.05, "y": 0.6, "width": 0.9, "height": 0.1},
+            "mode": "blur",
+            "blur_radius": 24,
+            "keyframes": [
+                {
+                    "start_ms": 30 * i,
+                    "end_ms": 30 * i + 30,
+                    "rect": {"x": 0.05, "y": 0.55 + (i % 4) * 0.08, "width": 0.9, "height": 0.07},
+                }
+                for i in range(count)
+            ],
+        }
+    )
+
+
+def test_many_blur_masks_branch_from_one_split(make_snapshot_body, inputs_all):
+    """Each blur used to split the previous blur's output; FFmpeg's cost grew exponentially
+    with depth (32 masks never produced a frame). Blur regions now all branch from one split."""
+    spec = default_render_spec_value().model_copy(update={"masks": [_tracking_mask(40)]})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec), probe=make_probe(), inputs=inputs_all, preview=False
+    )
+    g = graph_of(compile_plan(plan))
+    assert g.count("split=") == 1 and "split=41" in g
+    assert g.count("gblur") == 40 and g.count("overlay=") >= 40
+    assert "enable='gte(t,0.000)*lt(t,0.560)'" in g
+
+
+@pytest.mark.requires_ffmpeg
+def test_many_blur_masks_render_quickly_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path
+):
+    import time
+
+    spec = default_render_spec_value().model_copy(update={"masks": [_tracking_mask(62)]})
+    body = make_snapshot_body(render_spec=spec, segments=[segment(0, 0, 900, "Xin chào")])
+    started = time.monotonic()
+    plan, result = _run_render(ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media)
+    assert time.monotonic() - started < 60
+    assert abs(result.duration_ms - plan.expected_duration_ms) <= 200
+
+
+def test_caption_keyframes_get_a_margin_but_static_masks_do_not(make_snapshot_body):
+    """OCR boxes hug the glyphs; without a margin the blur leaves the strokes' edges visible."""
+    tracked = Mask.model_validate(
+        {
+            "id": new_id(),
+            "rect": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8},
+            "mode": "blur",
+            "blur_radius": 12,
+            "keyframes": [
+                {
+                    "start_ms": 0,
+                    "end_ms": 1000,
+                    "rect": {"x": 0.4, "y": 0.5, "width": 0.2, "height": 0.1},
+                }
+            ],
+        }
+    )
+    static = Mask(
+        id=new_id(),
+        rect=NormalizedRect(x=0.0, y=0.0, width=0.1, height=0.1),
+        mode="blur",
+        blur_radius=4,
+    )
+    spec = default_render_spec_value().model_copy(update={"masks": [tracked, static]})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec),
+        probe=make_probe(1000, 1000),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    rects = [s.rect for s in plan.video_steps if isinstance(s, MaskStep)]
+    caption, logo = rects
+    # 0.2 x 0.1 caption box grows on every side, keeping its centre (500, 550).
+    assert caption.w > 200 and caption.h > 100
+    assert (
+        abs((caption.x + caption.w / 2) - 500) <= 1 and abs((caption.y + caption.h / 2) - 550) <= 1
+    )
+    assert logo == PixelRect(0, 0, 100, 100)
+
+
+def test_caption_blur_spans_sampling_slack_and_the_line_placed_on_it(make_snapshot_body):
+    """OCR samples twice a second, so a caption shows up to 0.5 s before and after its
+    keyframe; the Vietnamese line drawn on it may also start earlier. The blur covers both."""
+    tracked = Mask.model_validate(
+        {
+            "id": new_id(),
+            "rect": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8},
+            "mode": "blur",
+            "blur_radius": 12,
+            "keyframes": [
+                {
+                    "start_ms": 43000,
+                    "end_ms": 45000,
+                    "rect": {"x": 0.3, "y": 0.7, "width": 0.4, "height": 0.04},
+                },
+                {
+                    "start_ms": 46500,
+                    "end_ms": 50500,
+                    "rect": {"x": 0.3, "y": 0.7, "width": 0.4, "height": 0.04},
+                },
+            ],
+        }
+    )
+    spec = default_render_spec_value().model_copy(update={"masks": [tracked]})
+    body = make_snapshot_body(
+        render_spec=spec,
+        segments=[segment(0, 42000, 44990, "Nhìn bánh mì"), segment(1, 46000, 49830, "Xong")],
+    )
+    plan = build_render_plan(
+        body, probe=make_probe(duration_ms=60_000), inputs=make_inputs(), preview=False
+    )
+    windows = [(s.start_ms, s.end_ms) for s in plan.video_steps if isinstance(s, MaskStep)]
+    assert windows == [(42000, 45500), (46000, 51000)]
+
+
+def test_subtitle_region_blur_is_one_rect_on_while_captions_or_lines_show(make_snapshot_body):
+    region = NormalizedRect(x=0.05, y=0.66, width=0.9, height=0.1)
+    cover = Mask.model_validate(
+        {
+            "id": new_id(),
+            "rect": region.model_dump(),
+            "mode": "blur",
+            "blur_radius": 24,
+            "keyframes": [
+                {"start_ms": 1000, "end_ms": 2000, "rect": region.model_dump()},
+                {"start_ms": 2500, "end_ms": 4000, "rect": region.model_dump()},
+                {"start_ms": 8000, "end_ms": 9000, "rect": region.model_dump()},
+            ],
+        }
+    )
+    spec = default_render_spec_value().model_copy(
+        update={"subtitle_box": region, "subtitle_box_mask_id": cover.id, "masks": [cover]}
+    )
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec),
+        probe=make_probe(1000, 1000),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    steps = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+    # Slack-widened windows that touch are merged; every step uses the region itself.
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 4500), (7500, 9500)]
+    assert {s.rect for s in steps} == {PixelRect(50, 660, 900, 100)}

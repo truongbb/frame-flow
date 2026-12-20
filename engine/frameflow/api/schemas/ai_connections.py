@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-AIProtocol = Literal["gemini_native", "openai_chat_completions"]
+AIProtocol = Literal["gemini_native", "openai_chat_completions", "anthropic_messages"]
 ProbeStatus = Literal["untested", "ok", "auth_failed", "rate_limited", "unreachable", "failed"]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Provider = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
@@ -53,6 +53,7 @@ class AIConnectionView(BaseModel):
     key_present: bool
     capabilities: dict[str, bool | None]
     probe_status: ProbeStatus
+    probe_detail: str | None = None
     updated_at: str
 
 

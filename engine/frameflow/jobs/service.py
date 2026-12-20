@@ -187,6 +187,11 @@ def transition_job(
     result = _save(tx, j.model_copy(update=fields), progress=progress, message=message)
     if to_state == JobState.completed and j.next_job_id:
         enqueue_job(tx, j.next_job_id)
+    if to_state == JobState.completed:
+        # Lazy: the workflow hand-off reaches into the AI run layer.
+        from frameflow.services.workflow_start import on_job_completed
+
+        on_job_completed(tx, result)
     return result
 
 

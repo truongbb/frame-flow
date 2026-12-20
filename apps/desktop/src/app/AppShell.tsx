@@ -108,7 +108,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>}
             </div>
             {expanded && label === "Projects" && <div id={submenuId} className="nav-submenu" hidden={!open}>{[["recent", "Recents"], ["downloading", "Downloading"], ["rendering", "Rendering"]].map(([view, text]) => <Link className={location.pathname === "/" && location.search === `?view=${view}` ? "is-active" : ""} key={view} to={`/?view=${view}`}>{text}</Link>)}</div>}
-            {expanded && label === "Settings" && <div id={submenuId} className="nav-submenu" hidden={!open}>{[["providers", "Providers"], ["cookies", "Source cookies"], ["tools", "Download tool"], ["models", "Models"], ["pending", "Unknown outcomes"], ["about", "About"]].map(([section, text]) => <Link key={section} to={`/settings?section=${section}`} className={location.pathname === "/settings" && (location.search === `?section=${section}` || (!location.search && section === "providers")) ? "is-active" : ""}>{text}</Link>)}</div>}
+            {expanded && label === "Settings" && <div id={submenuId} className="nav-submenu" hidden={!open}>{[["providers", "Providers"], ["workflow", "Workflow"], ["ai-connections", "AI Connections"], ["cookies", "Source cookies"], ["tools", "Download tool"], ["models", "Models"], ["pending", "Unknown outcomes"], ["about", "About"]].map(([section, text]) => <Link key={section} to={`/settings?section=${section}`} className={location.pathname === "/settings" && (location.search === `?section=${section}` || (!location.search && section === "providers")) ? "is-active" : ""}>{text}</Link>)}</div>}
           </div>;
         })}
       </nav>

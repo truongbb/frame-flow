@@ -6,6 +6,7 @@ import type { Mask, Watermark } from "@/lib/api/types";
 import type { components } from "@/lib/api/schema";
 import type { EditorStoreState } from "./store";
 import {
+  applySubtitleRegion,
   removeMask,
   removeWatermark,
   updateTransform,
@@ -19,11 +20,13 @@ export function OverlayInspector({
   store,
   api,
   projectId,
+  sourceId,
   onModeChange,
 }: {
   store: StoreApi<EditorStoreState>;
   api: ApiLike;
   projectId: string;
+  sourceId?: string;
   onModeChange(mode: StageMode): void;
 }) {
   const draft = useStore(store, (s) => s.history?.present);
@@ -32,7 +35,25 @@ export function OverlayInspector({
   const [uploading, setUploading] = useState(false);
   const [speedInput, setSpeedInput] = useState<string | null>(null);
   const [speedError, setSpeedError] = useState<string | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [regionError, setRegionError] = useState<string | null>(null);
   if (!draft) return null;
+  const recalcRegion = async () => {
+    if (!sourceId) return;
+    setDetecting(true);
+    setRegionError(null);
+    try {
+      const found = await api.get<components["schemas"]["SubtitleRegionResponse"]>(
+        `/sources/${encodeURIComponent(sourceId)}/subtitle-region`,
+        { projectId },
+      );
+      store.getState().apply((d) => applySubtitleRegion(d, found.subtitle_box, found.keyframes));
+    } catch (e) {
+      setRegionError(e instanceof Error ? e.message : "Could not recalculate the subtitle region.");
+    } finally {
+      setDetecting(false);
+    }
+  };
   const mask = draft.render_spec.masks.find((m) => m.id === selected);
   const watermark = draft.render_spec.watermarks.find((w) => w.id === selected);
   const editMask = (patch: Partial<Mask>) => {
@@ -80,6 +101,16 @@ export function OverlayInspector({
     <section aria-label="Overlays" className="editor-inspector">
       <h3>Overlays & framing</h3>
       <p className="field-help">Hide source text with a mask, or add text and image watermarks. Select a layer to edit it.</p>
+      {sourceId && (
+        <div className="editor-region-recalc">
+          <button type="button" className="button secondary" disabled={detecting} onClick={() => void recalcRegion()}
+            title="Detect again where the original captions sit most of the time, from the subtitle extraction">
+            {detecting ? "Đang tính…" : "Tính lại vùng sub"}
+          </button>
+          <p className="field-help">Đặt vùng sub (nơi hiện sub Việt và bị làm mờ) về chỗ chữ gốc hiện lâu nhất. Bấm Save để lưu.</p>
+          {regionError && <p role="alert" className="field-error">{regionError}</p>}
+        </div>
+      )}
       <div className="section-actions editor-layer-actions">
         <button
           type="button"

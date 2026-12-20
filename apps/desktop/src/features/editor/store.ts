@@ -2,6 +2,8 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError } from "@/lib/api/errors";
 import type { EditorState, PreviewManifest, JobEvent } from "@/lib/api/types";
 import {
+  completeRenderSpec,
+  deepEqual,
   draftFromState,
   isDirty,
   validateDraft,
@@ -9,6 +11,21 @@ import {
 } from "./model";
 import { createHistory, record, undo, redo, type History } from "./history";
 import type { EditorPersistence, SaveOutcome } from "./project-persistence";
+/**
+ * AI layout changes keep the editor revision (raw TTS stays valid), so a dirty draft whose
+ * base layout is no longer the server's would pass the save CAS and write the old layout back.
+ */
+function layoutDiverged(d: EditorDraft, server: EditorState): boolean {
+  return isDirty(d) && !deepEqual(completeRenderSpec(server.render_spec), completeRenderSpec(d.base.render_spec));
+}
+function rebaseLayout(h: History<EditorDraft>, server: EditorState, takeServer: boolean): History<EditorDraft> {
+  const move = (d: EditorDraft): EditorDraft => ({
+    ...d,
+    base: { ...d.base, render_spec: server.render_spec, render_spec_revision: server.render_spec_revision },
+    render_spec: takeServer ? completeRenderSpec(server.render_spec) : d.render_spec,
+  });
+  return { ...h, past: h.past.map(move), present: move(h.present), future: h.future.map(move) };
+}
 export class EditorConflictError extends Error {
   constructor(public currentRevision: number) {
     super("The source changed. Keep or export your draft before reloading.");
@@ -23,6 +40,8 @@ export interface EditorStoreState {
   unsupportedStash: string | null;
   fieldErrors: Record<string, string[]>;
   conflict: { currentRevision: number } | null;
+  /** The server layout changed under a dirty draft at the same revision (AI layout edit). */
+  layoutConflict: { server: EditorState } | null;
   serverAhead: boolean;
   restoredFromStash: boolean;
   selection: { segmentId: string | null; overlayId: string | null };
@@ -36,6 +55,8 @@ export interface EditorStoreState {
     idMap: Record<string, string>;
   }>;
   reloadDiscardingDraft(): Promise<void>;
+  /** Resolve a layout conflict: keep the draft's layout, or take the server's (edits kept). */
+  resolveLayoutConflict(choice: "keep_mine" | "take_server"): void;
   copyDraftText(): string;
   refreshResources(): void;
   onJobEvent(e: Pick<JobEvent, "source_video_id" | "state">): void;
@@ -109,6 +130,8 @@ export function createEditorStore({
         if (editor.editor_revision > h.present.expected_editor_revision) {
           if (isDirty(h.present)) set({ serverAhead: true });
           else set({ history: createHistory(draftFromState(editor)) });
+        } else if (editor.editor_revision === h.present.expected_editor_revision && layoutDiverged(h.present, editor)) {
+          set({ layoutConflict: { server: editor } });
         } else if (editor.editor_revision === h.present.expected_editor_revision && !isDirty(h.present)) {
           // Jobs can update translations, review and voice resources without a
           // manual editor revision. Refresh the clean draft as well as preview.
@@ -133,6 +156,7 @@ export function createEditorStore({
       unsupportedStash: null,
       fieldErrors: {},
       conflict: null,
+      layoutConflict: null,
       serverAhead: false,
       restoredFromStash: false,
       selection: { segmentId: null, overlayId: null },
@@ -159,12 +183,14 @@ export function createEditorStore({
                 editor.active_extraction_id)
               ? { currentRevision: editor.editor_revision }
               : null;
+          const draft = restored ?? draftFromState(editor);
           set({
             status: "ready",
-            history: createHistory(restored ?? draftFromState(editor)),
+            history: createHistory(draft),
             derivedResources: { editor, preview },
             unsupportedStash: unsupported,
             conflict,
+            layoutConflict: !conflict && layoutDiverged(draft, editor) ? { server: editor } : null,
             restoredFromStash: !!restored,
             selection: {
               segmentId: (restored?.segments ?? editor.segments)[0]?.id ?? null,
@@ -213,7 +239,7 @@ export function createEditorStore({
         const s = get();
         const d = s.history?.present;
         if (!d) return Promise.resolve(null);
-        if (s.conflict || s.unsupportedStash)
+        if (s.conflict || s.unsupportedStash || s.layoutConflict)
           return Promise.reject(
             new EditorConflictError(
               s.conflict?.currentRevision ?? d.expected_editor_revision,
@@ -264,7 +290,7 @@ export function createEditorStore({
       },
       async ensureSaved() {
         const s = get();
-        if (s.conflict || s.unsupportedStash)
+        if (s.conflict || s.unsupportedStash || s.layoutConflict)
           throw new EditorConflictError(s.conflict?.currentRevision ?? 0);
         const r = await get().save();
         if (r?.kind === "conflict")
@@ -283,8 +309,17 @@ export function createEditorStore({
         if (stashTimer) clearTimeout(stashTimer);
         p.clearStash();
         p.clearUnsupportedStash();
-        set({ conflict: null, serverAhead: false, unsupportedStash: null });
+        set({ conflict: null, layoutConflict: null, serverAhead: false, unsupportedStash: null });
         await get().load();
+      },
+      resolveLayoutConflict(choice) {
+        const s = get();
+        if (!s.layoutConflict || !s.history || s.saving) return;
+        set({
+          history: rebaseLayout(s.history, s.layoutConflict.server, choice === "take_server"),
+          layoutConflict: null,
+        });
+        schedule();
       },
       copyDraftText() {
         return (

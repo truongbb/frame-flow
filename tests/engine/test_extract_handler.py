@@ -527,7 +527,7 @@ def test_ocr_end_to_end_with_fake_backend(app_db, app_data_dir, downloaded_sourc
 
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("pending", [True, False])
-def test_ocr_activation_covers_moved_subtitles_without_moving_output_box(
+def test_ocr_activation_moves_the_subtitle_region_to_the_detected_captions(
     enabled, pending, app_db, app_data_dir, downloaded_source, extract_setup, monkeypatch
 ):
     from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
@@ -607,15 +607,16 @@ def test_ocr_activation_covers_moved_subtitles_without_moving_output_box(
     else:
         assert out.state == "completed"
     current = get_render_spec(app_db.connection(), downloaded_source.id)
-    assert current.value.subtitle_box == original
+    # One region: the box (where Vietnamese shows) and its blur move onto the captions.
+    box = current.value.subtitle_box
+    assert box.y < detected.y and box.y + box.height > detected.y + detected.height
+    assert box.width >= 0.9
     mask = current.value.masks[0]
+    assert mask.id == cover.id and mask.rect == box and mask.enabled == enabled
     assert len(mask.keyframes) == (1 if enabled else 0)
     if enabled:
-        assert mask.keyframes[0].rect == detected
-    assert mask.id == cover.id
-    assert mask.rect.y == original.y
-    assert mask.rect.y + mask.rect.height == pytest.approx(0.84 if enabled else 0.7)
-    if enabled:
+        assert mask.keyframes[0].rect == box
+        assert (mask.keyframes[0].start_ms, mask.keyframes[0].end_ms) == (0, 1000)
         assert (
             current.revision
             == get_source_video(app_db.connection(), downloaded_source.id).editor_revision

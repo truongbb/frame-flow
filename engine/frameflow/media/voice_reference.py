@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -152,3 +153,31 @@ def store_reference_upload(
     finally:
         tmp.unlink(missing_ok=True)
         normalized.unlink(missing_ok=True)
+
+
+def reference_duration_ms(path: Path) -> int:
+    """Duration of a stored reference WAV (24 kHz mono PCM16), read from its header."""
+    with wave.open(str(path), "rb") as f:
+        return f.getnframes() * 1000 // max(1, f.getframerate())
+
+
+REFERENCE_TOO_LONG_MESSAGE = (
+    "The reference voice must be 3 to 15 seconds long. Replace it in Video setup → Voice."
+)
+
+
+def reference_is_usable(path: Path) -> bool:
+    """True when the stored WAV exists and lasts 3-15 s (within the upload tolerance)."""
+    try:
+        ms = reference_duration_ms(path)
+    except (OSError, EOFError, wave.Error):
+        return False
+    return (
+        MIN_REFERENCE_MS - DURATION_TOLERANCE_MS <= ms <= MAX_REFERENCE_MS + DURATION_TOLERANCE_MS
+    )
+
+
+def require_usable_reference(path: Path) -> None:
+    """Raise AssetInvalid when the reference is outside the 3-15 s limit (never trims)."""
+    if not reference_is_usable(path):
+        raise AssetInvalid(REFERENCE_TOO_LONG_MESSAGE)

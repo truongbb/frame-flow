@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from frameflow.db.repositories.job_inputs import get_job_input
+from frameflow.db.repositories.job_inputs import get_job_input, without_handoff
 from frameflow.db.repositories.jobs import check_attempt_fence
 from frameflow.db.repositories.localization import get_provider_config
 from frameflow.db.repositories.sources import get_source_video
@@ -19,7 +19,8 @@ def load_job_input(ctx: JobContext) -> LocalizationJobInput:
     stored = get_job_input(ctx.db.connection(), ctx.job.id)
     if stored is None:
         raise NotFound("Localization job input not found")
-    return LocalizationJobInput.model_validate(stored)
+    # A workflow chain's last translate job also carries the AI hand-off marker.
+    return LocalizationJobInput.model_validate(without_handoff(stored))
 
 
 def load_source(conn: sqlite3.Connection, source_video_id: str) -> SourceVideo:

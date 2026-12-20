@@ -49,6 +49,27 @@ def _native(*parts):
     )
 
 
+def test_run_timeout_override_does_not_change_connection(app_context):
+    from frameflow.ai.connections import get_connection
+
+    view = _connect(app_context)
+
+    def provider(request):
+        assert request.extensions["timeout"]["read"] == 300
+        return _native({"text": "Finished"})
+
+    generate_turn(
+        app_context,
+        view.id,
+        MESSAGES,
+        TOOLS,
+        view.revision,
+        transport=httpx.MockTransport(provider),
+        timeout_s=300,
+    )
+    assert get_connection(app_context, view.id).timeout_s == 60
+
+
 def test_gemini_preserves_parts_signatures_and_parallel_tool_results(app_context):
     view = _connect(app_context)
     wire_parts = [
@@ -151,6 +172,68 @@ def test_openai_tool_and_media_round_trip(app_context):
     assert requests[1]["messages"][2]["tool_calls"] == [call]
     assert requests[1]["messages"][2]["reasoning_content"] == "opaque-history"
     assert json.loads(requests[1]["messages"][3]["content"]) == {"ok": True}
+
+
+def test_anthropic_messages_round_trip_uses_x_api_key_and_tool_blocks(app_context):
+    view = _connect(app_context, "anthropic_messages")
+    requests = []
+
+    def handler(request):
+        assert str(request.url) == "https://api.example/v1/messages"
+        assert request.headers["x-api-key"] == KEY
+        assert request.headers["anthropic-version"] == "2023-06-01"
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "tool-1",
+                            "name": "inspect",
+                            "input": {"frame": 1},
+                        }
+                    ],
+                    "stop_reason": "tool_use",
+                    "usage": {"input_tokens": 7, "output_tokens": 2},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"type": "text", "text": "OK"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 9, "output_tokens": 1},
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    turn = generate_turn(
+        app_context,
+        view.id,
+        [{"role": "user", "content": "Inspect this"}],
+        TOOLS,
+        view.revision,
+        transport=transport,
+    )
+    assert turn.tool_calls == [{"id": "tool-1", "name": "inspect", "arguments": {"frame": 1}}]
+    final = generate_turn(
+        app_context,
+        view.id,
+        [
+            {"role": "user", "content": "Inspect this"},
+            turn.assistant_message,
+            {"role": "tool", "name": "inspect", "tool_call_id": "tool-1", "content": {"ok": True}},
+        ],
+        TOOLS,
+        view.revision,
+        transport=transport,
+    )
+    assert final.assistant_message["content"] == "OK"
+    assert requests[0]["max_tokens"] == 1024
+    assert requests[0]["tools"][0]["input_schema"] == TOOLS[0]["parameters"]
+    assert requests[1]["messages"][-1]["content"][0]["type"] == "tool_result"
 
 
 @pytest.mark.parametrize(
@@ -266,3 +349,18 @@ def test_probe_observes_tool_continuation_and_media_independently(app_context):
         "video": True,
         "usage": True,
     }
+
+
+def test_probe_failure_exposes_safe_provider_detail(app_context):
+    view = _connect(app_context)
+
+    def handler(_request):
+        return httpx.Response(
+            200, content=b"<html>Cloudflare Access</html>", headers={"content-type": "text/html"}
+        )
+
+    probed = probe_connection(app_context, view.id, transport=httpx.MockTransport(handler))
+    assert probed.probe_status == "failed"
+    assert probed.probe_detail is not None
+    assert "OpenAI-compatible" in probed.probe_detail
+    assert KEY not in probed.probe_detail

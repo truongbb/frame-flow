@@ -365,6 +365,12 @@ def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
     if not speech["utterances"] or speech.get("stale") or source.localization_settings is None:
         raise ValidationFailed("Save a speech plan and configure the video's TTS/reference first")
     voice = source.localization_settings.voice
+    if run.get("mode") == "ai_auto":
+        # Spec §5.6: AI auto always speaks with F5 and a library reference, even when the
+        # preset sets another provider. Never fall back to the preset provider.
+        refused = _ai_auto_voice_refusal(ctx, source)
+        if refused is not None:
+            return refused
     config = get_effective_provider_config(ctx.db.connection(), voice.provider, ProviderRole.tts)
     if config is None:
         raise ValidationFailed("The selected TTS provider is not configured")
@@ -403,13 +409,43 @@ def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
     return result
 
 
+def _ai_auto_voice_refusal(ctx, source) -> dict | None:
+    """None when the video uses F5 with a reference copied from the voice library."""
+    from frameflow.ai import setup_tools as setup
+
+    library = setup._library(ctx)
+    if not library:
+        return setup._voice_library_empty()  # pauses the run: "Thêm giọng vào thư viện"
+    voice = source.localization_settings.voice
+    chosen = None
+    if voice.provider == "f5" and voice.reference_artifact_id:
+        chosen = (
+            ctx.db.connection()
+            .execute("SELECT sha256 FROM artifacts WHERE id=?", (voice.reference_artifact_id,))
+            .fetchone()
+        )
+    if chosen is None or chosen["sha256"] not in {asset.sha256 for asset, _ in library}:
+        return {
+            "status": "error",
+            "issues": [
+                {
+                    "type": "voice_reference_required",
+                    "detail": "AI auto speaks with F5 and a library voice only. Call "
+                    "list_voice_references, then select_voice_reference, before "
+                    "synthesize_utterances.",
+                }
+            ],
+        }
+    return None
+
+
 def candidate_views(ctx, run) -> list[dict]:
     speech = _speech(ctx, run)
     rows = (
         ctx.db.connection()
         .execute(
             "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
-        "AND editor_revision=? ORDER BY rowid",
+            "AND editor_revision=? ORDER BY rowid",
             (run["id"], speech["revision"], run["expected_editor_revision"]),
         )
         .fetchall()
@@ -734,7 +770,7 @@ def handle_ai_tts(app, ctx: JobContext, payload: dict) -> HandlerOutcome:
         ctx.db.connection()
         .execute(
             "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
-        "AND editor_revision=? ORDER BY rowid",
+            "AND editor_revision=? ORDER BY rowid",
             (payload["run_id"], payload["speech_revision"], payload["editor_revision"]),
         )
         .fetchall()
@@ -748,7 +784,7 @@ def handle_ai_tts(app, ctx: JobContext, payload: dict) -> HandlerOutcome:
         ctx.db.connection()
         .execute(
             "SELECT * FROM ai_audio_candidates WHERE run_id=? AND speech_revision=? "
-        "AND editor_revision=? ORDER BY rowid",
+            "AND editor_revision=? ORDER BY rowid",
             (payload["run_id"], payload["speech_revision"], payload["editor_revision"]),
         )
         .fetchall()

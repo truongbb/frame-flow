@@ -172,6 +172,23 @@ def _create_extraction(
     )
 
 
+def _command_errors(exc: ValidationError, limit: int = 5) -> str:
+    parts = []
+    for err in exc.errors()[:limit]:
+        loc = list(err["loc"])
+        index = loc.pop(0) if loc and isinstance(loc[0], int) else None
+        if loc and loc[0] in ("create", "patch", "split", "delete", "merge"):
+            loc.pop(0)  # the union tag pydantic adds after the index
+        where = f"commands[{index}]" if index is not None else "commands"
+        field = ".".join(str(p) for p in loc)
+        message = err["msg"]
+        if field == "draft_id":
+            message += " (use draft:<name>, e.g. draft:latte)"
+        parts.append(f"{where}.{field}: {message}" if field else f"{where}: {message}")
+    more = exc.error_count() - len(parts)
+    return "; ".join(parts) + (f"; and {more} more" if more > 0 else "")
+
+
 def apply_segment_changes(
     ctx: AppContext,
     run: dict[str, Any],
@@ -185,7 +202,8 @@ def apply_segment_changes(
     try:
         validated = _COMMANDS.validate_python(commands)
     except ValidationError as exc:
-        raise ValidationFailed("Invalid AI segment commands") from exc
+        # Name each bad field so the AI can repair it instead of resending the same commands.
+        raise ValidationFailed(f"Invalid AI segment commands: {_command_errors(exc)}") from exc
     with ctx.db.transaction() as tx:
         previous = _previous(tx, run, command_id, "segments")
         if previous is not None:
@@ -204,10 +222,14 @@ def apply_segment_changes(
             now_iso=tx.now_iso,
             mark_user_edits=False,
         )
+        # Set at run creation from user-authored text only (runs.user_opts_in), never from
+        # the goal, which can carry AI-written issue text.
+        allow_user_edits = bool((run.get("checkpoint") or {}).get("allow_user_edits"))
         locked = {
             row.id
             for row in active
-            if row.user_edited_at is not None or row.review_status == "approved"
+            if (row.user_edited_at is not None and not allow_user_edits)
+            or row.review_status == "approved"
         }
         original = {row.id: row for row in active}
         touched = set(result.tombstoned_ids) | {
@@ -219,8 +241,15 @@ def apply_segment_changes(
             )
         }
         if conflicts := sorted(locked & touched):
+            # Cite what the model sees in get_source_context: segment ids and raw ordinals.
+            listed = ", ".join(
+                f"{row.id} (ordinal {row.ordinal})"
+                for row in sorted(active, key=lambda r: r.ordinal)
+                if row.id in conflicts
+            )
             raise InvalidStateTransition(
-                "AI changes would overwrite user-edited segments",
+                f"Segments {listed} were edited by the user and are locked; "
+                "resend the batch without them (AI changes would overwrite user-edited segments)",
                 details={"segment_ids": conflicts},
             )
         revision = source.editor_revision

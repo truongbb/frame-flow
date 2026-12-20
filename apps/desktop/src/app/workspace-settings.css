@@ -7,15 +7,15 @@
   margin: 0;
 }
 .project-card-grid > li { min-width: 0; }
-.project-card-shell { display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; }
-.project-card-actions { display: flex; justify-content: flex-end; min-height: 30px; }
+.project-card-shell { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; }
+.project-card-actions { position: absolute; z-index: 2; top: 12px; right: 12px; display: flex; }
 .project-card {
   display: flex;
   flex-direction: column;
   gap: 18px;
   height: auto;
   min-height: 188px;
-  padding: 20px;
+  padding: 20px 56px 20px 20px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -27,6 +27,8 @@
 .project-card-heading .folder-tile { flex-shrink: 0; width: 40px; height: 40px; }
 .project-card-path { display: block; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .project-card-action { display: flex; align-items: center; justify-content: space-between; margin-top: auto; color: var(--accent); font-size: 12px; font-weight: 550; }
+.project-delete-button { color: #fff; background: var(--danger, #b9423c); border-color: var(--danger, #b9423c); box-shadow: 0 2px 8px rgb(0 0 0 / .18); }
+.project-delete-button:hover:not(:disabled), .project-delete-button:focus-visible { color: #fff; background: #963630; border-color: #963630; }
 
 #settings-providers .provider-card { padding: 20px; }
 #settings-providers .provider-card-head { align-items: flex-start; margin-bottom: 18px; }
@@ -61,6 +63,28 @@
 }
 #settings-providers .provider-remove-button:hover:not(:disabled) { border-color: currentColor; background: color-mix(in srgb, currentColor 9%, transparent); }
 
+#settings-ai-connections .provider-card { padding: 24px; }
+#settings-ai-connections .provider-card-head { align-items: flex-start; margin-bottom: 22px; }
+#settings-ai-connections .field-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px 16px;
+}
+#settings-ai-connections .field-grid > .field { display: flex; flex-direction: column; align-items: stretch; gap: 7px; min-width: 0; margin: 0; }
+#settings-ai-connections .field-grid .form-label { margin: 0; line-height: 1.4; }
+#settings-ai-connections .field-grid .form-input { width: 100%; min-height: 42px; margin: 0; }
+#settings-ai-connections .field-grid .field-help { margin: 0; line-height: 1.45; font-size: 12px; color: var(--muted); }
+#settings-ai-connections .provider-remove-button { min-height: 34px; }
+#settings-ai-connections .provider-remove-button svg { flex: 0 0 auto; }
+#settings-ai-connections .ai-probe-detail { margin: 12px 0 0; line-height: 1.5; }
+@media (max-width: 1050px) {
+  #settings-ai-connections .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  #settings-ai-connections .field-grid { grid-template-columns: 1fr; }
+}
+
 .sidebar .nav-group-heading { display: flex; align-items: center; gap: 3px; }
 .sidebar .nav-group-heading .nav-item { flex: 1; min-width: 0; }
 .sidebar .nav-group-toggle {
@@ -81,4 +105,27 @@
 @media (max-width: 850px) {
   #settings-providers .provider-card-head { flex-wrap: wrap; gap: 12px; }
   .project-section .project-card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+}
+
+/* Settings → Workflow: full-width mode cards, then one row of top-aligned fields (help text sits below its input). */
+#settings-workflow .workflow-form { display: flex; flex-direction: column; gap: 20px; }
+#settings-workflow .mode-options { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
+#settings-workflow .mode-options > .form-label { margin: 0 0 2px; line-height: 1.4; }
+#settings-workflow .mode-option { width: 100%; padding: 10px 12px; }
+#settings-workflow .workflow-limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px 16px;
+}
+#settings-workflow .workflow-limits > .field { display: flex; flex-direction: column; align-items: stretch; gap: 7px; min-width: 0; margin: 0; }
+#settings-workflow .workflow-limits .form-label { margin: 0; line-height: 1.4; }
+#settings-workflow .workflow-limits .form-input { width: 100%; min-width: 0; min-height: 42px; margin: 0; }
+#settings-workflow .workflow-limits .field-help { margin: 0; line-height: 1.45; font-size: 12px; color: var(--muted); }
+#settings-workflow .section-actions { display: flex; align-items: center; gap: 12px; margin: 0; }
+@media (max-width: 1050px) {
+  #settings-workflow .workflow-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  #settings-workflow .workflow-limits { grid-template-columns: 1fr; }
 }

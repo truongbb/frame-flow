@@ -52,6 +52,7 @@ from frameflow.media.tts_local.identity import (
     effective_speed,
     validate_f5_options,
 )
+from frameflow.media.voice_reference import require_usable_reference
 from frameflow.providers.base import (
     AdapterCapabilities,
     ProviderAvailability,
@@ -197,6 +198,7 @@ class F5Synthesizer:
         ref_path = Path(reference.path)
         if _file_sha256(ref_path) != reference.sha256:
             raise ArtifactMissing("The reference voice file is missing or changed")
+        require_usable_reference(ref_path)
         if not self._runtime.extra_installed():
             raise LocalProviderUnavailable(EXTRA_HINT)
         speed = effective_speed(request.options)
@@ -232,7 +234,7 @@ class F5Synthesizer:
                     policy.require_tts_capacity(directory, loading=False)
                     stage = "reading the reference voice"
                     ref = engine.load_reference(ref_path, reference.transcript)
-                    for chunk in chunks[len(parts):]:
+                    for chunk in chunks[len(parts) :]:
                         if cancel is not None:
                             cancel.raise_if_cancelled()
                         policy.require_tts_capacity(directory, loading=False)
@@ -253,11 +255,24 @@ class F5Synthesizer:
                 raise LocalProviderUnavailable(EXTRA_HINT) from None
             except Exception as exc:
                 if not is_out_of_memory(exc):
-                    log.warning("Local voice generation failed while %s (%s)", stage, type(exc).__name__, exc_info=True)
-                    raise TtsLocalFailed(f"Local voice failed while {stage} ({type(exc).__name__}). Completed audio is kept. See this video's Logs for details, then retry the voice step.") from None
-                memory = "Metal device memory budget" if "mps" in str(exc).lower() else "available memory"
+                    log.warning(
+                        "Local voice generation failed while %s (%s)",
+                        stage,
+                        type(exc).__name__,
+                        exc_info=True,
+                    )
+                    raise TtsLocalFailed(
+                        f"Local voice failed while {stage} ({type(exc).__name__}). Completed audio is kept. See this video's Logs for details, then retry the voice step."
+                    ) from None
+                memory = (
+                    "Metal device memory budget"
+                    if "mps" in str(exc).lower()
+                    else "available memory"
+                )
                 oom_detail = f"Local voice exceeded the {memory} while {stage}. Free more memory or select another voice provider, then retry."
-                log.warning("Local voice memory limit reached while %s (%s)", stage, type(exc).__name__)
+                log.warning(
+                    "Local voice memory limit reached while %s (%s)", stage, type(exc).__name__
+                )
             # The failed native frame has unwound before releasing caches or loading
             # CPU weights. Completed chunk arrays stay on the host and are not repeated.
             policy.lease.release(lease_name)

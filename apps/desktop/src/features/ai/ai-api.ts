@@ -1,6 +1,6 @@
 import type { ApiLike } from "@/lib/api/api-like";
 
-export type AIProtocol = "gemini_native" | "openai_chat_completions";
+export type AIProtocol = "gemini_native" | "openai_chat_completions" | "anthropic_messages";
 export type AICapability = "text" | "tools" | "image" | "audio" | "video" | "continuation" | "usage";
 export type AIProbeStatus = "untested" | "ok" | "auth_failed" | "rate_limited" | "unreachable" | "failed";
 
@@ -19,6 +19,7 @@ export interface AIConnection extends AIConnectionInput {
   key_present: boolean;
   capabilities: Partial<Record<AICapability, boolean | null>>;
   probe_status: AIProbeStatus;
+  probe_detail?: string | null;
   updated_at: string;
 }
 
@@ -64,9 +65,11 @@ export type AIRunState =
   | "waiting_review" | "completed" | "failed" | "cancelled";
 
 export interface AIRun {
+  request_timeout_s?: number | null;
   id: string;
   source_id: string;
   connection_id: string;
+  mode: "manual_tab" | "ai_review" | "ai_auto";
   state: AIRunState;
   step: string;
   turn_count: number;
@@ -104,8 +107,8 @@ export function getAIRun(api: ApiLike, projectId: string, id: string, signal?: A
   return api.get<AIRun>(runPath(id), { projectId, signal });
 }
 
-export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel") {
-  return api.post<AIRun>(`${runPath(id)}/${action}`, undefined, { projectId });
+export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel", input?: { max_turns: number; max_repairs?: number; request_timeout_s?: number; retry_model_request?: boolean }) {
+  return api.post<AIRun>(`${runPath(id)}/${action}`, input, { projectId });
 }
 
 export interface AIContentChange {
@@ -146,4 +149,26 @@ export function revertAIContentChange(api: ApiLike, projectId: string, runId: st
     applied_revision: number;
     speech_revision?: number | null;
   }>(`${runPath(runId)}/revert`, { command_id: commandId, expected_editor_revision: editorRevision }, { projectId });
+}
+
+export interface AIReviewOutcome { scope: string; outcome: "pass" | "fail" | "incomplete"; summary: string }
+
+export interface AIRunSummary { reviews: AIReviewOutcome[]; cues_changed: number; cues_translated: number; voice_chosen: string | null }
+
+export function getAIRunSummary(api: ApiLike, projectId: string, runId: string) {
+  return api.get<AIRunSummary>(`${runPath(runId)}/summary`, { projectId });
+}
+
+/** Starts a new run in the last run's AI mode; the engine adds open issues and a short recap to the note. */
+export function continueAIRun(api: ApiLike, projectId: string, sourceId: string, note: string | null) {
+  return api.post<AIRun>(`${sourceRunsPath(sourceId)}/continue`, { note }, { projectId });
+}
+
+/** Final render of the approved preview (the existing render route, purpose `final`). */
+export function renderFinal(api: ApiLike, projectId: string, sourceId: string, editorRevision: number) {
+  return api.post<{ snapshot_id: string; job_id: string; job_revision: number }>(
+    `/sources/${encodeURIComponent(sourceId)}/render`,
+    { expected_editor_revision: editorRevision, voice_artifact_ids: null },
+    { projectId },
+  );
 }

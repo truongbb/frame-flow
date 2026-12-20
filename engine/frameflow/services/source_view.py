@@ -14,13 +14,20 @@ from frameflow.db.repositories.extractions import (
     get_extraction_config,
     get_pending_extraction,
 )
+from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import list_jobs
+from frameflow.db.repositories.snapshots import get_render_snapshot
+from frameflow.db.repositories.workflow import get_source_workflow_state, get_workflow_settings
 from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, JobState
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import ValidationFailed
 
 ReviewState = Literal["pending", "processing", "ready", "needs_attention", "failed"]
+WorkflowStatus = Literal[
+    "none", "ai_running", "awaiting_approval", "ai_needs_you", "ai_config_missing"
+]
 SetupStatus = Literal[
     "downloading", "needs_setup", "ready_to_start", "processing", "review", "done", "failed"
 ]
@@ -96,6 +103,9 @@ def compute_source_review(conn: sqlite3.Connection, source: SourceVideo) -> Sour
     elif frontier.kind == JobKind.translate:
         state = "needs_attention"
         reasons = ["VIETSUB_REVIEW_REQUIRED"]
+    elif frontier.kind in (JobKind.download, JobKind.proxy):
+        # Only the media is in: there is nothing to render yet.
+        state = "pending"
     else:
         state = "ready"
     if state == "ready" and _segments_need_review(conn, source):
@@ -123,6 +133,17 @@ class LatestRender:
 
 
 @dataclass(frozen=True)
+class AIRunSummary:
+    id: str
+    mode: str
+    state: str
+    step: str
+    turn_count: int
+    max_turns: int
+    detail: str | None
+
+
+@dataclass(frozen=True)
 class SourceSummary:
     source: SourceVideo
     review: SourceReview
@@ -134,6 +155,11 @@ class SourceSummary:
     current_job: Job | None
     latest_render: LatestRender | None
     setup_status: SetupStatus
+    workflow_mode: WorkflowMode | None
+    effective_workflow_mode: WorkflowMode
+    workflow_note: str | None
+    ai_run: AIRunSummary | None
+    workflow_status: WorkflowStatus
 
 
 def _artifact_id(conn: sqlite3.Connection, project_id: str, path: str | None) -> str | None:
@@ -200,7 +226,11 @@ _DOWNLOAD_KINDS = (JobKind.download, JobKind.proxy)
 
 
 def compute_setup_status(
-    conn: sqlite3.Connection, source: SourceVideo, jobs: list[Job], review: SourceReview
+    conn: sqlite3.Connection,
+    source: SourceVideo,
+    jobs: list[Job],
+    review: SourceReview,
+    effective_mode: str | None = None,
 ) -> SetupStatus:
     """Where the per-video setup flow stands (plan B §4.4b)."""
     if source.source_status == "failed":
@@ -227,8 +257,113 @@ def compute_setup_status(
         or source.localization_settings is None
         or (config.mode in ("ocr", "hybrid") and config.region is None)
     ):
-        return "needs_setup"
+        # AI auto chooses every parameter itself, so it starts without setup.
+        return "ready_to_start" if effective_mode == "ai_auto" else "needs_setup"
     return "ready_to_start"
+
+
+_AI_RUNNING = ("queued", "running", "waiting_job")
+_AI_NEEDS_YOU = ("waiting_review", "waiting_auth", "waiting_quota")
+_AI_MODES = ("ai_review", "ai_auto")
+_RUN_STEP_LABELS = {
+    "request": "Asking the AI",
+    "request_inflight": "Asking the AI",
+    "tool": "Running a tool",
+    "tool_inflight": "Running a tool",
+    "repair": "Fixing issues",
+    "gate": "Checking quality",
+    "review_required": "Needs your review",
+}
+_JOB_KIND_LABELS = {
+    JobKind.tts: "Generating voice",
+    JobKind.render: "Rendering video",
+    JobKind.preview_render: "Rendering preview",
+    JobKind.separate: "Separating audio",
+    JobKind.extract: "Extracting subtitles",
+    JobKind.translate: "Translating",
+    JobKind.proxy: "Preparing preview",
+    JobKind.download: "Downloading",
+}
+_GENERIC_JOB_STEPS = ("created", "queued", "running", "")
+
+
+def _run_detail(run: sqlite3.Row, jobs: list[Job]) -> str | None:
+    if run["state"] not in (*_AI_RUNNING, *_AI_NEEDS_YOU):
+        return None
+    child = next((j for j in jobs if j.id == run["job_id"]), None) if run["job_id"] else None
+    if child is not None and child.state in NON_TERMINAL:
+        if child.step not in _GENERIC_JOB_STEPS:
+            return child.step
+        label = _JOB_KIND_LABELS.get(JobKind(child.kind))
+        if label:
+            return label
+    step = run["step"]
+    return _RUN_STEP_LABELS.get(step) or step.replace("_", " ").capitalize()
+
+
+def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
+    row = conn.execute(
+        "SELECT id, mode, state, step, turn_count, max_turns, job_id FROM ai_runs "
+        "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (source_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return AIRunSummary(
+        row["id"],
+        row["mode"],
+        row["state"],
+        row["step"],
+        row["turn_count"],
+        row["max_turns"],
+        _run_detail(row, jobs),
+    )
+
+
+def _has_current_final_render(
+    conn: sqlite3.Connection, source: SourceVideo, jobs: list[Job]
+) -> bool:
+    """The latest completed final render was frozen at the source's current editor revision."""
+    done = [j for j in jobs if j.kind == JobKind.render and j.state == JobState.completed]
+    if not done:
+        return False
+    value = get_job_input(conn, max(done, key=_key).id)
+    snapshot_id = value.get("snapshot_id") if isinstance(value, dict) else None
+    if not isinstance(snapshot_id, str):
+        return False
+    snapshot = get_render_snapshot(conn, snapshot_id)
+    return snapshot is not None and snapshot.body.editor_revision == source.editor_revision
+
+
+def compute_workflow_status(
+    conn: sqlite3.Connection,
+    source: SourceVideo,
+    jobs: list[Job],
+    run: AIRunSummary | None,
+    blocked: str | None,
+    effective_mode: str | None = None,
+) -> WorkflowStatus:
+    # "Cần cấu hình AI" only describes an AI-mode video with no active run; a manual video
+    # never shows it, and a running AI run is the truer status.
+    if (
+        blocked == "ai_config_missing"
+        and effective_mode in _AI_MODES
+        and (run is None or run.state not in _AI_RUNNING)
+    ):
+        return "ai_config_missing"
+    if run is None:
+        return "none"
+    if run.state in _AI_RUNNING:
+        return "ai_running"
+    if run.state in _AI_NEEDS_YOU:
+        return "ai_needs_you"
+    if (
+        run.state == "completed"
+        and run.mode in _AI_MODES
+        and not _has_current_final_render(conn, source, jobs)
+    ):
+        return "awaiting_approval"
+    return "none"
 
 
 def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> SourceSummary:
@@ -238,6 +373,9 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     )
     pending_extraction = get_pending_extraction(conn, source.id)
     review = compute_source_review(conn, source)
+    workflow_mode, workflow_note, blocked = get_source_workflow_state(conn, source.id)
+    effective = workflow_mode or get_workflow_settings(conn).default_mode
+    ai_run = latest_ai_run(conn, source.id, jobs)
     return SourceSummary(
         source=source,
         review=review,
@@ -248,7 +386,12 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         pending_extraction_id=pending_extraction.id if pending_extraction else None,
         current_job=current_job(jobs),
         latest_render=latest_render(conn, jobs),
-        setup_status=compute_setup_status(conn, source, jobs, review),
+        setup_status=compute_setup_status(conn, source, jobs, review, effective),
+        workflow_mode=workflow_mode,
+        effective_workflow_mode=effective,
+        workflow_note=workflow_note,
+        ai_run=ai_run,
+        workflow_status=compute_workflow_status(conn, source, jobs, ai_run, blocked, effective),
     )
 
 

@@ -12,12 +12,12 @@ output-space watermarks -> [preview downscale] -> global speed.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from frameflow.domain.render import OutputSettings, RenderSnapshotBody
+from frameflow.domain.render import MaskKeyframe, OutputSettings, RenderSnapshotBody
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import MediaProbeFailed
 from frameflow.media.probe import MediaProbe
@@ -238,9 +238,16 @@ def build_render_plan(
     for mask in spec.masks:
         if not mask.enabled:
             continue
-        areas: list[tuple[NormalizedRect, int | None, int | None]] = [
-            (k.rect, k.start_ms, k.end_ms) for k in mask.keyframes
-        ]
+        windows = _caption_windows(mask.keyframes, body.segments, probe.duration_ms)
+        areas: list[tuple[NormalizedRect, int | None, int | None]]
+        if mask.id == spec.subtitle_box_mask_id:
+            # The one subtitle region: its own rect, on while a caption or line is shown.
+            areas = [(mask.rect, start, end) for start, end in _merged(windows)]
+        else:
+            areas = [
+                (_caption_margin(k.rect), start, end)
+                for k, (start, end) in zip(mask.keyframes, windows, strict=True)
+            ]
         if not areas:
             areas = [(mask.rect, None, None)]
         for area, start, end in areas:
@@ -325,6 +332,55 @@ def _drawbox_color(rgba: str | None) -> str:
     return f"0x{value[:6].upper()}@{alpha:.4f}"
 
 
+CAPTION_SAMPLE_SLACK_MS = 500  # OCR samples at 2 fps: a caption may show 0.5 s either side
+
+
+def _caption_windows(
+    keyframes: Sequence[MaskKeyframe], segments: Sequence[Any], duration_ms: int | None
+) -> list[tuple[int, int]]:
+    """When each caption blur is on: its keyframe widened by the sampling slack and by the
+    span of every translated line placed on it (the line it overlaps most)."""
+    windows = [
+        [max(0, k.start_ms - CAPTION_SAMPLE_SLACK_MS), k.end_ms + CAPTION_SAMPLE_SLACK_MS]
+        for k in keyframes
+    ]
+    for seg in segments:
+        if not (seg.translated_text or "").strip():
+            continue
+        best, best_overlap = None, 0
+        for i, k in enumerate(keyframes):
+            overlap = min(k.end_ms, seg.end_ms) - max(k.start_ms, seg.start_ms)
+            if overlap > best_overlap:
+                best, best_overlap = i, overlap
+        if best is not None:
+            windows[best][0] = min(windows[best][0], seg.start_ms)
+            windows[best][1] = max(windows[best][1], seg.end_ms)
+    if duration_ms:
+        for w in windows:
+            w[1] = min(w[1], duration_ms)
+    return [(a, b) for a, b in windows]
+
+
+def _merged(windows: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[list[int]] = []
+    for start, end in sorted(windows):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(a, b) for a, b in merged]
+
+
+def _caption_margin(rect: NormalizedRect) -> NormalizedRect:
+    """Grow an OCR caption box (it hugs the glyphs) so the blur also hides stroke edges."""
+    pad_y = rect.height * 0.35
+    pad_x = rect.height * 0.25 + 0.01
+    left, top = max(0.0, rect.x - pad_x), max(0.0, rect.y - pad_y)
+    right = min(1.0, rect.x + rect.width + pad_x)
+    bottom = min(1.0, rect.y + rect.height + pad_y)
+    return NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+
+
 def _even_aligned(r: PixelRect, frame_w: int, frame_h: int) -> PixelRect:
     """Outward to even x/y/right/bottom edges, kept inside the frame."""
     x0, y0 = r.x - r.x % 2, r.y - r.y % 2
@@ -351,13 +407,18 @@ def _video_graph(plan: RenderPlan) -> list[str]:
         chains.append(f"{current}{filters}{out}")
         current = out
 
-    for step in plan.video_steps:
-        if isinstance(step, OrientationStep):
-            # FFmpeg's default input autorotation applies the display matrix.
-            frame_w, frame_h = step.display_w, step.display_h
-            push("setpts=PTS-STARTPTS")
-            continue
-        if isinstance(step, MaskStep):
+    def masks(group: list[MaskStep]) -> None:
+        # Every blur region branches from ONE split of the unmasked frame. Splitting each
+        # blur's output again nests the graph so deeply that FFmpeg's cost grows
+        # exponentially (caption-tracking masks give dozens of keyframes).
+        nonlocal current
+        blurs = [m for m in group if m.mode == "blur"]
+        regions: list[str] = []
+        if blurs:
+            base, regions = label(), [label() for _ in blurs]
+            chains.append(f"{current}split={len(blurs) + 1}{base}{''.join(regions)}")
+            current = base
+        for step in group:
             r = step.rect
             enable = (
                 f":enable='gte(t,{_seconds(step.start_ms)})*lt(t,{_seconds(step.end_ms)})'"
@@ -367,19 +428,36 @@ def _video_graph(plan: RenderPlan) -> list[str]:
             if step.mode == "blur":
                 # overlay snaps x/y to the chroma grid; grow the region to even edges.
                 r = _even_aligned(r, frame_w, frame_h)
-                base, region, blurred, out = label(), label(), label(), label()
-                chains.append(f"{current}split=2{base}{region}")
+                blurred = label()
                 chains.append(
-                    f"{region}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
+                    f"{regions.pop(0)}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
                     f"gblur=sigma={_num(step.blur_sigma or 1.0)}{blurred}"
                 )
-                chains.append(f"{base}{blurred}overlay=x={r.x}:y={r.y}{enable}{out}")
-                current = out
+                push_out = label()
+                chains.append(f"{current}{blurred}overlay=x={r.x}:y={r.y}{enable}{push_out}")
+                current = push_out
             else:
                 push(
                     f"drawbox=x={r.x}:y={r.y}:w={r.w}:h={r.h}"
                     f":color={_drawbox_color(step.fill_rgba)}:t=fill{enable}"
                 )
+
+    steps = plan.video_steps
+    index = 0
+    while index < len(steps):
+        step = steps[index]
+        index += 1
+        if isinstance(step, OrientationStep):
+            # FFmpeg's default input autorotation applies the display matrix.
+            frame_w, frame_h = step.display_w, step.display_h
+            push("setpts=PTS-STARTPTS")
+            continue
+        if isinstance(step, MaskStep):
+            group = [step]
+            while index < len(steps) and isinstance(steps[index], MaskStep):
+                group.append(steps[index])  # type: ignore[arg-type]
+                index += 1
+            masks(group)
         elif isinstance(step, CropStep):
             r = step.rect
             push(f"crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1")

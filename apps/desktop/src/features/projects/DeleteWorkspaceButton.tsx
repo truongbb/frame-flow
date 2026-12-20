@@ -6,9 +6,10 @@ import { Modal } from "@/lib/ui/Modal";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { useProjectStore } from "./project-store";
+import { Icon } from "@/lib/ui/Icon";
 
-export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted }: {
-  kind: "project" | "batch"; id: string; projectId: string; name: string; onDeleted(): void;
+export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, iconOnly = false }: {
+  kind: "project" | "batch"; id: string; projectId: string; name: string; onDeleted(): void; iconOnly?: boolean;
 }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
@@ -33,7 +34,9 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted }: 
     finally { inFlight.current = false; setPending(false); }
   }
   return <>
-    <button type="button" className="button danger small" aria-label={`Delete ${kind} ${name}`} onClick={() => { setError(null); setOpen(true); }}>Delete {kind}</button>
+    <button type="button" className={`button danger small${iconOnly ? " icon-only project-delete-button" : ""}`} aria-label={`Delete ${kind} ${name}`} title={`Delete ${kind} ${name}`} onClick={() => { setError(null); setOpen(true); }}>
+      {iconOnly ? <Icon name="trash" size={16} /> : `Delete ${kind}`}
+    </button>
     {open && <Modal title={`Delete ${kind}?`} busy={pending} onClose={() => setOpen(false)}>
       <p className="dialog-intro">Permanently delete “{name}”, its videos, subtitles, generated audio, working files and outputs? This cannot be undone. Files still used by another batch and unrelated files in the project folder are kept.</p>
       <p className="muted">Cancel running or queued jobs before deleting.</p>

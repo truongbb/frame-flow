@@ -198,3 +198,41 @@ describe("audio inspector", () => {
     expect(screen.getByRole("slider", { name: "Vocals volume" })).toBeVisible();
   });
 });
+
+describe("recalculate subtitle region", () => {
+  const region = { x: 0.05, y: 0.67, width: 0.9, height: 0.08 };
+
+  it("puts the detected region on the subtitle box and its blur, as an undoable draft edit", async () => {
+    const user = userEvent.setup();
+    const { store } = storeFor();
+    await store.getState().load();
+    const sourceId = "src-1";
+    const api = createMockApi().on("GET", `/sources/${sourceId}/subtitle-region`, {
+      subtitle_box: region,
+      keyframes: [{ start_ms: 0, end_ms: 1000, rect: region }],
+    });
+    render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId={sourceId} onModeChange={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
+    await waitFor(() => expect(store.getState().history?.present.render_spec.subtitle_box).toEqual(region));
+    const spec = store.getState().history!.present.render_spec;
+    const linked = spec.masks.find((m) => m.id === spec.subtitle_box_mask_id);
+    expect(linked?.rect).toEqual(region);
+    expect(linked?.keyframes).toEqual([{ start_ms: 0, end_ms: 1000, rect: region }]);
+    store.getState().undo();
+    expect(store.getState().history?.present.render_spec.subtitle_box).not.toEqual(region);
+  });
+
+  it("explains when no caption positions were detected", async () => {
+    const user = userEvent.setup();
+    const { store } = storeFor();
+    await store.getState().load();
+    const api = createMockApi().fail("GET", "/sources/src-x/subtitle-region", {
+      status: 404,
+      code: "NOT_FOUND",
+      message: "No caption positions were detected for this video.",
+    });
+    render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId="src-x" onModeChange={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
+    expect(await screen.findByText(/No caption positions were detected/)).toBeVisible();
+  });
+});

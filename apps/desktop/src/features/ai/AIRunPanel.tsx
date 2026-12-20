@@ -56,12 +56,28 @@ export function AIRunPanel({
   const [goal, setGoal] = useState("");
   const [maxTurns, setMaxTurns] = useState(20);
   const [maxRepairs, setMaxRepairs] = useState(3);
+  const [resumeLimits, setResumeLimits] = useState<Record<string, number>>({});
+  const [resumeTimeouts, setResumeTimeouts] = useState<Record<string, number>>({});
+  const [resumeRepairs, setResumeRepairs] = useState<Record<string, number>>({});
+  const [retryModels, setRetryModels] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [pollError, setPollError] = useState<ApiError | null>(null);
   const active = runs.data?.runs.find((r) => !TERMINAL.has(r.state));
   const run = runs.data?.runs.find((r) => r.id === selectedId) ?? active ?? runs.data?.runs[0];
+  const resumeLimit = run ? resumeLimits[run.id] ?? Math.min(200,
+    run.turn_count >= run.max_turns ? run.max_turns + 20 : run.max_turns) : 20;
+  const resumeLimitValid = !!run && Number.isInteger(resumeLimit) && resumeLimit <= 200
+    && resumeLimit >= run.max_turns && resumeLimit > run.turn_count;
+  const resumeTimeout = run ? resumeTimeouts[run.id] ?? run.request_timeout_s ?? 180 : 180;
+  const resumeRepair = run ? resumeRepairs[run.id] ?? Math.min(10,
+    run.repair_count >= run.max_repairs ? run.max_repairs + 2 : run.max_repairs) : 3;
+  const resumeRepairValid = !!run && Number.isInteger(resumeRepair) && resumeRepair <= 10
+    && resumeRepair >= run.max_repairs;
+  const retryModel = !!run && !!retryModels[run.id];
+  const canResume = resumeLimitValid && resumeRepairValid && Number.isInteger(resumeTimeout) && resumeTimeout >= 1
+    && resumeTimeout <= 300 && run?.step !== "tool_unknown" && (run?.step !== "request_unknown" || retryModel);
   const id = active?.id;
   const setRuns = runs.setData;
   const selectedConnection = connections.data?.connections.find((c) => c.id === connectionId);
@@ -153,7 +169,7 @@ export function AIRunPanel({
       </label>
       <div className="field-grid">
         <label className="field"><span className="form-label">Maximum turns</span>
-          <input className="form-input" type="number" min={1} max={20} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
+          <input className="form-input" type="number" min={1} max={200} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
         </label>
         <label className="field"><span className="form-label">Maximum repairs</span>
           <input className="form-input" type="number" min={0} max={3} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
@@ -176,9 +192,41 @@ export function AIRunPanel({
         <p className="muted">Turns {run.turn_count} / {run.max_turns} · Repairs {run.repair_count} / {run.max_repairs}</p>
         {run.error_detail && <p className="field-error">{run.error_detail}</p>}
         {run.state === "waiting_auth" && <p>Check the connection in <Link to={settingsLink}>AI Connections</Link>. If you replace the key or edit the connection, cancel this run and start a new one.</p>}
+        {PAUSED.has(run.state) && <label className="field">
+          <span className="form-label" id={`${heading}-resume-limit`}>Total turn limit</span>
+          <input className="form-input" type="number" min={Math.max(run.max_turns, run.turn_count + 1)} max={200} step={1}
+            aria-labelledby={`${heading}-resume-limit`} aria-describedby={`${heading}-resume-help`}
+            value={Number.isNaN(resumeLimit) ? "" : resumeLimit} disabled={busy}
+            onChange={(e) => setResumeLimits((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
+          <span className="field-help" id={`${heading}-resume-help`}>Total allowed calls, including {run.turn_count} already used. Resume keeps saved results and continues this run. Maximum 200.</span>
+        </label>}
+        {PAUSED.has(run.state) && <label className="field">
+          <span className="form-label" id={`${heading}-resume-repairs`}>Total repair limit</span>
+          <input className="form-input" type="number" min={run.max_repairs} max={10} step={1}
+            aria-labelledby={`${heading}-resume-repairs`}
+            value={Number.isNaN(resumeRepair) ? "" : resumeRepair} disabled={busy}
+            onChange={(e) => setResumeRepairs((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
+          <span className="field-help">Repair rounds, including {run.repair_count} already used. Maximum 10.</span>
+        </label>}
+        {PAUSED.has(run.state) && <label className="field">
+          <span className="form-label">Request timeout (seconds)</span>
+          <input className="form-input" type="number" min={1} max={300} step={1}
+            value={Number.isNaN(resumeTimeout) ? "" : resumeTimeout} disabled={busy}
+            onChange={(e) => setResumeTimeouts((timeouts) => ({ ...timeouts, [run.id]: e.target.valueAsNumber }))} />
+        </label>}
+        {run.step === "request_unknown" && <label className="field">
+          <span><input type="checkbox" checked={retryModel} disabled={busy}
+            onChange={(e) => setRetryModels((retries) => ({ ...retries, [run.id]: e.target.checked }))} />
+            Retry unanswered model request</span>
+          <span className="field-help">The provider may charge again. No tools from the missing response were executed. Saved results stay in this run.</span>
+        </label>}
+        {run.step === "tool_unknown" && <p className="field-error">A tool outcome is unknown. Resume is blocked to prevent duplicate changes.</p>}
         <div className="section-actions">
-          {PAUSED.has(run.state) && <button type="button" className="button primary small" disabled={busy || draftBlocked} onClick={() =>
-            void mutate(() => changeAIRun(api, projectId, run.id, "resume"))
+          {PAUSED.has(run.state) && <button type="button" className="button primary small" disabled={busy || draftBlocked || !canResume} onClick={() =>
+            void mutate(() => changeAIRun(api, projectId, run.id, "resume", {
+              max_turns: resumeLimit, max_repairs: resumeRepair, request_timeout_s: resumeTimeout,
+              ...(run.step === "request_unknown" && { retry_model_request: retryModel }),
+            }))
           }>Resume run</button>}
           {!TERMINAL.has(run.state) && <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmCancel(true)}>Cancel run</button>}
           {busy && <span role="status">Working…</span>}

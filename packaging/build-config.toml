@@ -1,7 +1,10 @@
 [runtime]
 mechanism = "pbs-uv"
 decision_ref = "Packaging mechanism: pbs-uv"
-extras = ["ocr", "asr", "separation", "tts-local"]
+extras = []
+# Optional local engines are installed into app data on first launch. Keeping their
+# hashed lock files in the bundle preserves reproducibility without shipping Torch/F5/ONNX.
+lazy_extras = ["ocr", "asr", "separation", "tts-local"]
 
 [targets.aarch64-apple-darwin]
 uv_extra_args = []

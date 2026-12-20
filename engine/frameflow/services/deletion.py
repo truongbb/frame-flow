@@ -101,7 +101,9 @@ def delete_workspace(
         if project is None:
             raise NotFound("Project not found")
         if not Path(project.root_path).is_dir():
-            raise ProjectRootInvalid("The project folder is unavailable. Reconnect it before deleting its files")
+            raise ProjectRootInvalid(
+                "The project folder is unavailable. Reconnect it before deleting its files"
+            )
         source_rows = list(
             conn.execute(
                 "SELECT * FROM source_videos WHERE project_id=?"

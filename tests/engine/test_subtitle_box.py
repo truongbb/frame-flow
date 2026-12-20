@@ -68,7 +68,8 @@ def test_ass_box_long_vietnamese_two_line_and_background():
     fields = next(line for line in ass.splitlines() if line.startswith("Style: ")).split(",")
     # BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
     assert fields[15:23] == ["3", "3", "0", "2", "192", "192", "60", "1"]
-    assert r"{\an2\pos(960,303)}" in ass
+    # Centred in the box, so the lines sit on the blur rather than at its bottom edge.
+    assert r"{\an5\pos(960,216)}" in ass
     assert r"Dòng thứ hai" in ass and r"\N" in ass
     assert "&H7F332211" in ass
 
@@ -108,3 +109,24 @@ def test_old_render_spec_json_gets_new_defaults():
     parsed = RenderSpecValue.model_validate(json.loads(json.dumps(raw)))
     assert parsed.subtitle_box is None and parsed.subtitle_box_mask_id is None
     assert parsed.subtitle_style.background_rgba is None
+
+
+def test_lines_stay_in_the_subtitle_box_whatever_the_caption_keyframes():
+    """One region per video: caption keyframes time the blur, they never move the lines."""
+    from frameflow.domain.render import Mask, MaskKeyframe
+    from frameflow.domain.types import new_id
+
+    region = box(0.05, 0.66, 0.9, 0.1)
+    mask = Mask(
+        id=new_id(),
+        rect=region,
+        mode="blur",
+        blur_radius=24,
+        keyframes=[MaskKeyframe(start_ms=0, end_ms=1000, rect=box(0.4, 0.2, 0.2, 0.04))],
+    )
+    spec = RenderSpecValue(subtitle_box=region, subtitle_box_mask_id=mask.id, masks=[mask])
+    geometry = resolve_render_geometry(1000, 1000, spec.transform)
+    ass = place_subtitles(
+        [SimpleNamespace(start_ms=0, end_ms=900, translated_text="Một")], spec, geometry
+    )
+    assert r"{\an5\pos(500,710)}Một" in ass

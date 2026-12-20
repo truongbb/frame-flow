@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { paths } from "@/app/paths";
 import { useApi, useGeneration } from "@/lib/api/context";
@@ -13,11 +13,11 @@ import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
 import { useProjectStore } from "@/features/projects/project-store";
 import { getSource, listSources } from "@/features/sources/api";
 import { getProviderSettings, listModels } from "@/features/settings/api";
-import { createPreset, deletePreset, getPreset, updatePreset, usePresetAssetUrl } from "./api";
+import { createPreset, deletePreset, getPreset, updatePreset, uploadPresetAsset, usePresetAssetUrl } from "./api";
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary, type GlossaryRow } from "./GlossaryEditor";
 import { AUTO_RUN_LABEL } from "./labels";
-import { PresetAssetField } from "./PresetAssetField";
-import { completePresetValue, newPresetValue, serverFieldErrors, setIn, validatePresetValue, valueOf } from "./preset-form";
+import { PresetAssetField, ReferenceVoiceField, referenceUploadMessage } from "./PresetAssetField";
+import { completePresetValue, EMPTY_REFERENCE_DRAFT, newPresetValue, referenceDraftProblem, serverFieldErrors, setIn, validatePresetValue, valueOf, type ReferenceDraft } from "./preset-form";
 
 type Draft = ReturnType<typeof completePresetValue>;
 const newId = () => crypto.randomUUID();
@@ -71,9 +71,26 @@ export function PresetEditor() {
   const [regionSel, setRegionSel] = useState<string | null>(null);
   const [maskSel, setMaskSel] = useState<string | null>(null);
   const [wmSel, setWmSel] = useState<string | null>(null);
+  // Reference voice picked before it is uploaded; a new preset uploads it right after its first save.
+  const [reference, setReference] = useState<ReferenceDraft>(EMPTY_REFERENCE_DRAFT);
 
+  // A preset created here keeps its draft while the route still says "new": without this the render between
+  // the create and the route change re-adopted a blank draft (and dropped savedId and the picked reference).
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  // An immediate "Upload reference voice" in flight: Save waits for it (no second upload of the same file).
+  const [referenceUploading, setReferenceUploading] = useState(false);
+  // Route switched to another preset (pr1 → new, pr1 → pr2): a picked reference must not carry over. The one
+  // switch that keeps it is new → the preset just created here, where save() is still uploading it.
+  const [routeId, setRouteId] = useState(presetId);
+  const [routeGen, setRouteGen] = useState(0);
+  if (presetId !== routeId) {
+    const justCreated = routeId === "new" && createdId !== null && presetId === createdId;
+    setRouteId(presetId);
+    setCreatedId(null);
+    if (!justCreated) { setReference(EMPTY_REFERENCE_DRAFT); setReferenceUploading(false); setRouteGen((g) => g + 1); }
+  }
   // Adopt the loaded preset into a draft once per preset id (never overwrite an existing draft automatically).
-  const key = isNew ? "new" : loaded.data ? `${loaded.data.id}` : null;
+  const key = isNew ? (createdId ?? "new") : loaded.data ? `${loaded.data.id}` : null;
   if (key && key !== loadedKey) {
     const value = loaded.data ? valueOf(loaded.data) : completePresetValue(newPresetValue());
     setLoadedKey(key);
@@ -97,6 +114,10 @@ export function PresetEditor() {
   const sampleDetail = sampleId && sample?.source.id === sampleId ? sample : null;
 
   const payload: PresetValue | null = useMemo(() => (draft ? setIn(draft, "translation_profile.glossary", glossaryFromRows(glossary)) : null), [draft, glossary]);
+  // Read by save() after its awaits: the committed form state and which preset the screen is on.
+  const latestPayload = useRef<PresetValue | null>(payload);
+  const currentRoute = useRef(routeGen);
+  useEffect(() => { latestPayload.current = payload; currentRoute.current = routeGen; }, [payload, routeGen]);
   const clientErrors = useMemo(() => {
     if (!payload) return {};
     const e = validatePresetValue(payload);
@@ -118,17 +139,47 @@ export function PresetEditor() {
   const transform = spec.transform!;
   const audio = spec.audio!;
 
+  const tts = providers.data?.filter((p) => p.role === "tts") ?? [];
+  const voiceProvider = tts.find((p) => p.provider_id === draft.voice.provider);
+  const showsReference = !!(voiceProvider?.capabilities.requires_reference || voiceProvider?.adapter === "f5_local");
+
   async function save() {
-    if (!payload || saving || hasClientErrors) return;
+    if (!payload || saving || hasClientErrors || referenceUploading) return;
+    const pending = showsReference && reference.file ? reference : null;
+    const problem = pending && referenceDraftProblem(pending);
+    if (pending && problem) { setReference({ ...pending, error: problem }); return; }
     setSaving(true); setError(null); setServerErrors({}); setConflict(null); setSaved(false);
+    const gen = currentRoute.current;
     try {
-      if (savedId === null) {
+      let id = savedId;
+      let rev = revision;
+      if (id === null) {
         const created = await createPreset(api, payload);
-        setSavedId(created.id); setRevision(created.revision); setLoadedKey(created.id);
+        id = created.id; rev = created.revision;
+        setSavedId(created.id); setRevision(created.revision); setLoadedKey(created.id); setCreatedId(created.id);
         navigate(paths.preset(created.id), { replace: true });
       } else {
-        const updated = await updatePreset(api, savedId, revision!, payload);
+        const updated = await updatePreset(api, id, rev!, payload);
+        rev = updated.revision;
         setRevision(updated.revision);
+      }
+      if (pending) {
+        // Create/update first (the asset needs a preset), then upload, then select the new reference.
+        let assetId: string;
+        try {
+          assetId = (await uploadPresetAsset(api, id, "voice_reference", pending.file!, pending.transcript)).id;
+        } catch (e) {
+          // Keep the file and transcript so the user can retry (Save again, or "Upload reference voice").
+          setReference({ ...pending, error: `The preset was saved, but the reference voice was not uploaded: ${referenceUploadMessage(e)}` });
+          return;
+        }
+        // Latest form state, not the snapshot taken when Save was clicked: keeps edits made while saving.
+        // If the user already moved to another preset, select the reference with the snapshot and leave the screen alone.
+        const stillHere = currentRoute.current === gen;
+        const latest = stillHere ? latestPayload.current ?? payload : payload;
+        if (stillHere) { setReference(EMPTY_REFERENCE_DRAFT); setDraft((d) => (d ? setIn(d, "voice.reference_asset_id", assetId) : d)); }
+        const selected = await updatePreset(api, id, rev!, setIn(latest, "voice.reference_asset_id", assetId));
+        if (stillHere) setRevision(selected.revision);
       }
       setSaved(true);
     } catch (e) {
@@ -159,16 +210,14 @@ export function PresetEditor() {
     videoArtifactId: sampleDetail ? sampleDetail.proxy_artifact_id ?? sampleDetail.source_artifact_id : null,
     width: sampleDetail?.source.width ?? null, height: sampleDetail?.source.height ?? null,
   };
-  const regionRects: EditableRect[] = ex.region ? [{ id: "region", rect: ex.region, label: "Subtitle region", tone: "region" }] : [];
+  const regionRects: EditableRect[] = ex.region ? [{ id: "region", rect: ex.region, label: "OCR search area", tone: "region" }] : [];
   const maskRects: EditableRect[] = masks.map((m, i) => ({ id: m.id, rect: m.rect, label: `Mask ${i + 1}`, tone: "mask" }));
   const wmRects: EditableRect[] = watermarks.map((w, i) => ({ id: w.id, rect: w.rect, label: `Watermark ${i + 1}`, tone: "watermark" }));
   const selMaskIndex = masks.findIndex((m) => m.id === maskSel);
   const selWmIndex = watermarks.findIndex((w) => w.id === wmSel);
   const outW = transform.target_width ?? sampleDetail?.source.width ?? 1920;
   const outH = transform.target_height ?? sampleDetail?.source.height ?? 1080;
-  const tts = providers.data?.filter((p) => p.role === "tts") ?? [];
   const translators = providers.data?.filter((p) => p.role === "translation") ?? [];
-  const voiceProvider = tts.find((p) => p.provider_id === draft.voice.provider);
   const translationProvider = translators.find((p) => p.provider_id === draft.translation_profile.provider);
   const voiceOptions = voiceProvider?.capabilities.voices ?? [];
   const modelOptions = (area: "ocr" | "asr") => (models.data ?? []).filter((m) => m.area === area && m.status === "installed");
@@ -182,13 +231,16 @@ export function PresetEditor() {
     set("render_spec_defaults.watermarks", rects.map((r): Watermark => ({ ...(byId.get(r.id) ?? { id: r.id, kind: "text", text: "", image_artifact_id: null, opacity: 1, enabled: true }), rect: r.rect })));
   }
 
-  return <div className="editor-page">
-    <BackLink />
-    <div className="page-heading">
-      <div><div className="eyebrow">PRESET</div><h1>{isNew && !savedId ? "New preset" : draft.name || "Preset"}</h1>{revision !== null && <p>Revision {revision}</p>}</div>
-      <div className="heading-actions">
-        {savedId && <button type="button" className="button secondary" onClick={() => setConfirmDelete(true)}>Delete preset</button>}
-        <button type="button" className="button primary" disabled={saving || hasClientErrors} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
+  return <div className="editor-page preset-editor">
+    {/* Sticky so Save / Delete stay reachable however far the form is scrolled. */}
+    <div className="preset-editor-bar" data-testid="preset-editor-bar">
+      <BackLink />
+      <div className="page-heading">
+        <div><div className="eyebrow">PRESET</div><h1>{isNew && !savedId ? "New preset" : draft.name || "Preset"}</h1>{revision !== null && <p>Revision {revision}</p>}</div>
+        <div className="heading-actions">
+          {savedId && <button type="button" className="button secondary" onClick={() => setConfirmDelete(true)}>Delete preset</button>}
+          <button type="button" className="button primary" disabled={saving || hasClientErrors || referenceUploading} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
+        </div>
       </div>
     </div>
     {conflict !== null && <div className="warn-banner" role="alert">
@@ -200,6 +252,7 @@ export function PresetEditor() {
     {hasClientErrors && <p className="form-note">Fix the highlighted fields to save.</p>}
     {saved && <p className="form-note ok" role="status">Saved</p>}
 
+    <div className="preset-editor-grid" data-testid="preset-editor-grid">
     <Section title="Name" errors={errors} path="name">
       <Field label="Name">{(id) => <input id={id} className="form-input" maxLength={200} value={draft.name} onChange={(e) => set("name", e.target.value)} />}</Field>
     </Section>
@@ -221,9 +274,9 @@ export function PresetEditor() {
       {project ? <Field label="Sample frame" hint={`Videos from ${project.name}`}>{(id) => <select id={id} className="form-input" value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
         <option value="">Neutral frame</option>{[...(sources.data ?? [])].sort((a, b) => Number(b.source.source_status === "downloaded") - Number(a.source.source_status === "downloaded")).map((s) => <option key={s.source.id} value={s.source.id}>{s.source.title ?? s.source.source_ref}</option>)}</select>}</Field>
         : <p className="field-help">Open a project to place regions on one of its videos. A neutral frame is used for now.</p>}
-      <h3 className="subheading">Subtitle region (optional)</h3>
+      <h3 className="subheading">OCR search area (optional)</h3>
       <p className="field-help">Boxes are best drawn on each video in its Video setup. A region here only pre-fills videos whose layout matches.</p>
-      <FramePicker {...sampleFrameProps}>{(frame) => <RegionEditor label="Subtitle region" frame={frame} rects={regionRects} selectedId={regionSel} onSelect={setRegionSel}
+      <FramePicker {...sampleFrameProps}>{(frame) => <RegionEditor label="OCR search area" frame={frame} rects={regionRects} selectedId={regionSel} onSelect={setRegionSel}
         onChange={(r) => set("extraction_defaults.region", r[0]?.rect ?? null)} maxRects={1} createId={() => "region"} />}</FramePicker>
       {ex.region && <button type="button" className="text-link" onClick={() => set("extraction_defaults.region", null)}>Clear region</button>}
       <FieldErrors errors={errors} path="extraction_defaults.region" />
@@ -286,8 +339,9 @@ export function PresetEditor() {
           {draft.voice.voice_id && !voiceOptions.some((v) => v.voice_id === draft.voice.voice_id) && <option value={draft.voice.voice_id}>{draft.voice.voice_id} (not configured)</option>}
           {voiceOptions.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}</select>}</Field>
       </div>
-      {(voiceProvider?.capabilities.requires_reference || voiceProvider?.adapter === "f5_local") && <>
-        <PresetAssetField presetId={savedId} kind="voice_reference" label="Reference audio" assetId={draft.voice.reference_asset_id} onUploaded={(id) => set("voice.reference_asset_id", id || null)} />
+      {showsReference && <>
+        <ReferenceVoiceField presetId={savedId} assetId={draft.voice.reference_asset_id} onUploaded={(id) => set("voice.reference_asset_id", id || null)}
+          key={routeGen} draft={reference} onDraftChange={setReference} saving={saving} onBusyChange={setReferenceUploading} />
         <FieldErrors errors={errors} path="voice.reference_asset_id" />
       </>}
     </Section>
@@ -319,6 +373,7 @@ export function PresetEditor() {
       <Field label="Run automatically until">{(id) => <select id={id} className="form-input" value={draft.auto_run_until} onChange={(e) => set("auto_run_until", e.target.value)}>
         {(Object.keys(AUTO_RUN_LABEL) as (keyof typeof AUTO_RUN_LABEL)[]).map((k) => <option key={k} value={k}>{AUTO_RUN_LABEL[k]}</option>)}</select>}</Field>
     </Section>
+    </div>
     {fieldMessages(serverErrors, "body").length > 0 && <FieldErrors errors={serverErrors} path="body" />}
 
     {confirmDelete && <ConfirmDialog title="Delete preset" message="Delete this preset? Batches that already used it keep their own copy." confirmLabel="Delete preset"

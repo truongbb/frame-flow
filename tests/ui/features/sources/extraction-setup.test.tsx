@@ -143,7 +143,7 @@ describe("extraction setup", () => {
     const api = setup(fx.sourceDetail({ source: { width: 1080, height: 1920 }, extraction_config: config({ region: null }) }))
       .on("PUT", "/sources/s1/extraction-config", config({ revision: 3 }));
     const { user } = renderApp({ route: ROUTE, api });
-    const surface = await screen.findByRole("application", { name: "Subtitle region" });
+    const surface = await screen.findByRole("application", { name: "OCR search area" });
     expect(surface.style.aspectRatio).toBe("1080 / 1920");
     stubRect(surface, { left: 0, top: 0, width: 270, height: 480 });
     fireEvent.pointerDown(surface, { clientX: 27, clientY: 384, pointerId: 1, button: 0 });

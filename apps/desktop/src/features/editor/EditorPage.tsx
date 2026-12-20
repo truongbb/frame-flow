@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiLike } from "@/lib/api/api-like";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
@@ -28,6 +28,8 @@ import { JobProgress } from "@/lib/ui/JobProgress";
 import { attentionLabel, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 import { getSource } from "@/features/sources/api";
 import { AIRunPanel } from "@/features/ai/AIRunPanel";
+import { ApprovalPage } from "@/features/ai/ApprovalPage";
+import { changeAIRun } from "@/features/ai/ai-api";
 import { useResource } from "@/lib/use-resource";
 
 const EDITOR_TABS = ["subtitles", "overlays", "audio", "ai"] as const;
@@ -37,6 +39,9 @@ export function EditorRoute() {
   const api = useApi();
   const generation = useGeneration();
   const events = useEditorEvents();
+  const [params] = useSearchParams();
+  if (params.get("view") === "approve")
+    return <ApprovalPage key={`${generation}:${projectId}:${sourceId}`} api={api} projectId={projectId} sourceId={sourceId} />;
   return (
     <EditorPage
       key={`${generation}:${projectId}:${sourceId}`}
@@ -81,6 +86,39 @@ export function EditorPage({
   const [startingVoice, setStartingVoice] = useState(false);
   const [voiceJobId, setVoiceJobId] = useState<string | null>(null);
   const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId]);
+  const locked = source.data?.workflow_status === "ai_running";
+  const aiRunId = source.data?.ai_run?.id ?? null;
+  const [pausing, setPausing] = useState(false);
+  const reloadSource = source.reload;
+  useEffect(() => {
+    if (!locked) return;
+    const timer = setInterval(() => void reloadSource(), 3000);
+    return () => clearInterval(timer);
+  }, [locked, reloadSource]);
+  // AI render-spec changes keep the editor revision (raw TTS stays valid), so a stale draft
+  // would pass the save CAS and put the old layout back. Reload when the AI lock clears.
+  const wasLocked = useRef(false);
+  useEffect(() => {
+    if (wasLocked.current && !locked) store.getState().refreshResources();
+    wasLocked.current = locked;
+  }, [locked, store]);
+  // A job event for this video can mean an AI run just started (chain hand-off): re-read the
+  // source so the lock engages while the run works.
+  const reloadSourceRef = useRef(reloadSource);
+  reloadSourceRef.current = reloadSource;
+  useEffect(
+    () => events.subscribe((e) => { if (e.source_video_id === sourceId) void reloadSourceRef.current(); }),
+    [events, sourceId],
+  );
+  const pauseAI = () => {
+    if (!aiRunId || pausing) return;
+    setPausing(true);
+    setSaveError(null);
+    void changeAIRun(api, projectId, aiRunId, "cancel")
+      .then(() => Promise.all([reloadSource(), store.getState().refreshResources()]))
+      .catch((e) => setSaveError(e instanceof Error ? e.message : "Could not pause the AI run"))
+      .finally(() => setPausing(false));
+  };
   const resumedVoice = source.data?.jobs
     .filter((j) => j.kind === "tts" && j.state !== "created")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
@@ -129,6 +167,7 @@ export function EditorPage({
       );
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (locked) return;
       const mod = e.metaKey || e.ctrlKey;
       const tag = (e.target as HTMLElement)?.tagName;
       const interactive = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY", "A"].includes(tag);
@@ -170,6 +209,13 @@ export function EditorPage({
   return (
     <div className="editor-page text-editor-workspace">
       <div className="editor-workspace-alerts">
+      {locked && (
+        <div role="status" className="editor-ai-lock">
+          <strong>AI đang chạy</strong>
+          <span>Trình chỉnh sửa đang bị khóa để AI không ghi đè thay đổi của bạn.</span>
+          <button type="button" className="button secondary" disabled={pausing || !aiRunId} onClick={pauseAI}>Tạm dừng AI để sửa</button>
+        </div>
+      )}
       {voiceRunning && <JobProgress label={voiceJob?.step || "Voice queued"} progress={voiceJob?.progress} startedAt={voiceJob?.startedAt} />}
       {voiceJob && ["waiting_review", "failed", "cancelled"].includes(voiceJob.state) && (
         <p role="alert" className="field-error">
@@ -225,10 +271,18 @@ export function EditorPage({
           </button>
         </div>
       )}
+      {state.layoutConflict && (
+        <div role="dialog" aria-label="Layout changed">
+          <p>Bố cục (vùng sub, vùng che, kiểu chữ) đã được đổi ở nơi khác, ví dụ do AI, trong khi bạn còn bản nháp chưa lưu. Chọn bố cục để giữ trước khi lưu; các sửa câu của bạn vẫn được giữ.</p>
+          <button type="button" onClick={() => store.getState().resolveLayoutConflict("keep_mine")}>Giữ bố cục của tôi</button>
+          <button type="button" onClick={() => store.getState().resolveLayoutConflict("take_server")}>Dùng bố cục mới</button>
+        </div>
+      )}
       </div>
       <section aria-label="Stage" className="editor-stage">
+      <fieldset className="editor-lock" disabled={locked}>
         <div className="section-actions">
-          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
+          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !!state.layoutConflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
             if (startingVoice || voiceRunning) return;
             setSaveError(null);
             setStartingVoice(true);
@@ -295,14 +349,17 @@ export function EditorPage({
         projectId={projectId}
         sourceId={sourceId}
       />
+      </fieldset>
       </section>
       <aside className="editor-side-panel">
+      <fieldset className="editor-lock" disabled={locked}>
       <div role="toolbar" aria-label="Editor actions" className="section-actions editor-actionbar editor-actionbar-top">
-        <button type="button" className="button primary" disabled={state.saving || !isDirty(draft)} onClick={save}>{state.saving ? "Saving…" : isDirty(draft) ? "Save changes" : "Save"}</button>
+        <button type="button" className="button primary" disabled={state.saving || !isDirty(draft) || !!state.layoutConflict} onClick={save}>{state.saving ? "Saving…" : isDirty(draft) ? "Save changes" : "Save"}</button>
         <button type="button" className="button secondary" disabled={!state.history?.past.length || state.saving} onClick={() => store.getState().undo()}>Undo</button>
         <button type="button" className="button secondary" disabled={!state.history?.future.length || state.saving} onClick={() => store.getState().redo()}>Redo</button>
         <span className="chip">{isDirty(draft) ? "Unsaved" : "Saved"}</span>
       </div>
+      </fieldset>
       <div role="tablist" aria-label="Editor panels" className="editor-tabs">
         {EDITOR_TABS.map((t) => (
           <button
@@ -325,7 +382,7 @@ export function EditorPage({
           </button>
         ))}
       </div>
-      {tab !== "ai" && <div className="editor-tab-content" role="tabpanel" id={`editor-panel-${tab}`} aria-labelledby={`editor-tab-${tab}`}>
+      {tab !== "ai" && <fieldset className="editor-lock" disabled={locked}><div className="editor-tab-content" role="tabpanel" id={`editor-panel-${tab}`} aria-labelledby={`editor-tab-${tab}`}>
       {tab === "subtitles" && (<>
       <SubtitleTimeline
         store={store}
@@ -356,18 +413,19 @@ export function EditorPage({
           store={store}
           api={api}
           projectId={projectId}
+          sourceId={sourceId}
           onModeChange={setMode}
         />
       )}{" "}
       {tab === "audio" && <AudioInspector store={store} />}
-      </div>}
+      </div></fieldset>}
       {visitedAI && <div className="editor-tab-content" role="tabpanel" id="editor-panel-ai" aria-labelledby="editor-tab-ai" hidden={tab !== "ai"}>
         <AIRunPanel
           api={api}
           projectId={projectId}
           sourceId={sourceId}
           editorRevision={draft.expected_editor_revision}
-          draftBlocked={isDirty(draft) || state.saving || !!state.conflict || state.serverAhead || !!state.unsupportedStash}
+          draftBlocked={isDirty(draft) || state.saving || !!state.conflict || !!state.layoutConflict || state.serverAhead || !!state.unsupportedStash}
           onSourceChange={refreshResources}
         />
       </div>}

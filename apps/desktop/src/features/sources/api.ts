@@ -3,7 +3,7 @@ import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
   StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
   StartReadyRequest, StartReadyResponse, VoiceReferenceResponse, BatchPage,
-  SourceLogs,
+  SourceLogs, SourceWorkflowPut, SourceWorkflowView,
 } from "@/lib/api/types";
 import type { ExtractionFormValue } from "./extraction-form";
 
@@ -62,6 +62,10 @@ export function saveSetup(api: ApiLike, projectId: string, sourceId: string, bod
 /** 202 → a new chain; 200 with started=false → the chain already running for this source. */
 export function startSource(api: ApiLike, projectId: string, sourceId: string, body: SourceStartRequest): Promise<SourceStartResponse> {
   return api.post<SourceStartResponse>(`/sources/${enc(sourceId)}/start`, body, { projectId });
+}
+/** null mode follows the Settings default; the note is what the AI reads before it starts. */
+export function putSourceWorkflow(api: ApiLike, projectId: string, sourceId: string, body: SourceWorkflowPut): Promise<SourceWorkflowView> {
+  return api.put<SourceWorkflowView>(`/sources/${enc(sourceId)}/workflow`, body, { projectId });
 }
 export function startReady(api: ApiLike, projectId: string, batchId: string, body: StartReadyRequest = { until: "preview_rendered" }): Promise<StartReadyResponse> {
   return api.post<StartReadyResponse>(`/batches/${enc(batchId)}/start-ready`, body, { projectId });

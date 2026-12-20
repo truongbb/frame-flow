@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -301,3 +302,521 @@ def test_gate_can_pass_after_final_allowed_tool_turn(run_context, source_with_ac
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "completed"
     assert final.turn_count == 1
+
+
+def test_extend_exhausted_run_preserves_work_and_resumes_model(
+    run_context, source_with_active_set, project
+):
+    import json
+
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=1)
+    call = {"id": "saved", "name": "save", "arguments": {}}
+    _drain(
+        _coordinator(
+            ctx,
+            lambda *_a, **_k: AITurn({"role": "assistant", "tool_calls": [call]}, [call], {}),
+            lambda *_: {"status": "ok", "artifacts": ["saved-audio"]},
+            lambda *_: {"status": "incomplete", "issues": [{"code": "missing_preview"}]},
+        )
+    )
+    before = runs._scoped(ctx.db.connection(), project.id, view.id)
+    assert before["turn_count"] == 1
+    resumed = runs.resume_run(ctx, project.id, view.id, AIRunResume(max_turns=40))
+    after = runs._scoped(ctx.db.connection(), project.id, view.id)
+    assert resumed.id == view.id and resumed.max_turns == 40
+    assert resumed.turn_count == 1 and resumed.repair_count == before["repair_count"]
+    assert resumed.changes == before["changes"]
+    assert (
+        after["checkpoint"]["messages"][: len(before["checkpoint"]["messages"])]
+        == before["checkpoint"]["messages"]
+    )
+    assert after["step"] == "request"
+    assert "repair_signature" not in after["checkpoint"]
+    assert "40" in json.dumps(after["checkpoint"]["messages"][-1])
+    _drain(
+        _coordinator(
+            ctx, lambda *_a, **_k: AITurn({"role": "assistant", "content": "Done"}, [], {})
+        )
+    )
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed" and final.turn_count == 2
+    assert final.changes == before["changes"]
+
+
+def test_resume_cannot_shrink_budget_or_extend_unknown_outcome(
+    run_context, source_with_active_set, project
+):
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    ctx.db.connection().execute(
+        "UPDATE ai_runs SET state='waiting_review',step='request_unknown' WHERE id=?", (view.id,)
+    )
+    with pytest.raises(InvalidStateTransition, match="unknown outcome"):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(max_turns=40))
+    ctx.db.connection().execute("UPDATE ai_runs SET step='review_required' WHERE id=?", (view.id,))
+    with pytest.raises(InvalidStateTransition, match="decrease"):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(max_turns=10))
+    assert runs.get_run(ctx, project.id, view.id).max_turns == 20
+
+
+def test_repeated_evidence_stops_refetching_and_requests_saved_findings(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    fetched = []
+    requests = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kw):
+        requests.append(definitions)
+        if len(requests) == 4:
+            assert [d["name"] for d in definitions] == ["request_review"]
+            assert "repeated" in messages[-1]["content"].lower()
+        call = {"id": "same", "name": "get_frames", "arguments": {"timestamps_ms": [1000]}}
+        return AITurn({"role": "assistant", "tool_calls": [call]}, [call], {})
+
+    worker = _coordinator(
+        ctx,
+        generate,
+        lambda *_: fetched.append(1) or {"status": "ok", "frames": [{"evidence_id": "saved"}]},
+    )
+    worker.definitions = lambda: [
+        {"name": "get_frames"},
+        {"name": "get_audio_excerpt"},
+        {"name": "request_review"},
+    ]
+    _drain(worker)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert len(fetched) == 3
+    assert final.state == "waiting_review" and final.turn_count == 4
+    assert final.issues[0]["type"] == "repeated_evidence"
+
+
+def test_one_model_turn_can_save_67_subtitles_in_one_tool_call(
+    run_context, make_source_video, project
+):
+    from frameflow.ai.tools import dispatch_tool
+    from frameflow.db.repositories.segments import list_active_segments
+    from frameflow.db.repositories.sources import get_source_video
+
+    ctx, create = run_context
+    source = make_source_video(source_hash="b" * 64, duration_ms=67000)
+    view = create(source, max_turns=1)
+    commands = [
+        {
+            "op": "create",
+            "draft_id": f"draft:{i}",
+            "start_ms": i * 1000,
+            "end_ms": (i + 1) * 1000,
+            "source_text": f"源字幕 {i}",
+            "translated_text": f"Bản dịch {i}",
+        }
+        for i in range(67)
+    ]
+    call = {
+        "id": "batch",
+        "name": "apply_segment_changes",
+        "arguments": {
+            "commands": commands,
+            "reason": "Translate the whole scene",
+            "evidence_ids": [],
+        },
+    }
+    _drain(
+        _coordinator(
+            ctx,
+            lambda *_a, **_k: AITurn({"role": "assistant", "tool_calls": [call]}, [call], {}),
+            dispatch_tool,
+        )
+    )
+    final = runs.get_run(ctx, project.id, view.id)
+    saved = get_source_video(ctx.db.connection(), source.id)
+    cues = list_active_segments(ctx.db.connection(), saved.active_extraction_id)
+    assert final.state == "completed" and final.turn_count == 1, (final.error_detail, final.issues)
+    assert len(cues) == 67
+    assert {cue.translated_text for cue in cues} == {f"Bản dịch {i}" for i in range(67)}
+    assert (
+        ctx.db.connection().execute("SELECT count(*) FROM ai_content_revisions").fetchone()[0] == 1
+    )
+
+
+def test_explicit_model_retry_preserves_progress_and_timeout(
+    run_context, source_with_active_set, project
+):
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+
+    def unknown(*_a, **_k):
+        raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=503)
+
+    _drain(_coordinator(ctx, unknown))
+    assert runs.get_run(ctx, project.id, view.id).step == "request_unknown"
+    resumed = runs.resume_run(
+        ctx,
+        project.id,
+        view.id,
+        AIRunResume(
+            max_turns=40,
+            retry_model_request=True,
+            request_timeout_s=300,
+        ),
+    )
+    assert resumed.turn_count == 1 and resumed.request_timeout_s == 300
+
+    def generate(_ctx, _conn, messages, _tools, **kwargs):
+        assert kwargs["timeout_s"] == 300
+        return AITurn({"role": "assistant", "content": "Done"}, [], {})
+
+    _drain(_coordinator(ctx, generate))
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+    ctx.db.connection().execute(
+        "UPDATE ai_runs SET state='waiting_review',step='tool_unknown' WHERE id=?", (view.id,)
+    )
+    with pytest.raises(InvalidStateTransition, match="unknown outcome"):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(retry_model_request=True))
+
+
+def test_explicit_resume_gives_model_a_chance_to_fix_a_repeated_review_issue(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    incomplete = lambda *_: {"status": "incomplete", "issues": [{"code": "stale_evidence"}]}
+    _drain(
+        _coordinator(
+            ctx,
+            lambda *_a, **_k: AITurn({"role": "assistant", "content": "Done"}, [], {}),
+            gate=incomplete,
+        )
+    )
+    before = runs.get_run(ctx, project.id, view.id)
+    assert before.state == "waiting_review" and before.turn_count < before.max_turns
+    resumed = runs.resume_run(ctx, project.id, view.id)
+    assert resumed.step == "request"
+    assert resumed.repair_count == before.repair_count
+    _drain(
+        _coordinator(
+            ctx, lambda *_a, **_k: AITurn({"role": "assistant", "content": "Fixed"}, [], {})
+        )
+    )
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+def test_extra_tool_calls_are_deferred_not_discarded(run_context, source_with_active_set, project):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=2)
+    turns = []
+    executed = []
+    first = [{"id": f"f{i}", "name": "get_frames", "arguments": {"i": i}} for i in range(11)]
+    done = {"id": "done", "name": "finish_run", "arguments": {}}
+
+    def generate(_ctx, _conn, messages, *_a, **_k):
+        turns.append([dict(m) for m in messages])
+        calls = first if len(turns) == 1 else [done]
+        return AITurn({"role": "assistant", "tool_calls": calls}, calls, {})
+
+    def dispatch(_ctx, _run, name, args):
+        executed.append((name, args.get("i")))
+        return {"status": "ok"}
+
+    _drain(_coordinator(ctx, generate, dispatch))
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed"
+    assert final.turn_count == 2
+    assert final.repair_count == 0
+    assert executed[:8] == [("get_frames", i) for i in range(8)]
+    assert ("get_frames", 8) not in executed
+    results = {m["tool_call_id"]: json.loads(m["content"]) for m in turns[1] if m["role"] == "tool"}
+    # Every call of the first turn has a result: run ones ok, the rest deferred for re-request.
+    assert set(results) == {c["id"] for c in first}
+    assert {results[f"f{i}"]["status"] for i in range(8)} == {"ok"}
+    assert {results[f"f{i}"]["status"] for i in range(8, 11)} == {"skipped"}
+
+
+def test_resume_can_raise_exhausted_repair_limit_and_keeps_counts(
+    run_context, source_with_active_set, project
+):
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    ctx.db.connection().execute(
+        "UPDATE ai_runs SET state='waiting_review', step='review_required', repair_count=3, "
+        "turn_count=5 WHERE id=?",
+        (view.id,),
+    )
+    with pytest.raises(InvalidStateTransition, match="decrease"):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(max_repairs=2))
+    resumed = runs.resume_run(ctx, project.id, view.id, AIRunResume(max_repairs=6))
+    assert resumed.state == "queued"
+    assert (resumed.repair_count, resumed.max_repairs, resumed.turn_count) == (3, 6, 5)
+
+
+def test_create_accepts_ten_repairs(run_context, source_with_active_set):
+    _, create = run_context
+    source, _ = source_with_active_set
+    assert create(source, max_repairs=10).max_repairs == 10
+    with pytest.raises(ValueError):
+        AIRunCreate(connection_id="c", expected_editor_revision=0, max_repairs=11)
+
+
+def test_start_mode_run_is_idempotent_and_requires_connection(
+    app_db, run_context, source_with_active_set, project
+):
+    from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
+    from frameflow.errors import AIConfigMissing
+
+    ctx, _ = run_context
+    source, _ = source_with_active_set
+    settings = WorkflowSettings(ai_connection_id="connection", max_turns=33, max_repairs=7)
+    with app_db.transaction() as tx:
+        with pytest.raises(AIConfigMissing):
+            runs.start_mode_run(
+                tx, source=source, mode=WorkflowMode.ai_auto, settings=WorkflowSettings(), note=None
+            )
+        with pytest.raises(AIConfigMissing):
+            runs.start_mode_run(
+                tx,
+                source=source,
+                mode=WorkflowMode.ai_auto,
+                settings=WorkflowSettings(ai_connection_id="gone"),
+                note=None,
+            )
+        run_id = runs.start_mode_run(
+            tx, source=source, mode=WorkflowMode.ai_auto, settings=settings, note="giữ nhạc nền"
+        )
+        assert run_id
+        assert (
+            runs.start_mode_run(
+                tx, source=source, mode=WorkflowMode.ai_review, settings=settings, note=None
+            )
+            is None
+        )
+    view = runs.get_run(ctx, project.id, run_id)
+    assert (view.mode, view.max_turns, view.max_repairs, view.state) == (
+        "ai_auto",
+        33,
+        7,
+        "queued",
+    )
+    row = app_db.connection().execute("SELECT * FROM ai_runs WHERE id=?", (run_id,)).fetchone()
+    assert row["goal"] == "giữ nhạc nền"
+    assert row["expected_editor_revision"] == source.editor_revision
+    assert row["connection_id"] == "connection"
+
+
+def test_start_mode_run_with_active_run_returns_none_even_without_connection(
+    app_db, run_context, source_with_active_set
+):
+    from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
+
+    source, _ = source_with_active_set
+    with app_db.transaction() as tx:
+        assert runs.start_mode_run(
+            tx,
+            source=source,
+            mode=WorkflowMode.ai_auto,
+            settings=WorkflowSettings(ai_connection_id="connection"),
+            note=None,
+        )
+        for settings in (WorkflowSettings(), WorkflowSettings(ai_connection_id="gone")):
+            assert (
+                runs.start_mode_run(
+                    tx, source=source, mode=WorkflowMode.ai_auto, settings=settings, note=None
+                )
+                is None
+            )
+
+
+def _put_ai_settings(app_db):
+    from frameflow.db.repositories.workflow import put_workflow_settings
+    from frameflow.domain.workflow import WorkflowSettings
+
+    with app_db.transaction() as tx:
+        put_workflow_settings(tx, WorkflowSettings(ai_connection_id="connection"))
+
+
+def test_continue_starts_new_run_with_issues_in_goal(
+    app_db, run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    first = create(source, mode="ai_review", goal="goal cũ")
+    app_db.connection().execute(
+        "UPDATE ai_runs SET state='waiting_review', step='review_required', issues=? WHERE id=?",
+        (json.dumps([{"type": "audio_review", "detail": "câu 3 bị vội"}]), first.id),
+    )
+    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (first.id,))
+    started = runs.continue_run(ctx, project.id, source.id, "nghe lại câu 3")
+    assert started.id != first.id
+    assert (started.mode, started.state) == ("ai_review", "queued")
+    goal = (
+        app_db.connection()
+        .execute("SELECT goal FROM ai_runs WHERE id=?", (started.id,))
+        .fetchone()[0]
+    )
+    assert "nghe lại câu 3" in goal
+    assert "câu 3 bị vội" in goal
+    assert "failed" in goal and "review_required" in goal
+
+
+def test_continue_keeps_approval_note_issues_and_recap_with_a_long_video_note(
+    app_db, run_context, source_with_active_set, project
+):
+    """N1: only the video note is trimmed; the newest instructions always reach the model."""
+    from frameflow.db.repositories.workflow import set_source_workflow
+
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    first = create(source, mode="ai_review", goal="goal cũ")
+    app_db.connection().execute(
+        "UPDATE ai_runs SET state='failed', step='review_required', issues=? WHERE id=?",
+        (json.dumps([{"type": "audio_review", "detail": "câu 3 bị vội"}]), first.id),
+    )
+    # A 3000-character video note whose opt-in token sits at the very end.
+    video_note = ("giữ tên riêng " * 300)[: 3000 - len(" allow_user_edits")] + " allow_user_edits"
+    assert len(video_note) == 3000
+    with app_db.transaction() as tx:
+        set_source_workflow(tx, source.id, mode="ai_review", note=video_note)
+    started = runs.continue_run(ctx, project.id, source.id, "nghe lại câu 3")
+    row = (
+        app_db.connection()
+        .execute("SELECT goal, checkpoint FROM ai_runs WHERE id=?", (started.id,))
+        .fetchone()
+    )
+    goal = row[0]
+    assert len(goal) <= 3000
+    assert goal.startswith("nghe lại câu 3")
+    assert "câu 3 bị vội" in goal
+    assert "Previous run: state=failed, step=review_required" in goal
+    assert "Video note: giữ tên riêng" in goal  # trimmed, not dropped
+    # The token was trimmed away with the end of the video note: the model never sees it,
+    # so it does not opt in.
+    assert "allow_user_edits" not in goal
+    assert json.loads(row[1])["allow_user_edits"] is False
+
+
+def test_continue_refused_while_active(app_db, run_context, source_with_active_set, project):
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    create(source, mode="ai_auto")
+    with pytest.raises(InvalidStateTransition):
+        runs.continue_run(ctx, project.id, source.id, None)
+
+
+def test_continue_without_previous_run_is_refused(
+    app_db, run_context, source_with_active_set, project
+):
+    ctx, _ = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    with pytest.raises(InvalidStateTransition):
+        runs.continue_run(ctx, project.id, source.id, None)
+
+
+def test_run_summary_lists_latest_review_per_scope(
+    app_db, run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    run = create(source, mode="ai_review")
+    for scope, status in (("source", "fail"), ("source", "pass"), ("preview", "fail")):
+        app_db.connection().execute(
+            "INSERT INTO ai_quality_reports VALUES(?,?,?,?,?,?,?,?)",
+            (
+                f"{scope}{status}",
+                run.id,
+                0,
+                0,
+                scope,
+                "s",
+                json.dumps({"status": status, "scope": scope, "summary": f"{scope} {status}"}),
+                f"2026-01-01T00:00:0{1 if status == 'fail' and scope == 'source' else 2}Z",
+            ),
+        )
+    summary = runs.run_summary(ctx, project.id, run.id)
+    assert {(r.scope, r.outcome) for r in summary.reviews} == {
+        ("source", "pass"),
+        ("preview", "fail"),
+    }
+
+
+def test_run_summary_counts_distinct_cues_translated_and_voice(
+    app_db, run_context, source_with_active_set, project, make_artifact
+):
+    from frameflow.db.repositories.sources import set_localization_settings
+    from frameflow.services.setup import default_localization_settings
+
+    ctx, create = run_context
+    source, seg = source_with_active_set
+    run = create(source, mode="ai_review")
+    conn = app_db.connection()
+    for n, (before, after) in enumerate(
+        (([{"id": seg.id}], [{"id": seg.id}]), ([{"id": seg.id}], [{"id": "other"}]))
+    ):
+        conn.execute(
+            "INSERT INTO ai_content_revisions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                run.id,
+                source.id,
+                f"c{n}",
+                "ai",
+                "segments",
+                0,
+                None,
+                "r",
+                "[]",
+                json.dumps(before),
+                json.dumps(after),
+                "{}",
+                None,
+                "2026-01-01T00:00:00Z",
+            ),
+        )
+    conn.execute("UPDATE segments SET translated_text='xin chào' WHERE id=?", (seg.id,))
+    before = runs.run_summary(ctx, project.id, run.id)
+    assert (before.cues_changed, before.cues_translated, before.voice_chosen) == (2, 1, None)
+    ref = make_artifact(
+        kind="voice_reference",
+        rel_path="refs/giong-nu.wav",
+        content=b"wav",
+        source_video_id=source.id,
+    )
+    settings = default_localization_settings()
+    settings = settings.model_copy(
+        update={
+            "voice": settings.voice.model_copy(
+                update={
+                    "reference_artifact_id": ref.id,
+                    "reference_sha256": ref.sha256,
+                    "reference_text": "xin chào",
+                }
+            )
+        }
+    )
+    with app_db.transaction() as tx:
+        set_localization_settings(tx, source.id, settings)
+    assert runs.run_summary(ctx, project.id, run.id).voice_chosen == "giong-nu.wav"
+
+
+def test_continue_uses_latest_ai_run_not_manual_tab(
+    app_db, run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    ai = create(source, mode="ai_auto")
+    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (ai.id,))
+    manual = create(source)
+    app_db.connection().execute("UPDATE ai_runs SET state='completed' WHERE id=?", (manual.id,))
+    assert runs.continue_run(ctx, project.id, source.id, None).mode == "ai_auto"

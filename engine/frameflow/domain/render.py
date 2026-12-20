@@ -62,6 +62,9 @@ class Mask(DomainModel):
     fill_rgba: Color | None = None
     enabled: bool = True
     keyframes: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
+    # "ai": added by an AI run's layout tool, so the next layout call replaces it.
+    # None: the user's or a preset's mask, never removed by the AI.
+    origin: Literal["ai"] | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:

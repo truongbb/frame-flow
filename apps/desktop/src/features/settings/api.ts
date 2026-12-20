@@ -1,7 +1,7 @@
 import type { ApiLike } from "@/lib/api/api-like";
 import type {
   HealthResponse, JobAccepted, ModelInstallResponse, ModelState, ModelsResponse, ProviderCredentialPut, ProviderCredentialState,
-  ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState,
+  ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState, WorkflowSettings,
 } from "@/lib/api/types";
 
 const enc = encodeURIComponent;
@@ -55,4 +55,12 @@ export function rollbackYtDlp(api: ApiLike): Promise<ToolsState> {
 }
 export function getHealth(api: ApiLike): Promise<HealthResponse> {
   return api.get<HealthResponse>("/health");
+}
+
+// Workflow modes: app-wide default mode, AI connection and run limits.
+export function getWorkflowSettings(api: ApiLike): Promise<WorkflowSettings> {
+  return api.get<WorkflowSettings>("/settings/workflow");
+}
+export function putWorkflowSettings(api: ApiLike, body: WorkflowSettings): Promise<WorkflowSettings> {
+  return api.put<WorkflowSettings>("/settings/workflow", body);
 }

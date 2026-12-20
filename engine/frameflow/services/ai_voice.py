@@ -1,0 +1,94 @@
+"""The AI workflow's assembled voice track, when it still matches the editor state (DB only)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+
+from frameflow.db.repositories.artifacts import get_artifact_for_project
+from frameflow.domain.artifact import Artifact
+from frameflow.domain.enums import ArtifactStatus
+from frameflow.domain.source import SourceVideo
+
+
+@dataclass(frozen=True)
+class CurrentAIVoice:
+    track: Artifact
+    candidates: list[Artifact]
+    segment_ids: frozenset[str]
+
+
+def _ready(conn: sqlite3.Connection, artifact_id: str | None, project_id: str) -> Artifact | None:
+    if not artifact_id:
+        return None
+    artifact = get_artifact_for_project(conn, artifact_id, project_id)
+    return artifact if artifact is not None and artifact.status == ArtifactStatus.ready else None
+
+
+def current_ai_voice(
+    conn: sqlite3.Connection, *, source: SourceVideo, project_id: str
+) -> CurrentAIVoice | None:
+    """The newest AI voice track built for the latest speech plan at the current editor revision.
+
+    Any later subtitle edit (editor revision) or speech-plan revision makes it non-current,
+    so an old track is never presented as the voice for changed content.
+    """
+    plan = conn.execute(
+        "SELECT revision, editor_revision, utterances FROM ai_speech_plans "
+        "WHERE source_id=? ORDER BY revision DESC LIMIT 1",
+        (source.id,),
+    ).fetchone()
+    if plan is None or plan[1] != source.editor_revision:
+        return None
+    row = conn.execute(
+        "SELECT run_id, artifact_id, candidates_json FROM ai_voice_tracks "
+        "WHERE source_id=? AND editor_revision=? AND speech_revision=? "
+        "ORDER BY rowid DESC LIMIT 1",
+        (source.id, source.editor_revision, plan[0]),
+    ).fetchone()
+    if row is None:
+        return None
+    track = _ready(conn, row[1], project_id)
+    if track is None:
+        return None
+    candidates: list[Artifact] = []
+    for cid in json.loads(row[2]):
+        cand = conn.execute(
+            "SELECT fitted_artifact_id, status FROM ai_audio_candidates WHERE id=? AND run_id=?",
+            (cid, row[0]),
+        ).fetchone()
+        artifact = _ready(conn, cand[0], project_id) if cand and cand[1] == "ready" else None
+        if artifact is None:
+            return None
+        candidates.append(artifact)
+    segment_ids = frozenset(
+        sid
+        for u in json.loads(plan[2])
+        if u.get("voice_enabled", True)
+        for sid in u.get("segment_ids", [])
+    )
+    return CurrentAIVoice(track, candidates, segment_ids)
+
+
+def carry_ai_voice_forward(
+    conn: sqlite3.Connection, source_id: str, *, old_revision: int, new_revision: int
+) -> None:
+    """Keep the latest AI speech plan and its voice tracks current across an editor save
+    that changed no subtitle content (layout, masks or style only)."""
+    plan = conn.execute(
+        "SELECT revision FROM ai_speech_plans WHERE source_id=? AND editor_revision=? "
+        "ORDER BY revision DESC LIMIT 1",
+        (source_id, old_revision),
+    ).fetchone()
+    if plan is None:
+        return
+    conn.execute(
+        "UPDATE ai_speech_plans SET editor_revision=? WHERE source_id=? AND revision=?",
+        (new_revision, source_id, plan[0]),
+    )
+    conn.execute(
+        "UPDATE ai_voice_tracks SET editor_revision=? "
+        "WHERE source_id=? AND editor_revision=? AND speech_revision=?",
+        (new_revision, source_id, old_revision, plan[0]),
+    )

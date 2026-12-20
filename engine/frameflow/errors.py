@@ -49,6 +49,7 @@ class ErrorCode(StrEnum):
     CREDENTIAL_UNREADABLE = "CREDENTIAL_UNREADABLE"
     ASSET_INVALID = "ASSET_INVALID"
     MODEL_NOT_INSTALLED = "MODEL_NOT_INSTALLED"
+    AI_CONFIG_MISSING = "AI_CONFIG_MISSING"
     MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
     MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
     BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
@@ -175,7 +176,9 @@ class AcknowledgementRequired(FrameFlowError):
 
 
 class ProjectBusy(FrameFlowError):
-    def __init__(self, message: str = "Project has active jobs", **kwargs: Unpack[ErrorOptions]) -> None:
+    def __init__(
+        self, message: str = "Project has active jobs", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
         super().__init__(ErrorCode.PROJECT_BUSY, message, status_code=409, **kwargs)
 
 
@@ -397,6 +400,13 @@ class ModelNotInstalled(FrameFlowError):
             status_code=409,
             details={"model_id": model_id, "status": status},
         )
+
+
+class AIConfigMissing(FrameFlowError):
+    def __init__(
+        self, message: str = "The AI connection is missing", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.AI_CONFIG_MISSING, message, status_code=409, **kwargs)
 
 
 class ModelDownloadFailed(FrameFlowError):

@@ -191,10 +191,10 @@ export function ExtractionSetupPage() {
         <JobProgress label="Extraction progress" progress={started.state === "running" ? started.progress : null} detail={started.step ?? jobStateLabel(started.state)} startedAt={started.state === "running" ? started.startedAt : null} /></div>}
       </div>
       <div className="editor-section extraction-preview">
-      <div className="extraction-section-heading"><h2>Subtitle region</h2><p className="field-help">Mark a subtitle area as a hint. RapidOCR checks the full frame for captions that move between scenes. Text visible for 0.5 seconds or less is removed.</p></div>
+      <div className="extraction-section-heading"><h2>OCR search area</h2><p className="field-help">Where to look for burned-in captions first. RapidOCR also checks the full frame for captions that move between scenes. This area is not blurred. After extraction the subtitle box moves to where captions sit most of the time: Vietnamese shows there and only that box is blurred while captions show. Captions elsewhere stay visible. Text visible for 0.5 seconds or less is removed.</p></div>
       <FramePicker projectId={project.id} thumbnailArtifactId={detail.thumbnail_artifact_id} videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}
         width={source.width ?? null} height={source.height ?? null}>
-        {(frame) => <div className="extraction-frame" style={{ "--extraction-frame-ratio": frame.width / frame.height } as CSSProperties}><RegionEditor label="Subtitle region" frame={frame} rects={form.region ? [{ id: "region", rect: form.region, label: "Subtitle region" }] : []}
+        {(frame) => <div className="extraction-frame" style={{ "--extraction-frame-ratio": frame.width / frame.height } as CSSProperties}><RegionEditor label="OCR search area" frame={frame} rects={form.region ? [{ id: "region", rect: form.region, label: "OCR search area" }] : []}
           selectedId={selected} onSelect={setSelected} onChange={(r) => set("region", r[0]?.rect ?? null)} createId={() => "region"} /></div>}
       </FramePicker>
       <FieldErrors errors={errors} path="region" />

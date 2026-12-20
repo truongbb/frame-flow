@@ -39,6 +39,7 @@ describe("sidebar submenu disclosure", () => {
     await app.user.click(nav.getByRole("button", { name: "Expand Settings menu" }));
     expect(app.location()).toBe("/");
     expect(nav.getByRole("link", { name: "Recents" })).toBeVisible();
+    expect(nav.getByRole("link", { name: "AI Connections" })).toBeVisible();
     await app.user.click(nav.getByRole("link", { name: "About" }));
     expect(app.location()).toBe("/settings?section=about");
     expect(nav.getByRole("link", { name: "About" })).toHaveClass("is-active");

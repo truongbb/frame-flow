@@ -181,12 +181,12 @@ def test_adhoc_sign_signs_only_unsigned_macho(tmp_path: Path):
     assert not any(c[:2] == ["codesign", "--force"] and c[-1] == str(signed) for c in calls)
 
 
-def test_repository_build_config_bundles_the_local_voice_extra():
+def test_repository_build_config_installs_local_voice_extra_lazily():
     root = Path(__file__).resolve().parents[2]
     config = load_build_config(root / "packaging" / "build-config.toml")
     import build_runtime
 
-    assert "tts-local" in config.extras and "tts-local" in build_runtime.ALLOWED_EXTRAS
+    assert "tts-local" in config.lazy_extras and "tts-local" in build_runtime.ALLOWED_EXTRAS
 
 
 def test_local_voice_extra_overrides_unused_upstream_dependencies():

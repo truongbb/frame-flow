@@ -119,3 +119,35 @@ export function serverFieldErrors(fe: Record<string, string[]>): Record<string, 
   }
   return out;
 }
+
+/** Reference voice the user has picked but not yet uploaded (kept across a failed upload so they can retry). */
+export interface ReferenceDraft { file: File | null; transcript: string; error: string | null }
+export const EMPTY_REFERENCE_DRAFT: ReferenceDraft = { file: null, transcript: "", error: null };
+export const MAX_REFERENCE_TRANSCRIPT = 500;
+/** Client-side checks before upload; the engine still validates 3–15 s and the transcript. */
+export function referenceDraftProblem(d: ReferenceDraft): string | null {
+  const text = d.transcript.trim();
+  if (!text || text.length > MAX_REFERENCE_TRANSCRIPT) return `Enter the exact transcript (1–${MAX_REFERENCE_TRANSCRIPT} characters) heard in the reference audio`;
+  if (!d.file) return "Choose a reference audio file (3–15 seconds)";
+  return null;
+}
+// FileReader rather than Blob.arrayBuffer(): available in every WebView and in the test DOM.
+function readBytes(f: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsArrayBuffer(f);
+  });
+}
+/** Reads a UTF-8 .txt transcript; refuses (never truncates) text over the 500-character limit. */
+export async function readTranscriptFile(f: File): Promise<{ text: string } | { error: string }> {
+  if (!/\.txt$/i.test(f.name) && f.type !== "text/plain") return { error: "Choose a plain-text .txt file" };
+  let raw: string;
+  try { raw = new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(f)); }
+  catch { return { error: "The transcript file must be UTF-8 text" }; }
+  const text = raw.replace(/^\uFEFF/, "").trim();
+  if (!text) return { error: "The transcript file is empty" };
+  if (text.length > MAX_REFERENCE_TRANSCRIPT) return { error: `The transcript file has ${text.length} characters; the limit is ${MAX_REFERENCE_TRANSCRIPT}. Shorten it and try again.` };
+  return { text };
+}

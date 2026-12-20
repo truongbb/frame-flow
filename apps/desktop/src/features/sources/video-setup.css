@@ -10,3 +10,13 @@
 .setup-sample span{max-width:100%;text-align:center;line-height:1.15;font-weight:600;padding:0 .2em;white-space:normal}
 .setup-reference{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}.setup-reference audio{width:100%}
 .setup-notice{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 16px;border:1px solid var(--border);border-radius:6px;margin-bottom:14px}
+.setup-group{border:1px solid var(--border);border-radius:8px;margin-bottom:12px}
+.setup-group>summary{cursor:pointer;padding:10px 12px;font-weight:600}
+.setup-group-body{padding:0 12px 4px}
+.setup-group-body .editor-section{margin-bottom:12px}
+.setup-ai-note{font-style:italic}
+.setup-workflow{margin-bottom:14px}
+.setup-workflow-action{display:flex;justify-content:flex-end;margin-top:10px}
+.setup-ai-auto{display:flex;flex-direction:column;gap:14px;max-width:720px}
+.setup-ai-list{display:grid;gap:6px;margin:0 0 12px}
+.setup-ai-list>div{display:flex;gap:12px}.setup-ai-list dt{min-width:120px;color:var(--text-muted,inherit)}.setup-ai-list dd{margin:0}

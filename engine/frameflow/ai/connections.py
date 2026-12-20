@@ -121,6 +121,7 @@ def _view(row: Row) -> AIConnectionView:
         key_present=row["credential_ref"] is not None,
         capabilities=json.loads(row["capabilities_json"]),
         probe_status=row["probe_status"],
+        probe_detail=row["probe_detail"],
         updated_at=row["updated_at"],
     )
 
@@ -131,7 +132,11 @@ def _check_revision(row: Row, expected: int | None) -> None:
 
 
 def get_connection(ctx: AppContext, connection_id: str) -> AIConnectionView:
-    return _view(_row(ctx.db.connection(), connection_id))
+    return get_connection_in(ctx.db.connection(), connection_id)
+
+
+def get_connection_in(conn: Connection, connection_id: str) -> AIConnectionView:
+    return _view(_row(conn, connection_id))
 
 
 def list_connections(ctx: AppContext) -> list[AIConnectionView]:
@@ -141,7 +146,7 @@ def list_connections(ctx: AppContext) -> list[AIConnectionView]:
 
 def create_connection(ctx: AppContext, body: AIConnectionCreate) -> AIConnectionView:
     values = body.model_dump()
-    if "base_url" not in body.model_fields_set and body.protocol != "gemini_native":
+    if "base_url" not in body.model_fields_set and body.protocol not in ("gemini_native",):
         raise ValidationFailed("Enter the compatibility endpoint base URL")
     values["base_url"] = normalize_base_url(body.base_url, body.protocol)
     values["model"] = normalize_model(body.model, body.protocol)
@@ -192,6 +197,7 @@ def update_connection(
                    SET label=:label, provider=:provider, protocol=:protocol, base_url=:base_url,
                        model=:model, timeout_s=:timeout_s, credential_ref=:credential_ref,
                        revision=revision+1, capabilities_json='{}', probe_status='untested',
+                       probe_detail=NULL,
                        updated_at=:updated_at WHERE id=:id""",
                 values | {"updated_at": format_utc(ctx.clock.now())},
             )
@@ -228,7 +234,7 @@ def set_credential(
                 conn.execute(
                     """UPDATE ai_connections
                        SET credential_ref=?, revision=revision+1, capabilities_json='{}',
-                           probe_status='untested', updated_at=? WHERE id=?""",
+                           probe_status='untested', probe_detail=NULL, updated_at=? WHERE id=?""",
                     (new_ref, format_utc(ctx.clock.now()), connection_id),
                 )
                 view = _view(_row(conn, connection_id))
@@ -285,12 +291,19 @@ def record_probe(
     revision: int,
     capabilities: dict[str, bool | None],
     status: ProbeStatus,
+    detail: str | None = None,
 ) -> AIConnectionView:
     with ctx.db.transaction() as tx:
         conn = tx.conn
         _check_revision(_row(conn, connection_id), revision)
         conn.execute(
-            "UPDATE ai_connections SET capabilities_json=?, probe_status=?, updated_at=? WHERE id=?",
-            (json.dumps(capabilities), status, format_utc(ctx.clock.now()), connection_id),
+            "UPDATE ai_connections SET capabilities_json=?, probe_status=?, probe_detail=?, updated_at=? WHERE id=?",
+            (
+                json.dumps(capabilities),
+                status,
+                detail[:500] if detail else None,
+                format_utc(ctx.clock.now()),
+                connection_id,
+            ),
         )
         return _view(_row(conn, connection_id))

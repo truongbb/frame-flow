@@ -140,8 +140,9 @@ export function setupPayload(draft: SetupDraft, editor: EditorState, detail: Sou
 }
 
 const STARTABLE: ReadonlySet<SetupStatus> = new Set(["ready_to_start", "review", "done", "failed"]);
-export function canStartFrom(status: SetupStatus): boolean {
-  return STARTABLE.has(status);
+export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean {
+  // ai_auto picks its own parameters, so a video that still needs setup can start.
+  return STARTABLE.has(status) || (withoutSetup && status === "needs_setup");
 }
 
 export const SETUP_STATUS_LABEL: Record<SetupStatus, string> = {

@@ -13,6 +13,7 @@ AIRunState = Literal[
     "failed",
     "cancelled",
 ]
+AIRunMode = Literal["manual_tab", "ai_review", "ai_auto"]
 
 
 class AIRunCreate(BaseModel):
@@ -20,27 +21,58 @@ class AIRunCreate(BaseModel):
 
     connection_id: str = Field(min_length=1, max_length=100)
     expected_editor_revision: int = Field(ge=0, strict=True)
-    max_turns: int = Field(default=20, ge=1, le=20, strict=True)
-    max_repairs: int = Field(default=3, ge=0, le=3, strict=True)
+    max_turns: int = Field(default=20, ge=1, le=200, strict=True)
+    max_repairs: int = Field(default=3, ge=0, le=10, strict=True)
     goal: str | None = Field(default=None, max_length=3000)
+    mode: AIRunMode = "manual_tab"
+
+
+class AIRunResume(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_turns: int | None = Field(default=None, ge=1, le=200, strict=True)
+    max_repairs: int | None = Field(default=None, ge=0, le=10, strict=True)
+    request_timeout_s: int | None = Field(default=None, ge=1, le=300, strict=True)
+    retry_model_request: bool = Field(default=False, strict=True)
 
 
 class AIRunView(BaseModel):
     id: str
     source_id: str
     connection_id: str
+    mode: AIRunMode
     state: AIRunState
     step: str
     turn_count: int
     repair_count: int
     max_turns: int
     max_repairs: int
+    request_timeout_s: int | None = None
     error_detail: str | None
     created_at: str
     updated_at: str
     issues: list[dict[str, Any]]
     changes: list[dict[str, Any]]
     usage: dict[str, int]
+
+
+class AIRunContinue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class AIReviewOutcome(BaseModel):
+    scope: str
+    outcome: Literal["pass", "fail", "incomplete"]
+    summary: str
+
+
+class AIRunSummary(BaseModel):
+    reviews: list[AIReviewOutcome]
+    cues_changed: int = 0
+    cues_translated: int = 0
+    voice_chosen: str | None = None
 
 
 class AIRunsView(BaseModel):

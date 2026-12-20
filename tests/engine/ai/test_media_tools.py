@@ -14,9 +14,17 @@ pytest_plugins = ("tests.engine.ai.test_runs", "tests.engine.localization.confte
 
 
 def _speech(cues, text):
-    return [{"id": f"u-{i}", "segment_ids": [s.id], "spoken_text": t,
-             "start_ms": s.start_ms, "end_ms": s.end_ms, "voice_enabled": True}
-            for i, (s, t) in enumerate(zip(cues, text, strict=True))]
+    return [
+        {
+            "id": f"u-{i}",
+            "segment_ids": [s.id],
+            "spoken_text": t,
+            "start_ms": s.start_ms,
+            "end_ms": s.end_ms,
+            "voice_enabled": True,
+        }
+        for i, (s, t) in enumerate(zip(cues, text, strict=True))
+    ]
 
 
 def _complete_media(ctx, run, result, finish_like_worker):
@@ -28,18 +36,32 @@ def _complete_media(ctx, run, result, finish_like_worker):
 
 
 def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
-    run_context, localized_source, configured_providers, localization_runtime,
-    fake_tts, finish_like_worker,
+    run_context,
+    localized_source,
+    configured_providers,
+    localization_runtime,
+    fake_tts,
+    finish_like_worker,
 ):
     ctx, create = run_context
-    source, cues = localized_source([(0, 400, "长句"), (1000, 1400, "短句")],
-        duration_ms=3000, fitting=FittingOptions(max_speed=1.0, allow_gap_borrow=False))
+    source, cues = localized_source(
+        [(0, 400, "长句"), (1000, 1400, "短句")],
+        duration_ms=3000,
+        fitting=FittingOptions(max_speed=1.0, allow_gap_borrow=False),
+    )
     create(source)
     run = runs.claim(ctx.db)
-    applied = content.apply_segment_changes(ctx, run, [
-        {"op": "patch", "id": s.id, "translated_text": t}
-        for s, t in zip(cues, ["Phụ đề đầy đủ", "Phụ đề hai"], strict=True)
-    ], "Translate", [], "translate")
+    applied = content.apply_segment_changes(
+        ctx,
+        run,
+        [
+            {"op": "patch", "id": s.id, "translated_text": t}
+            for s, t in zip(cues, ["Phụ đề đầy đủ", "Phụ đề hai"], strict=True)
+        ],
+        "Translate",
+        [],
+        "translate",
+    )
     run["expected_editor_revision"] = applied["applied_revision"]
     speech = _speech(cues, ["một hai ba bốn năm", "ngắn"])
     content.save_speech_plan(ctx, run, speech, "plan-1")
@@ -61,11 +83,119 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     assert outcome.output_artifact_id
     assert len(fake_tts.calls) == 3  # unchanged utterance's raw audio reused
     assert all(c["status"] == "ready" for c in media_bridge.candidate_views(ctx, run))
-    assert [s.translated_text for s in list_active_segments(ctx.db.connection(), source.active_extraction_id)] == [
-        "Phụ đề đầy đủ", "Phụ đề hai"]
+    assert [
+        s.translated_text
+        for s in list_active_segments(ctx.db.connection(), source.active_extraction_id)
+    ] == ["Phụ đề đầy đủ", "Phụ đề hai"]
     gate = tools.check_completion(ctx, run)
     assert gate["status"] == "incomplete"
     assert any(i["type"] == "audio_review_required" for i in gate["issues"])
+
+
+def test_editor_shows_current_ai_voice_track_until_content_changes(
+    run_context,
+    localized_source,
+    configured_providers,
+    localization_runtime,
+    fake_tts,
+    finish_like_worker,
+):
+    from frameflow.db.repositories.projects import get_project
+    from frameflow.services.editor.preview import build_preview_manifest
+    from frameflow.services.editor.state import load_editor_state
+
+    ctx, create = run_context
+    source, cues = localized_source([(0, 400, "一"), (1000, 1400, "二")], duration_ms=3000)
+    create(source)
+    run = runs.claim(ctx.db)
+    applied = content.apply_segment_changes(
+        ctx,
+        run,
+        [
+            {"op": "patch", "id": s.id, "translated_text": t}
+            for s, t in zip(cues, ["Một", "Hai"], strict=True)
+        ],
+        "Translate",
+        [],
+        "translate",
+    )
+    run["expected_editor_revision"] = applied["applied_revision"]
+    # One utterance voices both cues, as the AI merges short lines.
+    content.save_speech_plan(
+        ctx,
+        run,
+        [
+            {
+                "id": "u-0",
+                "segment_ids": [cues[0].id, cues[1].id],
+                "spoken_text": "một hai",
+                "start_ms": 0,
+                "end_ms": 1400,
+                "voice_enabled": True,
+            }
+        ],
+        "plan-1",
+    )
+    run["command_id"] = "synth-1"
+    outcome = _complete_media(ctx, run, media_bridge.synthesize(ctx, run), finish_like_worker)
+    assert outcome.output_artifact_id
+
+    conn = ctx.db.connection()
+    project = get_project(conn, run["project_id"])
+    state = load_editor_state(conn, project=project, source_id=source.id)
+    assert state.dependencies.voice_track.state == "current"
+    assert state.dependencies.voice_track.artifact_id == outcome.output_artifact_id
+    assert state.dependencies.voice_missing == []
+    assert [s.voice.state for s in state.segments] == ["ready", "ready"]
+    manifest = build_preview_manifest(conn, project=project, source_id=source.id)
+    assert manifest.voice_track.artifact_id == outcome.output_artifact_id
+
+    # Saving only layout in the Editor (masks, style) keeps the AI voice current.
+    from frameflow.api.schemas.editor import EditorSaveRequest
+    from frameflow.services.editor.save import save_editor_draft
+
+    spec = state.render_spec.model_copy(
+        update={
+            "subtitle_style": state.render_spec.subtitle_style.model_copy(
+                update={"font_size_px": 50}
+            )
+        }
+    )
+    saved = save_editor_draft(
+        ctx.db,
+        project=project,
+        source_id=source.id,
+        request=EditorSaveRequest(
+            expected_editor_revision=state.editor_revision,
+            expected_active_extraction_id=state.active_extraction_id,
+            render_spec=spec,
+        ),
+    )
+    state = load_editor_state(conn, project=project, source_id=source.id)
+    assert state.editor_revision > run["expected_editor_revision"]
+    assert state.dependencies.voice_track.state == "current"
+    assert state.dependencies.voice_track.artifact_id == outcome.output_artifact_id
+    del saved
+    # The editor is locked while a run works; this test saved anyway, so re-pin the run.
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE ai_runs SET expected_editor_revision=? WHERE id=?",
+            (state.editor_revision, run["id"]),
+        )
+
+    # A later subtitle edit makes the AI track stale: never shown as current voice.
+    run["expected_editor_revision"] = state.editor_revision
+    content.apply_segment_changes(
+        ctx,
+        run,
+        [{"op": "patch", "id": cues[0].id, "translated_text": "Một nữa"}],
+        "Edit",
+        [],
+        "edit",
+    )
+    state = load_editor_state(conn, project=project, source_id=source.id)
+    assert state.dependencies.voice_track.state != "current"
+    assert state.dependencies.voice_track.artifact_id is None
 
 
 def test_audio_checks_distinguish_silence_clipping_and_naturalness(tmp_path):
@@ -80,7 +210,9 @@ def test_audio_checks_distinguish_silence_clipping_and_naturalness(tmp_path):
     assert report["audio_listened"] is False and report["naturalness"] == "unverified"
 
 
-def test_frames_real_ffmpeg_and_evidence_review_fence(run_context, render_ready_source, ffmpeg_tools):
+def test_frames_real_ffmpeg_and_evidence_review_fence(
+    run_context, render_ready_source, ffmpeg_tools
+):
     ctx, create = run_context
     source = render_ready_source.source
     create(source)
@@ -90,15 +222,103 @@ def test_frames_real_ffmpeg_and_evidence_review_fence(run_context, render_ready_
     assert all(m["type"] == "image" and m["data_base64"] for m in result["media"])
     eid = result["frames"][0]["evidence_id"]
     with pytest.raises(ValidationFailed, match="model turn"):
-        tools.record_review(ctx, run, scope="source", evidence_ids=[eid], outcome="pass",
-                            summary="The visible subtitles were read.", findings=[])
+        tools.record_review(
+            ctx,
+            run,
+            scope="source",
+            evidence_ids=[eid],
+            outcome="pass",
+            summary="The visible subtitles were read.",
+            findings=[],
+        )
     run["turn_count"] += 1
-    accepted = tools.record_review(ctx, run, scope="source", evidence_ids=[eid], outcome="pass",
-                                   summary="Sampled source frames reviewed.", findings=[])
+    accepted = tools.record_review(
+        ctx,
+        run,
+        scope="source",
+        evidence_ids=[eid],
+        outcome="pass",
+        summary="Sampled source frames reviewed.",
+        findings=[],
+    )
     assert accepted["status"] == "ok"
+    # Fixes already applied may be listed in a pass; an open finding still blocks it.
+    fixed = [{"detail": "Corrected OCR typo 目常 -> 日常", "status": "resolved"}]
+    resolved = tools.record_review(
+        ctx,
+        run,
+        scope="source",
+        evidence_ids=[eid],
+        outcome="pass",
+        summary="Corrections verified.",
+        findings=fixed,
+    )
+    assert resolved["status"] == "ok"
+    assert resolved["issues"] == []
+    with pytest.raises(ValidationFailed, match="resolved"):
+        tools.record_review(
+            ctx,
+            run,
+            scope="source",
+            evidence_ids=[eid],
+            outcome="pass",
+            summary="Still a typo.",
+            findings=[*fixed, {"detail": "Line 3 still wrong"}],
+        )
     with pytest.raises(ValidationFailed):
-        tools.record_review(ctx, run, scope="audio", subject_id="invented", evidence_ids=[eid],
-                            outcome="pass", summary="Cannot prove listening.", findings=[])
+        tools.record_review(
+            ctx,
+            run,
+            scope="audio",
+            subject_id="invented",
+            evidence_ids=[eid],
+            outcome="pass",
+            summary="Cannot prove listening.",
+            findings=[],
+        )
+
+
+def test_review_after_subtitle_edit_explains_how_to_refresh_evidence(
+    run_context, render_ready_source, ffmpeg_tools
+):
+    ctx, create = run_context
+    source = render_ready_source.source
+    create(source)
+    run = runs.claim(ctx.db)
+    prior = media_bridge.get_frames(ctx, run, [0])["frames"][0]["evidence_id"]
+    cue = list_active_segments(ctx.db.connection(), source.active_extraction_id)[0]
+    applied = content.apply_segment_changes(
+        ctx,
+        run,
+        [{"op": "patch", "id": cue.id, "translated_text": "Bản dịch đã sửa"}],
+        "Correct the translation",
+        [],
+        "fix-translation",
+    )
+    run["expected_editor_revision"] = applied["applied_revision"]
+    run["turn_count"] += 1
+    with pytest.raises(ValidationFailed, match="get_frames"):
+        tools.record_review(
+            ctx,
+            run,
+            scope="translation",
+            evidence_ids=[prior],
+            outcome="pass",
+            summary="Review corrected translation",
+            findings=[],
+        )
+    fresh = media_bridge.get_frames(ctx, run, [0])["frames"][0]["evidence_id"]
+    run["turn_count"] += 1
+    result = tools.record_review(
+        ctx,
+        run,
+        scope="translation",
+        evidence_ids=[fresh],
+        outcome="pass",
+        summary="Rechecked current subtitles",
+        findings=[],
+    )
+    assert result["status"] == "ok"
 
 
 def test_tools_refuse_extra_scope_arguments(run_context, source_with_active_set):
@@ -106,5 +326,100 @@ def test_tools_refuse_extra_scope_arguments(run_context, source_with_active_set)
     source, _ = source_with_active_set
     create(source)
     run = runs.claim(ctx.db)
-    assert tools.dispatch_tool(ctx, run, "get_source_context", {"project_id": "other"})["status"] == "error"
+    assert (
+        tools.dispatch_tool(ctx, run, "get_source_context", {"project_id": "other"})["status"]
+        == "error"
+    )
     assert tools.dispatch_tool(ctx, run, "execute_sql", {})["status"] == "error"
+
+
+def _library_voice(app_db, app_data_dir, seconds=5.0):
+    import wave
+    from pathlib import Path
+
+    from frameflow.db.repositories.presets import insert_preset_asset
+    from frameflow.domain.hashing import sha256_file
+    from frameflow.domain.preset import PresetAsset
+    from frameflow.domain.types import new_id
+
+    asset_id = new_id()
+    rel = f"preset-assets/{asset_id}.wav"
+    path = Path(app_data_dir) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(24000)
+        f.writeframes(b"\x00\x00" * int(seconds * 24000))
+    with app_db.transaction() as tx:
+        insert_preset_asset(
+            tx,
+            PresetAsset(
+                id=asset_id,
+                owner_preset_id=None,
+                kind="voice_reference",
+                rel_path=rel,
+                sha256=sha256_file(path),
+                size_bytes=path.stat().st_size,
+                created_at=tx.now_iso,
+                transcript="xin chào",
+            ),
+        )
+        # A library voice is a preset's selected reference.
+        from frameflow.db.repositories.presets import insert_preset
+        from frameflow.domain.preset import Preset
+
+        preset = Preset(
+            id=new_id(), revision=1, name="Library", created_at=tx.now_iso, updated_at=tx.now_iso
+        )
+        insert_preset(
+            tx,
+            preset.model_copy(
+                update={"voice": preset.voice.model_copy(update={"reference_asset_id": asset_id})}
+            ),
+        )
+    return asset_id
+
+
+def test_ai_auto_synthesis_requires_a_library_voice(
+    run_context, localized_source, configured_providers, app_db, app_data_dir
+):
+    """I3: in ai_auto, TTS never runs with the preset provider; it needs a library F5 voice."""
+    ctx, create = run_context
+    source, cues = localized_source([(0, 400, "长句")], duration_ms=3000)
+    assert source.localization_settings.voice.provider != "f5"
+    create(source, mode="ai_auto")
+    run = dict(runs.claim(ctx.db), command_id="plan")
+    content.save_speech_plan(ctx, run, _speech(cues, ["một hai ba"]), "plan-1")
+
+    def synth(command_id):
+        return tools.dispatch_tool(
+            ctx, dict(run, command_id=command_id), "synthesize_utterances", {}
+        )
+
+    def tts_jobs():
+        return (
+            ctx.db.connection().execute("SELECT COUNT(*) FROM jobs WHERE kind='tts'").fetchone()[0]
+        )
+
+    # Empty library: the run pauses with the single "add a voice" issue.
+    empty = synth("s-1")
+    assert empty["status"] == "waiting_review"
+    assert [i["type"] for i in empty["issues"]] == ["voice_library_empty"]
+    # A library exists but the video still has the preset voice: a tool error, no TTS job.
+    asset_id = _library_voice(app_db, app_data_dir)
+    refused = synth("s-2")
+    assert refused["status"] == "error"
+    assert refused["issues"][0]["type"] == "voice_reference_required"
+    assert "select_voice_reference" in refused["issues"][0]["detail"]
+    assert tts_jobs() == 0
+    # After select_voice_reference the refusal is gone (F5 + the library clip).
+    selected = tools.dispatch_tool(
+        ctx, dict(run, command_id="pick"), "select_voice_reference", {"asset_id": asset_id}
+    )
+    assert selected["status"] == "ok"
+    run["expected_editor_revision"] = selected["applied_revision"]
+    content.save_speech_plan(ctx, run, _speech(cues, ["một hai ba"]), "plan-2")
+    after = synth("s-3")
+    assert all(i.get("type") != "voice_reference_required" for i in after.get("issues", []))
+    assert after["status"] == "waiting_job" or "not configured" in after["issues"][0]["detail"]

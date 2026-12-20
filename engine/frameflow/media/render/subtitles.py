@@ -156,8 +156,8 @@ def serialize_ass(
         end, _ = _ass_time(seg.end_ms, minimum_cs=start_cs + 1)
         body = _escape_ass_text(text)
         if box:
-            pad = min(style.margin_vertical_px, max(0, box.h // 10))
-            body = f"{{\\an2\\pos({box.x + box.w // 2},{box.y + box.h - pad})}}" + body
+            # Centre the lines in the box: it is also the blurred region they replace.
+            body = f"{{\\an5\\pos({box.x + box.w // 2},{box.y + box.h // 2})}}" + body
         lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{body}")
     return "\n".join(lines) + "\n"
 
@@ -203,7 +203,7 @@ def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
 def place_subtitles(
     segments: Sequence[SubtitleCue], spec: RenderSpecValue, geometry: RenderGeometry
 ) -> str:
-    """Canonical ASS placement shared by preview and render."""
+    """Canonical ASS placement shared by preview and render: every line in the subtitle box."""
     box = (
         source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror)
         if spec.subtitle_box

@@ -70,6 +70,55 @@ def test_upload_normalizes_to_24k_mono_and_keeps_the_transcript(api_client, app_
     assert content.content == stored
 
 
+def test_mp3_reference_is_served_as_playable_wav_with_range_support(
+    api_client, app_data_dir, ffmpeg_tools, tmp_path
+):
+    """The UI bug "audio player shows Error" (44.1 kHz stereo 13.8 s MP3): the stored file is the
+    normalized WAV, and the content route must label it audio/wav and honour Range requests."""
+    import subprocess
+
+    ffmpeg, _ = ffmpeg_tools.require()
+    src = tmp_path / "src.wav"
+    src.write_bytes(wav_bytes(13.8, rate=44100, channels=2))
+    mp3 = tmp_path / "ref.mp3"
+    cp = subprocess.run(
+        [
+            str(ffmpeg),
+            "-v",
+            "error",
+            "-i",
+            str(src),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            str(mp3),
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if cp.returncode != 0:
+        pytest.skip("this FFmpeg build cannot encode MP3")
+    preset = _preset(api_client)
+    r = _upload(api_client, preset["id"], mp3.read_bytes(), ext="mp3")
+    assert r.status_code == 201, r.text
+    asset = r.json()
+    assert asset["rel_path"].endswith(".wav") and asset["needs_replacement"] is False
+    stored = (app_data_dir / asset["rel_path"]).read_bytes()
+    assert stored[:4] == b"RIFF" and stored[8:12] == b"WAVE"  # extension matches the bytes
+    url = f"/presets/{preset['id']}/assets/{asset['id']}/content"
+    full = api_client.get(url)
+    assert full.status_code == 200
+    assert full.headers["content-type"] == "audio/wav"
+    assert full.headers["accept-ranges"] == "bytes"
+    assert full.content == stored
+    part = api_client.get(url, headers={"Range": "bytes=0-43"})
+    assert part.status_code == 206
+    assert part.headers["content-type"] == "audio/wav"
+    assert part.headers["content-range"] == f"bytes 0-43/{len(stored)}"
+    assert part.content == stored[:44]
+
+
 @pytest.mark.parametrize(
     ("data", "transcript", "field"),
     [

@@ -45,6 +45,8 @@ class SourceStartRequest(ApiModel):
 class SourceStartResponse(ApiModel):
     started: bool
     job_ids: list[UUIDStr]
+    # AI modes: the run this Start queued (or the one already active).
+    ai_run_id: UUIDStr | None = None
 
 
 class StartReadyRequest(ApiModel):
@@ -56,6 +58,7 @@ class StartReadyItem(ApiModel):
     started: bool
     job_ids: list[UUIDStr]
     error_code: str | None = None
+    ai_run_id: UUIDStr | None = None
 
 
 class StartReadyResponse(ApiModel):

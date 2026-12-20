@@ -26,13 +26,23 @@ import rednoteLogo from "@/assets/platforms/rednote.svg";
 import bilibiliLogo from "@/assets/platforms/bilibili.svg";
 import douyinLogo from "@/assets/platforms/douyin.svg";
 import { SETUP_STATUS_LABEL } from "./video-setup-model";
-import { pipelineStages, STAGE_TONE, type StageKey } from "./pipeline-stages";
+import { aiRunActive, pipelineStages, STAGE_TONE, type StageKey } from "./pipeline-stages";
+import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import "./library-repair.css";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
 
 const SETUP_TONE: Record<string, Tone> = {
   downloading: "info", needs_setup: "warn", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
+};
+
+const MODE_TONE: Record<string, Tone> = { manual: "neutral", ai_review: "info", ai_auto: "accent" };
+type WorkflowStatusKey = Exclude<SourceSummaryModel["workflow_status"], "none">;
+const WORKFLOW_STATUS: Record<WorkflowStatusKey, { label: string; tone: Tone }> = {
+  ai_running: { label: "AI đang chạy", tone: "info" },
+  awaiting_approval: { label: "Chờ duyệt", tone: "warn" },
+  ai_needs_you: { label: "AI cần bạn", tone: "warn" },
+  ai_config_missing: { label: "Cần cấu hình AI", tone: "danger" },
 };
 
 export function SourceCard({ projectId, summary, onChanged }: { projectId: string; summary: SourceSummaryModel; onChanged?(): void | Promise<unknown> }) {
@@ -60,6 +70,14 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const outcomeUnknown = review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN");
   const errorCode = frontierJob?.error_code ?? (outcomeUnknown ? "PROVIDER_OUTCOME_UNKNOWN" : null);
   const stages = pipelineStages(summary, frontierState, renderState);
+  const aiMode = summary.effective_workflow_mode !== "manual";
+  const aiActive = aiRunActive(summary);
+  const modeInfo = WORKFLOW_MODES.find((m) => m.value === summary.effective_workflow_mode);
+  const workflowStatus = summary.workflow_status === "none" ? null : WORKFLOW_STATUS[summary.workflow_status];
+  // The Duyệt (approval) screen is the Editor route with an approve view marker.
+  const approveTo = `${paths.editor(projectId, source.id)}?view=approve`;
+  const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow`
+    : summary.workflow_status === "awaiting_approval" || summary.workflow_status === "ai_needs_you" ? approveTo : null;
   const title = source.title ?? "Video — waiting for download";
   const failed = review.state === "failed";
   const statusText = failed && review.job_kind ? `${jobKindLabel(review.job_kind)} failed` : SETUP_STATUS_LABEL[summary.setup_status];
@@ -76,7 +94,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const extractionNeedsReview = !!summary.pending_extraction_id;
   const staleInputs = review.reasons.includes("DEPENDENCIES_STALE");
   const vietsubReview = review.reasons.includes("VIETSUB_REVIEW_REQUIRED");
-  const reviewAction = extractionNeedsReview ? "Review new subtitles" : staleInputs ? "Restart Translation and Voice" : vietsubReview ? "Review Vietsub" : null;
+  const reviewAction = extractionNeedsReview ? "Review new subtitles" : aiMode ? null : staleInputs ? "Restart Translation and Voice" : vietsubReview ? "Review Vietsub" : null;
   const reviewHint = extractionNeedsReview
     ? "New subtitles are ready. Click to review and approve them."
     : vietsubReview ? "Review and edit Vietsub in the Editor, then choose Generate voice."
@@ -184,19 +202,29 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     <div className="source-body">
       <div className="source-meta">
         <span className={`tone-pill tone-${failed ? "danger" : SETUP_TONE[summary.setup_status] ?? "neutral"}`}>{statusText}</span>
+        {modeInfo && <Tooltip align="start" placement="below" content={modeInfo.help}>
+          {(id) => <span className={`tone-pill mode-pill tone-${MODE_TONE[modeInfo.value] ?? "neutral"}`} aria-describedby={id} tabIndex={0}>{modeInfo.label}</span>}
+        </Tooltip>}
+        {workflowStatus && (statusTo
+          ? <Link className={`tone-pill workflow-status-pill tone-${workflowStatus.tone}`} to={statusTo}>{workflowStatus.label}</Link>
+          : <span className={`tone-pill workflow-status-pill tone-${workflowStatus.tone}`}>{workflowStatus.label}</span>)}
         {reviewAction && <Tooltip align="start" placement="below" className="source-review-action" content={reviewHint}>
           {(id) => <button type="button" className="review-action-button" aria-label={reviewAction} aria-describedby={id} disabled={pending || running || awaitingRefresh} onClick={() => extractionNeedsReview ? navigate(paths.extraction(projectId, source.id)) : vietsubReview ? navigate(paths.editor(projectId, source.id)) : setStartDialog("restart")}><Icon name="alert" size={18} /></button>}
         </Tooltip>}
       </div>
       <Link className="source-title" to={paths.setup(projectId, source.id)} title={title}>{title}</Link>
       <ol className="stage-strip" aria-label="Pipeline steps">
-        {stages.map((s) => { const detail = stageDestination(s.key); const opensDetail = s.state === "done" && !!detail; const disabled = !opensDetail && (pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || s.key !== nextStage?.key || (s.key === "render" && !source.batch_id)); return <li key={s.key} data-state={s.state}><span className="stage-control"><Tooltip content={`${s.detail}${opensDetail ? " · Open details" : !running && s.key === nextStage?.key ? " · Click to continue" : ""}`}>
-          {(id) => <button type="button" className={`stage-dot tone-${STAGE_TONE[s.state]} ${s.state === "running" ? "is-running" : ""} ${!running && s.key === nextStage?.key ? "is-next" : ""}`} disabled={disabled} aria-label={opensDetail ? `Open ${s.label}` : staleInputs && s.key === nextStage?.key ? `Review ${s.label}` : ["done", "skipped"].includes(s.state) ? s.detail : `${retryable && s.key === nextStage?.key ? "Retry" : s.state === "review" ? "Review" : "Start"} ${s.label}`} aria-describedby={id} aria-current={s.key === nextStage?.key ? "step" : undefined} onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}><Icon name={s.icon} size={16} /></button>}
-        </Tooltip>{s.key === "extract" && s.state === "done" && <Tooltip className="stage-rerun-anchor" content="Regenerate subtitles">
+        {stages.map((s) => { const detail = stageDestination(s.key); const opensDetail = s.state === "done" && !!detail; const disabled = !opensDetail && (aiMode || pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || s.key !== nextStage?.key || (s.key === "render" && !source.batch_id)); return <li key={s.key} data-state={s.state}><span className="stage-control"><Tooltip content={`${s.detail}${opensDetail ? " · Open details" : !running && s.key === nextStage?.key ? " · Click to continue" : ""}`}>
+          {(id) => <button type="button" className={`stage-dot tone-${STAGE_TONE[s.state]} ${s.state === "running" ? "is-running" : ""} ${!running && s.key === nextStage?.key ? "is-next" : ""}`} disabled={disabled} aria-label={opensDetail ? `Open ${s.label}` : aiMode ? s.detail : staleInputs && s.key === nextStage?.key ? `Review ${s.label}` : ["done", "skipped"].includes(s.state) ? s.detail : `${retryable && s.key === nextStage?.key ? "Retry" : s.state === "review" ? "Review" : "Start"} ${s.label}`} aria-describedby={id} aria-current={s.key === nextStage?.key ? "step" : undefined} onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}><Icon name={s.icon} size={16} /></button>}
+        </Tooltip>{!aiMode && s.key === "extract" && s.state === "done" && <Tooltip className="stage-rerun-anchor" content="Regenerate subtitles">
           {(id) => <button type="button" className="stage-rerun" aria-label="Regenerate subtitles" aria-describedby={id} disabled={pending || running || awaitingRefresh} onClick={() => setRerunExtractionDialog(true)}><Icon name="regenerate" size={13} /></button>}
         </Tooltip>}</span></li>; })}
       </ol>
-      {!running && review.job_kind === "translate" && frontierState === "completed" && <p className="field-help">Vietsub is ready. <Link className="text-link" to={paths.editor(projectId, source.id)}>Review Vietsub in Editor</Link> before starting Voice.</p>}
+      {aiActive && summary.ai_run?.detail && <p className="field-help ai-run-detail">{summary.ai_run.detail}</p>}
+      {aiMode && summary.ai_run && !aiActive && <div className="source-actions">
+        <Link className="button secondary small" to={approveTo}>Yêu cầu AI sửa</Link>
+      </div>}
+      {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="field-help">Vietsub is ready. <Link className="text-link" to={paths.editor(projectId, source.id)}>Review Vietsub in Editor</Link> before starting Voice.</p>}
       {running && active && <JobProgress label={active.state === "queued" ? "Queued — waiting for a worker" : active.step || "Processing video"} progress={active.state === "running" ? active.progress : null} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       {startDialog && <PipelineStartDialog pending={pending} onClose={() => setStartDialog(null)} onStart={(until) => void (startDialog === "restart" ? restartTranslation(until) : runStage(startDialog, false, until))} />}

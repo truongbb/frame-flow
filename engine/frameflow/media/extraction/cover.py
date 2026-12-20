@@ -1,10 +1,94 @@
-"""Keep the linked source-subtitle cover over all retained OCR caption positions."""
+"""One subtitle region per video: where the burned-in captions sit most of the time.
+
+The Vietnamese line is shown there and only there is blurred, while a caption is on screen.
+Captions elsewhere in the frame are left as they are (still translated and voiced).
+"""
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
 from frameflow.db.repositories.sources import get_source_video
-from frameflow.domain.render import MaskKeyframe
-from frameflow.domain.types import NormalizedRect
+from frameflow.domain.render import (
+    MaskKeyframe,
+    RenderSpec,
+    default_render_spec_value,
+    normalize_subtitle_box_masks,
+)
+from frameflow.domain.types import NormalizedRect, new_id
+
+MIN_REGION_WIDTH = 0.9  # Vietnamese lines run longer than the Chinese they replace
+MIN_REGION_HEIGHT = 0.08  # room for two lines
+
+
+def _center_y(rect: NormalizedRect) -> float:
+    return rect.y + rect.height / 2
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def main_caption_group(keyframes: tuple[MaskKeyframe, ...]) -> list[MaskKeyframe]:
+    """The keyframes of the caption position that is on screen the longest.
+
+    A keyframe joins a group when its centre is near the group's mean centre, measured in
+    the group's median caption height, so a few tall false detections cannot chain every
+    position into one frame-sized group.
+    """
+    groups: list[list[MaskKeyframe]] = []
+    for k in sorted(keyframes, key=lambda k: _center_y(k.rect)):
+        last = groups[-1] if groups else None
+        if last is not None:
+            mean = sum(_center_y(g.rect) for g in last) / len(last)
+            typical = _median([g.rect.height for g in last])
+            if abs(_center_y(k.rect) - mean) <= max(0.02, 0.75 * typical):
+                last.append(k)
+                continue
+        groups.append([k])
+    if not groups:
+        return []
+    best = max(groups, key=lambda g: sum(k.end_ms - k.start_ms for k in g))
+    return sorted(best, key=lambda k: k.start_ms)
+
+
+def main_caption_region(group: list[MaskKeyframe]) -> NormalizedRect:
+    """The group's extent, padded so the blur hides stroke edges and fits two Vietnamese lines.
+
+    Boxes much taller than the group's typical caption (false detections) are left out.
+    """
+    typical = _median([k.rect.height for k in group])
+    usable = [k for k in group if k.rect.height <= 1.5 * typical] or group
+    left = min(k.rect.x for k in usable)
+    top = min(k.rect.y for k in usable)
+    right = max(k.rect.x + k.rect.width for k in usable)
+    bottom = max(k.rect.y + k.rect.height for k in usable)
+    pad = 0.5 * typical
+    height = max(MIN_REGION_HEIGHT, bottom - top + 2 * pad)
+    width = max(MIN_REGION_WIDTH, right - left + 2 * pad)
+    cx, cy = (left + right) / 2, (top + bottom) / 2
+    width, height = min(1.0, width), min(1.0, height)
+    x = min(max(0.0, cx - width / 2), 1.0 - width)
+    y = min(max(0.0, cy - height / 2), 1.0 - height)
+    return NormalizedRect(x=x, y=y, width=width, height=height)
+
+
+def main_region_keyframes(
+    keyframes: tuple[MaskKeyframe, ...],
+) -> tuple[NormalizedRect, list[MaskKeyframe]] | None:
+    """The main caption region and its caption times (each keyframe's rect is the region)."""
+    group = main_caption_group(keyframes)
+    if not group:
+        return None
+    region = main_caption_region(group)
+    return region, [MaskKeyframe(start_ms=k.start_ms, end_ms=k.end_ms, rect=region) for k in group]
+
+
+def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyframe, ...]:
+    raw = confidence_summary.get("subtitle_keyframes", [])
+    if not isinstance(raw, list):
+        return ()
+    return tuple(MaskKeyframe.model_validate(k) for k in raw)
 
 
 def expand_subtitle_cover(
@@ -13,29 +97,37 @@ def expand_subtitle_cover(
     bounds: NormalizedRect | None,
     keyframes: tuple[MaskKeyframe, ...] = (),
 ) -> None:
-    if bounds is None:
+    """Put the subtitle box (and its linked blur) on the main caption region.
+
+    The blur's keyframes keep only the main region's caption times; their rect is the region.
+    """
+    found = main_region_keyframes(keyframes)
+    if found is None:
         return
     source = get_source_video(tx.conn, source_id)
-    spec = get_render_spec(tx.conn, source_id)
-    if source is None or spec is None or spec.value.subtitle_box_mask_id is None:
+    if source is None:
         return
-    masks = []
-    changed = False
-    for mask in spec.value.masks:
-        if mask.id == spec.value.subtitle_box_mask_id and mask.enabled:
-            rect = mask.rect
-            left, top = min(rect.x, bounds.x), min(rect.y, bounds.y)
-            right = max(rect.x + rect.width, bounds.x + bounds.width)
-            bottom = max(rect.y + rect.height, bounds.y + bounds.height)
-            expanded = NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
-            if expanded != rect or list(keyframes) != mask.keyframes:
-                mask = mask.model_copy(update={"rect": expanded, "keyframes": list(keyframes)})
-                changed = True
-        masks.append(mask)
-    if changed:
-        # Activation already advanced the editor revision in this transaction.
-        # Only enlarge the cover; the user's Vietnamese output box stays put.
-        value = spec.value.model_copy(update={"masks": masks})
-        upsert_render_spec(
-            tx, spec.model_copy(update={"value": value, "revision": source.editor_revision})
-        )
+    region, timed = found
+    spec = get_render_spec(tx.conn, source_id)
+    value = spec.value if spec is not None else default_render_spec_value()
+    value = normalize_subtitle_box_masks(value.model_copy(update={"subtitle_box": region}))
+    masks = [
+        m.model_copy(update={"keyframes": timed if m.enabled else []})
+        if m.id == value.subtitle_box_mask_id
+        else m
+        for m in value.masks
+    ]
+    value = value.model_copy(update={"masks": masks})
+    if spec is not None and value == spec.value:
+        return
+    # Activation already advanced the editor revision in this transaction.
+    upsert_render_spec(
+        tx,
+        RenderSpec(
+            id=spec.id if spec is not None else new_id(),
+            source_video_id=source_id,
+            revision=source.editor_revision,
+            value=value,
+            updated_at=tx.now_iso,
+        ),
+    )
