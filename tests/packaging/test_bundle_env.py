@@ -40,8 +40,17 @@ def test_bundle_env_rejects_bad_manifest_resource(tmp_path):
         configure_bundle_environment(resources=root)
 
 
-def test_bundle_env_starts_optional_install_into_app_data(tmp_path, monkeypatch):
+@pytest.mark.parametrize("target", ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"])
+def test_bundle_env_starts_optional_install_into_app_data(tmp_path, monkeypatch, target):
     root = manifest_tree(tmp_path)
+    executable = "runtime/python/python.exe" if target.endswith("msvc") else "runtime/python/bin/python3"
+    manifest = root / "runtime/manifest.json"
+    data = json.loads(manifest.read_text())
+    data["target"] = target
+    data["sidecar_argv"][0] = data["cli_argv"][0] = executable
+    manifest.write_text(json.dumps(data))
+    (root / executable).write_bytes(b"python")
+    monkeypatch.setattr("frameflow.bundle_env._target", lambda: target)
     optional = root / "runtime/optional"
     optional.mkdir()
     (optional / "tts-local.lock.txt").write_text("f5-tts==1.2.0 --hash=sha256:" + "a" * 64)
@@ -52,7 +61,26 @@ def test_bundle_env_starts_optional_install_into_app_data(tmp_path, monkeypatch)
     configure_bundle_environment(resources=root, app_data=app)
     import time
     for _ in range(20):
-        if calls:
+        if (app / "runtime-packages/.installed.json").is_file():
             break
         time.sleep(0.01)
     assert calls and str(app / "runtime-packages") in calls[0]
+    assert calls[0][:5] == [
+        str(root / executable), "-I", "-m", "pip", "install"
+    ]
+
+
+def test_frozen_bundle_does_not_run_sidecar_as_pip(tmp_path, monkeypatch):
+    root = manifest_tree(tmp_path)
+    executable = "runtime/sidecar/frameflow-sidecar"
+    (root / executable).parent.mkdir()
+    (root / executable).write_bytes(b"sidecar")
+    manifest = root / "runtime/manifest.json"
+    data = json.loads(manifest.read_text())
+    data.update(mechanism="pyinstaller", sidecar_argv=[executable], cli_argv=[executable],
+                env={"FRAMEFLOW_RUNTIME_MECHANISM": "pyinstaller"})
+    manifest.write_text(json.dumps(data))
+    calls = []
+    monkeypatch.setattr("frameflow.optional_runtime.activate_runtime", lambda *a, **kw: calls.append(kw))
+    configure_bundle_environment(resources=root, app_data=tmp_path / "app")
+    assert calls == []

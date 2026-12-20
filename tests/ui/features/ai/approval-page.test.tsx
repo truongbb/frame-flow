@@ -47,6 +47,29 @@ it("approval shows summary and renders final", async () => {
   expect(await screen.findByText(/render final/i, { selector: "[role=status]" })).toBeVisible();
 });
 
+it("refreshes a running approval page through completion without navigation", async () => {
+  const editor = fixtureEditorState();
+  const api = approvalApi()
+    .on("GET", "/sources/src-1", fx.sourceDetail({ workflow_status: "ai_running" }))
+    .on("GET", "/sources/src-1/ai-runs", { runs: [{ ...finished, state: "running", step: "request_inflight" }] })
+    .on("GET", "/sources/src-1/preview", fixturePreview(editor));
+  renderWithApi(<ApprovalPage api={api} projectId="proj-1" sourceId="src-1" />, api);
+  expect(await screen.findByText(/Lần chạy: running/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Render final" })).toBeDisabled();
+
+  const preview = fixturePreview(editor);
+  preview.dependencies.preview_render.artifact_id = "finished-preview";
+  api.on("GET", "/sources/src-1", fx.sourceDetail({ workflow_status: "awaiting_approval", source: { editor_revision: 8 } }))
+    .on("GET", "/sources/src-1/ai-runs", { runs: [finished] })
+    .on("GET", "/sources/src-1/preview", preview)
+    .on("GET", "/ai-runs/run-1/summary", { reviews: [{ scope: "preview", outcome: "pass", summary: "Latest preview verified" }], cues_changed: 7, cues_translated: 7, voice_chosen: "voice.wav" });
+
+  await waitFor(() => expect(screen.getByText(/Lần chạy: completed/)).toBeVisible(), { timeout: 4000 });
+  expect(await screen.findByText("Latest preview verified")).toBeVisible();
+  expect(screen.getByTestId("approval-preview")).toHaveAttribute("src", "asset://thumb-finished-preview");
+  expect(screen.getByRole("button", { name: "Render final" })).toBeEnabled();
+});
+
 it("continue posts note and reloads the summary", async () => {
   const api = approvalApi();
   const { user } = renderWithApi(<ApprovalPage api={api} projectId="proj-1" sourceId="src-1" />, api);

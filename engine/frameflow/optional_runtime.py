@@ -10,7 +10,7 @@ from pathlib import Path
 
 _lock = threading.Lock()
 
-def activate_runtime(resources_root: Path, app_root: Path) -> None:
+def activate_runtime(resources_root: Path, app_root: Path, *, python_executable: Path) -> None:
     optional = resources_root / "runtime/optional"
     locks = sorted(optional.glob("*.lock.txt"))
     if not locks:
@@ -27,7 +27,7 @@ def activate_runtime(resources_root: Path, app_root: Path) -> None:
         try:
             package_root.mkdir(parents=True, exist_ok=True)
             for lock in locks:
-                subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", "--require-hashes", "--upgrade", "--target", str(package_root), "-r", str(lock)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.run([str(python_executable), "-I", "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", "--require-hashes", "--upgrade", "--target", str(package_root), "-r", str(lock)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             marker_tmp = marker.with_suffix(".tmp")
             marker_tmp.write_text(
                 json.dumps({"version": 1, "extras": [p.stem for p in locks]}) + "\n"

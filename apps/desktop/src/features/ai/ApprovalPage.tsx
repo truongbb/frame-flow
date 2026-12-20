@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { paths } from "@/app/paths";
 import type { ApiLike } from "@/lib/api/api-like";
@@ -37,6 +37,22 @@ export function ApprovalPage({ api, projectId, sourceId }: { api: ApiLike; proje
   const [error, setError] = useState<ApiError | null>(null);
   const running = source.data?.workflow_status === "ai_running";
   const blocked = running || runActive;
+  const polling = running || !!runs.data?.runs.some((r) =>
+    ["queued", "running", "waiting_media", "waiting_job"].includes(r.state));
+  const reloadSource = source.reload;
+  const reloadRuns = runs.reload;
+  const reloadSummary = summary.reload;
+  const reloadPreview = preview.reload;
+  useEffect(() => {
+    if (!polling) return;
+    let stopped = false;
+    const refresh = async () => {
+      await Promise.all([reloadSource(), reloadRuns(), reloadSummary(), reloadPreview()]);
+      if (!stopped) timer = window.setTimeout(() => void refresh(), 2000);
+    };
+    let timer = window.setTimeout(() => void refresh(), 2000);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [polling, reloadSource, reloadRuns, reloadSummary, reloadPreview]);
 
   async function act(action: () => Promise<string>) {
     if (busy) return;

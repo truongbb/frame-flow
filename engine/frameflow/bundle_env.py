@@ -65,7 +65,8 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
     expected_cli = expected_sidecar if mechanism == "pyinstaller" else [*expected_sidecar[:-1], "frameflow"]
     if data.get("sidecar_argv") != expected_sidecar or data.get("cli_argv") != expected_cli or data.get("env") != {"FRAMEFLOW_RUNTIME_MECHANISM": mechanism}:
         raise ValueError("Runtime manifest argv or environment is invalid")
-    if not _relative(root, executable, label="executable").is_file():
+    executable_path = _relative(root, executable, label="executable")
+    if not executable_path.is_file():
         raise ValueError("Runtime manifest executable is missing")
     if data.get("ffmpeg_dir") != "ffmpeg" or data.get("bundled_tools_dir") != "tools":
         raise ValueError("Runtime manifest resource directories are invalid")
@@ -98,5 +99,6 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
     os.environ.update({"FRAMEFLOW_RUNTIME_MECHANISM": mechanism, "FRAMEFLOW_FFMPEG_DIR": str(ffmpeg), "FRAMEFLOW_BUNDLED_TOOLS_DIR": str(tools), "FRAMEFLOW_APP_DATA": str(app_root), "FRAMEFLOW_MODELS_DIR": str(effective_models)})
     from frameflow.optional_runtime import activate_runtime
 
-    activate_runtime(root, app_root)
+    if mechanism == "pbs-uv":
+        activate_runtime(root, app_root, python_executable=executable_path)
     return root
