@@ -53,9 +53,9 @@ jobs:
         shell: pwsh
         run: uv run python packaging/scripts/build_runtime.py --target x86_64-pc-windows-msvc
 
-      - name: Build NSIS installer
+      - name: Build Windows portable app
         shell: pwsh
-        run: pnpm --filter desktop tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+        run: pnpm --filter desktop tauri build --no-bundle --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
 
       - name: Verify staged resources
         shell: pwsh
@@ -65,15 +65,18 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path evidence | Out-Null
-          Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Get-FileHash -Algorithm SHA256 | Out-File evidence/installer.sha256
-          Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Select-Object FullName,Length | ConvertTo-Json | Out-File evidence/installer.json
+          $appDir = (Resolve-Path apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release).Path
+          $portable = (Resolve-Path evidence).Path + '\FrameFlow-0.1.0-windows-x64-portable.zip'
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip -mx=0 $portable ($appDir + '\*') | Out-Host
+          Get-FileHash $portable -Algorithm SHA256 | Out-File evidence/portable.sha256
+          Get-Item $portable | Select-Object FullName,Length | ConvertTo-Json | Out-File evidence/portable.json
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: frameflow-windows-installer
           path: |
-            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            evidence/FrameFlow-0.1.0-windows-x64-portable.zip
             evidence/*
           if-no-files-found: error
           retention-days: 14
