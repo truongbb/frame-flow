@@ -55,7 +55,7 @@ jobs:
 
       - name: Build NSIS installer
         shell: pwsh
-        run: pnpm --filter desktop tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+        run: pnpm --filter desktop tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
 
       - name: Verify staged resources
         shell: pwsh
