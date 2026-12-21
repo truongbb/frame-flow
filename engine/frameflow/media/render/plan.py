@@ -33,6 +33,7 @@ from frameflow.media.render.subtitles import to_output_ms
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 SAMPLE_RATE = 48_000
+PREVIEW_DURATION_MS = 60_000
 
 
 @dataclass(frozen=True)
@@ -180,8 +181,11 @@ def build_render_plan(
     spec = body.render_spec
     transform = spec.transform
     display_w, display_h = probe.display_width, probe.display_height
-    duration_ms = probe.duration_ms
+    # Preview is a quick quality check, never an accidental full-video render.
     speed = transform.speed
+    duration_ms = (
+        min(probe.duration_ms, round(PREVIEW_DURATION_MS * speed)) if preview else probe.duration_ms
+    )
 
     input_args: list[list[str]] = [["-i", inputs.source]]
     audio_sources: list[AudioSource] = []
@@ -574,6 +578,7 @@ def compile_ffmpeg_argv(
         "96k" if plan.preview else "192k",
         "-movflags",
         "+faststart",
+        *(["-t", _seconds(plan.expected_duration_ms)] if plan.preview else []),
         "-f",
         "mp4",
         _safe(output_name),

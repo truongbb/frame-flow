@@ -516,6 +516,26 @@ def test_expected_duration_divides_by_speed(snapshot_body_all_features, probe_32
     assert (plan.source_duration_ms, plan.expected_duration_ms, plan.speed) == (10_000, 5_000, 2.0)
 
 
+@pytest.mark.parametrize("speed", [0.5, 1.0, 2.0])
+def test_preview_caps_output_to_first_minute(snapshot_body_all_features, inputs_all, speed):
+    spec = snapshot_body_all_features.render_spec
+    body = snapshot_body_all_features.model_copy(update={
+        "render_spec": spec.model_copy(update={"transform": spec.transform.model_copy(update={"speed": speed})})
+    })
+    plan = build_render_plan(
+        body,
+        probe=make_probe(duration_ms=180_000),
+        inputs=inputs_all,
+        preview=True,
+    )
+    assert plan.source_duration_ms == round(60_000 * speed)
+    assert plan.expected_duration_ms == 60_000
+    argv = compile_plan(plan)
+    assert "-t" in argv and argv[argv.index("-t") + 1] == "60.000"
+    final = build_render_plan(body, probe=make_probe(duration_ms=180_000), inputs=inputs_all, preview=False)
+    assert final.source_duration_ms == 180_000
+
+
 def test_rotated_source_uses_display_dims_for_masks(make_snapshot_body, inputs_all):
     spec = default_render_spec_value().model_copy(
         update={

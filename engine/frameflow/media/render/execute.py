@@ -91,6 +91,7 @@ def render_config_hash(snapshot: RenderSnapshot, purpose: str) -> str:
             "snapshot_sha256": snapshot.canonical_sha256,
             "purpose": purpose,
             "renderer_version": RENDERER_VERSION,
+            **({"preview_duration_ms": 60_000} if purpose == "preview" else {}),
         }
     )
 
