@@ -15,6 +15,7 @@ class VoiceTrackRef(DomainModel):
     artifact_id: UUIDStr
     stale: bool
     updated_at: UtcTimestamp
+    voice_engine: str | None = None
 
 
 def voice_track_config_hash(segments: Sequence[Segment], voices: Sequence[VoiceArtifact]) -> str:

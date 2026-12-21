@@ -141,6 +141,7 @@ def install_fake_model(registry: ModelRegistry, model_id: str, *, app_data_dir: 
         staging_dir=registry.models_dir / ".staging" / new_id(),
         cancel=CancelToken(),
         progress=lambda f: None,
+        free_bytes=lambda p: 1 << 40,
     )
     from frameflow.domain.enums import JobAttemptState
     from frameflow.jobs.service import transition_job

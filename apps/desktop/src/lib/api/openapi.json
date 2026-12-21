@@ -2427,6 +2427,7 @@
           "AI_CONFIG_MISSING",
           "MODEL_DOWNLOAD_FAILED",
           "MODEL_CHECKSUM_MISMATCH",
+          "MODEL_DISK_SPACE_LOW",
           "BACKEND_UNAVAILABLE",
           "FFMPEG_UNAVAILABLE",
           "NO_AUDIO_STREAM",
@@ -6193,6 +6194,9 @@
               }
             ]
           },
+          "effective_voice_engine": {
+            "$ref": "#/components/schemas/VoiceEngine"
+          },
           "effective_workflow_mode": {
             "$ref": "#/components/schemas/WorkflowMode"
           },
@@ -6296,6 +6300,16 @@
             ],
             "title": "Thumbnail Artifact Id"
           },
+          "voice_engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workflow_mode": {
             "anyOf": [
               {
@@ -6345,6 +6359,8 @@
           "workflow_note",
           "ai_run",
           "workflow_status",
+          "voice_engine",
+          "effective_voice_engine",
           "jobs"
         ],
         "title": "SourceDetail",
@@ -6647,6 +6663,9 @@
               }
             ]
           },
+          "effective_voice_engine": {
+            "$ref": "#/components/schemas/VoiceEngine"
+          },
           "effective_workflow_mode": {
             "$ref": "#/components/schemas/WorkflowMode"
           },
@@ -6723,6 +6742,16 @@
             ],
             "title": "Thumbnail Artifact Id"
           },
+          "voice_engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workflow_mode": {
             "anyOf": [
               {
@@ -6771,7 +6800,9 @@
           "effective_workflow_mode",
           "workflow_note",
           "ai_run",
-          "workflow_status"
+          "workflow_status",
+          "voice_engine",
+          "effective_voice_engine"
         ],
         "title": "SourceSummaryModel",
         "type": "object"
@@ -7025,6 +7056,50 @@
           "updated_at"
         ],
         "title": "SourceVideo",
+        "type": "object"
+      },
+      "SourceVoiceEnginePut": {
+        "additionalProperties": false,
+        "properties": {
+          "voice_engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "voice_engine"
+        ],
+        "title": "SourceVoiceEnginePut",
+        "type": "object"
+      },
+      "SourceVoiceEngineView": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_voice_engine": {
+            "$ref": "#/components/schemas/VoiceEngine"
+          },
+          "voice_engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "voice_engine",
+          "effective_voice_engine"
+        ],
+        "title": "SourceVoiceEngineView",
         "type": "object"
       },
       "SourceWorkflowPut": {
@@ -7674,6 +7749,81 @@
         "title": "VideoLogEntry",
         "type": "object"
       },
+      "VoiceEngine": {
+        "enum": [
+          "vizip",
+          "f5",
+          "vieneu"
+        ],
+        "title": "VoiceEngine",
+        "type": "string"
+      },
+      "VoiceEngineStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/VoiceEngine"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_installed",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "label",
+          "provider_id",
+          "model_id",
+          "status"
+        ],
+        "title": "VoiceEngineStatus",
+        "type": "object"
+      },
+      "VoiceEnginesView": {
+        "additionalProperties": false,
+        "properties": {
+          "engines": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceEngineStatus"
+            },
+            "title": "Engines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engines"
+        ],
+        "title": "VoiceEnginesView",
+        "type": "object"
+      },
       "VoiceOption": {
         "additionalProperties": false,
         "properties": {
@@ -7833,6 +7983,11 @@
             ],
             "title": "Artifact Id"
           },
+          "engine_changed": {
+            "default": false,
+            "title": "Engine Changed",
+            "type": "boolean"
+          },
           "state": {
             "enum": [
               "current",
@@ -7953,6 +8108,10 @@
             "minimum": 1.0,
             "title": "Max Turns",
             "type": "integer"
+          },
+          "voice_engine": {
+            "$ref": "#/components/schemas/VoiceEngine",
+            "default": "vizip"
           }
         },
         "title": "WorkflowSettings",
@@ -16783,6 +16942,134 @@
         ]
       }
     },
+    "/sources/{source_id}/voice-engine": {
+      "put": {
+        "operationId": "put_source_voice_engine_sources__source_id__voice_engine_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceVoiceEnginePut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceVoiceEngineView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Source Voice Engine",
+        "tags": [
+          "workflow"
+        ]
+      }
+    },
     "/sources/{source_id}/voice-reference": {
       "delete": {
         "description": "Clear the source's reference voice; the artifact stays for snapshots that pinned it.",
@@ -17436,6 +17723,97 @@
         "summary": "Update Ytdlp",
         "tags": [
           "tools"
+        ]
+      }
+    },
+    "/voice-engines": {
+      "get": {
+        "operationId": "read_voice_engines_voice_engines_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceEnginesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Read Voice Engines",
+        "tags": [
+          "workflow"
         ]
       }
     }

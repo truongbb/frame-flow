@@ -281,7 +281,7 @@ def _use_separation_in_mix(ctx: AppContext, run: dict[str, Any], source_id: str,
 
 
 def _library(ctx: AppContext) -> list[tuple[PresetAsset, dict[str, Any]]]:
-    """Library voices usable as an F5 reference (3-15 s, with a transcript).
+    """Library voices usable as a clone reference (3-15 s, with a transcript).
 
     Only a preset's selected reference counts: an upload the user replaced stays on disk
     for history but is not offered again.
@@ -331,11 +331,12 @@ def list_voice_references(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any
 def select_voice_reference(
     ctx: AppContext, run: dict[str, Any], *, asset_id: str
 ) -> dict[str, Any]:
-    """Copy a library voice into the project and use it with F5 (Setup → Voice semantics)."""
+    """Copy a library voice into the project and use it with the frozen engine (Setup → Voice semantics)."""
+    from frameflow.ai.runs import run_voice_engine
     from frameflow.services.presets import copy_preset_asset
     from frameflow.services.setup import freeze_source_voice_reference
 
-    project, _ = media.scoped_source(ctx, run)
+    project, source = media.scoped_source(ctx, run)
     library = {asset.id: asset for asset, _ in _library(ctx)}
     if not library:
         return _voice_library_empty()
@@ -343,6 +344,12 @@ def select_voice_reference(
     if asset is None:
         raise ValidationFailed("Choose an asset_id returned by list_voice_references")
     assert asset.transcript is not None
+    if source.localization_settings and source.localization_settings.voice.reference_artifact_id:
+        voice = source.localization_settings.voice
+        if voice.reference_sha256 == asset.sha256 and voice.reference_text == asset.transcript:
+            return {"status": "ok", "applied_revision": source.editor_revision,
+                    "asset_id": asset_id, "voice": voice.model_dump(mode="json")}
+        raise ValidationFailed("Keep the video's saved reference voice. Use Setup to replace it explicitly.")
     artifact_id, rel, dest = copy_preset_asset(Path(ctx.settings.app_data_dir), project, asset)
     try:
         with ctx.db.transaction() as tx:
@@ -352,7 +359,7 @@ def select_voice_reference(
                 source,
                 project_id=project.id,
                 reference=(artifact_id, rel, asset.sha256, asset.transcript, asset.size_bytes),
-                provider="f5",
+                provider=run_voice_engine(run, tx.conn).value,
             )
             if revision != run["expected_editor_revision"]:
                 update_step(tx, run, expected_editor_revision=revision)

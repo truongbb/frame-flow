@@ -181,7 +181,7 @@ def test_empty_library_pauses_with_single_issue(run_context, source_with_active_
     assert selected["status"] == "waiting_review" and selected["issues"] == EMPTY_LIBRARY
 
 
-def test_select_voice_reference_sets_f5_and_bumps_revision(
+def test_select_voice_reference_sets_run_engine_and_bumps_revision(
     run_context, source_with_active_set, voice_library, project
 ):
     ctx, create = run_context
@@ -196,7 +196,7 @@ def test_select_voice_reference_sets_f5_and_bumps_revision(
     assert run["expected_editor_revision"] == now.editor_revision
     assert _stored_revision(ctx, run) == now.editor_revision
     voice = now.localization_settings.voice
-    assert voice.provider == "f5" and voice.reference_asset_id is None
+    assert voice.provider == "vizip" and voice.reference_asset_id is None
     assert voice.reference_text == "một hai ba"
     row = (
         ctx.db.connection()
@@ -211,6 +211,45 @@ def test_select_voice_reference_sets_f5_and_bumps_revision(
     assert tools.dispatch_tool(ctx, run, "get_source_context", {})["status"] == "ok"
     unknown = tools.dispatch_tool(ctx, run, "select_voice_reference", {"asset_id": new_id()})
     assert unknown["status"] == "error"
+
+
+def test_ai_auto_accepts_uploaded_source_reference_without_a_library(
+    run_context, source_with_active_set, project
+):
+    from frameflow.ai.media_bridge import _ai_auto_voice_refusal
+    from frameflow.domain.voice_engine import VoiceEngine
+    from frameflow.media.localization.voice_engine import effective_localization_settings
+    from frameflow.services.setup import set_source_voice_reference
+
+    ctx, _ = run_context
+    source, _ = source_with_active_set
+    rel = "assets/uploaded-reference.wav"
+    path = _wav(Path(project.root_path) / rel, 5)
+    set_source_voice_reference(
+        ctx.db, project_id=project.id, source_id=source.id,
+        expected_editor_revision=source.editor_revision,
+        reference=(new_id(), rel, sha256_file(path), "Giọng tôi đã chọn", path.stat().st_size),
+    )
+    source = get_source_video(ctx.db.connection(), source.id)
+    settings = effective_localization_settings(ctx.db.connection(), source, engine=VoiceEngine.vieneu)
+    assert _ai_auto_voice_refusal(ctx, source, settings=settings, engine=VoiceEngine.vieneu) is None
+
+
+def test_ai_auto_does_not_replace_a_saved_reference(
+    run_context, source_with_active_set, voice_library
+):
+    ctx, create = run_context
+    chosen = voice_library(5, transcript="giọng đã chọn")
+    other = voice_library(6, transcript="giọng khác")
+    source, _ = source_with_active_set
+    run = _auto_run(ctx, create, source)
+    first = tools.dispatch_tool(ctx, run, "select_voice_reference", {"asset_id": chosen})
+    assert first["status"] == "ok"
+    voice = get_source_video(ctx.db.connection(), source.id).localization_settings.voice
+    result = tools.dispatch_tool(ctx, run, "select_voice_reference", {"asset_id": other})
+    assert result["status"] == "error"
+    assert "Setup" in result["issues"][0]["detail"]
+    assert get_source_video(ctx.db.connection(), source.id).localization_settings.voice == voice
 
 
 def test_layout_tool_updates_render_spec(run_context, source_with_active_set):

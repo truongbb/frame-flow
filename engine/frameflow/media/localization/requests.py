@@ -32,6 +32,7 @@ from frameflow.errors import (
 )
 from frameflow.jobs.service import enqueue_job
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
+from frameflow.media.localization.voice_engine import effective_localization_settings
 from frameflow.providers.errors import ProviderNotConfigured
 from frameflow.providers.runtime import adapter_spec_for, read_provider_key, require_available
 
@@ -51,7 +52,7 @@ def _source(conn: sqlite3.Connection, source_id: str, project: Project) -> Sourc
 def _check_provider(
     conn: sqlite3.Connection, source: SourceVideo, role: ProviderRole, *, require_key: bool
 ) -> None:
-    settings = source.localization_settings
+    settings = effective_localization_settings(conn, source)
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
     stored = (

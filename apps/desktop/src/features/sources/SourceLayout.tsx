@@ -36,7 +36,9 @@ function SourceWorkspace() {
   const batchId = source.data?.source.batch_id;
   const batch = useResource(() => batchId ? getBatch(api, project.id, batchId) : Promise.resolve(null), [api, generation, project.id, batchId]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const approving = new URLSearchParams(useLocation().search).get("view") === "approve";
+  const location = useLocation();
+  const approving = new URLSearchParams(location.search).get("view") === "approve";
+  const onEditor = location.pathname === paths.editor(project.id, sourceId);
   const aiMode = !!source.data && source.data.effective_workflow_mode !== "manual";
   const parentSlot = useContext(NavigationSlot);
   const breadcrumbSlot = useContext(BreadcrumbSlot);
@@ -48,8 +50,9 @@ function SourceWorkspace() {
       <nav className="source-tabs" aria-label="Source work areas">
         <NavLink to={paths.setup(project.id, sourceId)}>Setup</NavLink>
         <NavLink to={paths.extraction(project.id, sourceId)}>Subtitle extraction</NavLink>
-        <NavLink to={paths.editor(project.id, sourceId)} className={({ isActive }) => isActive && !approving ? "active" : ""}>Editor</NavLink>
-        {aiMode && <NavLink to={`${paths.editor(project.id, sourceId)}?view=approve`} className={({ isActive }) => isActive && approving ? "active" : ""}>Duyệt</NavLink>}
+        {/* Editor and Duyệt share one route, told apart by ?view=approve: mark only one as current. */}
+        <Link to={paths.editor(project.id, sourceId)} aria-current={onEditor && !approving ? "page" : undefined}>Editor</Link>
+        {aiMode && <Link to={`${paths.editor(project.id, sourceId)}?view=approve`} aria-current={onEditor && approving ? "page" : undefined}>Duyệt</Link>}
         <NavLink to={paths.logs(project.id, sourceId)}>Logs</NavLink>
       </nav>
       <div className="source-workspace-actions" ref={setSlot} />

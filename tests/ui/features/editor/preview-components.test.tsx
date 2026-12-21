@@ -10,6 +10,10 @@ import { SourceOverlay } from "@/features/editor/preview/OverlayLayer";
 import { computeStageLayout } from "@/features/editor/preview/geometry";
 import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
 import { draftFromState } from "@/features/editor/model";
+import { ApproximationNotice } from "@/features/editor/ApproximationNotice";
+import { createEditorStore } from "@/features/editor/store";
+import type { EditorPersistence } from "@/features/editor/project-persistence";
+import { createMockApi } from "../../support/mock-api";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
 
 function rendererFactory() {
@@ -106,7 +110,7 @@ describe("video preview composition", () => {
     };
     const manifest = fixturePreview(state, {
       playback: { artifact_id: "playback", kind: "source", sha256: "a" },
-      voice_track: { artifact_id: "voice", state: "current" },
+      voice_track: { engine_changed: false, artifact_id: "voice", state: "current" },
       geometry: {
         source_width: 1920,
         source_height: 1080,
@@ -165,7 +169,7 @@ describe("video preview composition", () => {
   });
   it("shows a visible unavailable voice state when no voice artifact exists", () => {
     const p = props();
-    p.manifest.voice_track = { artifact_id: null, state: "missing" };
+    p.manifest.voice_track = { engine_changed: false, artifact_id: null, state: "missing" };
     render(bridge(<VideoCanvas {...p} />));
     expect(screen.getByText("Voice preview unavailable")).toBeVisible();
   });
@@ -192,4 +196,29 @@ it("moves the OCR cover with source time and hides it in gaps", () => {
   expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "172.79999999999998px" });
   rerender(<SourceOverlay {...props} masks={props.masks.map(m => ({ ...m, enabled: false }))} positionMs={4500} />);
   expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
+});
+
+describe("ApproximationNotice voice engine", () => {
+  async function noticeFor(voiceTrack: Record<string, unknown>) {
+    const state = fixtureEditorState();
+    state.dependencies.voice_track = voiceTrack as never;
+    const persistence: EditorPersistence = {
+      load: async () => state, loadPreview: async () => fixturePreview(state), save: vi.fn(), stash: vi.fn(), readStash: () => null,
+      clearStash: vi.fn(), readUnsupportedStash: () => null, clearUnsupportedStash: vi.fn(),
+    };
+    const store = createEditorStore({ persistence, sourceId: state.source_id });
+    await store.getState().load();
+    render(<ApproximationNotice store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" />);
+    return store;
+  }
+  it("tells the user the voice needs regenerating after an engine change", async () => {
+    const store = await noticeFor({ state: "current", artifact_id: "track", engine_changed: true });
+    expect(screen.getByText("Voice cần gen lại")).toBeVisible();
+    store.getState().dispose();
+  });
+  it("stays quiet while the voice engine is unchanged", async () => {
+    const store = await noticeFor({ state: "current", artifact_id: "track", engine_changed: false });
+    expect(screen.queryByText("Voice cần gen lại")).toBeNull();
+    store.getState().dispose();
+  });
 });

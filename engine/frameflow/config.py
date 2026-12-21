@@ -21,6 +21,9 @@ class SidecarSettings:
     models_dir: Path | None = None  # defaults to <app-data>/models (R2)
 
     run_job_worker: bool = False
+    # <resources>/runtime/isolated in the packaged app: hashed locks of engines that run in
+    # their own package folder (VieNeu-TTS). None in development.
+    isolated_runtime_dir: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.app_data_dir.is_absolute() or len(self.api_token) < 32:
@@ -39,6 +42,8 @@ class SidecarSettings:
             object.__setattr__(self, "models_dir", self.app_data_dir / "models")
         elif not self.models_dir.is_absolute():
             raise ConfigInvalid("Models directory must be absolute")
+        if self.isolated_runtime_dir is not None and not self.isolated_runtime_dir.is_absolute():
+            raise ConfigInvalid("Isolated runtime directory must be absolute")
 
     @property
     def models_path(self) -> Path:
@@ -64,6 +69,7 @@ class SidecarSettings:
         tools = os.environ.get("FRAMEFLOW_BUNDLED_TOOLS_DIR")
         disabled = _parse_platforms(os.environ.get("FRAMEFLOW_DISABLED_PLATFORMS", ""))
         models = os.environ.get("FRAMEFLOW_MODELS_DIR")
+        isolated = os.environ.get("FRAMEFLOW_ISOLATED_RUNTIME_DIR")
         return cls(
             Path(root),
             token,
@@ -85,6 +91,7 @@ class SidecarSettings:
             # the desktop shell nor the bundled runtime sets it, so a "0" default left the
             # installed app with every job queued and none running.
             run_job_worker=os.environ.get("FRAMEFLOW_JOB_WORKER", "1") != "0",
+            isolated_runtime_dir=Path(isolated) if isolated else None,
         )
 
 

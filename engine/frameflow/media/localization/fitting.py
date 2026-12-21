@@ -54,7 +54,9 @@ def plan_fit(
     )
 
 
-def raw_tts_key(*, text: str, config: ProviderConfig, voice: VoiceSettings) -> str:
+def raw_tts_key(
+    *, text: str, config: ProviderConfig, voice: VoiceSettings, seed_variant: int = 0
+) -> str:
     """Raw voice cache key; local adapters add their static content identity (R2-4)."""
     from frameflow.media.tts_local.identity import synthesis_identity
 
@@ -67,7 +69,7 @@ def raw_tts_key(*, text: str, config: ProviderConfig, voice: VoiceSettings) -> s
         "voice_id": voice.voice_id,
         "format": RAW_AUDIO_FORMAT,
     }
-    identity = synthesis_identity(config, voice)
+    identity = synthesis_identity(config, voice, seed_variant=seed_variant)
     if identity is not None:
         value["synthesis_identity"] = identity
     return sha256_json(value)

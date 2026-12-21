@@ -91,7 +91,7 @@ def test_speech_plan_is_independent_and_stales_with_editor(run_context, source_w
         list_active_segments(ctx.db.connection(), src.active_extraction_id)[0].translated_text
         is None
     )
-    assert content.get_speech_plan(ctx, run)["utterances"] == utterances
+    assert content.get_speech_plan(ctx, run)["utterances"] == [{**u, "seed_variant": 0} for u in utterances]
     with ctx.db.transaction() as tx:
         bump_editor_revision(tx, src.id)
     assert content.get_speech_plan(ctx, run)["stale"] is True

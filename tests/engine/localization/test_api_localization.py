@@ -246,6 +246,8 @@ def test_install_localization_default_runtime_uses_app_keystore(app_context, key
         "azure_tts",
         "ollama_local",
         "f5_local",
+        "vizip_local",
+        "vieneu_local",
     }
 
 

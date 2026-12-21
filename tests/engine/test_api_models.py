@@ -86,6 +86,8 @@ def test_production_catalog_lists_pinned_models_as_not_installed(api_client):
         "faster-whisper-large-v3-turbo",
         "hdemucs-high-musdb-plus",
         "f5-tts-vi-vivoice",
+        "vizipvoice-vi",
+        "vieneu-tts-v3-turbo",
     }
     assert {m["area"] for m in models} == {"ocr", "asr", "separation", "tts"}
     assert {m["status"] for m in models} == {"not_installed"}

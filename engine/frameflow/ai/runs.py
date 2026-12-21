@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -17,9 +18,14 @@ from frameflow.api.schemas.ai_runs import (
 )
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.sources import get_source_video_for_project
-from frameflow.db.repositories.workflow import get_source_workflow, set_workflow_blocked
+from frameflow.db.repositories.workflow import (
+    effective_voice_engine,
+    get_source_workflow,
+    set_workflow_blocked,
+)
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
+from frameflow.domain.voice_engine import VoiceEngine
 from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
 from frameflow.errors import (
     AIConfigMissing,
@@ -102,6 +108,14 @@ def _active_run(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def run_voice_engine(run: Mapping[str, Any], conn: sqlite3.Connection | None = None) -> VoiceEngine:
+    if run.get("voice_engine"):
+        return VoiceEngine(run["voice_engine"])
+    if conn is None:
+        raise ValueError("A connection is required for legacy AI runs")
+    return effective_voice_engine(conn, run["source_id"])
+
+
 def _insert_run(
     tx: Transaction,
     *,
@@ -120,8 +134,8 @@ def _insert_run(
         """INSERT INTO ai_runs (
             id, project_id, source_id, connection_id, connection_revision,
             connection_snapshot, expected_editor_revision, state, step,
-            max_turns, max_repairs, goal, checkpoint, created_at, updated_at, mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?, ?)""",
+            max_turns, max_repairs, goal, checkpoint, created_at, updated_at, mode, voice_engine
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             run_id,
             source.project_id,
@@ -143,6 +157,7 @@ def _insert_run(
             tx.now_iso,
             tx.now_iso,
             mode,
+            effective_voice_engine(tx.conn, source.id).value,
         ),
     )
     return run_id

@@ -19,7 +19,7 @@ from frameflow.security.paths import normalize_rel_path
 
 log = logging.getLogger(__name__)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
-OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs"}
+OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs", "ai"}
 # Remaining rows in these tables can reference shared artifacts, including JSON
 # references without SQL foreign keys. Never remove files still used by them.
 REFERENCE_TABLES = (

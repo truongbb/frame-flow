@@ -19,6 +19,7 @@ import io
 import os
 import unicodedata
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -43,7 +44,11 @@ class LocalTtsEngine(Protocol):
 
     def load_reference(self, path: Path, transcript: str) -> object: ...
 
-    def infer_chunk(self, text: str, reference: object, *, speed: float) -> object: ...
+    # ``infer_chunk(text, reference, **options)``: each engine names its own keyword-only
+    # options (F5 ``speed``; ViZipVoice ``speed``/``seed``; VieNeu ``seed``), so the member is
+    # typed as a read-only callable rather than one fixed signature.
+    @property
+    def infer_chunk(self) -> Callable[..., object]: ...
 
     def encode(self, parts: list[object]) -> bytes: ...
 

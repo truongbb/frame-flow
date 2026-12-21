@@ -23,15 +23,33 @@ _EVIDENCE_TOOLS = {"get_frames", "get_audio_excerpt"}
 
 
 def _repeated_evidence(messages: list[dict[str, Any]]) -> bool:
+    """Detect two mostly repeated evidence turns, independent of frame batching."""
     seen: set[str] = set()
     repeats = 0
     for message in messages:
         if message.get("role") != "assistant":
             continue
         calls = message.get("tool_calls") or []
-        keys = {json.dumps([c["name"], c["arguments"]], sort_keys=True) for c in calls}
         only_evidence = bool(calls) and all(c["name"] in _EVIDENCE_TOOLS for c in calls)
-        repeats = repeats + 1 if only_evidence and keys <= seen else 0
+        if not only_evidence:
+            # Content edits and reviews start a fresh phase where refetching is legitimate.
+            seen.clear()
+            repeats = 0
+            continue
+        keys: set[str] = set()
+        for call in calls:
+            args = call["arguments"]
+            timestamps = args.get("timestamps_ms")
+            if call["name"] == "get_frames" and isinstance(timestamps, list) and timestamps:
+                for timestamp in timestamps:
+                    keys.add(json.dumps(
+                        [call["name"], {**args, "timestamps_ms": [timestamp]}], sort_keys=True
+                    ))
+            else:
+                keys.add(json.dumps([call["name"], args], sort_keys=True))
+        # A handful of new timestamps must not hide a loop over the same source media.
+        mostly_repeated = len(keys & seen) * 4 >= len(keys) * 3
+        repeats = repeats + 1 if mostly_repeated else 0
         seen.update(keys)
     return repeats >= 2
 
@@ -329,6 +347,8 @@ class AICoordinator:
         )
 
     def _repair(self, run: dict[str, Any], issues: list[dict[str, Any]], *, origin: str) -> None:
+        from frameflow.ai.content import get_speech_plan
+
         checkpoint = run["checkpoint"]
         issue_keys = sorted(
             {
@@ -337,11 +357,21 @@ class AICoordinator:
                     or issue.get("type")
                     or issue.get("id")
                     or issue.get("message")
+                    or issue.get("issue")
+                    or issue.get("summary")
                 )
                 for issue in issues
             }
         )
-        signature = {"issues": issue_keys, "origin": origin}
+        # A tool batch can record a failing review, then repair that same content.
+        # Give a newer revision a fresh review turn; only unchanged inputs count as
+        # the same unsuccessful repair. The repair budget still bounds progress.
+        signature = {
+            "issues": issue_keys,
+            "origin": origin,
+            "editor_revision": run["expected_editor_revision"],
+            "speech_revision": get_speech_plan(self.ctx, run)["revision"],
+        }
         if run["repair_count"] >= run["max_repairs"]:
             self._pause(
                 run, "The AI run exhausted its repair limit.", step="review_required", issues=issues

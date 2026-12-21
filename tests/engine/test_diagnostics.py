@@ -308,4 +308,4 @@ def test_seeded_local_providers_appear_in_diagnostics(app_context, app_db):
     finally:
         configure_localization_runtime(None)
     # Tests point Ollama at a closed port and have no F5 runtime models: both not ready.
-    assert found == {("ollama", "translation"), ("f5", "tts")}
+    assert found == {("ollama", "translation"), ("f5", "tts"), ("vizip", "tts"), ("vieneu", "tts")}

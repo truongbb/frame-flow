@@ -266,6 +266,54 @@ describe("video setup route", () => {
     expect(screen.getByLabelText("Voice", { selector: "select" })).toHaveValue("vi-2");
     expect(screen.getByLabelText("Mirror the video")).toBeChecked();
   });
+  it("overrides the voice engine per video and saves it with Save setup", async () => {
+    const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null,
+      render_spec: { ...baseSpec(), subtitle_box: BOX } });
+    editor.localization_settings = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice, provider: "vizip" } };
+    const api = routeApi("ready_to_start", BOX)
+      .on("GET", "/sources/s1", fx.sourceDetail({ setup_status: "ready_to_start", extraction_config: null, voice_engine: null, effective_voice_engine: "vizip" }))
+      .on("GET", "/sources/s1/editor", editor)
+      .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: null, max_turns: 40, max_repairs: 5, voice_engine: "vizip" })
+      .on("GET", "/voice-engines", { engines: [
+        { engine: "vizip", status: "ready", detail: null }, { engine: "f5", status: "ready", detail: null },
+        { engine: "vieneu", status: "not_installed", detail: "Chưa cài VieNeu-TTS" }] })
+      .on("PUT", "/sources/s1/setup", (b: unknown) => {
+        const body = b as SetupPut;
+        return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
+      })
+      .on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
+    const app = renderApp({ route: ROUTE, api });
+    const select = await screen.findByLabelText("Engine giọng");
+    expect(screen.queryByLabelText("Voice provider")).not.toBeInTheDocument();
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Theo Settings (ViZipVoice)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save setup" })).toBeDisabled();
+    await app.user.selectOptions(select, "VieNeu-TTS");
+    expect(await screen.findByText("Chưa cài")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Mở Models" })).toHaveAttribute("href", "/settings?section=models");
+    expect(api.calls.some((c) => c.path === "/sources/s1/voice-engine")).toBe(false);
+    await app.user.click(screen.getByRole("button", { name: "Save setup" }));
+    await screen.findAllByText("Setup saved.");
+    const puts = api.calls.filter((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine");
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ voice_engine: "vieneu" });
+  });
+  it("does not send the engine when it was not changed", async () => {
+    const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null,
+      render_spec: { ...baseSpec(), subtitle_box: BOX } });
+    editor.localization_settings = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice, provider: "f5" } };
+    const api = routeApi("ready_to_start", BOX).on("GET", "/sources/s1/editor", editor)
+      .on("PUT", "/sources/s1/setup", (b: unknown) => {
+        const body = b as SetupPut;
+        return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
+      });
+    const app = renderApp({ route: ROUTE, api });
+    await screen.findByLabelText("Engine giọng");
+    fireEvent.change(screen.getByLabelText("Subtitle size (px)"), { target: { value: "72" } });
+    await app.user.click(screen.getByRole("button", { name: "Save setup" }));
+    await screen.findAllByText("Setup saved.");
+    expect(api.calls.some((c) => c.path === "/sources/s1/voice-engine")).toBe(false);
+  });
   it("saves the drawn box with the expected revisions in one request", async () => {
     const api = routeApi().on("PUT", "/sources/s1/setup", (b: unknown) => {
       const body = b as SetupPut;

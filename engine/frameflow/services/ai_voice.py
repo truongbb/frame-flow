@@ -42,12 +42,22 @@ def current_ai_voice(
     if plan is None or plan[1] != source.editor_revision:
         return None
     row = conn.execute(
-        "SELECT run_id, artifact_id, candidates_json FROM ai_voice_tracks "
+        "SELECT run_id, artifact_id, candidates_json, voice_engine FROM ai_voice_tracks "
         "WHERE source_id=? AND editor_revision=? AND speech_revision=? "
         "ORDER BY rowid DESC LIMIT 1",
         (source.id, source.editor_revision, plan[0]),
     ).fetchone()
     if row is None:
+        return None
+    from frameflow.db.repositories.workflow import effective_voice_engine
+    from frameflow.domain.voice_engine import is_clone_provider
+
+    if (
+        source.localization_settings
+        and is_clone_provider(source.localization_settings.voice.provider)
+        and row[3] is not None
+        and row[3] != effective_voice_engine(conn, source.id).value
+    ):
         return None
     track = _ready(conn, row[1], project_id)
     if track is None:

@@ -15,14 +15,22 @@ from frameflow.errors import (
     AttemptFenceRejected,
     ConfigInvalid,
     ModelChecksumMismatch,
+    ModelDiskSpaceLow,
     ModelDownloadFailed,
     ModelNotInstalled,
 )
 from frameflow.jobs.handlers import CancelToken, HandlerOutcome, JobCancelled
 from frameflow.jobs.service import cancel_job
+from frameflow.media.models import install as install_module
 from frameflow.media.models.handler import ModelInstallHandler, enqueue_model_install
 from frameflow.media.models.install import HttpsDownloader, install_model, prepare_model_install
 from frameflow.media.models.registry import ModelRegistry
+
+
+@pytest.fixture(autouse=True)
+def _plenty_of_disk(monkeypatch):
+    """Existing install tests must not depend on the host's real free space."""
+    monkeypatch.setattr(install_module, "free_disk_bytes", lambda p: 1 << 40)
 
 
 def ctx_for(fake_registry, app_data_dir, model_id):
@@ -296,3 +304,69 @@ def test_prepare_never_reuses_a_generation_directory(fake_registry, tmp_path):
     )
     assert first.generation_rel_path != second.generation_rel_path
     assert fake_registry.generation_dir(first.generation_rel_path).is_dir()
+
+
+def test_install_refuses_without_model_size_plus_one_gib(fake_registry, tmp_path):
+    need = fake_registry.get_spec("fake-asr-1").size_bytes + 1024**3
+    downloader = FakeDownloader.for_catalog(FAKE_CATALOG)
+    seen = []
+
+    def low(p):
+        seen.append(p)
+        return need - 1
+
+    with pytest.raises(ModelDiskSpaceLow) as e:
+        prepare_model_install(
+            fake_registry,
+            "fake-asr-1",
+            downloader=downloader,
+            staging_dir=tmp_path / "s",
+            cancel=CancelToken(),
+            progress=lambda f: None,
+            free_bytes=low,
+        )
+    assert "GB" in str(e.value) and e.value.status_code == 409
+    assert e.value.code == "MODEL_DISK_SPACE_LOW"
+    assert downloader.urls == []
+    assert not (tmp_path / "s").exists()
+    assert seen == [tmp_path]  # nearest existing ancestor of the staging dir
+    prepare_model_install(
+        fake_registry,
+        "fake-asr-1",
+        downloader=downloader,
+        staging_dir=tmp_path / "s",
+        cancel=CancelToken(),
+        progress=lambda f: None,
+        free_bytes=lambda p: need,
+    )
+    assert downloader.urls
+
+
+def test_extra_disk_bytes_counts_and_runtime_spec_is_not_double_counted(fake_registry, tmp_path):
+    from dataclasses import replace
+
+    spec = fake_registry.get_spec("fake-asr-1")
+    extra = 5 * 1024**2
+    base = spec.size_bytes + 1024**3
+    with_extra = replace(spec, extra_disk_bytes=extra)
+    from frameflow.media.models.install import check_install_space
+
+    with pytest.raises(ModelDiskSpaceLow):
+        check_install_space(with_extra, tmp_path / "x", lambda p: base + extra - 1)
+    check_install_space(with_extra, tmp_path / "x", lambda p: base + extra)
+    # The in-install check for a runtime spec excludes the already-spent allowance.
+    check_install_space(with_extra, tmp_path / "x", lambda p: base, include_extra=False)
+
+
+def test_handler_checks_space_before_install_and_downloads_nothing(
+    app_db, fake_registry, app_data_dir
+):
+    with app_db.transaction() as tx:
+        job = enqueue_model_install(tx, "fake-sep-1", registry=fake_registry)
+    ctx = make_handler_ctx(app_db, job, app_data_dir=app_data_dir)
+    downloader = FakeDownloader.for_catalog(FAKE_CATALOG)
+    handler = ModelInstallHandler(fake_registry, downloader, free_bytes=lambda p: 0)
+    with pytest.raises(ModelDiskSpaceLow):
+        handler(ctx)
+    assert downloader.urls == []
+    assert fake_registry.state("fake-sep-1").status == "not_installed"

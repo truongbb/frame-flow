@@ -122,6 +122,11 @@
 #settings-workflow .workflow-limits .form-label { margin: 0; line-height: 1.4; }
 #settings-workflow .workflow-limits .form-input { width: 100%; min-width: 0; min-height: 42px; margin: 0; }
 #settings-workflow .workflow-limits .field-help { margin: 0; line-height: 1.45; font-size: 12px; color: var(--muted); }
+#settings-workflow .voice-engine { display: flex; flex-direction: column; align-items: stretch; gap: 7px; max-width: 420px; margin: 0; }
+#settings-workflow .voice-engine .form-label { margin: 0; line-height: 1.4; }
+#settings-workflow .voice-engine-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#settings-workflow .voice-engine-row .form-input { flex: 1 1 160px; min-width: 0; min-height: 42px; margin: 0; }
+#settings-workflow .voice-engine .field-help { margin: 0; line-height: 1.45; font-size: 12px; color: var(--muted); }
 #settings-workflow .section-actions { display: flex; align-items: center; gap: 12px; margin: 0; }
 @media (max-width: 1050px) {
   #settings-workflow .workflow-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }

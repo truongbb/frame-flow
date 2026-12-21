@@ -112,7 +112,7 @@ export function fixtureEditorState(
       voice_stale: [],
       voice_failed: [],
       needs_review: [],
-      voice_track: { artifact_id: null, state: "missing" },
+      voice_track: { engine_changed: false, artifact_id: null, state: "missing" },
       separation: "not_needed",
       render: { ...none },
       preview_render: { ...none },

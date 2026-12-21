@@ -24,6 +24,8 @@ from frameflow.domain.provider import SpendLimit
 from frameflow.domain.time import local_day_start_utc
 from frameflow.errors import ErrorCode, FrameFlowError, NotFound, ValidationFailed
 from frameflow.logging.redaction import register_secret
+from frameflow.media.models.catalog import VIENEU_MODEL_ID, VIZIP_MODEL_ID
+from frameflow.media.tts_local.identity import VIZIP_ADAPTER
 from frameflow.providers.base import ProviderAvailability
 from frameflow.providers.registry import AdapterSpec
 from frameflow.providers.runtime import current_localization_runtime, provider_key_name
@@ -36,6 +38,7 @@ OLLAMA_ADAPTER = "ollama_local"
 F5_ADAPTER = "f5_local"
 DEFAULT_OLLAMA_MODEL = "qwen3:8b"
 DEFAULT_F5_MODEL = "f5-tts-vi-vivoice"
+VIZIP_PROVIDER_ID = "vizip"
 
 
 def seed_default_providers(db: Database) -> list[str]:
@@ -56,6 +59,8 @@ def seed_default_providers(db: Database) -> list[str]:
                 DEFAULT_OLLAMA_MODEL,
             ),
             (DEFAULT_TTS_PROVIDER_ID, ProviderRole.tts, F5_ADAPTER, DEFAULT_F5_MODEL),
+            (VIZIP_PROVIDER_ID, ProviderRole.tts, VIZIP_ADAPTER, VIZIP_MODEL_ID),
+            ("vieneu", ProviderRole.tts, "vieneu_local", VIENEU_MODEL_ID),
         ):
             config = ProviderConfig(
                 provider_id=provider_id,

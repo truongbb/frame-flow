@@ -107,9 +107,10 @@ AI_AUTO_PROMPT = (
    and wait for it. If the video has background music or effects worth keeping, call
    run_separation; when it is ready the mix keeps the music without the original voices
    (music_mode background_only, or background_plus_vocals to keep them quietly).
-1. Voice: call list_voice_references, choose the reference whose speaker, tone and length fit
-   this video, then select_voice_reference. References are 3-15 seconds; never trim them.
-   Voice synthesis is refused until a library voice is selected.
+1. Voice: if the source context already contains a reference voice selected by the user,
+   keep it and do not call select_voice_reference. Otherwise call list_voice_references,
+   choose a reference whose speaker, tone and length fit this video, then select_voice_reference.
+   References are 3-15 seconds; never trim them. Voice synthesis is refused until a reference exists.
 2. Layout: extraction puts the subtitle box on the main caption region; every Vietnamese line
    shows there and only that region is blurred. Captions elsewhere stay visible on purpose.
    Call set_subtitle_layout for the style (the detected region is kept as the box) and use
@@ -129,8 +130,24 @@ _PROMPTS = {
 }
 
 
-def workflow_prompt(mode: str) -> str:
+from frameflow.domain.voice_engine import ENGINE_LABELS, ENGINE_SUPPORTS_SEED, VoiceEngine
+
+
+def voice_engine_guidance(engine: VoiceEngine) -> str:
+    prefix = f"Voice engine for this video: {ENGINE_LABELS[engine]}. Never change it. "
+    if ENGINE_SUPPORTS_SEED[engine]:
+        return (
+            prefix
+            + "If an utterance is misread, save the speech plan with that utterance's seed_variant increased by 1, then call synthesize_utterances for it."
+        )
+    return (
+        prefix
+        + "Re-synthesizing identical text returns the same audio; to fix a misread utterance, rephrase its spoken_text."
+    )
+
+
+def workflow_prompt(mode: str, voice_engine: VoiceEngine | None = None) -> str:
     try:
-        return _PROMPTS[mode]
+        return _PROMPTS[mode] + ("\n" + voice_engine_guidance(voice_engine) if voice_engine else "")
     except KeyError:
         raise ValueError(f"Unknown AI run mode: {mode}") from None

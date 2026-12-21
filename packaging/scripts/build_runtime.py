@@ -22,6 +22,7 @@ from pins import TARGETS, load_pins, stage_artifact
 Mechanism = Literal["pyinstaller", "pbs-uv"]
 RUNTIME_MANIFEST_SCHEMA_VERSION = 1
 ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers", "tts-local"}
+VIENEU_LOCK_NAME = "vieneu.lock.txt"
 SOURCE_BUILD_PACKAGES = {"antlr4-python3-runtime": "4.9.3", "encodec": "0.1.1"}
 SOURCE_BUILD_CONSTRAINTS = "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2\n"
 
@@ -313,6 +314,18 @@ def build_runtime(
             bad_lazy = check_requirements_hashed(lazy_lock.read_text(encoding="utf-8"))
             if bad_lazy:
                 raise ValueError(f"Unhashed lazy runtime requirements for {extra}: {bad_lazy}")
+    if config.mechanism == "pbs-uv" and target == "aarch64-apple-darwin" and "tts-local" in config.lazy_extras:
+        # VieNeu-TTS runs in its own package folder (never runtime-packages/runtime/optional):
+        # ship only its hashed lock; the app installs it when the user installs VieNeu from Models.
+        source_lock = repo_root / "packaging/isolated" / VIENEU_LOCK_NAME
+        if not source_lock.is_file():
+            raise ValueError(f"Missing VieNeu lock: {source_lock}")
+        bad_isolated = check_requirements_hashed(source_lock.read_text(encoding="utf-8"))
+        if bad_isolated:
+            raise ValueError(f"Unhashed VieNeu requirements: {bad_isolated}")
+        isolated_dir = runtime / "isolated"
+        isolated_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_lock, isolated_dir / VIENEU_LOCK_NAME)
     install = [
         "uv",
         "pip",

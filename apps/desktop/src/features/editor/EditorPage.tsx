@@ -1,3 +1,4 @@
+import { Icon } from "@/lib/ui/Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
@@ -211,6 +212,7 @@ export function EditorPage({
       <div className="editor-workspace-alerts">
       {locked && (
         <div role="status" className="editor-ai-lock">
+          <Icon name="alert" size={18} />
           <strong>AI đang chạy</strong>
           <span>Trình chỉnh sửa đang bị khóa để AI không ghi đè thay đổi của bạn.</span>
           <button type="button" className="button secondary" disabled={pausing || !aiRunId} onClick={pauseAI}>Tạm dừng AI để sửa</button>

@@ -1,0 +1,2 @@
+gradio; python_version < '3'
+torch; python_version < '3'

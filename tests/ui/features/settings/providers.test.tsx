@@ -207,3 +207,21 @@ it("shows local readiness without billing or key controls", async () => {
   expect(group).not.toHaveTextContent("No daily cap");
   expect(within(group).getByText("Start Ollama")).toBeVisible();
 });
+
+it.each([
+  ["vizip_local", "Install the ViZipVoice model in Models"],
+  ["vieneu_local", "Install the VieNeu-TTS model in Models"],
+  ["f5_local", "Install the F5 voice model in Models"],
+])("links %s to Models when its model is not installed", async (adapter, linkText) => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "voice", role: "tts", adapter, daily_cap: null, capabilities: { role: "tts", local: true, requires_key: false }, availability: { available: false, reason: "LOCAL_PROVIDER_UNAVAILABLE", detail: "Chưa cài" } })] });
+  renderApp({ route: ROUTE, api });
+  const group = await card("voice");
+  expect(within(group).getByRole("link", { name: linkText })).toHaveAttribute("href", "/settings?section=models");
+});
+
+it("shows the Vietnamese voice pace help for the ViZipVoice speed option", async () => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "voice", role: "tts", adapter: "vizip_local", daily_cap: null, capabilities: { role: "tts", local: true, requires_key: false, option_keys: ["speed"] }, availability: { available: true } })] });
+  renderApp({ route: ROUTE, api });
+  const group = await card("voice");
+  expect(within(group).getByText(/Vietnamese voice pace/)).toBeVisible();
+});

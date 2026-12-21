@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +9,20 @@ from extraction_fixtures import FakeAsrBackend, FakeOcrBackend, fake_backends
 from frameflow.errors import BackendUnavailable, ErrorCode
 from frameflow.media.extraction.backends import BackendRegistry, default_backend_registry
 from frameflow.media.extraction.backends.rapidocr import RapidOcrBackend
+
+
+def test_default_registry_starts_before_optional_numpy_is_installed():
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import sys
+sys.modules['numpy'] = None
+from frameflow.media.extraction.backends import default_backend_registry
+registry = default_backend_registry()
+assert registry is not None
+"""],
+        check=False, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def _ocr_box(x, y, width, height, text, confidence):

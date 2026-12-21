@@ -1,4 +1,5 @@
 import type { ApiLike } from "@/lib/api/api-like";
+import type { components } from "@/lib/api/schema";
 import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
   StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
@@ -66,6 +67,12 @@ export function startSource(api: ApiLike, projectId: string, sourceId: string, b
 /** null mode follows the Settings default; the note is what the AI reads before it starts. */
 export function putSourceWorkflow(api: ApiLike, projectId: string, sourceId: string, body: SourceWorkflowPut): Promise<SourceWorkflowView> {
   return api.put<SourceWorkflowView>(`/sources/${enc(sourceId)}/workflow`, body, { projectId });
+}
+export type VoiceEngine = components["schemas"]["VoiceEngine"];
+/** null makes this video follow the Settings engine; the response carries the engine that applies. */
+export function putSourceVoiceEngine(api: ApiLike, projectId: string, sourceId: string, engine: VoiceEngine | null): Promise<components["schemas"]["SourceVoiceEngineView"]> {
+  const body: components["schemas"]["SourceVoiceEnginePut"] = { voice_engine: engine };
+  return api.put<components["schemas"]["SourceVoiceEngineView"]>(`/sources/${enc(sourceId)}/voice-engine`, body, { projectId });
 }
 export function startReady(api: ApiLike, projectId: string, batchId: string, body: StartReadyRequest = { until: "preview_rendered" }): Promise<StartReadyResponse> {
   return api.post<StartReadyResponse>(`/batches/${enc(batchId)}/start-ready`, body, { projectId });

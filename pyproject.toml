@@ -58,6 +58,9 @@ tts-local = [
     "wandb>=0.31,<0.32",
     "accelerate>=1.16,<2",
     "datasets>=5.2,<6",
+    # ViZipVoice (vendored inference code): lhotse feature extraction, soe-vinorm text normalizer.
+    "lhotse>=2.0,<3",
+    "soe-vinorm==0.3.2",
 ]
 dev = [
     "pytest>=8,<10",
@@ -82,6 +85,12 @@ override-dependencies = [
     "bitsandbytes; python_version < '3'",
     "torchcodec; python_version < '3'",
     "transformers-stream-generator; python_version < '3'",
+    # soe-vinorm 0.3.2 caps numpy<2, onnxruntime<1.20 and huggingface-hub<1.0, which would force
+    # the bundled torch/numpy/onnxruntime stack backwards. These overrides replace its caps so the
+    # bundled versions stay; FrameFlow passes soe-vinorm a local model path, so the hub cap is moot.
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.20,<2",
+    "huggingface-hub>=0.33,<2",
 ]
 
 [tool.hatch.build.targets.wheel]

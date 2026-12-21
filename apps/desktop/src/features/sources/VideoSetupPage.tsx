@@ -14,11 +14,13 @@ import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect, type RegionEditorProps } from "@/lib/ui/RegionEditor";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { completeRenderSpec } from "@/features/editor/model";
-import { createPreset, listPresets } from "@/features/presets/api";
-import { getProviderSettings, getWorkflowSettings } from "@/features/settings/api";
+import { createPreset, fetchPresetAssetBlob, listPresetAssets, listPresets } from "@/features/presets/api";
+import { getProviderSettings, getVoiceEngines, getWorkflowSettings } from "@/features/settings/api";
 import {
-  clearSourceVoiceReference, getEditorState, getSource, putSourceWorkflow, saveSetup, startSource, uploadSourceVoiceReference,
+  clearSourceVoiceReference, getEditorState, getSource, putSourceVoiceEngine, putSourceWorkflow, saveSetup, startSource, uploadSourceVoiceReference,
+  type VoiceEngine,
 } from "./api";
+import { VoiceEngineField } from "./VoiceEngineField";
 import {
   DEFAULT_FONT_SIZE_PX, SAMPLE_LINE, SETUP_STATUS_LABEL, fontSizeForBox, SUBTITLE_BOX_ID, applyBoxes, applyPreset, boxesFromSpec, canStartFrom,
   draftFromServer, newId, presetFromDraft, sameDraft, setSubtitleCover, setupErrors, setupPayload, subtitleCover,
@@ -52,6 +54,8 @@ const MUSIC: { value: MusicMode; label: string }[] = [
 ];
 const CROPS: CropPreset[] = ["original", "9:16", "16:9", "1:1", "4:5"];
 const NEW_SUBTITLE_ID = "subtitle-box-new";
+/** Voice providers that clone a reference clip; they follow the per-video engine instead of a provider select. */
+export const CLONE_PROVIDERS = ["vizip", "f5", "vieneu"];
 
 /** "#RRGGBBAA" (engine Color) ↔ "#rrggbb" (input[type=color]); the alpha is kept. */
 const rgbOf = (c: string | null | undefined, fallback = "#000000") => (c ? `#${c.slice(1, 7)}` : fallback).toLowerCase();
@@ -117,11 +121,13 @@ export interface VideoSetupPageProps {
   modePicker?: ReactNode;
   /** Read-only AI-chosen settings (ai_auto). */
   aiChosen?: ReactNode;
+  /** Voice engine picker for ai_auto, where the Voice group is hidden. */
+  aiEngine?: ReactNode;
 }
 
 /** Controlled setup UI; the route owns loading, revision conflicts, persistence and job start. */
 export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart, busy = false, dirty = false, canStart = true,
-  statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start", mode = "manual", modePicker, aiChosen }: VideoSetupPageProps) {
+  statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start", mode = "manual", modePicker, aiChosen, aiEngine }: VideoSetupPageProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [kind, setKind] = useState<SetupBoxKind>("subtitle");
   const spec = draft.render_spec;
@@ -178,6 +184,7 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
       {header}
       {status}
       {modePicker}
+      {aiEngine && <section className="editor-section" aria-label="Voice engine">{aiEngine}</section>}
       {aiChosen}
     </div>
     {retryAction && <WorkspaceActions>{retryAction}</WorkspaceActions>}
@@ -288,21 +295,37 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
 
 /** Reference files stay in the route draft until Save setup uploads them. */
 interface PendingReference { file: File | null; transcript: string }
-function VoicePanel({ projectId, settings, onChange, providers, busy, locked, pending, onPending, onClear }: {
+function ReferenceAudio({ file }: { file: File }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const audio = ref.current;
+    const url = URL.createObjectURL(file);
+    if (audio) audio.src = url;
+    return () => { if (audio) audio.removeAttribute("src"); URL.revokeObjectURL(url); };
+  }, [file]);
+  return <audio ref={ref} controls aria-label="Nghe giọng mẫu mới" />;
+}
+function VoicePanel({ projectId, settings, onChange, providers, engineField, busy, locked, pending, onPending, onClear, onSaveReference, libraryPresets, onSelectLibrary }: {
   projectId: string; settings: LocalizationSettings | null; onChange(s: LocalizationSettings): void; providers: ProviderSettingsView[] | null;
+  /** Per-video engine picker; replaces the provider select for clone voices. */
+  engineField: ReactNode;
   busy: boolean; locked: boolean; pending: PendingReference; onPending(p: PendingReference): void; onClear(): void;
+  onSaveReference?: () => void;
+  libraryPresets?: Preset[] | null;
+  onSelectLibrary?: (presetId: string) => void;
 }) {
   const voice = settings?.voice;
   const referenceUrl = useMediaUrl(projectId, voice?.reference_artifact_id ?? null);
   const tts = providers?.filter((p) => p.role === "tts") ?? [];
   const current = tts.find((p) => p.provider_id === voice?.provider);
   const voices = current?.capabilities.voices ?? [];
-  const localVoice = current?.adapter === "f5_local" || voice?.provider === "f5" || !voice;
+  const localVoice = !voice || CLONE_PROVIDERS.includes(voice.provider);
   const setVoice = (patch: Partial<NonNullable<typeof voice>>) => {
     if (settings && voice) onChange({ ...settings, voice: { ...voice, ...patch } });
   };
   return <>
-    {voice && <Field label="Voice provider">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.provider}
+    {engineField}
+    {voice && !engineField && <Field label="Voice provider">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.provider}
       onChange={(e) => setVoice({ provider: e.target.value })}>
       {!tts.some((p) => p.provider_id === voice.provider) && <option value={voice.provider}>{voice.provider}</option>}
       {tts.map((p) => <option key={p.provider_id} value={p.provider_id}>{p.provider_id}</option>)}</select>}</Field>}
@@ -311,6 +334,12 @@ function VoicePanel({ projectId, settings, onChange, providers, busy, locked, pe
       {!voices.some((v) => v.voice_id === voice.voice_id) && <option value={voice.voice_id}>{voice.voice_id}</option>}
       {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}</select>}</Field>}
     <h3 className="subheading">Reference voice</h3>
+    {localVoice && <p className="field-help">Giọng mẫu được lưu cho video và dùng chung khi đổi F5, ViZipVoice hoặc VieNeu-TTS. Bạn có thể nghe và thay mẫu ở đây.</p>}
+    {onSelectLibrary && <Field label="Chọn giọng từ thư viện">{(fid) => <select id={fid} className="form-input" value="" disabled={busy || !libraryPresets}
+      onChange={(e) => { if (e.target.value) onSelectLibrary(e.target.value); }}>
+      <option value="">Chọn audio mẫu đã lưu…</option>
+      {libraryPresets?.filter((p) => p.voice?.reference_asset_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>}</Field>}
     {voice?.reference_artifact_id ? <div className="setup-reference">
       {referenceUrl && <audio controls src={referenceUrl} aria-label="Play reference voice" />}
       <p className="reference-transcript">“{voice.reference_text}”</p>
@@ -320,11 +349,13 @@ function VoicePanel({ projectId, settings, onChange, providers, busy, locked, pe
       : "No reference clip saved. The provider voice will be used."}</p>}
     <Field label={voice?.reference_artifact_id ? "Replace with a new clip (3–15 s)" : "Reference clip (3–15 s)"}>{(fid) => <input key={voice?.reference_artifact_id ?? "new"} id={fid} className="file-input" type="file" accept="audio/*" disabled={busy}
       onChange={(e) => onPending({ ...pending, file: e.target.files?.[0] ?? null })} />}</Field>
+    {pending.file && <ReferenceAudio file={pending.file} />}
     {(pending.file || !voice?.reference_artifact_id) && <TranscriptField value={pending.transcript} busy={busy} onChange={(transcript) => onPending({ ...pending, transcript })} />}
     {pending.file && pending.transcript.trim() && <p className="field-help">The server will normalize the clip and validate its actual duration. The transcript must match the words spoken in the audio.</p>}
     {pending.file && <p className={pending.transcript.trim() ? "field-help" : "field-error"}>{pending.transcript.trim()
-      ? `${pending.file.name} will be saved with Save setup.`
-      : `${pending.file.name} is waiting for its transcript. Save setup keeps your other changes; the clip is saved once the transcript is filled in.`}</p>}
+      ? `${pending.file.name} — ${onSaveReference ? "bấm Lưu giọng mẫu để áp dụng." : "will be saved with Save setup."}`
+      : `${pending.file.name} — điền đúng lời nói trong audio để lưu giọng mẫu.`}</p>}
+    {onSaveReference && pending.file && pending.transcript.trim() && <button type="button" className="button secondary small" disabled={busy || locked} onClick={onSaveReference}>Lưu giọng mẫu</button>}
   </>;
 }
 
@@ -408,6 +439,9 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
   const providers = useResource<ProviderSettingsView[] | null>(() => getProviderSettings(api).then((r) => r.providers).catch(() => null), [api, generation]);
   const presets = useResource<Preset[] | null>(() => listPresets(api).catch(() => null), [api, generation]);
   const workflowDefaults = useResource(() => getWorkflowSettings(api).catch(() => null), [api, generation]);
+  const voiceEngines = useResource(() => getVoiceEngines(api).then((r) => r.engines).catch(() => null), [api, generation]);
+  // undefined = untouched; null = follow Settings. Sent by Save setup only when it differs from the saved choice.
+  const [engineEdit, setEngineEdit] = useState<VoiceEngine | null | undefined>(undefined);
   const [noteEdit, setNoteEdit] = useState<string | null>(null);
   const [draft, setDraft] = useState<SetupDraft | null>(null);
   const [baseline, setBaseline] = useState<SetupDraft | null>(null);
@@ -442,15 +476,22 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
   const { detail, editor } = loaded;
   const source = detail.source;
   const draftDirty = !sameDraft(draft, baseline);
-  const dirty = draftDirty || pendingReference.file !== null;
-  const voiceProvider = providers.data?.find((p) => p.provider_id === draft.localization_settings?.voice.provider);
+  const engineChoice = engineEdit === undefined ? detail.voice_engine : engineEdit;
+  const engineChanged = engineEdit !== undefined && engineEdit !== detail.voice_engine;
+  const dirty = draftDirty || pendingReference.file !== null || engineChanged;
+  const draftVoice = draft.localization_settings?.voice;
+  const cloneVoice = !draftVoice || CLONE_PROVIDERS.includes(draftVoice.provider);
+  // Without an override the video follows Settings; while a saved override exists Settings' own engine is only known from /settings/workflow.
+  const settingsEngine = workflowDefaults.data?.voice_engine ?? (detail.voice_engine === null ? detail.effective_voice_engine : null);
   const retryable = !!detail.review.job_id && !!detail.review.job_state && ["failed", "cancelled", "waiting_review"].includes(detail.review.job_state);
   const mode = detail.effective_workflow_mode;
   const noteText = noteEdit ?? detail.workflow_note ?? "";
   const noteChanged = noteText !== (detail.workflow_note ?? "");
   const aiAuto = mode === "ai_auto";
   // ai_auto starts without any setup; the engine picks what to do from the effective mode.
-  const referenceMissing = !aiAuto && (voiceProvider?.adapter === "f5_local" || draft.localization_settings?.voice.provider === "f5") && !draft.localization_settings?.voice.reference_artifact_id;
+  // Clone engines need a reference before any workflow mode can synthesize voice. AI auto
+  // used to hide this requirement and only failed after spending model turns on translation.
+  const referenceMissing = cloneVoice && !draftVoice?.reference_artifact_id;
 
   const run = async (work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -468,6 +509,10 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
     // Adopt the first committed write even if the following audio upload fails.
     setDraft(next); setBaseline(next);
     try {
+      if (engineChanged) {
+        await putSourceVoiceEngine(api, project.id, sourceId, engineChoice);
+        setEngineEdit(undefined);
+      }
       if (uploadClip && pendingReference.file) {
         const reference = await uploadSourceVoiceReference(api, project.id, sourceId, saved.editor_revision, pendingReference.file, pendingReference.transcript);
         next = { ...next, localization_settings: reference.localization_settings };
@@ -497,11 +542,47 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
     setNoteEdit(null);
     await data.reload();
   });
-  const startable = (aiAuto ? canStartFrom(detail.setup_status, true) : canStartFrom(detail.setup_status)) && (aiAuto || (setupErrors(draft).length === 0 && !referenceMissing));
+  // A running AI run owns the video: starting again would only report "already processing".
+  const aiRunning = detail.workflow_status === "ai_running";
+  const startable = !aiRunning && !referenceMissing && !pendingReference.file
+    && (aiAuto ? canStartFrom(detail.setup_status, true) : canStartFrom(detail.setup_status))
+    && (aiAuto || setupErrors(draft).length === 0);
   const reloadDiscarding = async () => {
-    setConflict(false); setDraft(null); setBaseline(null); setAdoptedFrom(null);
+    setConflict(false); setDraft(null); setBaseline(null); setAdoptedFrom(null); setEngineEdit(undefined);
     await data.reload();
   };
+  const changeEngine = (engine: VoiceEngine | null) => {
+    // AI auto has no Save setup: the choice applies at once, like the mode switch.
+    if (aiAuto) void run(async () => { await putSourceVoiceEngine(api, project.id, sourceId, engine); await data.reload(); });
+    else setEngineEdit(engine);
+  };
+  const saveReference = () => run(async () => {
+    if (!pendingReference.file || !pendingReference.transcript.trim()) return;
+    const reference = await uploadSourceVoiceReference(
+      api, project.id, sourceId, editor.editor_revision,
+      pendingReference.file, pendingReference.transcript,
+    );
+    const next = { ...draft, localization_settings: reference.localization_settings };
+    setDraft(next); setBaseline(next);
+    setPendingReference({ file: null, transcript: "" });
+    await data.reload();
+    setNotice("Đã lưu giọng mẫu cho video.");
+    notify("Đã lưu giọng mẫu cho video.");
+  });
+  const selectLibraryReference = (presetId: string) => run(async () => {
+    const preset = presets.data?.find((p) => p.id === presetId);
+    const assetId = preset?.voice?.reference_asset_id;
+    if (!preset || !assetId) return;
+    const assets = await listPresetAssets(api, presetId);
+    const asset = assets.find((a) => a.id === assetId && a.kind === "voice_reference");
+    if (!asset?.transcript || asset.needs_replacement) throw new Error("Giọng mẫu này cần thay. Mở Presets để cập nhật audio 3–15 giây và lời nói.");
+    const blob = await fetchPresetAssetBlob(api, presetId, assetId);
+    setPendingReference({ file: new File([blob], `${preset.name}.wav`, { type: blob.type || "audio/wav" }), transcript: asset.transcript });
+  });
+  // The engine that will actually voice this video, for the readiness text.
+  const appliedEngine = engineChoice ?? settingsEngine ?? detail.effective_voice_engine;
+  const engineField = cloneVoice ? <VoiceEngineField value={engineChoice} settingsEngine={settingsEngine} applied={appliedEngine}
+    engines={voiceEngines.data ?? null} busy={busy} onChange={changeEngine} /> : null;
   const clear = () => run(async () => {
     await clearSourceVoiceReference(api, project.id, sourceId, editor.editor_revision);
     await data.reload();
@@ -527,10 +608,16 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
       mode={mode}
       modePicker={<WorkflowModePicker mode={detail.workflow_mode} effectiveMode={mode} defaultMode={workflowDefaults.data?.default_mode ?? null}
         note={noteText} busy={busy || source.source_status !== "downloaded"} onModeChange={(m) => void changeMode(m)} onNoteChange={setNoteEdit}
-        action={mode === "manual" ? null : <button type="button" className="button primary" disabled={busy || source.source_status !== "downloaded" || !!conflict || !startable || (!aiAuto && dirty)}
-          onClick={() => void start("preview_rendered")}><Icon name="play" size={15} />Bắt đầu</button>} />}
+        action={mode === "manual" ? null : <>
+          {aiRunning && <p className="setup-ai-running" role="status">AI đang chạy video này. <Link className="text-link" to={paths.editor(project.id, sourceId)}>Xem tiến độ ở Editor</Link></p>}
+          <button type="button" className="button primary" disabled={busy || source.source_status !== "downloaded" || !!conflict || !startable || (!aiAuto && dirty)}
+            onClick={() => void start("preview_rendered")}><Icon name="play" size={15} />Bắt đầu</button></>} />}
+      aiEngine={aiAuto ? <VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null}
+        engineField={engineField} busy={busy} locked={false} pending={pendingReference} onPending={setPendingReference}
+        onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear} onSaveReference={() => void saveReference()}
+        libraryPresets={presets.data ?? null} onSelectLibrary={(id) => void selectLibraryReference(id)} /> : null}
       aiChosen={aiAuto ? <AIChosenSettings draft={draft} detail={detail} busy={busy} onSwitch={() => void changeMode("ai_review")} /> : null}
-      statusLabel={SETUP_STATUS_LABEL[detail.setup_status]}
+      statusLabel={aiRunning ? SETUP_STATUS_LABEL.processing : SETUP_STATUS_LABEL[detail.setup_status]}
       conflict={conflict ? <div className="warn-banner" role="alert"><span>This video was changed elsewhere. Reload to continue (your unsaved changes are discarded).</span>
         <button type="button" className="button secondary" onClick={() => void reloadDiscarding()}>Reload</button></div> : null}
       error={<ErrorBanner error={error} onDismiss={() => setError(null)} />}
@@ -542,8 +629,9 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
         {currentJob && liveJob && ["queued", "running"].includes(liveJob.state) && <JobProgress label={`${jobKindLabel(currentJob.kind)} · ${liveJob.state === "queued" ? "Queued" : liveJob.step}`} progress={liveJob.state === "running" ? liveJob.progress : null} startedAt={liveJob.startedAt} action={<JobActions projectId={project.id} jobId={currentJob.id} state={liveJob.state} cancelOnly onChanged={() => void data.reload()} />} />}
         {retryable && <p className="field-help">A step failed. Retry it to keep the work already done, or start a new pipeline.</p>}</>}
       retryAction={retryable && detail.review.job_id && detail.review.job_state ? <JobActions projectId={project.id} jobId={detail.review.job_id} state={detail.review.job_state} errorCode={detail.review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN") ? "PROVIDER_OUTCOME_UNKNOWN" : detail.current_job?.error_code} onChanged={() => void data.reload()} /> : null}
-      voicePanel={<VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null} busy={busy}
-        locked={draftDirty} pending={pendingReference} onPending={setPendingReference} onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear} />}
+      voicePanel={<VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null} engineField={engineField} busy={busy}
+        locked={draftDirty} pending={pendingReference} onPending={setPendingReference} onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear}
+        libraryPresets={presets.data ?? null} onSelectLibrary={(id) => void selectLibraryReference(id)} />}
       presetMenu={<PresetMenu presets={presets.data ?? null} busy={busy}
         onApply={(p) => setDraft(applyPreset(draft, p))} onSaveAs={(n) => void saveAsPreset(n)} />}
     />}

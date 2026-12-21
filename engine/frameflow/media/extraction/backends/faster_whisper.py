@@ -11,8 +11,10 @@ import os
 import wave
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from frameflow.jobs.handlers import CancelToken
 from frameflow.media.extraction.backends import AsrCue, DevicePreference, UsedModel
@@ -60,6 +62,8 @@ class FasterWhisperBackend:
 
 def _read_16k_mono(path: Path) -> np.ndarray:
     """The 16 kHz mono PCM16 WAV the extraction step writes, as float32 samples in [-1, 1]."""
+    import numpy as np
+
     with wave.open(str(path), "rb") as w:
         if w.getnchannels() != 1 or w.getframerate() != 16000 or w.getsampwidth() != 2:
             raise ValueError(

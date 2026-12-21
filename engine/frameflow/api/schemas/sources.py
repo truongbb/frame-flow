@@ -9,6 +9,7 @@ from frameflow.domain.enums import ExtractionStatusField, JobStateField
 from frameflow.domain.extraction import Extraction, ExtractionConfig
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.voice_engine import VoiceEngineField
 from frameflow.domain.workflow import WorkflowModeField
 from frameflow.services.source_view import SetupStatus, SourceSummary, WorkflowStatus
 
@@ -63,6 +64,8 @@ class SourceSummaryModel(ApiModel):
     workflow_note: str | None
     ai_run: SourceAIRunModel | None
     workflow_status: WorkflowStatus
+    voice_engine: VoiceEngineField | None
+    effective_voice_engine: VoiceEngineField
 
     @classmethod
     def fields_of(cls, s: SourceSummary) -> dict[str, object]:
@@ -80,6 +83,8 @@ class SourceSummaryModel(ApiModel):
             "effective_workflow_mode": s.effective_workflow_mode,
             "workflow_note": s.workflow_note,
             "workflow_status": s.workflow_status,
+            "voice_engine": s.voice_engine,
+            "effective_voice_engine": s.effective_voice_engine,
             "ai_run": SourceAIRunModel.model_validate(asdict(s.ai_run)) if s.ai_run else None,
             "latest_render": LatestRenderModel(
                 job_id=s.latest_render.job_id,

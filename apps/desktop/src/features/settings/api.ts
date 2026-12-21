@@ -1,4 +1,5 @@
 import type { ApiLike } from "@/lib/api/api-like";
+import type { components } from "@/lib/api/schema";
 import type {
   HealthResponse, JobAccepted, ModelInstallResponse, ModelState, ModelsResponse, ProviderCredentialPut, ProviderCredentialState,
   ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState, WorkflowSettings,
@@ -63,4 +64,12 @@ export function getWorkflowSettings(api: ApiLike): Promise<WorkflowSettings> {
 }
 export function putWorkflowSettings(api: ApiLike, body: WorkflowSettings): Promise<WorkflowSettings> {
   return api.put<WorkflowSettings>("/settings/workflow", body);
+}
+
+// Voice-clone engines: global readiness of ViZipVoice, F5 and VieNeu-TTS.
+export const VOICE_ENGINES = "/voice-engines";
+export type VoiceEnginesView = components["schemas"]["VoiceEnginesView"];
+export type VoiceEngineStatus = components["schemas"]["VoiceEngineStatus"];
+export function getVoiceEngines(api: ApiLike): Promise<VoiceEnginesView> {
+  return api.get<VoiceEnginesView>(VOICE_ENGINES);
 }

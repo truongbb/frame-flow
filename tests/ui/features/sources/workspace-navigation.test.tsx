@@ -37,6 +37,22 @@ describe("source workspace navigation", () => {
     await screen.findByRole("heading", { name: "Second video" });
     expect(screen.getByLabelText("Subtitle size (px)")).toHaveValue(96);
   });
+  it.each([
+    ["/projects/p1/sources/s1/editor", "Editor", "Duyệt"],
+    ["/projects/p1/sources/s1/editor?view=approve", "Duyệt", "Editor"],
+  ])("marks only one of Editor and Duyệt as current on %s", async (route, current, other) => {
+    const editor = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = createMockApi()
+      .on("GET", "/projects/p1", fx.project())
+      .on("GET", "/sources/s1", fx.sourceDetail({ effective_workflow_mode: "ai_auto" } as never))
+      .on("GET", "/sources/s1/editor", editor)
+      .on("GET", "/sources/s1/preview", fixturePreview(editor));
+    renderApp({ route, api });
+    const tabs = await screen.findByRole("navigation", { name: "Source work areas" });
+    const currentLink = await within(tabs).findByRole("link", { name: current });
+    expect(currentLink).toHaveAttribute("aria-current", "page");
+    expect(within(tabs).getByRole("link", { name: other })).not.toHaveAttribute("aria-current");
+  });
   it("shares source tabs and returns from a dirty editor to Projects even if draft storage is full", async () => {
     const editor = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const api = createMockApi()

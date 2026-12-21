@@ -364,6 +364,37 @@ def test_resume_cannot_shrink_budget_or_extend_unknown_outcome(
     assert runs.get_run(ctx, project.id, view.id).max_turns == 20
 
 
+def test_evidence_guard_detects_regrouped_frames_with_few_new_samples():
+    from frameflow.ai.coordinator import _repeated_evidence
+
+    def frames(timestamps):
+        return {"role": "assistant", "tool_calls": [
+            {"name": "get_frames", "arguments": {"timestamps_ms": timestamps}}
+        ]}
+
+    messages = [frames([1000, 2000, 3000, 4000, 5000, 6000])]
+    messages.append(frames([1000, 2000, 3000, 7000]))
+    assert not _repeated_evidence(messages)
+    messages.append(frames([4000, 5000, 6000, 8000]))
+    assert _repeated_evidence(messages)
+
+    # A saved edit starts a new evidence phase: old frame positions need a fresh review.
+    messages.append({"role": "assistant", "tool_calls": [
+        {"name": "apply_segment_changes", "arguments": {"commands": []}}
+    ]})
+    messages.extend([frames([1000, 2000, 3000]), frames([1000, 2000, 3000])])
+    assert not _repeated_evidence(messages)
+
+
+def test_evidence_guard_allows_new_coverage():
+    from frameflow.ai.coordinator import _repeated_evidence
+
+    messages = [{"role": "assistant", "tool_calls": [
+        {"name": "get_frames", "arguments": {"timestamps_ms": [start, start + 1000]}}
+    ]} for start in [0, 10000, 20000, 30000]]
+    assert not _repeated_evidence(messages)
+
+
 def test_repeated_evidence_stops_refetching_and_requests_saved_findings(
     run_context, source_with_active_set, project
 ):

@@ -1,0 +1,173 @@
+"""The VieNeu lock is hashed, isolated from runtime/optional, and shipped in runtime/isolated."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from build_runtime import BuildConfig, TargetConfig, check_requirements_hashed
+
+REPO = Path(__file__).resolve().parents[2]
+LOCK = REPO / "packaging/isolated/vieneu.lock.txt"
+
+
+def test_vieneu_lock_is_hashed_and_isolated():
+    text = LOCK.read_text()
+    assert not check_requirements_hashed(text)
+    assert "vieneu==3.9.0" in text and re.search(
+        r"^tokenizers==0\.(1\d|2[01])\.", text, re.MULTILINE
+    )
+    # Pinned wheel from the global constraints.
+    assert "5ba67ff2f0cb4b98d722b8d9bee34483b73f73a8ba1cc32043f95bf1c6a71d21" in text
+    assert not re.search(r"^(torch|gradio)==", text, re.MULTILINE)
+    assert not (REPO / "apps/desktop/src-tauri/resources/runtime/optional/vieneu.lock.txt").exists()
+
+
+def test_vieneu_lock_inputs_match_the_recorded_command():
+    assert (REPO / "packaging/isolated/vieneu.in").read_text().split() == [
+        "vieneu==3.9.0",
+        "tokenizers<0.22",
+    ]
+    overrides = (REPO / "packaging/isolated/vieneu-overrides.txt").read_text().splitlines()
+    assert overrides == ["gradio; python_version < '3'", "torch; python_version < '3'"]
+    assert "--no-config" in LOCK.read_text().splitlines()[1]
+
+
+def fake_repo(tmp_path: Path, lock_text: str | None) -> tuple[Path, Path]:
+    repo = tmp_path / "repo"
+    resources = repo / "resources"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs/phase-1-feasibility-results.md").write_text("Packaging mechanism: pbs-uv\n")
+    (repo / "pyproject.toml").write_text('[project]\nversion="0.1.0"\n')
+    (repo / "packaging/pyinstaller").mkdir(parents=True)
+    (repo / "packaging/pyinstaller/requirements-pyinstaller.txt").write_text("")
+    (repo / "engine/frameflow/db/migrations").mkdir(parents=True)
+    (repo / "engine/frameflow/db/migrations/0001_core.sql").write_text("SELECT 1;")
+    (resources / "ffmpeg").mkdir(parents=True)
+    (resources / "ffmpeg/ffmpeg").write_text("fake ffmpeg")
+    if lock_text is not None:
+        (repo / "packaging/isolated").mkdir(parents=True)
+        (repo / "packaging/isolated/vieneu.lock.txt").write_text(lock_text)
+    return repo, resources
+
+
+def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...]):
+    import build_runtime as module
+
+    monkeypatch.setattr(module, "host_target", lambda: "aarch64-apple-darwin")
+    pins = [
+        SimpleNamespace(name=n, version="1", license="t", source_url="https://example/s")
+        for n in ("ffmpeg", "yt-dlp", "python-runtime")
+    ]
+    monkeypatch.setattr(module, "load_pins", lambda *a, **kw: pins)
+
+    def stage(artifact, *, cache_dir, resources_dir):
+        python = resources_dir / "runtime/python/bin/python3"
+        python.parent.mkdir(parents=True)
+        python.write_text("fake python")
+
+    monkeypatch.setattr(module, "stage_artifact", stage)
+    monkeypatch.setattr(module, "collect_package_notices", lambda python: [])
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a, 0, stdout="ffmpeg version 1\nconfiguration: --enable-gpl\n"
+        ),
+    )
+
+    def run(args, repo_root, *, env=None):
+        if args[:2] == ["uv", "export"]:
+            Path(args[args.index("-o") + 1]).write_text("fastapi==1 --hash=sha256:" + "a" * 64)
+        elif args[:2] == ["uv", "build"]:
+            dist = Path(args[args.index("--out-dir") + 1])
+            dist.mkdir()
+            with zipfile.ZipFile(dist / "frameflow-0.1.0-py3-none-any.whl", "w") as archive:
+                for name in (
+                    "frameflow/db/migrations/0001_core.sql",
+                    "frameflow/media/render/fonts/NotoSans-Regular.ttf",
+                    "frameflow/media/render/fonts/OFL.txt",
+                ):
+                    archive.writestr(name, b"test resource")
+
+    monkeypatch.setattr(module, "_run", run)
+    config = BuildConfig(
+        "pbs-uv",
+        "Packaging mechanism: pbs-uv",
+        (),
+        {t: TargetConfig() for t in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc")},
+        lazy,
+    )
+    return module.build_runtime(
+        config,
+        "aarch64-apple-darwin",
+        repo_root=repo,
+        resources_dir=resources,
+        build_dir=repo / "build",
+    )
+
+
+def test_build_copies_vieneu_lock_to_runtime_isolated(tmp_path, monkeypatch):
+    lock_text = "vieneu==3.9.0 --hash=sha256:" + "c" * 64 + "\n"
+    repo, resources = fake_repo(tmp_path, lock_text)
+    run_build(monkeypatch, repo, resources, ("tts-local",))
+    assert (resources / "runtime/isolated/vieneu.lock.txt").read_text() == lock_text
+    assert not (resources / "runtime/optional/vieneu.lock.txt").exists()
+
+
+def test_build_refuses_unhashed_vieneu_lock(tmp_path, monkeypatch):
+    repo, resources = fake_repo(tmp_path, "vieneu==3.9.0\n")
+    with pytest.raises(ValueError, match="Unhashed VieNeu"):
+        run_build(monkeypatch, repo, resources, ("tts-local",))
+    assert not (resources / "runtime/isolated/vieneu.lock.txt").exists()
+
+
+def test_build_refuses_missing_vieneu_lock(tmp_path, monkeypatch):
+    repo, resources = fake_repo(tmp_path, None)
+    with pytest.raises(ValueError, match="VieNeu lock"):
+        run_build(monkeypatch, repo, resources, ("tts-local",))
+
+
+def test_bundle_env_points_settings_at_runtime_isolated(tmp_path, monkeypatch):
+    from frameflow.bundle_env import configure_bundle_environment
+
+    root = tmp_path / "resources"
+    (root / "runtime/python/bin").mkdir(parents=True)
+    (root / "ffmpeg").mkdir()
+    (root / "tools").mkdir()
+    (root / "runtime/python/bin/python3").write_bytes(b"python")
+    argv = ["runtime/python/bin/python3", "-I", "-B", "-X", "utf8", "-m", "frameflow.sidecar"]
+    (root / "runtime/manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mechanism": "pbs-uv",
+                "target": "aarch64-apple-darwin",
+                "app_version": "1",
+                "sidecar_argv": argv,
+                "cli_argv": [*argv[:-1], "frameflow"],
+                "ffmpeg_dir": "ffmpeg",
+                "bundled_tools_dir": "tools",
+                "env": {"FRAMEFLOW_RUNTIME_MECHANISM": "pbs-uv"},
+            }
+        )
+    )
+    for key in (
+        "FRAMEFLOW_APP_DATA",
+        "FRAMEFLOW_MODELS_DIR",
+        "FRAMEFLOW_FFMPEG_DIR",
+        "FRAMEFLOW_BUNDLED_TOOLS_DIR",
+        "FRAMEFLOW_RUNTIME_MECHANISM",
+        "FRAMEFLOW_ISOLATED_RUNTIME_DIR",
+    ):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setattr("frameflow.bundle_env._target", lambda: "aarch64-apple-darwin")
+    monkeypatch.setattr("frameflow.optional_runtime.activate_runtime", lambda *a, **kw: None)
+    configure_bundle_environment(resources=root, app_data=tmp_path / "app")
+    assert os.environ["FRAMEFLOW_ISOLATED_RUNTIME_DIR"] == str(root.resolve() / "runtime/isolated")

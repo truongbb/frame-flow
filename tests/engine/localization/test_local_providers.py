@@ -115,7 +115,7 @@ def test_seed_adds_missing_defaults_by_id_and_never_touches_existing_rows(app_db
                 ),
             ],
         )
-    assert seed_default_providers(app_db) == ["ollama"]
+    assert seed_default_providers(app_db) == ["ollama", "vizip", "vieneu"]
     conn = app_db.connection()
     ollama = get_provider_config(conn, "ollama")
     assert ollama is not None and ollama.adapter == "ollama_local" and ollama.model == "qwen3:8b"
@@ -126,7 +126,7 @@ def test_seed_adds_missing_defaults_by_id_and_never_touches_existing_rows(app_db
 
 
 def test_seed_on_empty_database(app_db):
-    assert seed_default_providers(app_db) == ["ollama", "f5"]
+    assert seed_default_providers(app_db) == ["ollama", "f5", "vizip", "vieneu"]
     f5 = get_provider_config(app_db.connection(), "f5")
     assert f5.adapter == "f5_local" and f5.role == ProviderRole.tts
 

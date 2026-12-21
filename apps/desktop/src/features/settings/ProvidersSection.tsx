@@ -16,7 +16,7 @@ const MONEY = "configured monetary unit";
 const ROLE_LABEL: Record<ProviderRow["role"], string> = { translation: "Translation", tts: "Voice (TTS)" };
 
 function optionHelp(adapter: string, option: string): { help?: string; placeholder?: string } {
-  if (option === "speed" && adapter === "f5_local") return { help: "Vietnamese voice pace. Leave blank for 0.65, recommended for clear speech. Higher values speak faster.", placeholder: "0.65 — Vietnamese default" };
+  if (option === "speed" && (adapter === "f5_local" || adapter === "vizip_local")) return { help: "Vietnamese voice pace. Leave blank for 0.65, recommended for clear speech. Higher values speak faster.", placeholder: "0.65 — Vietnamese default" };
   if (option === "speed") return { help: "Voice speed multiplier. Leave blank for 1 (normal); 0.9 is slower and 1.1 is faster.", placeholder: "1 — normal speed" };
   if (option === "base_url" && adapter === "ollama_local") return { help: "Address of Ollama running on this computer. Leave blank to use http://127.0.0.1:11434.", placeholder: "http://127.0.0.1:11434" };
   if (option === "base_url") return { help: "Provider API address. Leave blank to use the adapter default.", placeholder: "Adapter default" };
@@ -205,6 +205,8 @@ export function ProvidersSection() {
           {isLocal && <div className="provider-meta"><span className="chip">Local · no billing</span><p>{view?.availability?.available ? "Available" : view?.availability?.detail ?? "Readiness not checked"}</p>
             {!view?.availability?.available && row.adapter === "ollama_local" && <p>Start Ollama, then pull the selected model: <code>ollama pull {row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b"}</code></p>}
             {!view?.availability?.available && row.adapter === "f5_local" && <Link className="text-link" to="/settings?section=models">Install the F5 voice model in Models</Link>}
+            {!view?.availability?.available && row.adapter === "vizip_local" && <Link className="text-link" to="/settings?section=models">Install the ViZipVoice model in Models</Link>}
+            {!view?.availability?.available && row.adapter === "vieneu_local" && <Link className="text-link" to="/settings?section=models">Install the VieNeu-TTS model in Models</Link>}
           </div>}
           {!isLocal && <div className="provider-meta">
             {view && <span>Reserved/used today: {formatAmount(view.usage_today)} ({MONEY})</span>}

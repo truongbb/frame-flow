@@ -294,11 +294,12 @@ class LocalResourcePolicy:
                 try:
                     snapshot = check()
                 except (TtsLocalOom, LocalProviderUnavailable) as exc:
+                    reason = getattr(exc, "wait_reason", None) or "system resources"
                     remaining = deadline - self.monotonic()
                     if remaining <= 0:
-                        raise type(exc)("Initialization timed out after waiting up to 15 minutes for system resources. Completed voice segments are kept; retry when more memory is available.") from None
+                        raise type(exc)(f"Initialization timed out after waiting up to 15 minutes for {reason}. Completed voice segments are kept; retry when more is available.") from None
                     waited = True
-                    resource_progress(f"Initializing · Waiting for system resources ({int(self.monotonic() - start)}s / 15 min)")
+                    resource_progress(f"Initializing · Waiting for {reason} ({int(self.monotonic() - start)}s / 15 min)")
                     state.ctx.cancel.wait(min(2.0, remaining))
                     continue
                 return snapshot
@@ -327,18 +328,31 @@ class LocalResourcePolicy:
                 "Check available memory and free storage, then retry this step."
             ) from None
         minimum = MIN_TTS_LOAD_AVAILABLE_BYTES if loading else MIN_TTS_INFERENCE_AVAILABLE_BYTES
+
+        def short(message: str, reason: str) -> FrameFlowError:
+            # wait_reason names the shortfall in the job's progress line while it waits.
+            exc = failure(message)
+            exc.wait_reason = reason  # type: ignore[attr-defined]
+            return exc
+
         if snapshot.memory_pressure == "critical":
-            raise failure(f"{workload} paused: system memory pressure is critical. Close other apps, then retry.")
+            raise short(f"{workload} paused: system memory pressure is critical. Close other apps, then retry.",
+                        "memory pressure to fall (it is critical)")
         if snapshot.available_memory_bytes < minimum:
-            raise failure(
-                f"{workload} paused: only {snapshot.available_memory_bytes / GIB:.1f} GiB "
+            free_mem = snapshot.available_memory_bytes / GIB
+            raise short(
+                f"{workload} paused: only {free_mem:.1f} GiB "
                 f"of system memory is available; at least {minimum / GIB:g} GiB is required "
-                "for this step. Close memory-heavy apps, then retry this step."
+                "for this step. Close memory-heavy apps, then retry this step.",
+                f"free memory: {free_mem:.1f} GiB available, {minimum / GIB:g} GiB needed",
             )
         if snapshot.free_disk_bytes < MIN_TTS_FREE_DISK_BYTES:
-            raise failure(
-                f"{workload} paused: less than 8 GiB of storage is free for temporary files "
-                "and system swap. Free disk space, then retry this step."
+            free_disk = snapshot.free_disk_bytes / GIB
+            raise short(
+                f"{workload} paused: only {free_disk:.1f} GiB of storage is free; at least "
+                f"{MIN_TTS_FREE_DISK_BYTES / GIB:g} GiB is needed for temporary files and system "
+                "swap. Free disk space, then retry this step.",
+                f"free disk space: {free_disk:.1f} GiB free, {MIN_TTS_FREE_DISK_BYTES / GIB:g} GiB needed",
             )
         if (
             snapshot.swap_used_bytes >= 2 * GIB
@@ -346,10 +360,11 @@ class LocalResourcePolicy:
             and snapshot.swap_total_bytes > 0
             and snapshot.swap_used_bytes / snapshot.swap_total_bytes >= MAX_TTS_SWAP_FRACTION
         ):
-            raise failure(
+            raise short(
                 f"{workload} paused: system swap is nearly full. Close memory-heavy apps "
                 "and wait for memory pressure to fall; restart the computer if it stays high, "
-                "then retry this step."
+                "then retry this step.",
+                "system swap to free up",
             )
         return snapshot
 

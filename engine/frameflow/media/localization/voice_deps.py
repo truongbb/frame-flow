@@ -18,9 +18,11 @@ from frameflow.domain.artifact import Artifact, VoiceArtifact
 from frameflow.domain.enums import ArtifactStatus, VoiceArtifactStatus
 from frameflow.domain.localization import ProviderRole
 from frameflow.domain.segment import Segment
+from frameflow.domain.voice_engine import VoiceEngine, is_clone_provider
 from frameflow.domain.voice_track import voice_track_config_hash
 from frameflow.errors import NotFound
 from frameflow.media.localization.fitting import borrow_limit_for, fit_key, raw_tts_key
+from frameflow.media.localization.voice_engine import effective_localization_settings
 
 RAW_STEP = "tts_raw"
 FIT_STEP = "tts_fit"
@@ -50,7 +52,7 @@ def source_duration_ms(duration_ms: int | None, segments: list[Segment]) -> int:
 
 
 def check_voice_dependencies(
-    conn: sqlite3.Connection, source_video_id: str
+    conn: sqlite3.Connection, source_video_id: str, *, engine: VoiceEngine | None = None
 ) -> VoiceDependencyReport:
     source = get_source_video(conn, source_video_id)
     if source is None:
@@ -61,7 +63,7 @@ def check_voice_dependencies(
         else []
     )
     enabled = [s for s in active if s.voice_enabled]
-    settings = source.localization_settings
+    settings = effective_localization_settings(conn, source, engine=engine)
     config = (
         get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
         if settings
@@ -106,7 +108,13 @@ def check_voice_dependencies(
     track: Artifact | None = None
     if not missing and not overflow:
         ref = get_voice_track(conn, source.id)
-        artifact = get_artifact(conn, ref.artifact_id) if ref and not ref.stale else None
+        artifact = get_artifact(conn, ref.artifact_id) if (
+            ref and not ref.stale and not (
+                is_clone_provider(settings.voice.provider)
+                and ref.voice_engine is not None
+                and ref.voice_engine != settings.voice.provider
+            )
+        ) else None
         if (
             artifact is not None
             and artifact.status == ArtifactStatus.ready

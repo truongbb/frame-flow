@@ -6,13 +6,18 @@ from frameflow.services import deletion
 
 
 def test_missing_project_folder_does_not_claim_files_were_deleted(
-    api_client, project, project_root, app_db,
+    api_client,
+    project,
+    project_root,
+    app_db,
 ):
     project_root.rmdir()
     result = api_client.delete(f"/projects/{project.id}?delete_files=true")
     assert result.status_code == 422, result.text
     assert result.json()["code"] == "PROJECT_ROOT_INVALID"
-    assert app_db.connection().execute("SELECT 1 FROM projects WHERE id=?", (project.id,)).fetchone()
+    assert (
+        app_db.connection().execute("SELECT 1 FROM projects WHERE id=?", (project.id,)).fetchone()
+    )
 
 
 def test_project_delete_requires_confirmation_and_preserves_unrelated_files(
@@ -75,7 +80,9 @@ def test_batch_delete_removes_scratch_and_keeps_sibling_shared_audio(
     scratch.write_text("temporary")
     with app_db.transaction() as tx:
         tx.conn.execute(
-            "INSERT INTO source_voice_tracks VALUES(?,?,?,?)", (other.id, shared.id, 0, tx.now_iso)
+            "INSERT INTO source_voice_tracks(source_video_id, artifact_id, stale, updated_at) "
+            "VALUES(?,?,?,?)",
+            (other.id, shared.id, 0, tx.now_iso),
         )
     result = api_client.delete(f"/batches/{batch.id}?delete_files=true", headers=project_headers)
     assert result.status_code == 200, result.text
@@ -242,3 +249,29 @@ def test_read_only_sidecar_cannot_delete_while_another_worker_owns_queue(
     monkeypatch.setattr(app_context, "worker_lock", None)
     result = api_client.delete(f"/projects/{project.id}?delete_files=true")
     assert result.status_code == 409, result.text
+
+
+def test_project_delete_removes_ai_run_evidence(
+    api_client,
+    project,
+    project_root,
+    make_batch,
+    make_source_video,
+    make_artifact,
+    app_db,
+):
+    source = make_source_video(batch_id=make_batch().id)
+    evidence = make_artifact(
+        kind="thumbnail",
+        rel_path="ai/run-1/evidence/frame.jpg",
+        content=b"jpeg",
+        source_video_id=source.id,
+    )
+    result = api_client.delete(f"/projects/{project.id}?delete_files=true")
+    assert result.status_code == 200, result.text
+    assert not (project_root / evidence.path).exists()
+    assert (
+        not app_db.connection()
+        .execute("SELECT 1 FROM projects WHERE id=?", (project.id,))
+        .fetchone()
+    )

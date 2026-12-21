@@ -16,7 +16,17 @@
 .setup-group-body .editor-section{margin-bottom:12px}
 .setup-ai-note{font-style:italic}
 .setup-workflow{margin-bottom:14px}
-.setup-workflow-action{display:flex;justify-content:flex-end;margin-top:10px}
+.setup-workflow-action{display:flex;justify-content:flex-end;align-items:center;gap:14px;flex-wrap:wrap;margin-top:10px}
 .setup-ai-auto{display:flex;flex-direction:column;gap:14px;max-width:720px}
 .setup-ai-list{display:grid;gap:6px;margin:0 0 12px}
 .setup-ai-list>div{display:flex;gap:12px}.setup-ai-list dt{min-width:120px;color:var(--text-muted,inherit)}.setup-ai-list dd{margin:0}
+/* AI auto setup is one tall column: let it scroll instead of clipping its lower sections. */
+.source-workspace-content:has(.setup-ai-auto){overflow:auto}
+.source-workspace-content>.frame-picker:has(.setup-ai-auto),.video-setup-page:has(.setup-ai-auto){height:auto;min-height:100%}
+.setup-ai-running{margin:0;color:var(--warn);font-size:13px}
+/* Same look as the Settings > Workflow engine select. */
+.video-setup-page .voice-engine{display:flex;flex-direction:column;align-items:stretch;gap:7px;margin:0 0 12px}
+.video-setup-page .voice-engine .form-label{margin:0;line-height:1.4}
+.video-setup-page .voice-engine-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.video-setup-page .voice-engine-row .form-input{flex:1 1 160px;min-width:0;min-height:42px;margin:0}
+.video-setup-page .voice-engine .field-help{margin:0;line-height:1.45;font-size:12px;color:var(--muted)}

@@ -26,6 +26,7 @@ from frameflow.db.repositories.snapshots import get_render_snapshot
 from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.db.repositories.voice import list_voice_artifacts
 from frameflow.db.repositories.voice_tracks import get_voice_track
+from frameflow.db.repositories.workflow import effective_voice_engine
 from frameflow.domain.enums import (
     ArtifactKind,
     ArtifactStatus,
@@ -37,6 +38,7 @@ from frameflow.domain.project import Project
 from frameflow.domain.render import RenderSpecValue, default_render_spec_value
 from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.voice_engine import is_clone_provider
 from frameflow.errors import NotFound
 from frameflow.media.localization.voice_deps import VoiceDependencyReport, check_voice_dependencies
 from frameflow.services.ai_voice import CurrentAIVoice, current_ai_voice
@@ -107,6 +109,25 @@ def compute_dependencies(
         stale_rows = set()
     else:
         track = VoiceTrackState(state="stale" if ref else "missing")
+    # A current manual or AI track wins over historical tracks made by another engine.
+    # When neither is current, inspect the newest saved track for the applicable plan.
+    if (track.state != "current" and source.localization_settings is not None
+            and is_clone_provider(source.localization_settings.voice.provider)):
+        saved = conn.execute(
+            "SELECT voice_engine FROM ("
+            "SELECT voice_engine, updated_at AS saved_at, 0 AS priority "
+            "FROM source_voice_tracks WHERE source_video_id=? "
+            "UNION ALL SELECT t.voice_engine, a.created_at AS saved_at, 1 AS priority "
+            "FROM ai_voice_tracks t JOIN artifacts a ON a.id=t.artifact_id "
+            "WHERE t.source_id=? AND t.editor_revision=? AND t.speech_revision=("
+            "SELECT revision FROM ai_speech_plans WHERE source_id=? AND editor_revision=? "
+            "ORDER BY revision DESC LIMIT 1)) ORDER BY saved_at DESC, priority DESC LIMIT 1",
+            (source.id, source.id, source.editor_revision, source.id, source.editor_revision),
+        ).fetchone()
+        changed = bool(saved and saved[0] is not None
+                       and saved[0] != effective_voice_engine(conn, source.id))
+        if changed:
+            track = track.model_copy(update={"engine_changed": True, "state": "stale"})
     media = any(
         a is not None and a.status == ArtifactStatus.ready
         for a in (

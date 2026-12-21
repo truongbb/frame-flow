@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, model_validator
 
 from frameflow.domain.types import DomainModel, Sha256Hex, UtcTimestamp, UUIDStr
+from frameflow.domain.voice_engine import VoiceEngineField
 
 
 class ProviderRole(StrEnum):
@@ -61,6 +62,7 @@ class SegmentRef(DomainModel):
 class LocalizationJobInput(DomainModel):
     """Stored in jobs.input_json through set_job_input / get_job_input (R3)."""
 
+    voice_engine: VoiceEngineField | None = None
     kind: Literal["translate", "tts"]
     source_video_id: UUIDStr
     scope: Literal["explicit", "auto"]

@@ -115,6 +115,7 @@ class EditorSegment(ApiModel):
 
 
 class VoiceTrackState(ApiModel):
+    engine_changed: bool = False
     artifact_id: str | None = None
     state: Literal["current", "stale", "missing"]
 

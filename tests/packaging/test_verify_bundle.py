@@ -32,6 +32,9 @@ def good_tree(tmp_path: Path, target: str):
     (resources / "ffmpeg/PINS.json").write_text(json.dumps({"version":"1", "ffmpeg":{"sha256":digest(ff)}, "ffprobe":{"sha256":digest(fp)}}))
     (resources / "tools/yt-dlp.json").write_text(json.dumps({"version":"1", "sha256":digest(yt)}))
     (resources / "THIRD_PARTY_NOTICES.txt").write_text("FFmpeg yt-dlp Python configuration:")
+    isolated = resources / "runtime/isolated"
+    isolated.mkdir(parents=True)
+    (isolated / "vieneu.lock.txt").write_text("vieneu==3.9.0 --hash=sha256:" + "a" * 64)
     return resources,pins
 
 
@@ -107,3 +110,9 @@ def test_main_passes_an_absolute_resources_path_to_smoke_launch(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     verify_bundle.main(["--target", "aarch64-apple-darwin", "--resources", "resources", "--pins", "pins"])
     assert seen["resources"].is_absolute() and seen["resources"] == (tmp_path / "resources").resolve()
+
+
+def test_verify_requires_isolated_vieneu_lock(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    (resources / "runtime/isolated/vieneu.lock.txt").unlink()
+    assert "runtime/isolated/vieneu.lock.txt: missing" in verify_resources(resources, "aarch64-apple-darwin", pins)

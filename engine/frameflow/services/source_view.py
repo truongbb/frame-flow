@@ -17,10 +17,15 @@ from frameflow.db.repositories.extractions import (
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.db.repositories.snapshots import get_render_snapshot
-from frameflow.db.repositories.workflow import get_source_workflow_state, get_workflow_settings
+from frameflow.db.repositories.workflow import (
+    get_source_voice_engine,
+    get_source_workflow_state,
+    get_workflow_settings,
+)
 from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, JobState
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.voice_engine import VoiceEngine
 from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import ValidationFailed
 
@@ -160,6 +165,8 @@ class SourceSummary:
     workflow_note: str | None
     ai_run: AIRunSummary | None
     workflow_status: WorkflowStatus
+    voice_engine: VoiceEngine | None
+    effective_voice_engine: VoiceEngine
 
 
 def _artifact_id(conn: sqlite3.Connection, project_id: str, path: str | None) -> str | None:
@@ -374,7 +381,9 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     pending_extraction = get_pending_extraction(conn, source.id)
     review = compute_source_review(conn, source)
     workflow_mode, workflow_note, blocked = get_source_workflow_state(conn, source.id)
-    effective = workflow_mode or get_workflow_settings(conn).default_mode
+    settings = get_workflow_settings(conn)
+    effective = workflow_mode or settings.default_mode
+    voice_engine = get_source_voice_engine(conn, source.id)
     ai_run = latest_ai_run(conn, source.id, jobs)
     return SourceSummary(
         source=source,
@@ -392,6 +401,8 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         workflow_note=workflow_note,
         ai_run=ai_run,
         workflow_status=compute_workflow_status(conn, source, jobs, ai_run, blocked, effective),
+        voice_engine=voice_engine,
+        effective_voice_engine=voice_engine or settings.voice_engine,
     )
 
 

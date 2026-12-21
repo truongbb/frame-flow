@@ -180,7 +180,7 @@ describe("editor store safety", () => {
       ...fixtureEditorState(),
       dependencies: {
         ...fixtureEditorState().dependencies,
-        voice_track: { state: "current", artifact_id: "voice-new" },
+        voice_track: { engine_changed: false, state: "current", artifact_id: "voice-new" },
       },
     });
     store

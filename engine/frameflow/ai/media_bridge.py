@@ -7,6 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from frameflow.ai.runs import run_voice_engine
 from frameflow.db.repositories.artifacts import get_artifact_for_project, insert_artifact
 from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
 from frameflow.db.repositories.jobs import check_attempt_fence, get_job
@@ -16,9 +17,11 @@ from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_file, sha256_json
 from frameflow.domain.types import new_id
+from frameflow.domain.voice_engine import ENGINE_LABELS, is_clone_provider, not_installed_message
 from frameflow.errors import DependenciesStale, NotFound, RevisionConflict, ValidationFailed
 from frameflow.jobs.handlers import HandlerOutcome, JobContext, get_handler, register_handler
 from frameflow.jobs.service import create_job, enqueue_job
+from frameflow.media.localization.voice_engine import effective_localization_settings
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
 
 MAX_MEDIA_BYTES = 8 * 1024 * 1024
@@ -364,16 +367,37 @@ def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
     speech = _speech(ctx, run)
     if not speech["utterances"] or speech.get("stale") or source.localization_settings is None:
         raise ValidationFailed("Save a speech plan and configure the video's TTS/reference first")
-    voice = source.localization_settings.voice
+    engine = run_voice_engine(run, ctx.db.connection())
+    settings = effective_localization_settings(ctx.db.connection(), source, engine=engine)
+    assert settings is not None
+    voice = settings.voice
     if run.get("mode") == "ai_auto":
-        # Spec §5.6: AI auto always speaks with F5 and a library reference, even when the
-        # preset sets another provider. Never fall back to the preset provider.
-        refused = _ai_auto_voice_refusal(ctx, source)
+        # AI auto requires a library reference for the frozen clone engine.
+        refused = _ai_auto_voice_refusal(ctx, source, settings=settings, engine=engine)
         if refused is not None:
             return refused
     config = get_effective_provider_config(ctx.db.connection(), voice.provider, ProviderRole.tts)
     if config is None:
         raise ValidationFailed("The selected TTS provider is not configured")
+    if is_clone_provider(voice.provider):
+        from frameflow.providers.runtime import current_localization_runtime
+
+        spec = current_localization_runtime().registry.get(config.adapter)
+        availability = spec.availability(config) if spec.availability else None
+        if availability is not None and not availability.available:
+            return {
+                "status": "waiting_review",
+                "issues": [
+                    {
+                        "type": "voice_engine_not_installed",
+                        "detail": (
+                            not_installed_message(engine)
+                            if availability.reason == "LOCAL_MODEL_MISSING"
+                            else availability.detail
+                        ),
+                    }
+                ],
+            }
     known = {u["id"] for u in speech["utterances"]}
     if utterance_ids is not None and (not utterance_ids or set(utterance_ids) - known):
         raise ValidationFailed("Select valid speech-plan utterances")
@@ -387,7 +411,8 @@ def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
         "speech_revision": speech["revision"],
         "utterances": speech["utterances"],
         "utterance_ids": utterance_ids,
-        "settings": source.localization_settings.model_dump(mode="json"),
+        "settings": settings.model_dump(mode="json"),
+        "voice_engine": engine.value,
         "voice_config": config.model_dump(mode="json"),
     }
 
@@ -409,34 +434,35 @@ def synthesize(ctx, run, utterance_ids: list[str] | None = None) -> dict:
     return result
 
 
-def _ai_auto_voice_refusal(ctx, source) -> dict | None:
-    """None when the video uses F5 with a reference copied from the voice library."""
+def _ai_auto_voice_refusal(ctx, source, *, settings=None, engine=None) -> dict | None:
+    """Accept the video's frozen reference, including an explicit upload in Setup."""
     from frameflow.ai import setup_tools as setup
 
+    voice = (settings or source.localization_settings).voice
+    chosen = None
+    if is_clone_provider(voice.provider) and voice.reference_artifact_id:
+        chosen = get_artifact_for_project(
+            ctx.db.connection(), voice.reference_artifact_id, source.project_id
+        )
+        if (chosen is not None and chosen.kind == "voice_reference"
+                and chosen.status == "ready" and chosen.sha256 == voice.reference_sha256):
+            # A source reference chosen in Setup is authoritative. It need not also be
+            # present in the preset library (for example, the user uploaded it directly).
+            return None
     library = setup._library(ctx)
     if not library:
         return setup._voice_library_empty()  # pauses the run: "Thêm giọng vào thư viện"
-    voice = source.localization_settings.voice
-    chosen = None
-    if voice.provider == "f5" and voice.reference_artifact_id:
-        chosen = (
-            ctx.db.connection()
-            .execute("SELECT sha256 FROM artifacts WHERE id=?", (voice.reference_artifact_id,))
-            .fetchone()
-        )
-    if chosen is None or chosen["sha256"] not in {asset.sha256 for asset, _ in library}:
-        return {
+    return {
             "status": "error",
             "issues": [
                 {
                     "type": "voice_reference_required",
-                    "detail": "AI auto speaks with F5 and a library voice only. Call "
+                    "detail": f"AI auto speaks with the video's voice engine ({ENGINE_LABELS[engine or run_voice_engine({'source_id': source.id}, ctx.db.connection())]}) and a saved reference. Select one in Setup, or call "
                     "list_voice_references, then select_voice_reference, before "
                     "synthesize_utterances.",
                 }
             ],
-        }
-    return None
+    }
 
 
 def candidate_views(ctx, run) -> list[dict]:
@@ -564,7 +590,14 @@ def _tts_fence(app, ctx, payload, conn=None):
     source = get_source_video_for_project(conn, payload["source_id"], ctx.job.project_id)
     if source is None or source.editor_revision != payload["editor_revision"]:
         raise DependenciesStale("Speech source changed while audio was being generated")
-    if source.localization_settings != LocalizationSettings.model_validate(payload["settings"]):
+    from frameflow.domain.voice_engine import VoiceEngine
+
+    current_settings = (
+        effective_localization_settings(conn, source, engine=VoiceEngine(payload["voice_engine"]))
+        if payload.get("voice_engine")
+        else source.localization_settings
+    )
+    if current_settings != LocalizationSettings.model_validate(payload["settings"]):
         raise DependenciesStale("TTS settings changed during generation")
     return source
 
@@ -589,7 +622,12 @@ def _synthesize_one(app, ctx, payload, utterance, config, settings):
     )
 
     root = ctx.project_root
-    key = raw_tts_key(text=utterance["spoken_text"], config=config, voice=settings.voice)
+    key = raw_tts_key(
+        text=utterance["spoken_text"],
+        config=config,
+        voice=settings.voice,
+        seed_variant=utterance.get("seed_variant", 0),
+    )
     # A new plan can reuse identical raw inference; fitting is recomputed for its new timing.
     cached = (
         ctx.db.connection()
@@ -640,6 +678,7 @@ def _synthesize_one(app, ctx, payload, utterance, config, settings):
             voice_id=v.voice_id,
             text=utterance["spoken_text"],
             reference=reference,
+            seed_variant=utterance.get("seed_variant", 0),
         )
 
         def persist(value):
@@ -826,7 +865,8 @@ def handle_ai_tts(app, ctx: JobContext, payload: dict) -> HandlerOutcome:
             "ai_voice_track",
         )
         tx.conn.execute(
-            "INSERT OR REPLACE INTO ai_voice_tracks VALUES(?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO ai_voice_tracks(run_id, source_id, editor_revision, "
+            "speech_revision, artifact_id, candidates_json, config_hash, voice_engine) VALUES(?,?,?,?,?,?,?,?)",
             (
                 payload["run_id"],
                 source.id,
@@ -835,6 +875,7 @@ def handle_ai_tts(app, ctx: JobContext, payload: dict) -> HandlerOutcome:
                 artifact.id,
                 json.dumps(ids),
                 key,
+                payload.get("voice_engine"),
             ),
         )
     return HandlerOutcome("completed", output_artifact_id=artifact.id)

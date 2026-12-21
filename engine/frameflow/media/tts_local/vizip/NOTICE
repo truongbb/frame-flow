@@ -1,0 +1,17 @@
+FrameFlow vendors a subset of ViZipVoice inference code in this directory.
+
+ViZipVoice
+  https://github.com/iamdinhthuan/ViZipvoice
+  commit 7c09abc215c775ea0c6377bd018e90aa45bddcc8
+  Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+ViZipVoice is derived from ZipVoice
+  https://github.com/k2-fsa/ZipVoice
+  Copyright 2024-2025 Xiaomi Corp. (authors include Wei Kang, Han Zhu, Zengwei Yao)
+  Licensed under the Apache License, Version 2.0.
+
+Modifications by FrameFlow: inference subset only; imports rewritten to
+frameflow.media.tts_local.vizip; Hugging Face download, Chinese/English text processing,
+k2 kernels, TensorBoard, distributed training, optimizer and data-loading code removed;
+audio read with soundfile instead of torchaudio; each modified file states its change in its
+first line. All files are reformatted with ruff.

@@ -216,3 +216,30 @@ def test_job_scope_releases_model_before_finishing(monkeypatch):
             pass
         assert lease.resident == "f5"
     assert lease.resident is None and closed == [True]
+
+
+@pytest.mark.parametrize(("snapshot", "reason"), [
+    (replace(HEALTHY, free_disk_bytes=int(7.5 * GIB)), "free disk space: 7.5 GiB free, 8 GiB needed"),
+    (replace(HEALTHY, available_memory_bytes=int(1.5 * GIB)), "free memory: 1.5 GiB available, 2 GiB needed"),
+])
+def test_resource_wait_names_what_is_short(monkeypatch, snapshot, reason):
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.media import local_resources as resources
+
+    elapsed = [0.0]
+    messages = []
+
+    class Token(CancelToken):
+        def wait(self, seconds):
+            elapsed[0] += seconds
+            return False
+
+    policy = LocalResourcePolicy(HeavyModelLease(start_timers=False), monotonic=lambda: elapsed[0],
+                                 resource_probe=lambda _: snapshot)
+    monkeypatch.setattr(resources, "local_resources", lambda: policy)
+    ctx = SimpleNamespace(job=SimpleNamespace(kind="tts"), project_root=Path.home(), cancel=Token(),
+                          progress=lambda f, m: messages.append(m))
+    with resources.job_resource_scope(ctx), pytest.raises(TtsLocalOom) as raised:
+        policy.require_tts_capacity(Path.home(), loading=True)
+    assert f"Initializing · Waiting for {reason} (0s / 15 min)" in messages
+    assert reason in str(raised.value)

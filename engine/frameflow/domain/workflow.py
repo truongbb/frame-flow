@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from frameflow.domain.types import DomainModel
+from frameflow.domain.voice_engine import DEFAULT_VOICE_ENGINE, VoiceEngineField
 
 
 class WorkflowMode(StrEnum):
@@ -24,3 +25,4 @@ class WorkflowSettings(DomainModel):
     ai_connection_id: str | None = None
     max_turns: Annotated[int, Field(ge=1, le=200)] = 40
     max_repairs: Annotated[int, Field(ge=0, le=10)] = 5
+    voice_engine: VoiceEngineField = DEFAULT_VOICE_ENGINE

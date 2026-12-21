@@ -132,8 +132,8 @@ def _with_job(registry: ModelRegistry, state: ModelState) -> ModelState:
 
 
 @router.get("/models", response_model=ModelsResponse, responses=ERROR_RESPONSES)
-def models(registry: RegistryDep) -> ModelsResponse:
-    return ModelsResponse(models=[_with_job(registry, s) for s in registry.list_states()])
+def models(registry: RegistryDep, ctx: ContextDep) -> ModelsResponse:
+    return ModelsResponse(models=[_with_job(registry, _runtime_state(registry, s, ctx)) for s in registry.list_states()])
 
 
 @router.post(
@@ -142,8 +142,8 @@ def models(registry: RegistryDep) -> ModelsResponse:
     status_code=202,
     responses={**ERROR_RESPONSES, 200: {"model": ModelInstallResponse}},
 )
-def install(model_id: str, registry: RegistryDep, response: Response) -> ModelInstallResponse:
-    state = registry.state(model_id)  # NotFound for unknown models
+def install(model_id: str, registry: RegistryDep, response: Response, ctx: ContextDep) -> ModelInstallResponse:
+    state = _runtime_state(registry, registry.state(model_id), ctx)
     # state() checks sizes only; a same-size corruption must still be repairable.
     if state.status == "installed" and registry.is_intact(model_id):
         response.status_code = 200
@@ -151,3 +151,11 @@ def install(model_id: str, registry: RegistryDep, response: Response) -> ModelIn
     with registry.db.transaction() as tx:
         job = enqueue_model_install(tx, model_id, registry=registry)
     return ModelInstallResponse(model_id=model_id, status="installing", job_id=job.id)
+
+
+def _runtime_state(registry: ModelRegistry, state: ModelState, ctx: ContextDep) -> ModelState:
+    from frameflow.media.tts_local.vieneu_runtime import vieneu_lock_path, vieneu_runtime_installed
+    if (state.status == "installed" and registry.get_spec(state.model_id).runtime == "vieneu"
+            and not vieneu_runtime_installed(ctx.settings.app_data_dir, vieneu_lock_path(ctx.settings))):
+        return state.model_copy(update={"status": "corrupt"})
+    return state

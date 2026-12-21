@@ -115,6 +115,8 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
                 problems.append(f"{record_path.relative_to(resources)}: metadata disagrees with pins")
         except (OSError, ValueError):
             problems.append(f"{record_path.relative_to(resources)}: missing or invalid")
+    if target == "aarch64-apple-darwin" and not (resources / "runtime/isolated/vieneu.lock.txt").is_file():
+        problems.append("runtime/isolated/vieneu.lock.txt: missing")
     notices = resources / "THIRD_PARTY_NOTICES.txt"
     if not notices.is_file():
         problems.append("THIRD_PARTY_NOTICES.txt: missing")

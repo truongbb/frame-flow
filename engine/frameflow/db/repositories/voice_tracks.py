@@ -16,15 +16,20 @@ def _ref(row: sqlite3.Row | None) -> VoiceTrackRef | None:
         artifact_id=row["artifact_id"],
         stale=bool(row["stale"]),
         updated_at=row["updated_at"],
+        voice_engine=row["voice_engine"],
     )
 
 
-def record_voice_track(tx: Transaction, source_video_id: str, artifact_id: str) -> VoiceTrackRef:
+def record_voice_track(
+    tx: Transaction, source_video_id: str, artifact_id: str, *, voice_engine: str | None = None
+) -> VoiceTrackRef:
+    """Pin the assembled track; ``voice_engine`` is the engine that spoke it (None = unknown)."""
     tx.conn.execute(
-        "INSERT INTO source_voice_tracks(source_video_id,artifact_id,stale,updated_at) "
-        "VALUES(?,?,0,?) ON CONFLICT(source_video_id) DO UPDATE SET "
-        "artifact_id=excluded.artifact_id,stale=0,updated_at=excluded.updated_at",
-        (source_video_id, artifact_id, tx.now_iso),
+        "INSERT INTO source_voice_tracks(source_video_id,artifact_id,stale,updated_at,voice_engine) "
+        "VALUES(?,?,0,?,?) ON CONFLICT(source_video_id) DO UPDATE SET "
+        "artifact_id=excluded.artifact_id,stale=0,updated_at=excluded.updated_at,"
+        "voice_engine=excluded.voice_engine",
+        (source_video_id, artifact_id, tx.now_iso, voice_engine),
     )
     ref = get_voice_track(tx.conn, source_video_id)
     assert ref is not None

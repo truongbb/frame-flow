@@ -2,6 +2,7 @@ from sqlite3 import Connection
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.batches import bump_batch_revision
+from frameflow.domain.voice_engine import VoiceEngine
 from frameflow.domain.workflow import NOTE_MAX_CHARS, WorkflowMode, WorkflowSettings
 from frameflow.errors import NotFound, ValidationFailed
 
@@ -85,3 +86,32 @@ def set_workflow_blocked(tx: Transaction, source_id: str, reason: str | None) ->
 def effective_mode(conn: Connection, source_id: str) -> WorkflowMode:
     mode, _ = get_source_workflow(conn, source_id)
     return mode or get_workflow_settings(conn).default_mode
+
+
+def get_source_voice_engine(conn: Connection, source_id: str) -> VoiceEngine | None:
+    row = conn.execute("SELECT voice_engine FROM source_videos WHERE id=?", (source_id,)).fetchone()
+    if row is None:
+        raise NotFound("Source not found")
+    return VoiceEngine(row[0]) if row[0] else None
+
+
+def set_source_voice_engine(tx: Transaction, source_id: str, engine: VoiceEngine | None) -> None:
+    """Per-video override (None follows Settings); a change bumps the source and its batch."""
+    value = VoiceEngine(engine).value if engine is not None else None
+    row = tx.conn.execute(
+        "SELECT voice_engine, batch_id FROM source_videos WHERE id=?", (source_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFound("Source not found")
+    if row[0] == value:
+        return
+    tx.conn.execute(
+        "UPDATE source_videos SET voice_engine=?, updated_at=? WHERE id=?",
+        (value, tx.now_iso, source_id),
+    )
+    if row[1]:
+        bump_batch_revision(tx, row[1])
+
+
+def effective_voice_engine(conn: Connection, source_id: str) -> VoiceEngine:
+    return get_source_voice_engine(conn, source_id) or get_workflow_settings(conn).voice_engine

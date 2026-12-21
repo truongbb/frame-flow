@@ -25,13 +25,45 @@ from frameflow.db.repositories.jobs import check_attempt_fence
 from frameflow.domain.hashing import sha256_bytes, sha256_file
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
-from frameflow.errors import ModelChecksumMismatch, ModelDownloadFailed
+from frameflow.errors import ModelChecksumMismatch, ModelDiskSpaceLow, ModelDownloadFailed
 from frameflow.jobs.handlers import CancelToken, JobContext
 from frameflow.media.models.catalog import ModelSpec
 from frameflow.media.models.registry import MANIFEST, ModelRegistry, _pointer
 from frameflow.security.paths import normalize_rel_path
 
 CHUNK = 1024 * 1024
+GIB = 1024**3
+
+FreeBytes = Callable[[Path], int]
+
+
+def free_disk_bytes(path: Path) -> int:
+    return shutil.disk_usage(path).free
+
+
+def _nearest_existing(path: Path) -> Path:
+    current = Path(path)
+    while not current.exists() and current.parent != current:
+        current = current.parent
+    return current
+
+
+def check_install_space(
+    spec: ModelSpec,
+    staging_dir: Path,
+    free_bytes: FreeBytes | None = None,
+    *,
+    include_extra: bool = True,
+) -> None:
+    """Refuse before any download or library install if the volume cannot hold the model.
+
+    Needs model size + (optionally) `extra_disk_bytes` + 1 GiB free on the nearest existing
+    ancestor of `staging_dir`. Creates nothing.
+    """
+    need = spec.size_bytes + (spec.extra_disk_bytes if include_extra else 0) + GIB
+    free = (free_bytes or free_disk_bytes)(_nearest_existing(staging_dir))
+    if free < need:
+        raise ModelDiskSpaceLow(spec.model_id, need_bytes=need, free_bytes=free)
 
 
 class Downloader(Protocol):
@@ -133,8 +165,12 @@ def prepare_model_install(
     staging_dir: Path,
     cancel: CancelToken,
     progress: Callable[[float], None],
+    free_bytes: FreeBytes | None = None,
 ) -> PreparedModelInstall:
     spec = registry.get_spec(model_id)
+    # With a runtime, the handler already checked model + extra before the library install;
+    # the runtime allowance is now spent, so only the model itself must still fit.
+    check_install_space(spec, staging_dir, free_bytes, include_extra=spec.runtime is None)
     stage = Path(staging_dir) / model_id
     if stage.exists():
         shutil.rmtree(stage)
@@ -215,6 +251,7 @@ def install_model(
     staging_dir: Path,
     cancel: CancelToken,
     progress: Callable[[float], None],
+    free_bytes: FreeBytes | None = None,
 ) -> ModelState:
     # Crash after activation: the pointer already names this attempt -> idempotent success.
     row = _pointer(registry.db.connection(), model_id)
@@ -231,6 +268,7 @@ def install_model(
         staging_dir=staging_dir,
         cancel=cancel,
         progress=progress,
+        free_bytes=free_bytes,
     )
     cancel.raise_if_cancelled()
     with ctx.db.transaction() as tx:

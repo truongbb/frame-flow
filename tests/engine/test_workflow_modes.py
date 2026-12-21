@@ -87,7 +87,8 @@ def test_workflow_api(api_client, project, project_headers, make_source_video):
         "max_turns": 30,
         "max_repairs": 2,
     }
-    assert api_client.put("/settings/workflow", json=body, headers=project_headers).json() == body
+    saved = api_client.put("/settings/workflow", json=body, headers=project_headers).json()
+    assert saved == {**body, "voice_engine": "vizip"}
     put = api_client.put(
         f"/sources/{s.id}/workflow", json={"mode": "ai_auto", "note": "go"}, headers=project_headers
     )

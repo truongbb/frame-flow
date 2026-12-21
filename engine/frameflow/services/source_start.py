@@ -34,6 +34,7 @@ from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
 from frameflow.domain.localization import ProviderRole
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.voice_engine import is_clone_adapter
 from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import (
     DependenciesStale,
@@ -49,6 +50,7 @@ from frameflow.media.extraction.service import (
     prepare_extract_input,
     require_downloaded,
 )
+from frameflow.media.localization.voice_engine import effective_localization_settings
 from frameflow.services.source_view import SourceSummary, build_source_summary, live_jobs
 from frameflow.services.workflow_start import (
     BLOCKED_AI_CONFIG,
@@ -129,11 +131,11 @@ def _active_job_ids(
 
 
 def _check_voice_setup(conn: sqlite3.Connection, source: SourceVideo) -> None:
-    settings = source.localization_settings
+    settings = effective_localization_settings(conn, source)
     if settings is None:
         return  # _check reports the missing setup.
     config = get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
-    if config is not None and config.adapter == "f5_local":
+    if config is not None and is_clone_adapter(config.adapter):
         voice = settings.voice
         artifact = (
             get_artifact(conn, voice.reference_artifact_id) if voice.reference_artifact_id else None

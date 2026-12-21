@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.job_inputs import set_job_input
+from frameflow.db.repositories.workflow import effective_voice_engine
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
@@ -29,6 +30,7 @@ def _create(
     next_job_id: str | None,
 ) -> Job:
     inp = LocalizationJobInput(
+        voice_engine=effective_voice_engine(tx.conn, source.id) if kind == "tts" else None,
         kind=kind,
         source_video_id=source.id,
         scope="auto" if segment_refs is None else "explicit",
@@ -110,6 +112,15 @@ def install_localization(ctx: AppContext) -> None:
     from frameflow.providers.tts_f5 import F5Runtime, configure_f5_runtime
 
     configure_f5_runtime(F5Runtime(models=ctx.model_registry))
+    from frameflow.providers.tts_vizip import VizipRuntime, configure_vizip_runtime
+
+    configure_vizip_runtime(VizipRuntime(models=ctx.model_registry))
+    from frameflow.media.tts_local.vieneu_runtime import vieneu_lock_path
+    from frameflow.providers.tts_vieneu import VieneuRuntime, configure_vieneu_runtime
+    configure_vieneu_runtime(VieneuRuntime(
+        models=ctx.model_registry, app_data_dir=ctx.settings.app_data_dir,
+        lock=vieneu_lock_path(ctx.settings),
+    ))
     from frameflow.jobs.handlers import RECOVERY_HOOKS
 
     if sweep_ollama_aliases not in RECOVERY_HOOKS:

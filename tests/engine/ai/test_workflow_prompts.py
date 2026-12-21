@@ -50,10 +50,16 @@ def test_completion_gate_requires_final_only_for_manual(monkeypatch, mode, expec
 
 def test_initial_context_uses_mode_prompt_and_goal(monkeypatch):
     monkeypatch.setattr(tools, "source_context", lambda ctx, run: {})
-    base = {"max_turns": 1, "max_repairs": 1, "goal": None}
-    auto = tools.initial_context(None, {**base, "mode": "ai_auto"})
-    assert auto[0]["content"] == workflow_prompt("ai_auto")
+    base = {"max_turns": 1, "max_repairs": 1, "goal": None, "voice_engine": "f5"}
+    auto = tools.initial_context(
+        type("Ctx", (), {"db": type("DB", (), {"connection": lambda self: None})()})(),
+        {**base, "mode": "ai_auto"},
+    )
+    assert auto[0]["content"] == workflow_prompt("ai_auto", "f5")
     assert "final" not in auto[1]["content"].lower()
-    manual = tools.initial_context(None, {**base, "mode": "manual_tab"})
-    assert manual[0]["content"] == WORKFLOW_PROMPT
+    manual = tools.initial_context(
+        type("Ctx", (), {"db": type("DB", (), {"connection": lambda self: None})()})(),
+        {**base, "mode": "manual_tab"},
+    )
+    assert manual[0]["content"] == workflow_prompt("manual_tab", "f5")
     assert "final video" in manual[1]["content"]

@@ -56,6 +56,7 @@ from frameflow.domain.localization import ProviderConfig, ProviderRole, effectiv
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.segment import Segment, SegmentResultUpdate
 from frameflow.domain.types import new_id
+from frameflow.domain.voice_engine import VoiceEngine, is_clone_adapter
 from frameflow.domain.voice_track import voice_track_config_hash
 from frameflow.errors import (
     ArtifactMissing,
@@ -103,6 +104,7 @@ from frameflow.media.localization.voice_deps import (
     check_voice_dependencies,
     source_duration_ms,
 )
+from frameflow.media.localization.voice_engine import effective_localization_settings
 from frameflow.media.localization.wav import (
     TrackEntry,
     assemble_voice_track,
@@ -175,7 +177,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     conn = ctx.db.connection()
     inp = load_job_input(ctx)
     source = load_source(conn, inp.source_video_id)
-    settings = source.localization_settings
+    settings = effective_localization_settings(conn, source, engine=inp.voice_engine)
     if settings is None:
         raise ProviderNotConfigured(provider_id="", reason="no_settings")
     voice_config = get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
@@ -273,7 +275,11 @@ def _freeze(ctx: JobContext) -> TtsRun:
 
 def _settings_unchanged(conn: sqlite3.Connection, run: TtsRun) -> bool:
     source = load_source(conn, run.source_video_id)
-    if source.localization_settings != run.settings:
+    settings = effective_localization_settings(
+        conn, source, engine=VoiceEngine(run.voice_config.adapter.removesuffix("_local"))
+        if is_clone_adapter(run.voice_config.adapter) else None,
+    )
+    if settings != run.settings:
         return False
     if source.active_extraction_id != run.active_extraction_id:
         return False
@@ -763,7 +769,7 @@ class _TtsJob:
             options=options,
         )
         if plan.kind == "overflow" and options.auto_shorten and in_scope:
-            if self.run.voice_config.adapter == "f5_local":
+            if is_clone_adapter(self.run.voice_config.adapter):
                 self.deferred_shortening.append((index, raw_ms, limit))
             elif self._try_shorten(active, seg, text, raw_ms, limit):
                 return
@@ -860,7 +866,7 @@ class _TtsJob:
 
     def assemble(self, active: list[Segment], duration: int) -> HandlerOutcome:
         conn = self.db.connection()
-        report = check_voice_dependencies(conn, self.run.source_video_id)
+        report = check_voice_dependencies(conn, self.run.source_video_id, engine=VoiceEngine(self.run.voice_config.adapter.removesuffix("_local")) if is_clone_adapter(self.run.voice_config.adapter) else None)
         if report.missing_segment_ids or report.overflow_segment_ids:
             return stale_outcome(report.missing_segment_ids + report.overflow_segment_ids)
         voices = list(report.voice_artifacts.values())
@@ -889,7 +895,7 @@ class _TtsJob:
             fence(self.ctx, tx.conn)
             if not _settings_unchanged(tx.conn, self.run):
                 return stale_outcome([])
-            current = check_voice_dependencies(tx.conn, self.run.source_video_id)
+            current = check_voice_dependencies(tx.conn, self.run.source_video_id, engine=VoiceEngine(self.run.voice_config.adapter.removesuffix("_local")) if is_clone_adapter(self.run.voice_config.adapter) else None)
             now_active = list_active_segments(tx.conn, self.run.active_extraction_id)
             if (
                 current.missing_segment_ids
@@ -897,7 +903,11 @@ class _TtsJob:
                 or voice_track_config_hash(now_active, list(current.voice_artifacts.values())) != h
             ):
                 return stale_outcome(current.missing_segment_ids + current.overflow_segment_ids)
-            record_voice_track(tx, self.run.source_video_id, track.id)
+            record_voice_track(
+                tx, self.run.source_video_id, track.id,
+                voice_engine=VoiceEngine(self.run.voice_config.adapter.removesuffix("_local"))
+                if is_clone_adapter(self.run.voice_config.adapter) else None,
+            )
             put_localization_promotion(
                 tx,
                 job_id=self.ctx.job.id,
@@ -936,7 +946,7 @@ def _run_tts(ctx: JobContext, run: TtsRun, job: _TtsJob) -> HandlerOutcome:
     active = list_active_segments(conn, run.active_extraction_id)
     duration = source_duration_ms(source.duration_ms, active)
     enabled = [i for i, s in enumerate(active) if s.voice_enabled]
-    report = check_voice_dependencies(conn, run.source_video_id)
+    report = check_voice_dependencies(conn, run.source_video_id, engine=VoiceEngine(run.voice_config.adapter.removesuffix("_local")) if is_clone_adapter(run.voice_config.adapter) else None)
     by_id = {s.id: s for s in active}
     completed: set[str] = set()
     for segment_id, voice in report.voice_artifacts.items():

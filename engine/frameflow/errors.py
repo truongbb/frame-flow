@@ -52,6 +52,7 @@ class ErrorCode(StrEnum):
     AI_CONFIG_MISSING = "AI_CONFIG_MISSING"
     MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
     MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
+    MODEL_DISK_SPACE_LOW = "MODEL_DISK_SPACE_LOW"
     BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
     FFMPEG_UNAVAILABLE = "FFMPEG_UNAVAILABLE"
     NO_AUDIO_STREAM = "NO_AUDIO_STREAM"
@@ -417,6 +418,18 @@ class ModelDownloadFailed(FrameFlowError):
 class ModelChecksumMismatch(FrameFlowError):
     def __init__(self, message: str = "The downloaded model failed checksum verification") -> None:
         super().__init__(ErrorCode.MODEL_CHECKSUM_MISMATCH, message, status_code=502)
+
+
+class ModelDiskSpaceLow(FrameFlowError):
+    def __init__(self, model_id: str, *, need_bytes: int, free_bytes: int) -> None:
+        gib = 1024**3
+        super().__init__(
+            ErrorCode.MODEL_DISK_SPACE_LOW,
+            f"Not enough free disk space to install {model_id}: needs {need_bytes / gib:.1f} GB "
+            f"free, {free_bytes / gib:.1f} GB available.",
+            status_code=409,
+            details={"model_id": model_id, "need_bytes": need_bytes, "free_bytes": free_bytes},
+        )
 
 
 class BackendUnavailable(FrameFlowError):

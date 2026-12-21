@@ -45,7 +45,7 @@ def test_mark_stale_without_row_is_noop(app_db, localized_source):
 
 def test_source_voice_tracks_columns(app_db):
     cols = {r[1] for r in app_db.connection().execute("PRAGMA table_info(source_voice_tracks)")}
-    assert cols == {"source_video_id", "artifact_id", "stale", "updated_at"}
+    assert cols == {"source_video_id", "artifact_id", "stale", "updated_at", "voice_engine"}
 
 
 def _va(seg, artifact_id):

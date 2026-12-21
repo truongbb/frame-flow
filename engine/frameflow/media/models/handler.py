@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable, Mapping
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
@@ -10,19 +11,36 @@ from frameflow.db.rows import decode
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
-from frameflow.errors import NotFound
-from frameflow.jobs.handlers import HandlerOutcome, JobContext
+from frameflow.errors import ModelDownloadFailed, NotFound
+from frameflow.jobs.handlers import CancelToken, HandlerOutcome, JobContext
 from frameflow.jobs.service import create_job, enqueue_job
-from frameflow.media.models.install import Downloader, install_model
+from frameflow.media.models.install import (
+    Downloader,
+    FreeBytes,
+    check_install_space,
+    install_model,
+)
 from frameflow.media.models.registry import ModelRegistry
+
+RuntimeInstaller = Callable[[CancelToken], None]
 
 
 class ModelInstallHandler:
     """JobHandler for JobKind.model_install (project-less: project_root == app_data_dir)."""
 
-    def __init__(self, registry: ModelRegistry, downloader: Downloader) -> None:
+    def __init__(
+        self,
+        registry: ModelRegistry,
+        downloader: Downloader,
+        free_bytes: FreeBytes | None = None,
+        *,
+        runtime_installers: Mapping[str, RuntimeInstaller] | None = None,
+    ) -> None:
         self.registry = registry
         self.downloader = downloader
+        self.free_bytes = free_bytes
+        # ModelSpec.runtime -> installer of that engine's isolated libraries (e.g. "vieneu").
+        self.runtime_installers = dict(runtime_installers or {})
 
     def __call__(self, ctx: JobContext) -> HandlerOutcome:
         value = get_job_input(ctx.db.connection(), ctx.job.id) or {}
@@ -36,6 +54,16 @@ class ModelInstallHandler:
             / ctx.job.id
             / f"attempt-{ctx.attempt.attempt_number}"
         )
+        # Free-space check first: before any runtime/library install or download.
+        spec = self.registry.get_spec(model_id)
+        check_install_space(spec, staging, self.free_bytes, include_extra=True)
+        if spec.runtime is not None:
+            installer = self.runtime_installers.get(spec.runtime)
+            if installer is None:
+                raise ModelDownloadFailed(f"No library installer for the {spec.runtime} runtime")
+            # Libraries first: the model is activated only once its runtime is complete.
+            ctx.progress(0.0, f"Installing {model_id} libraries")
+            installer(ctx.cancel)
         install_model(
             self.registry,
             model_id,
@@ -44,6 +72,7 @@ class ModelInstallHandler:
             staging_dir=staging,
             cancel=ctx.cancel,
             progress=lambda f: ctx.progress(f, f"Installing {model_id}"),
+            free_bytes=self.free_bytes,
         )
         return HandlerOutcome("completed")
 

@@ -15,7 +15,7 @@ import { patchSegment } from "@/features/editor/model";
 
 it("saves pending edits then rebuilds a stale track from existing audio without requesting synthesis", async () => {
   const initial = fixtureEditorState();
-  initial.dependencies.voice_track = { state: "stale", artifact_id: "old-track" };
+  initial.dependencies.voice_track = { engine_changed: false, state: "stale", artifact_id: "old-track" };
   const { store, persistence } = storeFor(initial);
   await store.getState().load();
   store.getState().apply((d) => patchSegment(d, "a", { voice_enabled: false }));
@@ -30,6 +30,25 @@ it("saves pending edits then rebuilds a stale track from existing audio without 
   expect(api.calls[0]).toMatchObject({ path: "/sources/src-1/voice", body: { expected_editor_revision: 5, segment_ids: [], acknowledge_possible_charge: false } });
   pending.resolve({ job_id: "job", segment_ids: [] });
   await waitFor(() => expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeEnabled());
+  store.getState().dispose();
+});
+
+it("regenerates enabled translated segments when the engine changed instead of only assembling old audio", async () => {
+  const initial = fixtureEditorState();
+  initial.dependencies.voice_track = { engine_changed: true, state: "stale", artifact_id: "old-engine-track" };
+  const { store } = storeFor(initial);
+  await store.getState().load();
+  const api = createMockApi();
+  const pending = api.defer("POST", "/sources/src-1/voice");
+  render(<ApproximationNotice store={store} api={api} projectId="proj-1" sourceId="src-1" />);
+  expect(screen.getByText("Voice cần gen lại")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate voice" }));
+  await waitFor(() => expect(api.calls).toHaveLength(1));
+  const ids = initial.segments.filter((s) => s.voice_enabled && s.translated_text?.trim()).map((s) => s.id);
+  expect(ids.length).toBeGreaterThan(0);
+  expect(api.calls[0]).toMatchObject({ body: { expected_editor_revision: initial.editor_revision, segment_ids: ids, acknowledge_possible_charge: false } });
+  pending.resolve({ job_id: "job", segment_ids: ids });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate voice" })).toBeEnabled());
   store.getState().dispose();
 });
 

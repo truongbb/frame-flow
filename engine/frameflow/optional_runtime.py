@@ -1,40 +1,197 @@
-"""Install optional local-engine wheels into app data on first launch."""
+"""Install optional local-engine wheels into app data on first launch.
+
+The shipped ``runtime/optional/*.lock.txt`` files are hashed ``uv export`` requirement files.
+Only the lock entries missing from ``runtime-packages`` are installed, so an app update that adds
+a few wheels never reinstalls the large ones (torch) that are already there.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import json
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
+MARKER_VERSION = 2
+
 _lock = threading.Lock()
+_installer: threading.Thread | None = None
+
+_REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([^\s;\\]+)")
+
+
+def _normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def lock_entries(text: str) -> dict[str, str]:
+    """Map normalized ``name==version`` to its requirement block (line + hash continuations)."""
+    entries: dict[str, str] = {}
+    key: str | None = None
+    block: list[str] = []
+    continued = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if continued and key is not None and stripped and not stripped.startswith("#"):
+            block.append(line)
+        elif stripped and not stripped.startswith(("#", "-")) and not line[0].isspace():
+            if key is not None:
+                entries[key] = "\n".join(block) + "\n"
+            match = _REQUIREMENT.match(stripped)
+            key = f"{_normalize(match.group(1))}=={match.group(2)}" if match else None
+            block = [line]
+        else:
+            continued = False
+            continue
+        continued = stripped.endswith("\\")
+    if key is not None:
+        entries[key] = "\n".join(block) + "\n"
+    return entries
+
+
+def _dist_infos(package_root: Path) -> dict[str, dict[str, Path]]:
+    """Normalized name -> version -> ``*.dist-info`` directory."""
+    found: dict[str, dict[str, Path]] = {}
+    if not package_root.is_dir():
+        return found
+    for info in package_root.glob("*.dist-info"):
+        name, sep, version = info.name.removesuffix(".dist-info").rpartition("-")
+        if info.is_dir() and sep and name:
+            found.setdefault(_normalize(name), {})[version] = info
+    return found
+
+
+def installed_distributions(package_root: Path) -> set[str]:
+    """Normalized ``name==version`` of every ``*.dist-info`` directory in ``package_root``."""
+    return {
+        f"{name}=={version}"
+        for name, versions in _dist_infos(package_root).items()
+        for version in versions
+    }
+
+
+def _is_installed(key: str, dist_infos: dict[str, dict[str, Path]]) -> bool:
+    """True only when the locked version is the sole ``dist-info`` for that name.
+
+    ``pip --target --upgrade`` replaces top-level folders by name, so an older install can leave
+    ``foo-A.dist-info`` beside ``foo-B.dist-info``; such a name must be reinstalled and cleaned.
+    """
+    name, _, version = key.partition("==")
+    return set(dist_infos.get(name, {})) == {version}
+
+
+def _remove_stale_dist_infos(package_root: Path, keys: Iterable[str]) -> None:
+    dist_infos = _dist_infos(package_root)
+    for key in keys:
+        name, _, version = key.partition("==")
+        for other, info in dist_infos.get(name, {}).items():
+            if other != version:
+                shutil.rmtree(info)
+
+
+def pip_install_locked(
+    python: Path,
+    requirements: Path,
+    target: Path,
+    *,
+    run: Callable[[list[str]], None],
+    upgrade: bool,
+) -> None:
+    run(
+        [
+            str(python),
+            "-I",
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-cache-dir",
+            "--no-deps",
+            "--require-hashes",
+            "--only-binary",
+            ":all:",
+            *(["--upgrade"] if upgrade else []),
+            "--target",
+            str(target),
+            "-r",
+            str(requirements),
+        ]
+    )
+
+
+def _run_pip(argv: list[str]) -> None:
+    subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _marker_payload(locks: list[Path]) -> dict[str, object]:
+    return {
+        "version": MARKER_VERSION,
+        "locks": {lock.stem: hashlib.sha256(lock.read_bytes()).hexdigest() for lock in locks},
+    }
+
+
+def _read_marker(marker: Path) -> object:
+    try:
+        return json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _add_to_path(package_root: Path) -> None:
+    if str(package_root) not in sys.path:
+        sys.path.insert(0, str(package_root))
+
 
 def activate_runtime(resources_root: Path, app_root: Path, *, python_executable: Path) -> None:
+    global _installer
     optional = resources_root / "runtime/optional"
     locks = sorted(optional.glob("*.lock.txt"))
     if not locks:
         return
     package_root = app_root / "runtime-packages"
     marker = package_root / ".installed.json"
-    if marker.is_file():
-        if str(package_root) not in sys.path:
-            sys.path.insert(0, str(package_root))
+    payload = _marker_payload(locks)
+    if marker.is_file() and _read_marker(marker) == payload:
+        _add_to_path(package_root)
         return
+    if package_root.is_dir():
+        _add_to_path(package_root)
     if not _lock.acquire(blocking=False):
         return
+
     def install() -> None:
         try:
             package_root.mkdir(parents=True, exist_ok=True)
+            dist_infos = _dist_infos(package_root)
+            missing: dict[str, str] = {}
             for lock in locks:
-                subprocess.run([str(python_executable), "-I", "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", "--require-hashes", "--upgrade", "--target", str(package_root), "-r", str(lock)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for key, block in lock_entries(lock.read_text(encoding="utf-8")).items():
+                    if not _is_installed(key, dist_infos):
+                        missing.setdefault(key, block)
+            if missing:
+                with tempfile.TemporaryDirectory(dir=app_root) as tmp:
+                    requirements = Path(tmp) / "missing.lock.txt"
+                    requirements.write_text("".join(missing.values()), encoding="utf-8")
+                    pip_install_locked(
+                        python_executable, requirements, package_root, run=_run_pip, upgrade=True
+                    )
+                _remove_stale_dist_infos(package_root, missing)
             marker_tmp = marker.with_suffix(".tmp")
-            marker_tmp.write_text(
-                json.dumps({"version": 1, "extras": [p.stem for p in locks]}) + "\n"
-            )
+            marker_tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
             marker_tmp.replace(marker)
+            _add_to_path(package_root)
+            importlib.invalidate_caches()
         except (OSError, subprocess.CalledProcessError):
             marker.unlink(missing_ok=True)
         finally:
             _lock.release()
-    threading.Thread(target=install, name="frameflow-optional-engines", daemon=True).start()
+
+    _installer = threading.Thread(target=install, name="frameflow-optional-engines", daemon=True)
+    _installer.start()

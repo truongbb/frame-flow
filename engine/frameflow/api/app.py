@@ -8,6 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, TypeAdapter
 from starlette.middleware.cors import CORSMiddleware
 
+from frameflow.ai.coordinator import start_ai_coordinator, stop_ai_coordinator
+from frameflow.ai.media_bridge import install_ai_media
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.api.context import AppContext
 from frameflow.api.errors import ErrorEnvelope, domain_error_handler, validation_error_handler
@@ -19,8 +21,6 @@ from frameflow.api.middleware import (
 )
 from frameflow.api.routes import register_routers
 from frameflow.api.routes.events import EventAuthenticatedMessage, JobEventMessage
-from frameflow.ai.coordinator import start_ai_coordinator, stop_ai_coordinator
-from frameflow.ai.media_bridge import install_ai_media
 from frameflow.config import SidecarSettings
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate

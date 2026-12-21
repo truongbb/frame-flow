@@ -282,12 +282,17 @@ def _resume_local_voice_with_reference(tx: Transaction, job: Job) -> Job | None:
     source = get_source_video(tx.conn, job.source_video_id)
     if not run or source is None or source.localization_settings is None:
         return None
-    settings = source.localization_settings
+    from frameflow.db.repositories.workflow import effective_voice_engine
+    from frameflow.domain.voice_engine import is_clone_adapter
+    from frameflow.media.localization.voice_engine import effective_localization_settings
+
+    settings = effective_localization_settings(tx.conn, source)
+    assert settings is not None
     previous = LocalizationSettings.model_validate(run["settings"])
     config = get_effective_provider_config(tx.conn, settings.voice.provider, ProviderRole.tts)
     frozen_config = run.get("voice_config")
-    if (config is None or config.adapter != "f5_local" or not isinstance(frozen_config, dict)
-            or frozen_config.get("adapter") != "f5_local"
+    if (config is None or not is_clone_adapter(config.adapter) or not isinstance(frozen_config, dict)
+            or not is_clone_adapter(frozen_config.get("adapter", ""))
             or previous.voice.reference_artifact_id is not None
             or settings.voice.reference_artifact_id is None
             or previous.translation_profile != settings.translation_profile
@@ -306,6 +311,8 @@ def _resume_local_voice_with_reference(tx: Transaction, job: Job) -> Job | None:
     if value is None:
         return None
     inp = LocalizationJobInput.model_validate(value)
+    if inp.voice_engine is not None and inp.voice_engine != effective_voice_engine(tx.conn, source.id):
+        return None
     replacement = create_tts_job(
         tx, source=source, segment_refs=None if inp.scope == "auto" else inp.segment_refs,
         next_job_id=job.next_job_id,

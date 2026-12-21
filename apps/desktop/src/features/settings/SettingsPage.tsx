@@ -21,7 +21,7 @@ export function SettingsPage() {
   const section = SECTIONS.some(([id]) => id === `settings-${requested}`) ? requested : "providers";
   const [visited, setVisited] = useState(() => new Set([section]));
   if (!visited.has(section)) setVisited(new Set(visited).add(section));
-  const sections = { workflow: <WorkflowSection />, "ai-connections": <AIConnectionsSection />, providers: <ProvidersSection />, cookies: <SourceCredentialsSection />, tools: <ToolsSection />, models: <ModelsSection />, pending: <PendingChargesSection />, about: <AboutSection /> };
+  const sections = { workflow: <WorkflowSection active={section === "workflow"} />, "ai-connections": <AIConnectionsSection />, providers: <ProvidersSection />, cookies: <SourceCredentialsSection />, tools: <ToolsSection />, models: <ModelsSection />, pending: <PendingChargesSection />, about: <AboutSection /> };
   return <>
     <div className="page-heading"><div><div className="eyebrow">MAKE IT YOURS</div><h1>Settings</h1>
       <p>Providers and spending, download access, local models and engine status for this computer.</p></div></div>

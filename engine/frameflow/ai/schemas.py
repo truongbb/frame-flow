@@ -11,4 +11,5 @@ class SpeechUtterance(BaseModel):
     spoken_text: str = Field(max_length=5000)
     start_ms: int = Field(ge=0)
     end_ms: int = Field(gt=0)
+    seed_variant: int = Field(default=0, ge=0, le=99)
     voice_enabled: bool

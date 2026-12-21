@@ -56,7 +56,7 @@ def _setup_definitions() -> list[dict]:
         ),
         _definition(
             "select_voice_reference",
-            "Use a library voice for this video's F5 TTS (copied into the project).",
+            "Use a library voice for this video's chosen voice engine (copied into the project).",
             {"asset_id": {"type": "string"}},
             ["asset_id"],
         ),
@@ -190,6 +190,7 @@ def _base_definitions() -> list[dict]:
                             "id": string,
                             "segment_ids": strings,
                             "spoken_text": string,
+                            "seed_variant": {"type": "integer", "minimum": 0, "maximum": 99},
                             "start_ms": timestamp,
                             "end_ms": timestamp,
                             "voice_enabled": {"type": "boolean"},
@@ -324,9 +325,14 @@ _DEFAULT_GOALS = {
 
 
 def initial_context(ctx, run: dict) -> list[dict]:
+    from frameflow.ai.runs import run_voice_engine
+
     mode = run.get("mode") or "manual_tab"
     return [
-        {"role": "system", "content": workflow_prompt(mode)},
+        {
+            "role": "system",
+            "content": workflow_prompt(mode, run_voice_engine(run, ctx.db.connection())),
+        },
         {
             "role": "user",
             "content": json.dumps(

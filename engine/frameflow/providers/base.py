@@ -83,6 +83,8 @@ class TTSRequest(DomainModel):
     text: str
     # Voice-cloning adapters only; resolved by the handler from the source's frozen settings.
     reference: ReferenceVoice | None = None
+    # Seed-aware clone engines only (ViZipVoice, VieNeu): re-seed variant added to the base seed.
+    seed_variant: Annotated[int, Field(ge=0, le=99)] = 0
 
 
 class TTSAudio(DomainModel):
