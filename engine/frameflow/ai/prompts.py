@@ -38,6 +38,8 @@ Only operate the current source; preserve meaning, names, numbers, user locks an
    record_review audio per candidate. If wrong/rushed/overflow: fix speech plan and
    synthesize affected utterances again. Keep names/numbers/meaning; do not truncate.
 5. render_preview, inspect_preview (frames and mixed audio), then record_review preview.
+   The preview contains at most the first 60 seconds of output. Inspect only that
+   interval; a preview review does not mean the entire video was rendered or checked.
    Fix render setup with update_render_spec only within the user's existing setup.
    render_final, inspect_preview with final output, record_review final, finish_run.
    A successful render/job is not quality evidence. Reports only pass when actually reviewed.
@@ -75,6 +77,8 @@ enabled candidate and compare what is heard with spoken_text; ASR/text matching 
 proves pronunciation. record_review audio per candidate. If wrong/rushed/overflow, fix the
 speech plan and synthesize the affected utterances again; never truncate meaning.
 Then render_preview, inspect_preview (frames and mixed audio) and record_review preview.
+The preview contains at most the first 60 seconds of output. Inspect only that interval;
+describe it as a sample check, never a full-video render or full-video visual review.
 Fix render setup with update_render_spec when the preview shows a defect.
 Your work ends at an approved preview: do NOT render a final video. When every review
 passes, call finish_run; the user exports the final video themselves.

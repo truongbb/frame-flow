@@ -283,46 +283,6 @@ export function EditorPage({
       </div>
       <section aria-label="Stage" className="editor-stage">
       <fieldset className="editor-lock" disabled={locked}>
-        <div className="section-actions">
-          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !!state.layoutConflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
-            if (startingVoice || voiceRunning) return;
-            setSaveError(null);
-            setStartingVoice(true);
-            void generateAllVoices(api, store, projectId, sourceId).then((result) => {
-              setVoiceJobId(result.job_id); notify("Vietsub saved. Voice generation queued.");
-            }).catch((e) => {
-              const fields = e instanceof ApiError
-                ? Object.entries(e.fieldErrors).map(([field, errors]) => `${field}: ${errors.join("; ")}`)
-                : [];
-              setSaveError([e instanceof Error ? e.message : "Could not generate voice", ...fields].join(" — "));
-            }).finally(() => setStartingVoice(false));
-          }}>{startingVoice ? "Starting voice…" : voiceRunning ? "Generating voice…" : "Generate voice"}</button>
-          <button
-            type="button"
-            className="button secondary"
-            title="Compare the original frame with the subtitle and overlay changes"
-            onClick={() => setMode(mode === "output" ? "source" : "output")}
-          >
-            {mode === "output" ? "Show source frame" : "Show output frame"}
-          </button>
-          {preview.dependencies.preview_render.artifact_id && (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() =>
-                setRenderedArtifactId(
-                  renderedArtifactId
-                    ? null
-                    : (preview.dependencies.preview_render.artifact_id ?? null),
-                )
-              }
-            >
-              {renderedArtifactId
-                ? "Edit approximation"
-                : "Play rendered preview"}
-            </button>
-          )}
-        </div>
         <div className="editor-video-frame"><VideoCanvas
           fillAvailableHeight
           ref={player}
@@ -350,6 +310,20 @@ export function EditorPage({
         store={store}
         projectId={projectId}
         sourceId={sourceId}
+        actions={<div className="section-actions">
+          {preview.dependencies.preview_render.artifact_id && <button type="button" className="button secondary" onClick={() => setRenderedArtifactId(renderedArtifactId ? null : (preview.dependencies.preview_render.artifact_id ?? null))}>
+            {renderedArtifactId ? "Edit approximation" : "Play rendered preview"}
+          </button>}
+          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !!state.layoutConflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
+            if (startingVoice || voiceRunning) return;
+            setSaveError(null); setStartingVoice(true);
+            void generateAllVoices(api, store, projectId, sourceId).then((result) => { setVoiceJobId(result.job_id); notify("Vietsub saved. Voice generation queued."); }).catch((e) => {
+              const fields = e instanceof ApiError ? Object.entries(e.fieldErrors).map(([field, errors]) => `${field}: ${errors.join("; ")}`) : [];
+              setSaveError([e instanceof Error ? e.message : "Could not generate voice", ...fields].join(" — "));
+            }).finally(() => setStartingVoice(false));
+          }}>{startingVoice ? "Starting voice…" : voiceRunning ? "Generating voice…" : "Generate voice"}</button>
+          <button type="button" className="button secondary" onClick={() => setMode(mode === "output" ? "source" : "output")}>{mode === "output" ? "Show source frame" : "Show output frame"}</button>
+        </div>}
       />
       </fieldset>
       </section>

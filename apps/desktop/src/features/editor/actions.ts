@@ -73,6 +73,16 @@ export async function renderPreview(
   );
 }
 
+/** Export the complete video directly from the saved editor state. */
+export async function exportFullVideo(
+  api: ApiLike, store: StoreApi<EditorStoreState>, projectId: string, sourceId: string,
+): Promise<S["RenderEnqueueResponse"]> {
+  const r = await saved(store);
+  return api.post(`/sources/${sourceId}/render`, {
+    expected_editor_revision: r.editorRevision, voice_artifact_ids: null,
+  }, { projectId });
+}
+
 /** Rebuilds the assembled track from existing segment audio after timing/enable edits. */
 export async function rebuildVoiceTrack(
   api: ApiLike,
