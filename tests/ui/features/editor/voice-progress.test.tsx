@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { EditorPage } from "@/features/editor/EditorPage";
 import { useSyncStore } from "@/features/jobs/sync-store";
@@ -9,6 +9,23 @@ import { fixtureEditorState, fixturePreview } from "./fixtures";
 
 vi.mock("@/features/editor/preview/VideoCanvas", () => ({ VideoCanvas: () => <div /> }));
 beforeEach(() => { useSyncStore.getState().reset(); localStorage.clear(); });
+
+it("groups video controls with preview and exports the full video without a preview gate", async () => {
+  const api = createMockApi()
+    .on("GET", "/sources/src-1", fx.sourceDetail({ jobs: [] }))
+    .on("GET", "/sources/src-1/editor", fixtureEditorState())
+    .on("GET", "/sources/src-1/preview", fixturePreview())
+    .on("POST", "/sources/src-1/render", { job_id: "final", snapshot_id: "snap", job_revision: 1 });
+  renderWithApi(<EditorPage api={api} projectId="proj-1" sourceId="src-1" events={{ subscribe: () => () => undefined }} />, api);
+  const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+  expect(actions.getByRole("button", { name: "Generate voice" })).toBeVisible();
+  expect(actions.getByRole("button", { name: "Show source frame" })).toBeVisible();
+  expect(actions.getByRole("button", { name: "Render preview" })).toBeVisible();
+  fireEvent.click(actions.getByRole("button", { name: "Export full video" }));
+  expect(await screen.findByText("Full video export queued.")).toBeVisible();
+  expect(api.calls.find((c) => c.method === "POST" && c.path === "/sources/src-1/render")?.body)
+    .toEqual({ expected_editor_revision: 4, voice_artifact_ids: null });
+});
 
 it("shows the voice review error and refreshes audio when a job snapshot ends without an event", async () => {
   const api = createMockApi()
