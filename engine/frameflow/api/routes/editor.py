@@ -29,6 +29,16 @@ from frameflow.services.editor.state import load_editor_state
 router = APIRouter(tags=["editor"])
 
 
+@router.post(
+    "/sources/{source_id}/subtitle-region/detect",
+    response_model=SubtitleRegionResponse, responses=ERROR_RESPONSES,
+)
+def detect_subtitle_region(source_id: str, project: ProjectDep, ctx: ContextDep) -> SubtitleRegionResponse:
+    from frameflow.services.editor.caption_detection import detect_caption_region
+
+    return detect_caption_region(ctx, project, source_id)
+
+
 @router.get("/sources/{source_id}/editor", response_model=EditorState, responses=ERROR_RESPONSES)
 def get_editor(source_id: str, project: ProjectDep, ctx: ContextDep) -> EditorState:
     return load_editor_state(ctx.db.connection(), project=project, source_id=source_id)

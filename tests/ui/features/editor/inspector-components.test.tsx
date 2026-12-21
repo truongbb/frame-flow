@@ -250,6 +250,8 @@ describe("recalculate subtitle region", () => {
       status: 404,
       code: "NOT_FOUND",
       message: "No caption positions were detected for this video.",
+    }).fail("POST", "/sources/src-x/subtitle-region/detect", {
+      status: 404, code: "NOT_FOUND", message: "Could not find visible captions in the sampled frames.",
     });
     render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId="src-x" onModeChange={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));

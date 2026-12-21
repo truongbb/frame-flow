@@ -47,14 +47,21 @@ export function OverlayInspector({
     setRegionError(null);
     setRegionNeedsOcr(false);
     try {
-      const found = await api.get<components["schemas"]["SubtitleRegionResponse"]>(
-        `/sources/${encodeURIComponent(sourceId)}/subtitle-region`,
-        { projectId },
-      );
+      let found: components["schemas"]["SubtitleRegionResponse"];
+      try {
+        found = await api.get<components["schemas"]["SubtitleRegionResponse"]>(
+          `/sources/${encodeURIComponent(sourceId)}/subtitle-region`, { projectId },
+        );
+      } catch (e) {
+        if (!(isApiError(e) && e.status === 404)) throw e;
+        found = await api.post<components["schemas"]["SubtitleRegionResponse"]>(
+          `/sources/${encodeURIComponent(sourceId)}/subtitle-region/detect`, {}, { projectId },
+        );
+      }
       store.getState().apply((d) => applySubtitleRegion(d, found.subtitle_box, found.keyframes));
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not recalculate the subtitle region.";
-      const needsOcr = isApiError(e) && e.status === 404 && /caption positions|OCR/i.test(message);
+        const needsOcr = isApiError(e) && e.status === 404 && /caption positions|visible captions|OCR/i.test(message);
       setRegionNeedsOcr(needsOcr);
       setRegionError(needsOcr
         ? "Chưa có dữ liệu vị trí chữ gốc. Chạy OCR để tìm vùng subtitle rồi quay lại tính lại."
