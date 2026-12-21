@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from threading import Event, Thread
 from typing import TYPE_CHECKING
 
 from frameflow.api.capabilities import CapabilityProbes
@@ -30,5 +31,7 @@ class AppContext:
     # M5: the single job worker and the app-data lock it runs under (None when not held).
     worker: JobWorker | None = None
     worker_lock: WorkerLock | None = None
+    worker_retry_stop: Event | None = None
+    worker_retry_thread: Thread | None = None
     # AI coordinator has its own lease/thread and never occupies the media worker.
     ai_coordinator: object | None = None

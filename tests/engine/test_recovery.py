@@ -52,6 +52,57 @@ def test_lock_cross_process(app_data_dir):
     assert child.returncode == 0
 
 
+def test_sidecar_takes_over_when_previous_worker_releases_lock(app_context, monkeypatch):
+    import threading
+    from dataclasses import replace
+
+    from frameflow.jobs import runtime
+
+    app_context.settings = replace(app_context.settings, run_job_worker=True)
+    previous = WorkerLock(app_context.settings.app_data_dir)
+    previous.acquire()
+    started = threading.Event()
+    recovered = threading.Event()
+    class Worker:
+        _thread = None
+        def __init__(self, *args, **kwargs): pass
+        def start(self):
+            assert recovered.is_set()
+            started.set()
+        def stop(self): pass
+    monkeypatch.setattr(runtime, "JobWorker", Worker)
+    monkeypatch.setattr(runtime, "recover_on_startup", lambda db: recovered.set())
+    monkeypatch.setattr(runtime.handlers, "RECOVERY_HOOKS", [])
+    try:
+        runtime.acquire_worker_and_recover_hook(app_context)
+        runtime.start_job_worker_hook(app_context)
+        assert app_context.worker is None
+        previous.release()
+        assert started.wait(4), "The sidecar never retried acquiring the worker lock"
+        assert app_context.worker_lock is not None
+    finally:
+        previous.release()
+        runtime.stop_job_worker_hook(app_context)
+
+
+def test_shutdown_cancels_pending_worker_takeover(app_context):
+    from dataclasses import replace
+
+    from frameflow.jobs import runtime
+
+    app_context.settings = replace(app_context.settings, run_job_worker=True)
+    previous = WorkerLock(app_context.settings.app_data_dir)
+    previous.acquire()
+    try:
+        runtime.start_job_worker_hook(app_context)
+        runtime.stop_job_worker_hook(app_context)
+        assert app_context.worker_retry_thread is None
+        assert app_context.worker is None
+        assert app_context.worker_lock is None
+    finally:
+        previous.release()
+
+
 def test_stop_retains_lock_until_blocking_handler_exits(
     app_context, app_db, project, make_source_video
 ):

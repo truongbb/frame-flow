@@ -1,6 +1,7 @@
 """Sidecar and CLI share lock ownership, recovery and worker lifecycle."""
 
 import logging
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -74,12 +75,49 @@ def acquire_worker_and_recover_hook(ctx: AppContext) -> None:
 
 
 def start_job_worker_hook(ctx: AppContext) -> None:
-    if ctx.settings.run_job_worker and ctx.worker_lock is not None:
+    if not ctx.settings.run_job_worker or ctx.worker is not None:
+        return
+    if ctx.worker_lock is not None:
         ctx.worker = JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
         ctx.worker.start()
+        return
+    if ctx.worker_retry_thread is not None:
+        return
+    stop = threading.Event()
+    ctx.worker_retry_stop = stop
+
+    def retry() -> None:
+        while not stop.wait(1):
+            try:
+                # Re-run recovery only after acquiring the single-owner lock.
+                acquire_worker_and_recover_hook(ctx)
+                if ctx.worker_lock is None:
+                    continue
+                if stop.is_set():
+                    ctx.worker_lock.release()
+                    ctx.worker_lock = None
+                    return
+                ctx.worker = JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
+                ctx.worker.start()
+                log.info("Worker acquired the queue after the previous owner exited")
+                return
+            except Exception:
+                log.exception("Worker takeover failed")
+
+    ctx.worker_retry_thread = threading.Thread(target=retry, name="frameflow-worker-takeover", daemon=True)
+    ctx.worker_retry_thread.start()
 
 
 def stop_job_worker_hook(ctx: AppContext) -> None:
+    if ctx.worker_retry_stop is not None:
+        ctx.worker_retry_stop.set()
+    if ctx.worker_retry_thread is not None:
+        ctx.worker_retry_thread.join(timeout=10)
+        if ctx.worker_retry_thread.is_alive():
+            log.error("Worker takeover did not stop; retaining worker lock")
+            return
+        ctx.worker_retry_thread = None
+        ctx.worker_retry_stop = None
     if ctx.worker is not None:
         if hasattr(ctx.worker, "stop"):
             ctx.worker.stop()
