@@ -61,7 +61,8 @@ export function OverlayInspector({
       store.getState().apply((d) => applySubtitleRegion(d, found.subtitle_box, found.keyframes));
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not recalculate the subtitle region.";
-        const needsOcr = isApiError(e) && e.status === 404 && /caption positions|visible captions|OCR/i.test(message);
+      const needsOcr = isApiError(e) && (e.status === 404 || e.status === 503)
+        && /caption positions|visible captions|OCR|ocr library/i.test(message);
       setRegionNeedsOcr(needsOcr);
       setRegionError(needsOcr
         ? "Chưa có dữ liệu vị trí chữ gốc. Chạy OCR để tìm vùng subtitle rồi quay lại tính lại."
