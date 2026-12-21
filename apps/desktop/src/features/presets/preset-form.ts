@@ -140,7 +140,7 @@ function readBytes(f: Blob): Promise<ArrayBuffer> {
     reader.readAsArrayBuffer(f);
   });
 }
-/** Reads a UTF-8 .txt transcript; refuses (never truncates) text over the 500-character limit. */
+/** Reads a UTF-8 .txt transcript and keeps the first 500 characters for the reference field. */
 export async function readTranscriptFile(f: File): Promise<{ text: string } | { error: string }> {
   if (!/\.txt$/i.test(f.name) && f.type !== "text/plain") return { error: "Choose a plain-text .txt file" };
   let raw: string;
@@ -148,6 +148,5 @@ export async function readTranscriptFile(f: File): Promise<{ text: string } | { 
   catch { return { error: "The transcript file must be UTF-8 text" }; }
   const text = raw.replace(/^\uFEFF/, "").trim();
   if (!text) return { error: "The transcript file is empty" };
-  if (text.length > MAX_REFERENCE_TRANSCRIPT) return { error: `The transcript file has ${text.length} characters; the limit is ${MAX_REFERENCE_TRANSCRIPT}. Shorten it and try again.` };
-  return { text };
+  return { text: text.slice(0, MAX_REFERENCE_TRANSCRIPT) };
 }

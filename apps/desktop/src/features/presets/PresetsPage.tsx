@@ -19,11 +19,14 @@ export function PresetsPage() {
     </div>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
     {!res.loading && presets.length === 0 && !res.error && <div className="empty-state"><h3>No presets yet</h3><p>Create one to reuse your settings across batches.</p></div>}
-    {presets.length > 0 && <div className="library"><ul className="project-list" aria-label="Presets">
-      {presets.map((p) => <li key={p.id} className="project-row">
-        <span className="project-name"><span className="folder-tile"><Icon name="layers" /></span><strong>{p.name}</strong></span>
-        <span className="project-path">Revision {p.revision} · Runs until: {AUTO_RUN_LABEL[p.auto_run_until]}</span>
-        <Link className="button secondary" to={paths.preset(p.id)} aria-label={`Edit ${p.name}`}>Edit</Link>
+    {presets.length > 0 && <div className="library"><ul className="preset-card-grid" aria-label="Presets">
+      {presets.map((p) => <li key={p.id}>
+        <Link className="preset-card" to={paths.preset(p.id)} aria-label={`Open preset ${p.name}`}>
+          <span className="preset-card-heading"><span className="folder-tile"><Icon name="layers" /></span><strong>{p.name}</strong></span>
+          <span className="preset-card-meta">Revision {p.revision}</span>
+          <span className="preset-card-meta">Runs until: {AUTO_RUN_LABEL[p.auto_run_until]}</span>
+          <span className="preset-card-open">Open preset <span aria-hidden="true">→</span></span>
+        </Link>
       </li>)}
     </ul></div>}
   </>;

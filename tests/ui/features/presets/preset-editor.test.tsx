@@ -146,7 +146,9 @@ describe("preset editor", () => {
   });
   it("lists presets with revision and auto-run", async () => {
     renderApp({ route: "/presets", api: createMockApi().on("GET", "/presets", [fx.preset({ revision: 5, auto_run_until: "voiced" })]) });
-    expect(await screen.findByText("Revision 5 · Runs until: Voice")).toBeVisible();
+    expect(await screen.findByText("Revision 5")).toBeVisible();
+    expect(screen.getByText("Runs until: Voice")).toBeVisible();
+    expect(screen.getByRole("link", { name: /Open preset/ })).toHaveClass("preset-card");
     expect(screen.getByRole("link", { name: "New preset" })).toHaveAttribute("href", "/presets/new");
   });
 });
@@ -268,15 +270,14 @@ describe("new preset reference voice", () => {
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
-  it("loads the transcript from a UTF-8 .txt file and refuses one over 500 characters", async () => {
+  it("loads the transcript from a UTF-8 .txt file and keeps the first 500 characters", async () => {
     const { user } = renderApp({ route: "/presets/new", api: newPresetApi() });
     await pickF5(user);
     const loader = screen.getByLabelText("Load transcript from .txt");
     await user.upload(loader, new File(["\uFEFFXin chào các bạn\n"], "script.txt", { type: "text/plain" }));
     await waitFor(() => expect(screen.getByLabelText("Reference transcript")).toHaveValue("Xin chào các bạn"));
-    await user.upload(loader, new File(["a".repeat(501)], "long.txt", { type: "text/plain" }));
-    expect(await screen.findByText(/has 501 characters; the limit is 500/)).toBeVisible();
-    expect(screen.getByLabelText("Reference transcript")).toHaveValue("Xin chào các bạn");
+    await user.upload(loader, new File(["a".repeat(3107)], "long.txt", { type: "text/plain" }));
+    await waitFor(() => expect(screen.getByLabelText("Reference transcript")).toHaveValue("a".repeat(500)));
   });
 });
 

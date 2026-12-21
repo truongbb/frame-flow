@@ -121,6 +121,7 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
     <textarea id={`${id}-text`} aria-describedby={`${id}-count`} className="form-input" value={draft.transcript} maxLength={MAX_REFERENCE_TRANSCRIPT} disabled={locked}
       onChange={(e) => update({ transcript: e.target.value })} />
     <p id={`${id}-count`} className="char-count">{draft.transcript.length} / {MAX_REFERENCE_TRANSCRIPT} characters maximum</p>
+    <p className="field-help">File TXT dài sẽ lấy {MAX_REFERENCE_TRANSCRIPT} ký tự đầu. Bạn có thể sửa nội dung trước khi lưu.</p>
     {!presetId && <p className="field-help">The reference voice is uploaded and selected when you save the preset.</p>}
     <div className="reference-voice-actions">
       {presetId && <button type="button" className="button secondary small" disabled={locked} onClick={() => void upload()}>{busy ? "Uploading…" : "Upload reference voice"}</button>}
