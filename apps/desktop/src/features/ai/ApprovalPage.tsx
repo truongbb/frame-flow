@@ -7,6 +7,7 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useMediaUrl } from "@/lib/media-url";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { getSource } from "@/features/sources/api";
+import { useJob } from "@/features/jobs/sync-context";
 import { continueAIRun, getAIRunSummary, listAIRuns, renderFinal } from "./ai-api";
 import "./ai-run.css";
 
@@ -33,11 +34,15 @@ export function ApprovalPage({ api, projectId, sourceId }: { api: ApiLike; proje
   const previewUrl = useMediaUrl(projectId, preview.data?.dependencies.preview_render.artifact_id ?? null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [renderJobId, setRenderJobId] = useState<string | null>(null);
+  const renderJob = useJob(renderJobId);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const running = source.data?.workflow_status === "ai_running";
-  const blocked = running || runActive;
-  const polling = running || !!runs.data?.runs.some((r) =>
+  const renderPending = !!renderJobId && (!renderJob || !["completed", "failed", "cancelled"].includes(renderJob.state));
+  const sourceJobPending = !!source.data?.jobs.some((j) => ["render", "preview_render", "tts"].includes(j.kind) && ["created", "queued", "running"].includes(j.state));
+  const blocked = running || runActive || renderPending || sourceJobPending;
+  const polling = running || renderPending || sourceJobPending || !!runs.data?.runs.some((r) =>
     ["queued", "running", "waiting_media", "waiting_job"].includes(r.state));
   const reloadSource = source.reload;
   const reloadRuns = runs.reload;
@@ -70,7 +75,8 @@ export function ApprovalPage({ api, projectId, sourceId }: { api: ApiLike; proje
   const finalRender = () => void act(async () => {
     const detail = source.data;
     if (!detail) throw new Error("Source is not loaded");
-    await renderFinal(api, projectId, sourceId, detail.source.editor_revision);
+    const result = await renderFinal(api, projectId, sourceId, detail.source.editor_revision);
+    setRenderJobId(result.job_id);
     return "Đã xếp hàng render final.";
   });
   const continueRun = (e: FormEvent) => {
@@ -93,9 +99,14 @@ export function ApprovalPage({ api, projectId, sourceId }: { api: ApiLike; proje
   const reviews = summary.data?.reviews ?? [];
   return <section className="ai-approval" aria-labelledby={heading}>
     <h2 id={heading}>Duyệt kết quả AI</h2>
-    {previewUrl
-      ? <video data-testid="approval-preview" src={previewUrl} controls />
-      : <p className="muted">Chưa có bản preview đã render.</p>}
+    <div className="ai-approval-grid">
+      <div className="ai-approval-preview">
+        <h3>Preview video</h3>
+        {previewUrl
+          ? <video data-testid="approval-preview" src={previewUrl} controls />
+          : <p className="muted">Chưa có bản preview đã render.</p>}
+      </div>
+      <div className="ai-approval-details">
     <div className="ai-approval-summary">
       <h3>Tóm tắt của AI</h3>
       {last ? <>
@@ -126,7 +137,10 @@ export function ApprovalPage({ api, projectId, sourceId }: { api: ApiLike; proje
       <label htmlFor={noteId}>Ghi chú cho AI</label>
       <textarea id={noteId} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
       <button type="submit" className="button secondary" disabled={busy || blocked}>Yêu cầu AI sửa tiếp</button>
-      {blocked && <p className="muted">Lần chạy AI hiện tại cần được tiếp tục hoặc hủy trước (mở tab AI Workflow trong <Link to={paths.editor(projectId, sourceId)}>Editor</Link>).</p>}
+      {(running || runActive) && <p className="muted">Lần chạy AI hiện tại cần được tiếp tục hoặc hủy trước (mở tab AI Workflow trong <Link to={paths.editor(projectId, sourceId)}>Editor</Link>).</p>}
+      {(renderPending || sourceJobPending) && <p role="status">Video đang được xử lý. Bạn có thể xem preview hiện có trong lúc chờ.</p>}
     </form>
+      </div>
+    </div>
   </section>;
 }

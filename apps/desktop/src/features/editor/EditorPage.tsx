@@ -134,9 +134,6 @@ export function EditorPage({
   }, [store, sourceId, trackedVoiceId, voiceState]);
   const [follow, setFollow] = useState(false);
   const [mode, setMode] = useState<StageMode>("output");
-  const [renderedArtifactId, setRenderedArtifactId] = useState<string | null>(
-    null,
-  );
   const player = useRef<VideoCanvasHandle>(null);
   useEffect(() => {
     const off = store.subscribe(setState);
@@ -289,10 +286,10 @@ export function EditorPage({
           projectId={projectId}
           manifest={preview}
           draft={draft}
-          ass={renderedArtifactId ? null : ass.ass}
+          ass={ass.ass}
           geometry={ass.geometry ?? preview.geometry}
           mode={mode}
-          renderedArtifactId={renderedArtifactId}
+          renderedArtifactId={null}
           selectedOverlayId={state.selection.overlayId}
           onSelectOverlay={(overlayId) =>
             store.getState().select({ overlayId })
@@ -310,11 +307,12 @@ export function EditorPage({
         store={store}
         projectId={projectId}
         sourceId={sourceId}
-        actions={<div className="section-actions">
-          {preview.dependencies.preview_render.artifact_id && <button type="button" className="button secondary" onClick={() => setRenderedArtifactId(renderedArtifactId ? null : (preview.dependencies.preview_render.artifact_id ?? null))}>
-            {renderedArtifactId ? "Edit approximation" : "Play rendered preview"}
-          </button>}
-          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !!state.layoutConflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
+        externalBusy={startingVoice || voiceRunning || !!source.data?.jobs.some((j) => ["render", "preview_render", "tts"].includes(j.kind) && ["created", "queued", "running"].includes(j.state))}
+        actions={(videoActionsDisabled) => <div className="section-actions">
+          <button type="button" className="button secondary" disabled={videoActionsDisabled} onClick={() => setMode(mode === "output" ? "source" : "output")}>
+            {mode === "output" ? "Show original frame" : "Show edited frame"}
+          </button>
+          <button type="button" className="button primary" disabled={videoActionsDisabled || startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !!state.layoutConflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
             if (startingVoice || voiceRunning) return;
             setSaveError(null); setStartingVoice(true);
             void generateAllVoices(api, store, projectId, sourceId).then((result) => { setVoiceJobId(result.job_id); notify("Vietsub saved. Voice generation queued."); }).catch((e) => {
@@ -322,7 +320,6 @@ export function EditorPage({
               setSaveError([e instanceof Error ? e.message : "Could not generate voice", ...fields].join(" — "));
             }).finally(() => setStartingVoice(false));
           }}>{startingVoice ? "Starting voice…" : voiceRunning ? "Generating voice…" : "Generate voice"}</button>
-          <button type="button" className="button secondary" onClick={() => setMode(mode === "output" ? "source" : "output")}>{mode === "output" ? "Show source frame" : "Show output frame"}</button>
         </div>}
       />
       </fieldset>
