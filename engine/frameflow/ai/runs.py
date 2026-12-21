@@ -407,6 +407,7 @@ def resume_run(
         run = _scoped(tx.conn, project_id, run_id)
         if run["state"] not in {"waiting_auth", "waiting_quota", "waiting_review"}:
             raise InvalidStateTransition("This AI run is not paused")
+        retry_model = run["step"] == "request_unknown" and body and body.retry_model_request
         if body and body.expected_editor_revision is not None:
             source = _source(tx.conn, project_id, run["source_id"])
             if source.editor_revision != body.expected_editor_revision:
@@ -416,7 +417,11 @@ def resume_run(
                     current_active_extraction_id=source.active_extraction_id,
                 )
             if source.editor_revision != run["expected_editor_revision"]:
-                if run["state"] != "waiting_review" or run["step"] in {"request_unknown", "tool_unknown"}:
+                if (
+                    run["state"] != "waiting_review"
+                    or run["step"] == "tool_unknown"
+                    or (run["step"] == "request_unknown" and not retry_model)
+                ):
                     raise RevisionConflict(
                         "The editor changed during the AI run",
                         current_revision=source.editor_revision,
@@ -428,7 +433,6 @@ def resume_run(
                 )
                 run["expected_editor_revision"] = source.editor_revision
         check_pins(tx, run)
-        retry_model = run["step"] == "request_unknown" and body and body.retry_model_request
         if run["step"] == "tool_unknown" or (run["step"] == "request_unknown" and not retry_model):
             raise InvalidStateTransition(
                 "The previous operation has an unknown outcome. Cancel this run to start again."

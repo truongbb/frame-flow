@@ -522,10 +522,33 @@ def test_resume_cannot_shrink_budget_or_extend_unknown_outcome(
     )
     with pytest.raises(InvalidStateTransition, match="unknown outcome"):
         runs.resume_run(ctx, project.id, view.id, AIRunResume(max_turns=40))
-    ctx.db.connection().execute("UPDATE ai_runs SET step='review_required' WHERE id=?", (view.id,))
+    source = source_with_active_set[0]
+    ctx.db.connection().execute(
+        "UPDATE source_videos SET editor_revision=editor_revision+1 WHERE id=?", (source.id,)
+    )
+    current_revision = ctx.db.connection().execute(
+        "SELECT editor_revision FROM source_videos WHERE id=?", (source.id,)
+    ).fetchone()[0]
+    resumed = runs.resume_run(
+        ctx,
+        project.id,
+        view.id,
+        AIRunResume(
+            max_turns=40,
+            max_repairs=5,
+            request_timeout_s=300,
+            retry_model_request=True,
+            expected_editor_revision=current_revision,
+        ),
+    )
+    assert resumed.state == "queued"
+    assert runs._scoped(ctx.db.connection(), project.id, view.id)["expected_editor_revision"] == current_revision
+    ctx.db.connection().execute(
+        "UPDATE ai_runs SET state='waiting_review',step='review_required' WHERE id=?", (view.id,)
+    )
     with pytest.raises(InvalidStateTransition, match="decrease"):
         runs.resume_run(ctx, project.id, view.id, AIRunResume(max_turns=10))
-    assert runs.get_run(ctx, project.id, view.id).max_turns == 20
+    assert runs.get_run(ctx, project.id, view.id).max_turns == 40
 
 
 def test_evidence_guard_detects_regrouped_frames_with_few_new_samples():
