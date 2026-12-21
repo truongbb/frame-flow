@@ -124,7 +124,9 @@ def test_batch_delete_is_project_scoped(api_client, make_batch, make_project):
     assert result.status_code == 404
 
 
+@pytest.mark.parametrize("owned_directory", ["assets", ".frameflow/ai"])
 def test_delete_refuses_symlinked_parent_and_rolls_back(
+    owned_directory,
     api_client,
     project,
     project_root,
@@ -135,14 +137,17 @@ def test_delete_refuses_symlinked_parent_and_rolls_back(
 ):
     source = make_source_video()
     audio = make_artifact(
-        kind="voice", rel_path="assets/voice.wav", content=b"audio", source_video_id=source.id
+        kind="voice",
+        rel_path=f"{owned_directory}/voice.wav",
+        content=b"audio",
+        source_video_id=source.id,
     )
     external = tmp_path / "outside"
     external.mkdir()
     (external / "voice.wav").write_bytes(b"keep")
     (project_root / audio.path).unlink()
-    (project_root / "assets").rmdir()
-    (project_root / "assets").symlink_to(external, target_is_directory=True)
+    (project_root / owned_directory).rmdir()
+    (project_root / owned_directory).symlink_to(external, target_is_directory=True)
     result = api_client.delete(f"/projects/{project.id}?delete_files=true")
     assert result.status_code == 403, result.text
     assert (external / "voice.wav").read_bytes() == b"keep"
@@ -151,6 +156,19 @@ def test_delete_refuses_symlinked_parent_and_rolls_back(
         .execute("SELECT 1 FROM source_videos WHERE id=?", (source.id,))
         .fetchone()
     )
+
+
+@pytest.mark.parametrize("rel_path", [".frameflow/private.json", ".frameflow/ai-backup/file.json"])
+def test_delete_still_refuses_unowned_hidden_paths(
+    rel_path, api_client, project, project_root, make_artifact, app_db
+):
+    artifact = make_artifact(kind="extraction", rel_path=rel_path, content=b"keep")
+    result = api_client.delete(f"/projects/{project.id}?delete_files=true")
+    assert result.status_code == 403, result.text
+    assert (project_root / artifact.path).read_bytes() == b"keep"
+    assert app_db.connection().execute(
+        "SELECT 1 FROM artifacts WHERE id=?", (artifact.id,)
+    ).fetchone()
 
 
 def test_database_failure_keeps_all_files_and_rolls_back_cleanup_journal(
@@ -275,3 +293,37 @@ def test_project_delete_removes_ai_run_evidence(
         .execute("SELECT 1 FROM projects WHERE id=?", (project.id,))
         .fetchone()
     )
+
+
+@pytest.mark.parametrize("workspace_kind", ["project", "batch"])
+def test_delete_removes_hidden_frameflow_ai_evidence(
+    workspace_kind,
+    api_client,
+    project,
+    project_root,
+    project_headers,
+    make_batch,
+    make_source_video,
+    make_artifact,
+    app_db,
+):
+    batch = make_batch()
+    source = make_source_video(batch_id=batch.id)
+    evidence = make_artifact(
+        kind="extraction",
+        rel_path=f".frameflow/ai/{source.id}/extraction.json",
+        content=b"{}",
+        source_video_id=source.id,
+    )
+    unrelated = project_root / ".frameflow/notes.txt"
+    unrelated.write_text("keep")
+    route = f"/projects/{project.id}" if workspace_kind == "project" else f"/batches/{batch.id}"
+    result = api_client.delete(f"{route}?delete_files=true", headers=project_headers)
+    assert result.status_code == 200, result.text
+    assert not result.json()["cleanup_pending"]
+    assert not (project_root / evidence.path).exists()
+    assert unrelated.read_text() == "keep"
+    assert not app_db.connection().execute(
+        "SELECT 1 FROM batches WHERE id=?", (batch.id,)
+    ).fetchone()
+    assert not list(app_db.connection().execute("PRAGMA foreign_key_check"))
