@@ -191,6 +191,35 @@ def test_project_scope_concurrency_and_connection_pin(run_context, source_with_a
     assert create(source).id != view.id
 
 
+def test_resume_after_saved_setup_adopts_explicit_current_revision(
+    run_context, source_with_active_set, project
+):
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    conn = ctx.db.connection()
+    conn.execute("UPDATE ai_runs SET state='waiting_review', step='review_required' WHERE id=?", (view.id,))
+    conn.execute("UPDATE source_videos SET editor_revision=editor_revision+1 WHERE id=?", (source.id,))
+    before = dict(conn.execute("SELECT * FROM ai_runs WHERE id=?", (view.id,)).fetchone())
+    revision = source.editor_revision + 1
+    with pytest.raises(RevisionConflict):
+        runs.resume_run(ctx, project.id, view.id)
+    with pytest.raises(RevisionConflict):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(expected_editor_revision=revision - 1))
+    resumed = runs.resume_run(ctx, project.id, view.id, AIRunResume(expected_editor_revision=revision))
+    after = dict(conn.execute("SELECT * FROM ai_runs WHERE id=?", (view.id,)).fetchone())
+    assert resumed.state == "queued" and resumed.id == view.id
+    assert after["expected_editor_revision"] == revision
+    assert after["turn_count"] == before["turn_count"]
+    assert after["changes"] == before["changes"]
+    conn.execute("UPDATE ai_runs SET state='waiting_review', step='review_required' WHERE id=?", (view.id,))
+    conn.execute("UPDATE ai_connections SET revision=revision+1")
+    with pytest.raises(RevisionConflict, match="connection changed"):
+        runs.resume_run(ctx, project.id, view.id, AIRunResume(expected_editor_revision=revision))
+
+
 def test_media_job_does_not_block_coordinator(run_context, source_with_active_set, project):
     from frameflow.db.repositories.jobs import insert_job
     from frameflow.domain.job import Job

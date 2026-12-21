@@ -428,6 +428,12 @@ export function EditorPage({
           sourceId={sourceId}
           editorRevision={draft.expected_editor_revision}
           draftBlocked={isDirty(draft) || state.saving || !!state.conflict || !!state.layoutConflict || state.serverAhead || !!state.unsupportedStash}
+          draftBlockReason={state.saving ? "Saving editor changes…" :
+            state.conflict || state.layoutConflict || state.serverAhead || state.unsupportedStash
+              ? "Your editor draft differs from the saved video. Resolve the editor conflict before resuming; your draft is kept."
+              : "Subtitle approvals and other editor changes have not been saved yet. Save them here to enable Resume run."}
+          onSaveDraft={!state.saving && !state.conflict && !state.layoutConflict && !state.serverAhead && !state.unsupportedStash && isDirty(draft) ? save : undefined}
+          onReviewDraft={() => selectTab("subtitles")}
           onSourceChange={refreshResources}
         />
       </div>}

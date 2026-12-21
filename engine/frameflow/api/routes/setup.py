@@ -22,6 +22,7 @@ from frameflow.api.schemas.setup import (
 )
 from frameflow.db.repositories.batches import get_batch_for_project
 from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.db.repositories.workflow import effective_voice_engine
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, PathOutsideProject
 from frameflow.media.tools import resolve_ffmpeg_tools
@@ -141,6 +142,7 @@ def post_voice_reference(
                 stored.transcript,
                 stored.size_bytes,
             ),
+            provider=effective_voice_engine(ctx.db.connection(), source_id).value,
         )
     except BaseException:
         stored.path.unlink(missing_ok=True)
@@ -163,5 +165,6 @@ def delete_voice_reference(
         source_id=source_id,
         expected_editor_revision=expected_editor_revision,
         reference=None,
+        provider=effective_voice_engine(ctx.db.connection(), source_id).value,
     )
     return VoiceReferenceResponse(editor_revision=revision, localization_settings=settings)

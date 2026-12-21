@@ -138,10 +138,23 @@ describe("video setup by workflow mode", () => {
     const { user } = renderApp({ route: ROUTE, api });
     await user.selectOptions(await screen.findByLabelText("Chọn giọng từ thư viện"), "demo");
     await waitFor(() => expect(screen.getByLabelText("What the clip says")).toHaveValue("Mẫu trong thư viện"));
+    expect(screen.getByLabelText("Chọn giọng từ thư viện")).toHaveValue("demo");
     expect(screen.getByLabelText("Nghe giọng mẫu mới")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lưu giọng mẫu" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Bắt đầu" })).toBeDisabled();
     expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+  it("restores the selected library voice after reopening Setup", async () => {
+    const api = withCloneVoice(modeApi({ mode: "ai_auto", effective: "ai_auto" }));
+    const editor = fixtureEditorState({ source_id: "s1", project_id: "p1" });
+    editor.localization_settings = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice,
+      provider: "f5", reference_artifact_id: "project-copy", reference_sha256: "a".repeat(64), reference_text: "Mẫu trong thư viện" } };
+    api.on("GET", "/sources/s1/editor", editor)
+      .on("GET", "/presets", [fx.preset({ id: "demo", name: "Demo", voice: { provider: "f5", model: "default", voice_id: "default", reference_asset_id: "asset-1" } })])
+      .on("GET", "/presets/demo/assets", [{ id: "asset-1", kind: "voice_reference", sha256: "a".repeat(64), transcript: "Mẫu trong thư viện", needs_replacement: false }]);
+    renderApp({ route: ROUTE, api });
+    const select = await screen.findByLabelText("Chọn giọng từ thư viện");
+    await waitFor(() => expect(select).toHaveValue("demo"));
   });
   it("shows the engine picker in AI review mode inside the Giọng group", async () => {
     const api = withCloneVoice(modeApi({ mode: "ai_review", effective: "ai_review", box: BOX }));

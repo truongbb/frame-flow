@@ -1350,6 +1350,8 @@ export interface components {
         };
         /** AIRunResume */
         AIRunResume: {
+            /** Expected Editor Revision */
+            expected_editor_revision?: number | null;
             /** Max Repairs */
             max_repairs?: number | null;
             /** Max Turns */

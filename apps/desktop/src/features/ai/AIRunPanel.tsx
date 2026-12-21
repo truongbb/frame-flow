@@ -79,13 +79,16 @@ function ReviewGuidance({ run, projectId, sourceId }: { run: AIRun; projectId: s
 }
 
 export function AIRunPanel({
-  api, projectId, sourceId, editorRevision, draftBlocked, onSourceChange,
+  api, projectId, sourceId, editorRevision, draftBlocked, onSourceChange, draftBlockReason, onSaveDraft, onReviewDraft,
 }: {
   api: ApiLike;
   projectId: string;
   sourceId: string;
   editorRevision: number;
   draftBlocked: boolean;
+  draftBlockReason?: string;
+  onSaveDraft?(): void;
+  onReviewDraft?(): void;
   onSourceChange(): void;
 }) {
   const heading = useId();
@@ -198,7 +201,13 @@ export function AIRunPanel({
     <ErrorBanner error={pollError} onDismiss={() => setPollError(null)} />
     <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
     {(runs.loading || connections.loading) && <p role="status">Loading AI workflow…</p>}
-    {draftBlocked && <p role="status">Save your editor changes and resolve any source conflict to start or resume a run.</p>}
+    {draftBlocked && <div className="ai-review-guidance" role="status">
+      <p>{draftBlockReason ?? "Save your editor changes and resolve any source conflict to start or resume a run."}</p>
+      <div className="section-actions">
+        {onSaveDraft && <button type="button" className="button primary small" disabled={busy} onClick={onSaveDraft}>Save editor changes</button>}
+        {onReviewDraft && <button type="button" className="button secondary small" disabled={busy} onClick={onReviewDraft}>Review editor changes</button>}
+      </div>
+    </div>}
     {!active && runs.data && connections.data && (connection ? <form onSubmit={start}>
       <label className="field"><span className="form-label">AI connection</span>
         <select className="form-input" value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
@@ -269,6 +278,7 @@ export function AIRunPanel({
           {PAUSED.has(run.state) && <button type="button" className="button primary small" disabled={busy || draftBlocked || !canResume} onClick={() =>
             void mutate(() => changeAIRun(api, projectId, run.id, "resume", {
               max_turns: resumeLimit, max_repairs: resumeRepair, request_timeout_s: resumeTimeout,
+              expected_editor_revision: editorRevision,
               ...(run.step === "request_unknown" && { retry_model_request: retryModel }),
             }))
           }>Resume run</button>}

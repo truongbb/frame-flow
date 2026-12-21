@@ -305,13 +305,14 @@ function ReferenceAudio({ file }: { file: File }) {
   }, [file]);
   return <audio ref={ref} controls aria-label="Nghe giọng mẫu mới" />;
 }
-function VoicePanel({ projectId, settings, onChange, providers, engineField, busy, locked, pending, onPending, onClear, onSaveReference, libraryPresets, onSelectLibrary }: {
+function VoicePanel({ projectId, settings, onChange, providers, engineField, busy, locked, pending, onPending, onClear, onSaveReference, libraryPresets, onSelectLibrary, selectedLibraryId }: {
   projectId: string; settings: LocalizationSettings | null; onChange(s: LocalizationSettings): void; providers: ProviderSettingsView[] | null;
   /** Per-video engine picker; replaces the provider select for clone voices. */
   engineField: ReactNode;
   busy: boolean; locked: boolean; pending: PendingReference; onPending(p: PendingReference): void; onClear(): void;
   onSaveReference?: () => void;
   libraryPresets?: Preset[] | null;
+  selectedLibraryId?: string | null;
   onSelectLibrary?: (presetId: string) => void;
 }) {
   const voice = settings?.voice;
@@ -335,7 +336,7 @@ function VoicePanel({ projectId, settings, onChange, providers, engineField, bus
       {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}</select>}</Field>}
     <h3 className="subheading">Reference voice</h3>
     {localVoice && <p className="field-help">Giọng mẫu được lưu cho video và dùng chung khi đổi F5, ViZipVoice hoặc VieNeu-TTS. Bạn có thể nghe và thay mẫu ở đây.</p>}
-    {onSelectLibrary && <Field label="Chọn giọng từ thư viện">{(fid) => <select id={fid} className="form-input" value="" disabled={busy || !libraryPresets}
+    {onSelectLibrary && <Field label="Chọn giọng từ thư viện">{(fid) => <select id={fid} className="form-input" value={selectedLibraryId ?? ""} disabled={busy || !libraryPresets}
       onChange={(e) => { if (e.target.value) onSelectLibrary(e.target.value); }}>
       <option value="">Chọn audio mẫu đã lưu…</option>
       {libraryPresets?.filter((p) => p.voice?.reference_asset_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -453,6 +454,17 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
   const [startDialog, setStartDialog] = useState(false);
   const inFlight = useRef(false);
   const [pendingReference, setPendingReference] = useState<PendingReference>({ file: null, transcript: "" });
+  const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(null);
+  const savedVoice = data.data?.editor.localization_settings?.voice;
+  const libraryMatch = useResource(async () => {
+    if (!savedVoice?.reference_sha256 || !savedVoice.reference_artifact_id) return null;
+    const matches = await Promise.all((presets.data ?? []).filter((p) => p.voice?.reference_asset_id).map(async (preset) => {
+      const assets = await listPresetAssets(api, preset.id).catch(() => []);
+      return assets.some((a) => a.id === preset.voice?.reference_asset_id && a.kind === "voice_reference"
+        && a.sha256 === savedVoice.reference_sha256 && a.transcript === savedVoice.reference_text) ? preset.id : null;
+    }));
+    return matches.find((id) => id !== null) ?? null;
+  }, [api, presets.data, savedVoice?.reference_sha256, savedVoice?.reference_artifact_id, savedVoice?.reference_text]);
 
   const loaded = data.data ?? null;
   const currentJob = loaded?.detail.current_job;
@@ -578,6 +590,7 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
     if (!asset?.transcript || asset.needs_replacement) throw new Error("Giọng mẫu này cần thay. Mở Presets để cập nhật audio 3–15 giây và lời nói.");
     const blob = await fetchPresetAssetBlob(api, presetId, assetId);
     setPendingReference({ file: new File([blob], `${preset.name}.wav`, { type: blob.type || "audio/wav" }), transcript: asset.transcript });
+    setSelectedLibraryId(presetId);
   });
   // The engine that will actually voice this video, for the readiness text.
   const appliedEngine = engineChoice ?? settingsEngine ?? detail.effective_voice_engine;
@@ -615,7 +628,7 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
       aiEngine={aiAuto ? <VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null}
         engineField={engineField} busy={busy} locked={false} pending={pendingReference} onPending={setPendingReference}
         onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear} onSaveReference={() => void saveReference()}
-        libraryPresets={presets.data ?? null} onSelectLibrary={(id) => void selectLibraryReference(id)} /> : null}
+        libraryPresets={presets.data ?? null} selectedLibraryId={selectedLibraryId ?? libraryMatch.data} onSelectLibrary={(id) => void selectLibraryReference(id)} /> : null}
       aiChosen={aiAuto ? <AIChosenSettings draft={draft} detail={detail} busy={busy} onSwitch={() => void changeMode("ai_review")} /> : null}
       statusLabel={aiRunning ? SETUP_STATUS_LABEL.processing : SETUP_STATUS_LABEL[detail.setup_status]}
       conflict={conflict ? <div className="warn-banner" role="alert"><span>This video was changed elsewhere. Reload to continue (your unsaved changes are discarded).</span>
@@ -631,7 +644,7 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
       retryAction={retryable && detail.review.job_id && detail.review.job_state ? <JobActions projectId={project.id} jobId={detail.review.job_id} state={detail.review.job_state} errorCode={detail.review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN") ? "PROVIDER_OUTCOME_UNKNOWN" : detail.current_job?.error_code} onChanged={() => void data.reload()} /> : null}
       voicePanel={<VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null} engineField={engineField} busy={busy}
         locked={draftDirty} pending={pendingReference} onPending={setPendingReference} onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear}
-        libraryPresets={presets.data ?? null} onSelectLibrary={(id) => void selectLibraryReference(id)} />}
+        libraryPresets={presets.data ?? null} selectedLibraryId={selectedLibraryId ?? libraryMatch.data} onSelectLibrary={(id) => void selectLibraryReference(id)} />}
       presetMenu={<PresetMenu presets={presets.data ?? null} busy={busy}
         onApply={(p) => setDraft(applyPreset(draft, p))} onSaveAs={(n) => void saveAsPreset(n)} />}
     />}

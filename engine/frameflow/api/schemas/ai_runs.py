@@ -34,6 +34,7 @@ class AIRunResume(BaseModel):
     max_repairs: int | None = Field(default=None, ge=0, le=10, strict=True)
     request_timeout_s: int | None = Field(default=None, ge=1, le=300, strict=True)
     retry_model_request: bool = Field(default=False, strict=True)
+    expected_editor_revision: int | None = Field(default=None, ge=0, strict=True)
 
 
 class AIRunView(BaseModel):

@@ -407,6 +407,26 @@ def resume_run(
         run = _scoped(tx.conn, project_id, run_id)
         if run["state"] not in {"waiting_auth", "waiting_quota", "waiting_review"}:
             raise InvalidStateTransition("This AI run is not paused")
+        if body and body.expected_editor_revision is not None:
+            source = _source(tx.conn, project_id, run["source_id"])
+            if source.editor_revision != body.expected_editor_revision:
+                raise RevisionConflict(
+                    "The editor revision supplied for resume is no longer current",
+                    current_revision=source.editor_revision,
+                    current_active_extraction_id=source.active_extraction_id,
+                )
+            if source.editor_revision != run["expected_editor_revision"]:
+                if run["state"] != "waiting_review" or run["step"] in {"request_unknown", "tool_unknown"}:
+                    raise RevisionConflict(
+                        "The editor changed during the AI run",
+                        current_revision=source.editor_revision,
+                        current_active_extraction_id=source.active_extraction_id,
+                    )
+                tx.conn.execute(
+                    "UPDATE ai_runs SET expected_editor_revision=?, updated_at=? WHERE id=?",
+                    (source.editor_revision, tx.now_iso, run_id),
+                )
+                run["expected_editor_revision"] = source.editor_revision
         check_pins(tx, run)
         retry_model = run["step"] == "request_unknown" and body and body.retry_model_request
         if run["step"] == "tool_unknown" or (run["step"] == "request_unknown" and not retry_model):

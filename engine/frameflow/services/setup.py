@@ -219,6 +219,7 @@ def set_source_voice_reference(
     source_id: str,
     expected_editor_revision: int,
     reference: tuple[str, str, str, str, int] | None,
+    provider: str | None = None,
 ) -> tuple[int, LocalizationSettings]:
     """Freeze (or clear) the source's own reference voice under the editor-revision CAS.
 
@@ -235,7 +236,9 @@ def set_source_voice_reference(
                 current_revision=source.editor_revision,
                 current_active_extraction_id=source.active_extraction_id,
             )
-        return freeze_source_voice_reference(tx, source, project_id=project_id, reference=reference)
+        return freeze_source_voice_reference(
+            tx, source, project_id=project_id, reference=reference, provider=provider
+        )
 
 
 def freeze_source_voice_reference(

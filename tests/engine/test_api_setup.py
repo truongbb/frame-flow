@@ -473,6 +473,27 @@ def test_source_voice_reference_upload_and_clear(client, project_headers, make_d
     assert cleared.json()["localization_settings"]["voice"]["reference_artifact_id"] is None
 
 
+def test_source_voice_reference_uses_the_selected_video_engine(
+    client, project_headers, make_downloaded, app_db
+):
+    src = make_downloaded()
+    selected = client.put(
+        f"/sources/{src.id}/voice-engine",
+        json={"voice_engine": "vieneu"},
+        headers=project_headers,
+    )
+    assert selected.status_code == 200, selected.text
+    revision = get_source_video(app_db.connection(), src.id).editor_revision
+    uploaded = client.post(
+        f"/sources/{src.id}/voice-reference",
+        data={"expected_editor_revision": str(revision), "transcript": TRANSCRIPT},
+        files={"file": ("ref.wav", wav_bytes(4.0), "audio/wav")},
+        headers=project_headers,
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["localization_settings"]["voice"]["provider"] == "vieneu"
+
+
 def test_advanced_extraction_edit_bumps_the_batch_revision(
     client, project_headers, make_downloaded, make_batch
 ):

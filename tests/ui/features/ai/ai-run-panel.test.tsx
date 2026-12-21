@@ -92,6 +92,32 @@ it("extends an exhausted run in place when resuming", async () => {
   expect(api.calls.filter((c) => c.method === "POST" && c.path === sourceRuns)).toHaveLength(0);
 });
 
+it("can save pending subtitle approvals from AI Workflow before resuming with the saved revision", async () => {
+  const before = fixtureEditorState();
+  const saved = fixtureEditorState({ editor_revision: 15 });
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [paused] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("GET", "/sources/src-1", fx.sourceDetail({ jobs: [] }))
+    .on("GET", "/sources/src-1/editor", before)
+    .on("GET", "/sources/src-1/preview", fixturePreview(before))
+    .on("PUT", "/sources/src-1/editor", () => {
+      api.on("GET", "/sources/src-1/editor", saved).on("GET", "/sources/src-1/preview", fixturePreview(saved));
+      return { state: saved, id_map: {} };
+    })
+    .on("POST", `${runPath}/resume`, aiRun({ state: "queued" }));
+  const { user } = renderWithApi(<EditorPage api={api} projectId="proj-1" sourceId="src-1" events={{ subscribe: () => () => undefined }} />, api);
+  await user.click(await screen.findByRole("button", { name: /Approve all/ }));
+  await user.click(screen.getByRole("tab", { name: "AI Workflow" }));
+  expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save editor changes" }));
+  const resume = await screen.findByRole("button", { name: "Resume run" });
+  await vi.waitFor(() => expect(resume).toBeEnabled());
+  await user.click(resume);
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)?.body).toMatchObject({ expected_editor_revision: 15 });
+});
+
 it("explains what the review checkpoint needs when subtitles were already approved", async () => {
   const api = createMockApi()
     .on("GET", AI_CONNECTIONS, { connections: [connection()] })

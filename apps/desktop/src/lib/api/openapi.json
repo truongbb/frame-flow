@@ -615,6 +615,18 @@
       "AIRunResume": {
         "additionalProperties": false,
         "properties": {
+          "expected_editor_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Editor Revision"
+          },
           "max_repairs": {
             "anyOf": [
               {
