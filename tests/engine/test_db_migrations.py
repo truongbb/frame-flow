@@ -109,7 +109,7 @@ def test_v7_rebuild_keeps_populated_v6_rows_and_foreign_keys(tmp_path):
     assert migrate(db, target=6) == 6
     conn = db.connection()
     ids = _populate_v6(conn)
-    assert migrate(db) == SCHEMA_VERSION == 7
+    assert migrate(db, target=7) == 7
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     asset = conn.execute("SELECT kind, transcript FROM preset_assets").fetchone()

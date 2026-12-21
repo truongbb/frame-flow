@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -25,7 +26,54 @@ COMMON_ARGS = (
     "--no-warnings",
     "--no-progress",
     "--no-cache-dir",
+    "--no-color",
+    "--socket-timeout",
+    "20",
 )
+
+PROGRESS_PREFIX = "frameflow-progress:"
+
+
+def _bytes(value: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return ""
+
+
+def report_download_progress(ctx: JobContext, line: str) -> None:
+    if not line.startswith(PROGRESS_PREFIX):
+        return
+    try:
+        data = json.loads(line[len(PROGRESS_PREFIX) :])
+        if not isinstance(data, dict):
+            return
+
+        def number(key: str) -> float:
+            n = data.get(key)
+            return (
+                float(n)
+                if not isinstance(n, bool)
+                and isinstance(n, (int, float))
+                and math.isfinite(n)
+                and n > 0
+                else 0
+            )
+
+        downloaded = number("downloaded_bytes")
+        total = number("total_bytes") or number("total_bytes_estimate")
+        speed, eta = number("speed"), number("eta")
+        message = f"Downloading · {_bytes(downloaded)}"
+        if total:
+            message += f" / {_bytes(total)}"
+        if speed:
+            message += f" · {_bytes(speed)}/s"
+        if eta:
+            message += f" · {int(eta)}s remaining"
+        ctx.progress(0.15 + 0.55 * min(downloaded / total, 1) if total else 0.15, message)
+    except (ValueError, TypeError, OverflowError):
+        return  # Ignore ordinary stdout and malformed progress, never expose URLs/cookies.
 
 
 def _sha256(path: Path) -> str:
@@ -52,6 +100,7 @@ class YtDlpAdapter:
     """One platform behind yt-dlp; subclasses add site-specific flags."""
 
     extra_args: Sequence[str] = ("--no-plugin-dirs",)
+    format_selector = "bv*+ba/b"
 
     def __init__(
         self,
@@ -71,7 +120,13 @@ class YtDlpAdapter:
         return ["--cookies", str(cookies.path)] if cookies is not None else []
 
     def _run(
-        self, ctx: JobContext, args: list[str], ref: SourceReference, *, timeout_s: float | None
+        self,
+        ctx: JobContext,
+        args: list[str],
+        ref: SourceReference,
+        *,
+        timeout_s: float | None,
+        on_output_line: Callable[[str], None] | None = None,
     ) -> str:
         install = self.tool.require_active(ctx.db.connection())
         with self.credentials.temporary_cookie_file(self.platform) as cookies:
@@ -84,7 +139,7 @@ class YtDlpAdapter:
                 "--",
                 ref.source_ref,
             )
-            cp = ctx.run_subprocess(argv, timeout_s=timeout_s)
+            cp = ctx.run_subprocess(argv, timeout_s=timeout_s, on_output_line=on_output_line)
             stderr = cp.stderr.decode("utf-8", "replace")
             # Scrub this invocation's cookie values (every length) before any reporting.
             safe_stderr = cookies.redact(stderr) if cookies is not None else stderr
@@ -136,9 +191,17 @@ class YtDlpAdapter:
         stdout = self._run(
             ctx,
             [
+                "--progress",
+                "--newline",
+                "--progress-delta",
+                "1",
+                "--progress-template",
+                f"download:{PROGRESS_PREFIX}%(progress)j",
+                "--concurrent-fragments",
+                "4",
                 "--no-mtime",
                 "-f",
-                "bv*+ba/b",
+                self.format_selector,
                 "--merge-output-format",
                 "mp4/mkv",
                 "--ffmpeg-location",
@@ -150,6 +213,7 @@ class YtDlpAdapter:
             ],
             ref,
             timeout_s=None,
+            on_output_line=lambda line: report_download_progress(ctx, line),
         )
         lines = [line.strip() for line in stdout.splitlines() if line.strip()]
         bad = SourceFailureError(

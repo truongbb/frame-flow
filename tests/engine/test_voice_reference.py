@@ -90,6 +90,20 @@ def test_upload_validation(api_client, app_data_dir, data, transcript, field):
     assert not any((app_data_dir / "presets" / preset["id"] / "assets").glob("*.wav"))
 
 
+def test_upload_accepts_fast_vietnamese_reference_without_guessing_word_rate(api_client):
+    preset = _preset(api_client)
+    transcript = (
+        "Mình tin chắc là đến 90% anh em, đều thích ăn món đậu nưa, nhưng mọi người có biết "
+        "nó được làm ra thế nào không? Chính là từ mấy cái củ đang nằm trong chậu của Nhị Oa nè. "
+        "Hôm nay chúng ta cùng nhau chiến món đậu nưa tê cay nha. Chỗ khoai nưa này mình đã gọt "
+        "vỏ hết rồi, giờ thì đem cắt thành hạt lựu thôi. Ai cũng bảo không mang găng tay là "
+        "ngứa điên người luôn"
+    )
+    r = _upload(api_client, preset["id"], wav_bytes(13.82), transcript=transcript)
+    assert r.status_code == 201, r.text
+    assert r.json()["transcript"] == transcript
+
+
 def test_watermark_upload_rejects_a_transcript(api_client):
     preset = _preset(api_client)
     r = _upload(api_client, preset["id"], png_bytes(), kind="watermark", ext="png")

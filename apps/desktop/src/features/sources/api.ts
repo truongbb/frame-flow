@@ -2,21 +2,35 @@ import type { ApiLike } from "@/lib/api/api-like";
 import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
   StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
-  StartReadyRequest, StartReadyResponse, VoiceReferenceResponse,
+  StartReadyRequest, StartReadyResponse, VoiceReferenceResponse, BatchPage,
+  SourceLogs,
 } from "@/lib/api/types";
 import type { ExtractionFormValue } from "./extraction-form";
 
 const enc = encodeURIComponent;
-/** GET /projects/{id}/sources?[cursor=…&]limit=50[&batch_id=…]; limit default 50 (owner range 1..200). */
-export function listSources(api: ApiLike, projectId: string, opts?: { cursor?: string | null; limit?: number; batchId?: string }): Promise<SourcePage> {
+export interface PageQuery { offset: number; limit: number; search?: string; status?: string | null }
+/** GET /projects/{id}/batches with numbered paging; `total` counts the filter. */
+export function listBatches(api: ApiLike, projectId: string, opts: PageQuery): Promise<BatchPage> {
+  const q = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset) });
+  if (opts.search?.trim()) q.set("search", opts.search.trim());
+  if (opts.status) q.set("status", opts.status);
+  return api.get<BatchPage>(`/projects/${enc(projectId)}/batches?${q}`, { projectId });
+}
+/** GET /projects/{id}/sources; numbered paging with `offset`, or cursor paging when it is omitted. */
+export function listSources(api: ApiLike, projectId: string, opts?: { cursor?: string | null; offset?: number; limit?: number; batchId?: string; search?: string }): Promise<SourcePage> {
   const q = new URLSearchParams();
-  if (opts?.cursor) q.set("cursor", opts.cursor);
+  if (opts?.offset !== undefined) q.set("offset", String(opts.offset));
+  else if (opts?.cursor) q.set("cursor", opts.cursor);
   q.set("limit", String(opts?.limit ?? 50));
   if (opts?.batchId) q.set("batch_id", opts.batchId);
+  if (opts?.search?.trim()) q.set("search", opts.search.trim());
   return api.get<SourcePage>(`/projects/${enc(projectId)}/sources?${q.toString()}`, { projectId });
 }
 export function getSource(api: ApiLike, projectId: string, sourceId: string): Promise<SourceDetail> {
   return api.get<SourceDetail>(`/sources/${enc(sourceId)}`, { projectId });
+}
+export function getSourceLogs(api: ApiLike, projectId: string, sourceId: string): Promise<SourceLogs> {
+  return api.get<SourceLogs>(`/sources/${enc(sourceId)}/logs`, { projectId });
 }
 
 /** POST /projects/{projectId}/batches with the project header. */

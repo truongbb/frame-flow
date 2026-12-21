@@ -362,6 +362,13 @@ def test_source_detail_pending_extraction_for_no_content(
         and body["pending_extraction"]["status"] == "no_content"
     )
     assert body["source"]["active_extraction_id"] is None
+    assert body["pending_extraction_id"] == ext.id
+    items = client.get(
+        f"/projects/{downloaded_source.project_id}/sources", headers=project_headers
+    ).json()["items"]
+    item = next(row for row in items if row["source"]["id"] == downloaded_source.id)
+    assert item["pending_extraction_id"] == ext.id
+    assert "pending_extraction" not in item
 
 
 def test_source_detail_pending_extraction_null_cases(

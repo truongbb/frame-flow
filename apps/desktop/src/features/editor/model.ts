@@ -373,9 +373,11 @@ export function mergeSegments(
   const parents = positions.map((p) => d.segments[p]);
   const translated = parents
     .map((s) => s.translated_text)
-    .filter((t): t is string => t !== null);
+    .filter((t): t is string => t !== null)
+    .filter((t, i, values) => i === 0 || t.trim() !== values[i - 1].trim());
   const part: TextPart = {
-    source_text: parents.map((s) => s.source_text).join(""),
+    source_text: parents.map((s) => s.source_text)
+      .filter((t, i, values) => i === 0 || t.trim() !== values[i - 1].trim()).join(""),
     translated_text: translated.length ? translated.join(" ") : null,
   };
   const id = nextId(d);

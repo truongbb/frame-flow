@@ -117,7 +117,9 @@ impl SidecarConfig {
             command,
             app_data,
             allowed_origins,
-            startup_timeout: Duration::from_secs(30),
+            // The bundled PBS runtime may spend tens of seconds importing its
+            // provider SDKs on a cold launch before it emits FRAMEFLOW_READY.
+            startup_timeout: Duration::from_secs(60),
             environment: Vec::new(),
             env_remove: Vec::new(),
         })
@@ -157,7 +159,9 @@ impl SidecarConfig {
                 "http://tauri.localhost".into(),
                 "https://tauri.localhost".into(),
             ],
-            startup_timeout: Duration::from_secs(30),
+            // Keep the installed app tolerant of a cold Python import while
+            // still failing promptly on a genuinely unavailable sidecar.
+            startup_timeout: Duration::from_secs(60),
             environment,
             env_remove: [
                 "PYTHONPATH",

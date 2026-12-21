@@ -217,6 +217,14 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
         list_unresolved_provider_requests,
     )
 
+    resumed = tx.conn.execute(
+        "SELECT replacement_job_id FROM job_resumptions WHERE failed_job_id=?", (job_id,)
+    ).fetchone()
+    if resumed:
+        replacement = _job(tx, resumed[0])
+        if replacement.state in (JobState.queued, JobState.running, JobState.completed):
+            return replacement
+        return retry_job(tx, replacement.id, acknowledge_possible_charge=acknowledge_possible_charge)
     j = _job(tx, job_id)
     if j.state not in (JobState.failed, JobState.cancelled, JobState.waiting_review):
         raise InvalidStateTransition("Job cannot be retried in its current state")
@@ -226,6 +234,9 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
         raise AcknowledgementRequired("Provider may already have charged for this request")
     if unresolved:
         acknowledge_provider_requests(tx, [p.id for p in unresolved])
+    fresh_voice = _resume_local_voice_with_reference(tx, j)
+    if fresh_voice is not None:
+        return fresh_voice
     return _save(
         tx,
         j.model_copy(
@@ -243,3 +254,59 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
         ),
         message="Retry queued",
     )
+
+
+def _resume_local_voice_with_reference(tx: Transaction, job: Job) -> Job | None:
+    """A saved reference replaces a failed local TTS run, keeping earlier pipeline outputs.
+
+    Frozen inputs stay immutable. This special recovery applies only when F5 originally
+    failed without a reference; normal retries retain their existing snapshot and billing rules.
+    """
+    if job.kind != JobKind.tts or job.error_code != "TTS_LOCAL_FAILED" or not job.source_video_id:
+        return None
+    from frameflow.db.repositories.job_inputs import get_job_input
+    from frameflow.db.repositories.localization import (
+        get_effective_provider_config,
+        get_localization_run,
+    )
+    from frameflow.domain.localization import LocalizationJobInput, ProviderRole
+    from frameflow.domain.preset import LocalizationSettings
+    from frameflow.media.localization.jobs import create_tts_job
+
+    run = get_localization_run(tx.conn, job.id)
+    source = get_source_video(tx.conn, job.source_video_id)
+    if not run or source is None or source.localization_settings is None:
+        return None
+    settings = source.localization_settings
+    previous = LocalizationSettings.model_validate(run["settings"])
+    config = get_effective_provider_config(tx.conn, settings.voice.provider, ProviderRole.tts)
+    frozen_config = run.get("voice_config")
+    if (config is None or config.adapter != "f5_local" or not isinstance(frozen_config, dict)
+            or frozen_config.get("adapter") != "f5_local"
+            or previous.voice.reference_artifact_id is not None
+            or settings.voice.reference_artifact_id is None
+            or previous.translation_profile != settings.translation_profile
+            or run.get("active_extraction_id") != source.active_extraction_id):
+        return None
+    # Do not branch a second active pipeline from an old error card.
+    active = tx.conn.execute(
+        "SELECT id FROM jobs WHERE source_video_id=? AND state IN ('queued','running') LIMIT 1",
+        (source.id,),
+    ).fetchone()
+    if active:
+        raise InvalidStateTransition("This video is already processing. Wait for its current step.")
+    if job.next_job_id and _job(tx, job.next_job_id).state != JobState.created:
+        raise InvalidStateTransition("The next pipeline step has already started")
+    value = get_job_input(tx.conn, job.id)
+    if value is None:
+        return None
+    inp = LocalizationJobInput.model_validate(value)
+    replacement = create_tts_job(
+        tx, source=source, segment_refs=None if inp.scope == "auto" else inp.segment_refs,
+        next_job_id=job.next_job_id,
+    )
+    tx.conn.execute(
+        "INSERT INTO job_resumptions(failed_job_id,replacement_job_id,created_at) VALUES(?,?,?)",
+        (job.id, replacement.id, tx.now_iso),
+    )
+    return enqueue_job(tx, replacement.id)

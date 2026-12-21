@@ -1,0 +1,169 @@
+/*
+ * FrameFlow colour tokens. Every colour in the app's CSS resolves to one of these.
+ * Light is the base; dark applies when the OS is dark (unless the user forced light)
+ * or when the user forced dark. The choice is stored by `lib/theme.ts`.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f6f5f9;
+  --canvas: var(--bg);
+  --surface: #ffffff;
+  --surface-2: #faf9fc;
+  --surface-3: #f1eef6;
+  --border: #e7e3ee;
+  --border-strong: #d8d1e3;
+
+  --text-strong: #221d2c;
+  --text: #2e2938;
+  --text-body: #4a4457;
+  --muted-strong: #625b70;
+  --muted: #7d768a;
+  --faint: #a39cae;
+
+  --accent: #6e5da3;
+  --accent-strong: #554585;
+  --accent-solid: #6e5da3;
+  --accent-solid-hover: #5f4f92;
+  --accent-tint: #f2eff8;
+  --accent-tint-strong: #e8e2f3;
+  --accent-border: #ded6ec;
+  --accent-border-strong: #c3b7da;
+  --on-accent: #ffffff;
+
+  --ok: #3e7a4e;
+  --ok-bg: #ebf4ee;
+  --ok-border: #cfe3d4;
+  --danger: #a8433b;
+  --danger-bg: #fbefee;
+  --danger-border: #f0d6d2;
+  --warn: #8a6514;
+  --warn-bg: #fbf4e3;
+  --warn-border: #eedcae;
+  --info: #2f6db0;
+  --info-bg: #eaf2fb;
+  --info-border: #cfe0f3;
+
+  --media-bg: #17151f;
+  --shadow-rgb: 36 28 52;
+  --scrollbar: #cdc6d8;
+  --selection: #ded6ec;
+  --sage: var(--ok-bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121118;
+    --surface: #1a1922;
+    --surface-2: #1f1e28;
+    --surface-3: #272533;
+    --border: #2e2b39;
+    --border-strong: #3d394a;
+
+    --text-strong: #f3f1f7;
+    --text: #e6e3ec;
+    --text-body: #ccc7d6;
+    --muted-strong: #aea8bb;
+    --muted: #918a9e;
+    --faint: #6d677a;
+
+    --accent: #ab9de3;
+    --accent-strong: #c6bcf0;
+    --accent-solid: #6f5eb5;
+    --accent-solid-hover: #7d6cc4;
+    --accent-tint: #252135;
+    --accent-tint-strong: #2e2842;
+    --accent-border: #3b3456;
+    --accent-border-strong: #51477a;
+    --on-accent: #ffffff;
+
+    --ok: #82c695;
+    --ok-bg: #17261c;
+    --ok-border: #2a4632;
+    --danger: #f0938a;
+    --danger-bg: #2d1a1a;
+    --danger-border: #4d2b29;
+    --warn: #e2b95e;
+    --warn-bg: #2a2214;
+    --warn-border: #4a3b1d;
+    --info: #86b7ec;
+    --info-bg: #15212e;
+    --info-border: #26405a;
+
+    --media-bg: #0c0b10;
+    --shadow-rgb: 0 0 0;
+    --scrollbar: #3d394a;
+    --selection: #3b3456;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121118;
+  --surface: #1a1922;
+  --surface-2: #1f1e28;
+  --surface-3: #272533;
+  --border: #2e2b39;
+  --border-strong: #3d394a;
+
+  --text-strong: #f3f1f7;
+  --text: #e6e3ec;
+  --text-body: #ccc7d6;
+  --muted-strong: #aea8bb;
+  --muted: #918a9e;
+  --faint: #6d677a;
+
+  --accent: #ab9de3;
+  --accent-strong: #c6bcf0;
+  --accent-solid: #6f5eb5;
+  --accent-solid-hover: #7d6cc4;
+  --accent-tint: #252135;
+  --accent-tint-strong: #2e2842;
+  --accent-border: #3b3456;
+  --accent-border-strong: #51477a;
+  --on-accent: #ffffff;
+
+  --ok: #82c695;
+  --ok-bg: #17261c;
+  --ok-border: #2a4632;
+  --danger: #f0938a;
+  --danger-bg: #2d1a1a;
+  --danger-border: #4d2b29;
+  --warn: #e2b95e;
+  --warn-bg: #2a2214;
+  --warn-border: #4a3b1d;
+  --info: #86b7ec;
+  --info-bg: #15212e;
+  --info-border: #26405a;
+
+  --media-bg: #0c0b10;
+  --shadow-rgb: 0 0 0;
+  --scrollbar: #3d394a;
+  --selection: #3b3456;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--text-strong);
+}
+
+* {
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+/* Theme switches recolour everything at once; avoid a slow cross-fade of every transition. */
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
+}

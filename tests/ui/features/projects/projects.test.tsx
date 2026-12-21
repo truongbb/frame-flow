@@ -23,6 +23,33 @@ describe("projects", () => {
     expect(within(recent).getByRole("link", { name: "Open Beta" })).toHaveAttribute("href", "/projects/p2");
     await waitFor(() => expect(recentProjectIds()).toEqual(["p2"]));
   });
+  it("keeps recent projects while switching from a filtered activity result to the full library", async () => {
+    recordRecentProject("p1", "2026-12-11T09:00:00.000Z");
+    recordRecentProject("p2", "2026-12-11T08:00:00.000Z");
+    const alpha = fx.project({ id: "p1", name: "Alpha" });
+    const beta = fx.project({ id: "p2", name: "Beta" });
+    const api = createMockApi().on("GET", "/projects?activity=downloading", [alpha]);
+    const all = api.defer("GET", "/projects");
+    const { user } = renderApp({ route: "/?view=downloading", api });
+    expect(await screen.findByRole("link", { name: "Open Alpha" })).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Projects" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/projects")).toBe(true));
+    expect(recentProjectIds()).toEqual(["p1", "p2"]);
+    await act(async () => { all.resolve([alpha, beta]); });
+    expect(await screen.findByRole("link", { name: "Open Beta" })).toBeVisible();
+    expect(recentProjectIds()).toEqual(["p1", "p2"]);
+  });
+  it("refreshes active projects after a job finishes and shows an activity-specific empty state", async () => {
+    const api = createMockApi().on("GET", "/projects?activity=downloading", [fx.project()]);
+    const { events } = renderApp({ route: "/?view=downloading", api });
+    expect(await screen.findByRole("link", { name: "Open Alpha" })).toBeVisible();
+    await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+    api.on("GET", "/projects?activity=downloading", []);
+    act(() => events.sockets[0].emit({ project_id: "p1", source_video_id: "s1", batch_id: "b1", job_id: "download-finished", job_revision: 3, state: "completed", step: "Completed", progress: 1 }));
+    expect(await screen.findByRole("heading", { name: "No active downloads" })).toBeVisible();
+    expect(screen.queryByText("Start with a place", { exact: false })).toBeNull();
+    expect(api.calls.filter((c) => c.path === "/projects?activity=downloading").length).toBeGreaterThan(1);
+  });
   it("creates a project from the chosen folder and opens it", async () => {
     const created = fx.project({ id: "p9", name: "Kênh 1", root_path: "/Users/x/Dự án" });
     const api = createMockApi().on("GET", "/projects", []).on("POST", "/projects", created).on("GET", "/projects/p9", created)

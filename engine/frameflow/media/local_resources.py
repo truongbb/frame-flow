@@ -8,24 +8,109 @@ while that holder is inside inference. A resident model is also released after
 
 ``LocalResourcePolicy`` crosses the daemon boundary (R2-6): before any heavy in-process load it
 asks Ollama to unload every model it reports loaded; before any Ollama call it releases the
-resident in-process model. Both directions are best effort: a failure never fails the job.
+resident in-process model. Unload requests are best effort. F5 and new Ollama calls separately
+require available RAM, storage and swap headroom; a failed resource probe refuses inference.
 """
 
 from __future__ import annotations
 
 import gc
 import logging
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import psutil
+
+from frameflow.errors import FrameFlowError, LocalProviderUnavailable, TtsLocalOom
 
 log = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from frameflow.jobs.handlers import JobContext
+
+
+@dataclass
+class _JobResources:
+    ctx: JobContext
+    remaining_wait_s: float = 15 * 60
+
+
+_job_resources: ContextVar[_JobResources | None] = ContextVar("job_resources", default=None)
+
+
+def resource_progress(message: str) -> None:
+    state = _job_resources.get()
+    if state is not None:
+        state.ctx.progress(float(getattr(state.ctx, "last_work_fraction", 0.0)), message)
+
+
+def resource_recovery_enabled() -> bool:
+    return _job_resources.get() is not None
+
+
+@contextmanager
+def job_resource_scope(ctx: JobContext) -> Iterator[None]:
+    """Drop job-owned models before the worker publishes completion/starts its successor."""
+    token = _job_resources.set(_JobResources(ctx))
+    try:
+        yield
+    finally:
+        try:
+            if str(ctx.job.kind) in {"extract", "separate", "translate", "tts", "render", "preview_render"}:
+                policy = local_resources()
+                if policy.lease.resident is not None:
+                    resource_progress("Finalizing · Releasing model memory")
+                    policy.lease.release()
+                gc.collect()
+                empty_device_cache()
+        finally:
+            _job_resources.reset(token)
+
 DEFAULT_IDLE_S = 600.0
+GIB = 1024**3
+MIN_TTS_LOAD_AVAILABLE_BYTES = 2 * GIB
+MIN_TTS_INFERENCE_AVAILABLE_BYTES = int(0.75 * GIB)
+MIN_TTS_FREE_DISK_BYTES = 8 * GIB
+MAX_TTS_SWAP_FRACTION = 0.85
+
+
+@dataclass(frozen=True)
+class ResourceSnapshot:
+    total_memory_bytes: int
+    available_memory_bytes: int
+    swap_total_bytes: int
+    swap_used_bytes: int
+    free_disk_bytes: int
+    memory_pressure: str | None = None
+    dynamic_swap: bool = False
+
+
+def probe_system_resources(path: Path | None = None) -> ResourceSnapshot:
+    """Read OS counters without importing torch, allocating tensors or exercising memory."""
+    memory = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    disk = shutil.disk_usage(path or Path.home())
+    pressure = None
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                capture_output=True, text=True, timeout=1, check=True,
+            )
+            pressure = {1: "normal", 2: "warning", 4: "critical"}.get(int(result.stdout.strip()))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return ResourceSnapshot(memory.total, memory.available, swap.total, swap.used, disk.free,
+                            pressure, sys.platform == "darwin")
 
 
 def empty_device_cache() -> None:
@@ -86,12 +171,11 @@ class HeavyModelLease:
         *,
         before_load: Callable[[], None] | None = None,
         close: Callable[[object], None] | None = None,
+        evict_on_error: bool = False,
     ) -> Iterator[T]:
         """Borrow the resident model ``name``, loading it (and evicting another) if needed."""
         with self._cond:
-            while self._exclusive or (
-                self._holder is not None and self._holder.name != name and self._holder.in_use > 0
-            ):
+            while self._exclusive or (self._holder is not None and self._holder.in_use > 0):
                 self._cond.wait()
             if self._holder is not None and self._holder.name != name:
                 self._drop_locked()
@@ -102,12 +186,18 @@ class HeavyModelLease:
                 self._holder = _Holder(name, value, close)
             holder = self._holder
             holder.in_use += 1
+        failed = False
         try:
             yield holder.value  # type: ignore[misc]  # the holder stores what load() returned
+        except BaseException:
+            failed = True
+            raise
         finally:
             with self._cond:
                 holder.in_use -= 1
                 holder.last_used = self._clock()
+                if failed and evict_on_error and self._holder is holder:
+                    self._drop_locked()
                 self._cond.notify_all()
             self._schedule_idle_release()
 
@@ -178,28 +268,124 @@ class HeavyModelLease:
 
 class LocalResourcePolicy:
     def __init__(
-        self, lease: HeavyModelLease, *, ollama_unload: Callable[[], None] | None = None
+        self,
+        lease: HeavyModelLease,
+        *,
+        ollama_unload: Callable[[], None] | None = None,
+        resource_probe: Callable[[Path | None], ResourceSnapshot] = probe_system_resources,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.lease = lease
         self.ollama_unload = ollama_unload
+        self.resource_probe = resource_probe
+        self.monotonic = monotonic
+
+    def wait_for_capacity(self, check: Callable[[], ResourceSnapshot], *, timeout_s: float = 900) -> ResourceSnapshot:
+        """Cancellable resource admission; all waits of one job share a 15-minute budget."""
+        state = _job_resources.get()
+        if state is None:
+            return check()
+        start = self.monotonic()
+        deadline = start + min(timeout_s, state.remaining_wait_s)
+        waited = False
+        try:
+            while True:
+                state.ctx.cancel.raise_if_cancelled()
+                try:
+                    snapshot = check()
+                except (TtsLocalOom, LocalProviderUnavailable) as exc:
+                    remaining = deadline - self.monotonic()
+                    if remaining <= 0:
+                        raise type(exc)("Initialization timed out after waiting up to 15 minutes for system resources. Completed voice segments are kept; retry when more memory is available.") from None
+                    waited = True
+                    resource_progress(f"Initializing · Waiting for system resources ({int(self.monotonic() - start)}s / 15 min)")
+                    state.ctx.cancel.wait(min(2.0, remaining))
+                    continue
+                return snapshot
+        finally:
+            if waited:
+                state.remaining_wait_s = max(0, state.remaining_wait_s - (self.monotonic() - start))
+
+    def _require_capacity(
+        self,
+        path: Path,
+        *,
+        loading: bool,
+        workload: str,
+        failure: Callable[[str], FrameFlowError],
+    ) -> ResourceSnapshot:
+        """Refuse local inference when system headroom is unsafe.
+
+        These conservative admission thresholds are a safety policy, not a guarantee that
+        any model/input fits. The device allocator limit and OOM cleanup remain necessary.
+        """
+        try:
+            snapshot = self.resource_probe(path)
+        except Exception:  # noqa: BLE001 - inability to check headroom must refuse inference
+            raise failure(
+                f"{workload} paused because system memory and disk headroom could not be checked. "
+                "Check available memory and free storage, then retry this step."
+            ) from None
+        minimum = MIN_TTS_LOAD_AVAILABLE_BYTES if loading else MIN_TTS_INFERENCE_AVAILABLE_BYTES
+        if snapshot.memory_pressure == "critical":
+            raise failure(f"{workload} paused: system memory pressure is critical. Close other apps, then retry.")
+        if snapshot.available_memory_bytes < minimum:
+            raise failure(
+                f"{workload} paused: only {snapshot.available_memory_bytes / GIB:.1f} GiB "
+                f"of system memory is available; at least {minimum / GIB:g} GiB is required "
+                "for this step. Close memory-heavy apps, then retry this step."
+            )
+        if snapshot.free_disk_bytes < MIN_TTS_FREE_DISK_BYTES:
+            raise failure(
+                f"{workload} paused: less than 8 GiB of storage is free for temporary files "
+                "and system swap. Free disk space, then retry this step."
+            )
+        if (
+            snapshot.swap_used_bytes >= 2 * GIB
+            and (not snapshot.dynamic_swap or snapshot.memory_pressure is None)
+            and snapshot.swap_total_bytes > 0
+            and snapshot.swap_used_bytes / snapshot.swap_total_bytes >= MAX_TTS_SWAP_FRACTION
+        ):
+            raise failure(
+                f"{workload} paused: system swap is nearly full. Close memory-heavy apps "
+                "and wait for memory pressure to fall; restart the computer if it stays high, "
+                "then retry this step."
+            )
+        return snapshot
+
+    def require_tts_capacity(self, path: Path, *, loading: bool) -> ResourceSnapshot:
+        def check() -> ResourceSnapshot:
+            return self._require_capacity(path, loading=loading, workload="Local voice", failure=TtsLocalOom)
+        # A resident model must be released before waiting for memory it occupies.
+        return self.wait_for_capacity(check) if loading else check()
 
     def before_heavy_load(self) -> None:
         """Before F5/Whisper/HDemucs load: ask Ollama to unload what it holds."""
-        if self.ollama_unload is None:
-            return
-        try:
-            self.ollama_unload()
-        except Exception:
-            log.debug("Ollama unload request failed", exc_info=True)
+        if self.ollama_unload is not None:
+            try:
+                self.ollama_unload()
+            except Exception:
+                log.debug("Ollama unload request failed", exc_info=True)
+        state = _job_resources.get()
+        if state is not None:
+            self.wait_for_capacity(lambda: self._require_capacity(state.ctx.project_root, loading=True,
+                                  workload="Local processing", failure=TtsLocalOom))
 
     def before_ollama_call(self) -> None:
         """Compatibility hook: callers should use ``ollama_scope`` around the whole call."""
         self.lease.release()
 
     @contextmanager
-    def ollama_scope(self) -> Iterator[None]:
+    def ollama_scope(self, *, model_loaded: bool | Callable[[], bool] = False) -> Iterator[None]:
         """Serialize an entire Ollama operation against heavy in-process inference."""
         with self.lease.exclusive("ollama"):
+            loaded = model_loaded() if callable(model_loaded) else model_loaded
+            self.wait_for_capacity(lambda: self._require_capacity(
+                Path.home(),
+                loading=not loaded,
+                workload="Local translation",
+                failure=LocalProviderUnavailable,
+            ))
             yield
 
     @contextmanager

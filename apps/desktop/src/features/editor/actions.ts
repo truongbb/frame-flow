@@ -45,6 +45,20 @@ export async function regenerateVoice(
     { projectId },
   );
 }
+
+/** Review continuation: save the current Vietsub before generating all enabled voices. */
+export async function generateAllVoices(api: ApiLike, store: StoreApi<EditorStoreState>, projectId: string, sourceId: string): Promise<S["LocalizationJobCreated"]> {
+  const r = await saved(store);
+  const editor = store.getState().derivedResources?.editor;
+  if (!editor) throw new Error("Load the editor before generating voice.");
+  const segmentIds = editor.segments
+    .filter((s) => s.voice_enabled && s.translated_text?.trim())
+    .map((s) => s.id);
+  if (!segmentIds.length) throw new Error("Enable voice for at least one translated subtitle before generating voice.");
+  return api.post(`/sources/${sourceId}/voice`, {
+    expected_editor_revision: r.editorRevision, segment_ids: segmentIds, acknowledge_possible_charge: false,
+  }, { projectId });
+}
 export async function renderPreview(
   api: ApiLike,
   store: StoreApi<EditorStoreState>,
@@ -55,6 +69,21 @@ export async function renderPreview(
   return api.post(
     `/sources/${sourceId}/preview-render`,
     { expected_editor_revision: r.editorRevision, voice_artifact_ids: null },
+    { projectId },
+  );
+}
+
+/** Rebuilds the assembled track from existing segment audio after timing/enable edits. */
+export async function rebuildVoiceTrack(
+  api: ApiLike,
+  store: StoreApi<EditorStoreState>,
+  projectId: string,
+  sourceId: string,
+): Promise<S["LocalizationJobCreated"]> {
+  const r = await saved(store);
+  return api.post(
+    `/sources/${sourceId}/voice`,
+    { expected_editor_revision: r.editorRevision, segment_ids: [], acknowledge_possible_charge: false },
     { projectId },
   );
 }

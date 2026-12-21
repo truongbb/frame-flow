@@ -29,7 +29,9 @@ from frameflow.jobs.context import WorkerJobContext
 from frameflow.jobs.handlers import CancelToken, HandlerResult, JobHandler, run_handler
 from frameflow.jobs.policy import AUTO_RETRY_CODES
 from frameflow.jobs.service import retry_job, start_attempt, transition_job
+from frameflow.jobs.video_logs import video_log_scope
 from frameflow.logging.redaction import redact
+from frameflow.media.local_resources import job_resource_scope
 from frameflow.security.paths import resolve_project_path
 
 log = logging.getLogger(__name__)
@@ -231,7 +233,10 @@ class JobWorker:
                 "failed", ErrorCode.INTERNAL_ERROR, f"No handler for {job.kind}", None
             )
         else:
-            result = run_handler(handler, ctx)
+            with video_log_scope(ctx), job_resource_scope(ctx):
+                result = run_handler(handler, ctx)
+                level = logging.ERROR if result.state == "failed" else logging.WARNING if result.error_code else logging.INFO
+                log.log(level, "Step result: %s%s", result.state, f" · {result.error_code}: {result.error_detail or ''}" if result.error_code else "")
         finally:
             self._clear(attempt.id)
         if self._stopping:

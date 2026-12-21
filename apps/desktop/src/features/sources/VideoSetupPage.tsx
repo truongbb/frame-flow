@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { Link, useParams } from "react-router";
 import { paths } from "@/app/paths";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type {
-  CropPreset, EditorState, ExtractionMode, LocalizationSettings, MusicMode, Preset, ProviderSettingsView, RenderSpecValue,
+  CropPreset, EditorState, LocalizationSettings, MusicMode, Preset, ProviderSettingsView, RenderSpecValue,
   SourceDetail, SubtitleStyle,
 } from "@/lib/api/types";
 import { useMediaUrl } from "@/lib/media-url";
@@ -25,6 +25,16 @@ import {
   type SetupBox, type SetupBoxKind, type SetupDraft,
 } from "./video-setup-model";
 import "./video-setup.css";
+import "./workspace-repair.css";
+import { notify } from "@/lib/ui/notifications";
+import { JobActions } from "@/features/jobs/JobActions";
+import { useJob, useSyncOptional } from "@/features/jobs/sync-context";
+import { JobProgress } from "@/lib/ui/JobProgress";
+import { jobKindLabel } from "@/features/jobs/states";
+import { Icon } from "@/lib/ui/Icon";
+import { WorkspaceActions } from "./SourceLayout";
+import { TRANSCRIPT_MAX, transcriptFromFile } from "./transcript-file";
+import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
 
 export type { SetupBox, SetupBoxKind, SetupDraft } from "./video-setup-model";
 
@@ -33,11 +43,6 @@ const KIND: Record<SetupBoxKind, { label: string; tone: EditableRect["tone"] }> 
   logo: { label: "Logo box", tone: "mask" },
   watermark: { label: "Watermark", tone: "watermark" },
 };
-const MODES: { value: ExtractionMode; label: string }[] = [
-  { value: "ocr", label: "Read the burned-in subtitles (OCR)" },
-  { value: "hybrid", label: "OCR + speech (hybrid)" },
-  { value: "asr", label: "Speech only (no subtitle box needed)" },
-];
 const MUSIC: { value: MusicMode; label: string }[] = [
   { value: "original", label: "Keep original audio" },
   { value: "background_only", label: "Remove voices, keep music" },
@@ -83,17 +88,23 @@ export interface VideoSetupPageProps {
   error?: ReactNode;
   notice?: ReactNode;
   backLink?: ReactNode;
-  advancedExtraction?: ReactNode;
   voicePanel?: ReactNode;
-  presetPanel?: ReactNode;
+  /** Preset picker shown in the workspace header next to Save/Start. */
+  presetMenu?: ReactNode;
+  /** Frame-time control; rendered directly under the video stage. */
+  frameControls?: ReactNode;
+  /** Retry of a failed step, shown in the workspace header. */
+  retryAction?: ReactNode;
+  /** Progress and blocking reasons shown at the top of the inspector. */
+  statusNotes?: ReactNode;
+  startLabel?: string;
 }
 
 /** Controlled setup UI; the route owns loading, revision conflicts, persistence and job start. */
 export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart, busy = false, dirty = false, canStart = true,
-  statusLabel, conflict, error, notice, backLink, advancedExtraction, voicePanel, presetPanel }: VideoSetupPageProps) {
+  statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start" }: VideoSetupPageProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [kind, setKind] = useState<SetupBoxKind>("subtitle");
-  const id = useId();
   const spec = draft.render_spec;
   const boxes = boxesFromSpec(spec);
   const errors = setupErrors(draft);
@@ -134,44 +145,44 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
 
   return <div className="editor-page video-setup-page">
     {backLink}
-    <div className="page-heading"><div><div className="eyebrow">VIDEO SETUP{statusLabel ? ` · ${statusLabel.toUpperCase()}` : ""}</div><h1>{title}</h1>
-      <p>Pause on a frame with subtitles, then draw the boxes on this video.</p></div></div>
     {conflict}
     {error}
     {notice}
     <div className="setup-grid">
+      <div className="setup-left">
       <section className="editor-section setup-player" aria-label="Player and stage">
         <h2>Player &amp; stage</h2>
-        <fieldset disabled={busy} className="setup-stage-fieldset">
+        <fieldset disabled={busy} className="setup-stage-fieldset" style={{ "--frame-ratio": frame.width / frame.height } as CSSProperties}>
           <RegionEditor label={KIND[kind].label} defaultTone={KIND[kind].tone} frame={frame} rects={boxes} selectedId={selected}
             onSelect={setSelected} maxRects={100} onChange={updateBoxes}
             createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}
             renderRect={(r) => (r.id === SUBTITLE_BOX_ID ? <SubtitleSample style={style} rect={r.rect} frameHeight={frame.height} /> : null)} />
         </fieldset>
+        {frameControls}
         <p className="field-help">Drawing on empty space adds a {KIND[kind].label.toLowerCase()}. Arrow keys move the selected box; Shift + arrow resizes it.
           The sample line is an approximation — the preview render shows the exact result.</p>
       </section>
-      <aside className="setup-sidebar">
+      <div className="setup-boxes">
         <section className="editor-section" aria-label="Boxes"><h2>Boxes</h2>
-          <div className="heading-actions">{(Object.keys(KIND) as SetupBoxKind[]).map((k) => <button key={k} type="button"
+          <div className="heading-actions">{(["subtitle", "logo"] as SetupBoxKind[]).map((k) => <button key={k} type="button"
             className={`button ${kind === k ? "primary" : "secondary"}`} aria-pressed={kind === k} disabled={busy}
             onClick={() => setKind(k)}>Draw {KIND[k].label.toLowerCase()}</button>)}</div>
-          <ul className="setup-box-list">{boxes.map((box) => <li key={box.id}>
+          <ul className="setup-box-list" aria-label="Subtitle and logo boxes">{boxes.filter((box) => box.kind !== "watermark").map((box) => <li key={box.id}>
             <button type="button" className={`setup-box-row ${selected === box.id ? "is-selected" : ""}`} disabled={busy}
               aria-pressed={selected === box.id} onClick={() => setSelected(box.id)}>{box.label}</button>
-            <button type="button" className="button secondary" disabled={busy} aria-label={`Remove ${box.label}`} onClick={() => remove(box.id)}>Remove</button>
+            <button type="button" className="button danger icon-only" disabled={busy} aria-label={`Remove ${box.label}`} onClick={() => { remove(box.id); if (selected === box.id) setSelected(null); }}><Icon name="close" size={16} /></button>
           </li>)}</ul>
           {cover && <Field label="Original subtitles">{(fid) => <select id={fid} className="form-input" disabled={busy} value={cover.mode}
             onChange={(e) => onChange({ ...draft, render_spec: setSubtitleCover(spec, e.target.value as "blur" | "solid") })}>
             <option value="blur">Blur</option><option value="solid">Solid fill</option></select>}</Field>}
-          <Field label="Read subtitles with">{(fid) => <select id={fid} className="form-input" disabled={busy} value={draft.extraction_mode}
-            onChange={(e) => onChange({ ...draft, extraction_mode: e.target.value as ExtractionMode })}>
-            {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-            {!MODES.some((m) => m.value === draft.extraction_mode) && <option value={draft.extraction_mode}>{draft.extraction_mode}</option>}
-          </select>}</Field>
           {errors.map((e) => <p key={e} className="field-error">{e}</p>)}
         </section>
         <section className="editor-section" aria-label="Watermarks"><h2>Watermarks</h2>
+          <button type="button" className={`button ${kind === "watermark" ? "primary" : "secondary"}`} aria-pressed={kind === "watermark"} disabled={busy} onClick={() => setKind("watermark")}><Icon name="plus" size={16} />Draw watermark</button>
+          <ul className="setup-box-list watermark-list" aria-label="Watermark boxes">{boxes.filter((box) => box.kind === "watermark").map((box, i) => <li key={box.id}>
+            <button type="button" className={`setup-box-row ${selected === box.id ? "is-selected" : ""}`} disabled={busy} aria-pressed={selected === box.id} onClick={() => setSelected(box.id)}>{box.label}</button>
+            <button type="button" className="button danger icon-only" disabled={busy} aria-label={`Remove watermark ${i + 1}`} onClick={() => { remove(box.id); if (selected === box.id) setSelected(null); }}><Icon name="close" size={16} /></button>
+          </li>)}</ul>
           {!mark && <p className="field-help">Draw a watermark box, then select it to edit its text.</p>}
           {mark && mark.kind === "text" && <Field label="Watermark text">{(fid) => <input id={fid} className="form-input" disabled={busy} value={mark.text ?? ""}
             maxLength={200} onChange={(e) => editMark({ text: e.target.value })} />}</Field>}
@@ -179,6 +190,14 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
           {mark && <Field label={`Opacity ${Math.round(mark.opacity * 100)}%`}>{(fid) => <input id={fid} type="range" min={0} max={1} step={0.05}
             disabled={busy} value={mark.opacity} onChange={(e) => editMark({ opacity: Number(e.target.value) })} />}</Field>}
         </section>
+      </div></div>
+      <aside className="setup-inspector">
+        <header className="setup-title"><h1 title={title}>{title}</h1>{statusLabel && <span className="status-pill">{statusLabel}</span>}</header>
+        <div className="setup-status" role="status">
+          <p className={`setup-readiness ${dirty ? "is-dirty" : canStart ? "is-ready" : ""}`}>{dirty ? "Unsaved changes — save setup before starting" : canStart ? "Ready to start" : statusLabel === SETUP_STATUS_LABEL.processing ? "Processing — follow the current step below." : "Complete the setup to start"}</p>
+          {statusNotes}
+        </div>
+        <div className="setup-sidebar">
         <section className="editor-section" aria-label="Look and sound"><h2>Look &amp; sound</h2>
           <Field label="Subtitle size (px)">{(fid) => <input id={fid} className="form-input" type="number" min={8} max={200} disabled={busy}
             value={style.font_size_px} onChange={(e) => setStyle({ font_size_px: Math.min(200, Math.max(8, Math.round(Number(e.target.value) || 8))) })} />}</Field>
@@ -209,73 +228,118 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
           </select>}</Field>
         </section>
         <section className="editor-section" aria-label="Voice"><h2>Voice</h2>{voicePanel}</section>
-        <section className="editor-section" aria-label="Preset"><h2>Preset</h2>{presetPanel}</section>
-        {advancedExtraction}
+        </div>
       </aside>
+      <WorkspaceActions>
+        {presetMenu}
+        {retryAction}
+        <button type="button" className="button secondary" aria-label="Save setup" aria-busy={busy} disabled={busy || !!conflict || !dirty || errors.length > 0} onClick={onSave}><Icon name="save" size={16} />{busy ? "Working…" : "Save setup"}</button>
+        <button type="button" className="button primary" disabled={busy || dirty || !!conflict || !canStart} onClick={onStart}><Icon name="play" size={15} />{startLabel}</button>
+      </WorkspaceActions>
     </div>
-    <footer className="setup-footer"><span className="field-help" id={`${id}-footer`}>{dirty ? "Save setup before starting" : canStart ? "Ready to start" : "Complete the setup to start"}</span>
-      <div className="heading-actions">
-        <button type="button" className="button secondary" disabled={busy || !!conflict || !dirty || errors.length > 0} onClick={onSave}>Save setup</button>
-        <button type="button" className="button primary" disabled={busy || dirty || !!conflict || !canStart} onClick={onStart}>Start</button>
-      </div></footer>
   </div>;
 }
 
-/** Voice: the provider voice, or for local cloning the source's own reference clip (never the preset library). */
-function VoicePanel({ projectId, settings, onChange, providers, busy, locked, onUpload, onClear }: {
+/** Reference files stay in the route draft until Save setup uploads them. */
+interface PendingReference { file: File | null; transcript: string }
+function VoicePanel({ projectId, settings, onChange, providers, busy, locked, pending, onPending, onClear }: {
   projectId: string; settings: LocalizationSettings | null; onChange(s: LocalizationSettings): void; providers: ProviderSettingsView[] | null;
-  busy: boolean; locked: boolean; onUpload(file: File, transcript: string): void; onClear(): void;
+  busy: boolean; locked: boolean; pending: PendingReference; onPending(p: PendingReference): void; onClear(): void;
 }) {
-  const [file, setFile] = useState<File | null>(null);
-  const [transcript, setTranscript] = useState("");
   const voice = settings?.voice;
   const referenceUrl = useMediaUrl(projectId, voice?.reference_artifact_id ?? null);
-  if (!settings || !voice) return <p className="field-help">Save the setup once to get the default free voice settings.</p>;
   const tts = providers?.filter((p) => p.role === "tts") ?? [];
-  const current = tts.find((p) => p.provider_id === voice.provider);
+  const current = tts.find((p) => p.provider_id === voice?.provider);
   const voices = current?.capabilities.voices ?? [];
-  const setVoice = (patch: Partial<typeof voice>) => onChange({ ...settings, voice: { ...voice, ...patch } });
+  const localVoice = current?.adapter === "f5_local" || voice?.provider === "f5" || !voice;
+  const setVoice = (patch: Partial<NonNullable<typeof voice>>) => {
+    if (settings && voice) onChange({ ...settings, voice: { ...voice, ...patch } });
+  };
   return <>
-    <Field label="Voice provider">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.provider}
+    {voice && <Field label="Voice provider">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.provider}
       onChange={(e) => setVoice({ provider: e.target.value })}>
       {!tts.some((p) => p.provider_id === voice.provider) && <option value={voice.provider}>{voice.provider}</option>}
-      {tts.map((p) => <option key={p.provider_id} value={p.provider_id}>{p.provider_id}</option>)}</select>}</Field>
-    {voices.length > 0 && <Field label="Voice">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.voice_id}
+      {tts.map((p) => <option key={p.provider_id} value={p.provider_id}>{p.provider_id}</option>)}</select>}</Field>}
+    {voice && voices.length > 0 && <Field label="Voice">{(fid) => <select id={fid} className="form-input" disabled={busy} value={voice.voice_id}
       onChange={(e) => setVoice({ voice_id: e.target.value })}>
       {!voices.some((v) => v.voice_id === voice.voice_id) && <option value={voice.voice_id}>{voice.voice_id}</option>}
       {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}</select>}</Field>}
-    <h3 className="subheading">Reference voice (local cloning)</h3>
-    {voice.reference_artifact_id ? <div className="setup-reference">
-      <p className="field-help">“{voice.reference_text}”</p>
+    <h3 className="subheading">Reference voice</h3>
+    {voice?.reference_artifact_id ? <div className="setup-reference">
       {referenceUrl && <audio controls src={referenceUrl} aria-label="Play reference voice" />}
-      <button type="button" className="button secondary" disabled={busy || locked} onClick={onClear}>Remove reference</button>
-    </div> : <p className="field-help">No reference clip: the provider voice is used.</p>}
-    <Field label="Reference clip (3–15 s)">{(fid) => <input id={fid} type="file" accept="audio/*" disabled={busy || locked}
-      onChange={(e) => setFile(e.target.files?.[0] ?? null)} />}</Field>
-    <Field label="What the clip says">{(fid) => <input id={fid} className="form-input" maxLength={500} disabled={busy || locked} value={transcript}
-      onChange={(e) => setTranscript(e.target.value)} />}</Field>
-    {locked && <p className="field-help">Save the setup before changing the reference clip.</p>}
-    <button type="button" className="button secondary" disabled={busy || locked || !file || !transcript.trim()}
-      onClick={() => { if (file) onUpload(file, transcript); }}>Use this clip</button>
+      <p className="reference-transcript">“{voice.reference_text}”</p>
+      <button type="button" className="button danger small" disabled={busy || locked} onClick={onClear}>Remove reference</button>
+    </div> : <p className={localVoice ? "callout tone-warn" : "field-help"}>{localVoice
+      ? "Local voice cloning copies the voice of a short clip. Add a 3–15 s clip and type exactly what is said in it — the model uses the words to match the timing."
+      : "No reference clip saved. The provider voice will be used."}</p>}
+    <Field label={voice?.reference_artifact_id ? "Replace with a new clip (3–15 s)" : "Reference clip (3–15 s)"}>{(fid) => <input key={voice?.reference_artifact_id ?? "new"} id={fid} className="file-input" type="file" accept="audio/*" disabled={busy}
+      onChange={(e) => onPending({ ...pending, file: e.target.files?.[0] ?? null })} />}</Field>
+    {(pending.file || !voice?.reference_artifact_id) && <TranscriptField value={pending.transcript} busy={busy} onChange={(transcript) => onPending({ ...pending, transcript })} />}
+    {pending.file && pending.transcript.trim() && <p className="field-help">The server will normalize the clip and validate its actual duration. The transcript must match the words spoken in the audio.</p>}
+    {pending.file && <p className={pending.transcript.trim() ? "field-help" : "field-error"}>{pending.transcript.trim()
+      ? `${pending.file.name} will be saved with Save setup.`
+      : `${pending.file.name} is waiting for its transcript. Save setup keeps your other changes; the clip is saved once the transcript is filled in.`}</p>}
   </>;
 }
 
-function PresetPanel({ presets, busy, onApply, onSaveAs }: {
+/** What the reference clip says: typed, pasted, or loaded from a .txt / .srt / .vtt file. */
+function TranscriptField({ value, busy, onChange }: { value: string; busy: boolean; onChange(text: string): void }) {
+  const id = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  return <div className="field transcript-field">
+    <div className="field-label-row"><label className="form-label" htmlFor={id}>What the clip says</label>
+      <button type="button" className="button secondary small" disabled={busy} onClick={() => fileInput.current?.click()}><Icon name="file-text" size={14} />Load from file</button>
+      <input ref={fileInput} type="file" aria-label="Reference transcript file" accept=".txt,.srt,.vtt,text/plain" disabled={busy} hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        setFileError(null);
+        void transcriptFromFile(file).then((text) => {
+          if (text) onChange(text); else setFileError(`${file.name} has no readable text.`);
+        }).catch(() => setFileError(`${file.name} could not be read.`));
+      }} />
+    </div>
+    <textarea id={id} aria-describedby={`${id}-count`} className="form-input transcript-input" rows={5} maxLength={TRANSCRIPT_MAX} disabled={busy} value={value}
+      placeholder="Type or paste the exact words spoken in the clip, in its language." onChange={(e) => onChange(e.target.value)} />
+    <div className="field-foot"><span className="field-help">Text from a subtitle file is used without its timings.</span><span id={`${id}-count`} className="char-count">{value.length} / {TRANSCRIPT_MAX} characters maximum</span></div>
+    {fileError && <p className="field-error">{fileError}</p>}
+  </div>;
+}
+
+/** Apply a saved preset or save this video's setup as a new one; opens from the workspace header. */
+function PresetMenu({ presets, busy, onApply, onSaveAs }: {
   presets: Preset[] | null; busy: boolean; onApply(p: Preset): void; onSaveAs(name: string): void;
 }) {
+  const [open, setOpen] = useState(false);
   const [presetId, setPresetId] = useState("");
   const [name, setName] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", key); };
+  }, [open]);
   const chosen = presets?.find((p) => p.id === presetId) ?? null;
-  return <>
-    <Field label="Preset">{(fid) => <select id={fid} className="form-input" disabled={busy || !presets?.length} value={presetId}
-      onChange={(e) => setPresetId(e.target.value)}>
-      <option value="">Choose a preset…</option>{(presets ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
-    <button type="button" className="button secondary" disabled={busy || !chosen} onClick={() => { if (chosen) onApply(chosen); }}>Apply preset</button>
-    <p className="field-help">Fills everything except the boxes, or the boxes too when the preset has them.</p>
-    <Field label="New preset name">{(fid) => <input id={fid} className="form-input" maxLength={120} disabled={busy} value={name}
-      onChange={(e) => setName(e.target.value)} />}</Field>
-    <button type="button" className="button secondary" disabled={busy || !name.trim()} onClick={() => { onSaveAs(name.trim()); setName(""); }}>Save as preset</button>
-  </>;
+  return <div className="menu-anchor" ref={root}>
+    <button type="button" className="button secondary" aria-expanded={open} aria-controls={panelId} disabled={busy} onClick={() => setOpen((v) => !v)}>
+      <Icon name="layers" size={16} />Preset<Icon name="chevron-down" size={14} /></button>
+    {open && <div className="menu-panel" id={panelId} role="dialog" aria-label="Presets">
+      <Field label="Apply a preset">{(fid) => <select id={fid} className="form-input" disabled={busy || !presets?.length} value={presetId}
+        onChange={(e) => setPresetId(e.target.value)}>
+        <option value="">{presets?.length ? "Choose a preset…" : "No presets yet"}</option>{(presets ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
+      <p className="field-help">Fills everything except the boxes, or the boxes too when the preset has them.</p>
+      <button type="button" className="button primary" disabled={busy || !chosen} onClick={() => { if (chosen) { onApply(chosen); setOpen(false); } }}>Apply preset</button>
+      <hr />
+      <Field label="Save this setup as a preset">{(fid) => <input id={fid} className="form-input" maxLength={120} disabled={busy} value={name}
+        placeholder="Preset name" onChange={(e) => setName(e.target.value)} />}</Field>
+      <button type="button" className="button secondary" disabled={busy || !name.trim()} onClick={() => { onSaveAs(name.trim()); setName(""); setOpen(false); }}>Save as preset</button>
+    </div>}
+  </div>;
 }
 
 /** Route `sources/:sourceId/setup`: loads the source, saves with one CAS request and starts the rest of the pipeline. */
@@ -284,6 +348,7 @@ export function VideoSetupRoute() {
   const project = useCurrentProject();
   const api = useApi();
   const generation = useGeneration();
+  const engine = useSyncOptional();
   const data = useResource(async () => {
     const [detail, editor] = await Promise.all([getSource(api, project.id, sourceId), getEditorState(api, project.id, sourceId)]);
     return { detail, editor };
@@ -297,9 +362,20 @@ export function VideoSetupRoute() {
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [startDialog, setStartDialog] = useState(false);
   const inFlight = useRef(false);
+  const [pendingReference, setPendingReference] = useState<PendingReference>({ file: null, transcript: "" });
 
   const loaded = data.data ?? null;
+  const currentJob = loaded?.detail.current_job;
+  const liveJob = useJob(currentJob?.id, currentJob);
+  const reloadData = data.reload;
+  useEffect(() => {
+    if (!engine) return;
+    return engine.onJobEvent((event) => {
+      if (event.source_video_id === sourceId && ["completed", "failed", "waiting_review", "cancelled"].includes(event.state)) void reloadData();
+    });
+  }, [engine, sourceId, reloadData]);
   if (loaded && loaded !== adoptedFrom) {
     const saved = draftFromServer(loaded.editor, loaded.detail);
     setAdoptedFrom(loaded);
@@ -311,7 +387,11 @@ export function VideoSetupRoute() {
   if (!loaded || !draft) return <div className="page-heading"><div><h1>Video setup</h1><p>Loading…</p></div></div>;
   const { detail, editor } = loaded;
   const source = detail.source;
-  const dirty = !sameDraft(draft, baseline);
+  const draftDirty = !sameDraft(draft, baseline);
+  const dirty = draftDirty || pendingReference.file !== null;
+  const voiceProvider = providers.data?.find((p) => p.provider_id === draft.localization_settings?.voice.provider);
+  const retryable = !!detail.review.job_id && !!detail.review.job_state && ["failed", "cancelled", "waiting_review"].includes(detail.review.job_state);
+  const referenceMissing = (voiceProvider?.adapter === "f5_local" || draft.localization_settings?.voice.provider === "f5") && !draft.localization_settings?.voice.reference_artifact_id;
 
   const run = async (work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -322,30 +402,39 @@ export function VideoSetupRoute() {
     } finally { inFlight.current = false; setBusy(false); }
   };
   const save = () => run(async () => {
+    // A clip without its transcript waits; everything else is saved now.
+    const uploadClip = pendingReference.file !== null && pendingReference.transcript.trim() !== "";
     const saved = await saveSetup(api, project.id, sourceId, setupPayload(draft, editor, detail));
-    const next = { ...draft, render_spec: completeRenderSpec(saved.render_spec), localization_settings: saved.localization_settings ?? null };
+    let next = { ...draft, render_spec: completeRenderSpec(saved.render_spec), localization_settings: saved.localization_settings ?? null };
+    // Adopt the first committed write even if the following audio upload fails.
     setDraft(next); setBaseline(next);
-    await data.reload();
-    setNotice("Setup saved.");
+    try {
+      if (uploadClip && pendingReference.file) {
+        const reference = await uploadSourceVoiceReference(api, project.id, sourceId, saved.editor_revision, pendingReference.file, pendingReference.transcript);
+        next = { ...next, localization_settings: reference.localization_settings };
+        setDraft(next); setBaseline(next);
+        setPendingReference({ file: null, transcript: "" });
+      }
+    } finally { await data.reload(); }
+    if (pendingReference.file && !uploadClip) {
+      setNotice("Setup saved. The reference clip is kept until you add what it says.");
+      notify("Setup saved. Add the clip's transcript to save the reference voice.", "warning");
+    } else { setNotice("Setup saved."); notify("Setup saved."); }
   });
-  const start = () => run(async () => {
+  const start = (until: PipelineUntil) => run(async () => {
     const r = await startSource(api, project.id, sourceId, {
       expected_editor_revision: editor.editor_revision,
       expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
-      until: "preview_rendered",
+      until,
     });
     await data.reload();
-    setNotice(r.started ? "Started: extract → translate → voice → preview." : "This video is already processing.");
+    setStartDialog(false);
+    setNotice(r.started ? until === "translated" ? "Started: extract → translate → review Vietsub. Voice waits for you to continue." : "Started: extract → translate → voice → preview." : "This video is already processing.");
   });
   const reloadDiscarding = async () => {
     setConflict(false); setDraft(null); setBaseline(null); setAdoptedFrom(null);
     await data.reload();
   };
-  const upload = (file: File, transcript: string) => run(async () => {
-    await uploadSourceVoiceReference(api, project.id, sourceId, editor.editor_revision, file, transcript);
-    await data.reload();
-    setNotice("Reference voice saved for this video.");
-  });
   const clear = () => run(async () => {
     await clearSourceVoiceReference(api, project.id, sourceId, editor.editor_revision);
     await data.reload();
@@ -356,30 +445,34 @@ export function VideoSetupRoute() {
     setNotice(`Preset “${created.name}” saved.`);
   });
 
-  return <FramePicker projectId={project.id} thumbnailArtifactId={detail.thumbnail_artifact_id} videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}
-    width={source.width ?? null} height={source.height ?? null}>
-    {(frame) => <VideoSetupPage
+  return <>{startDialog && <PipelineStartDialog pending={busy} onClose={() => setStartDialog(false)} onStart={(until) => void start(until)} />}<FramePicker projectId={project.id} thumbnailArtifactId={detail.thumbnail_artifact_id} videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}
+    width={source.width ?? null} height={source.height ?? null} controlsInChildren>
+    {(frame, frameControls) => <VideoSetupPage
       title={source.title ?? source.source_ref}
       frame={frame}
       draft={draft}
       onChange={setDraft}
       onSave={() => void save()}
-      onStart={() => void start()}
+      onStart={() => setStartDialog(true)}
       busy={busy || source.source_status !== "downloaded"}
       dirty={dirty}
-      canStart={canStartFrom(detail.setup_status) && setupErrors(draft).length === 0}
+      canStart={canStartFrom(detail.setup_status) && setupErrors(draft).length === 0 && !referenceMissing}
       statusLabel={SETUP_STATUS_LABEL[detail.setup_status]}
       conflict={conflict ? <div className="warn-banner" role="alert"><span>This video was changed elsewhere. Reload to continue (your unsaved changes are discarded).</span>
         <button type="button" className="button secondary" onClick={() => void reloadDiscarding()}>Reload</button></div> : null}
       error={<ErrorBanner error={error} onDismiss={() => setError(null)} />}
       notice={notice ? <div className="setup-notice" role="status"><span>{notice}</span>
         <Link className="text-link" to={paths.editor(project.id, sourceId)}>Open editor</Link></div> : null}
-      backLink={<Link className="text-link back-button" to={source.batch_id ? paths.batch(project.id, source.batch_id) : paths.project(project.id)}>← Back</Link>}
-      advancedExtraction={<p className="field-help"><Link to={paths.extraction(project.id, sourceId)}>Advanced extraction settings</Link></p>}
+      frameControls={frameControls}
+      startLabel={detail.setup_status === "failed" ? "Start new pipeline" : "Start pipeline"}
+      statusNotes={<>{referenceMissing && <p className="field-error">Add and save a reference voice (clip + what it says) before starting local voice cloning.</p>}
+        {currentJob && liveJob && ["queued", "running"].includes(liveJob.state) && <JobProgress label={`${jobKindLabel(currentJob.kind)} · ${liveJob.state === "queued" ? "Queued" : liveJob.step}`} progress={liveJob.state === "running" ? liveJob.progress : null} startedAt={liveJob.startedAt} action={<JobActions projectId={project.id} jobId={currentJob.id} state={liveJob.state} cancelOnly onChanged={() => void data.reload()} />} />}
+        {retryable && <p className="field-help">A step failed. Retry it to keep the work already done, or start a new pipeline.</p>}</>}
+      retryAction={retryable && detail.review.job_id && detail.review.job_state ? <JobActions projectId={project.id} jobId={detail.review.job_id} state={detail.review.job_state} errorCode={detail.review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN") ? "PROVIDER_OUTCOME_UNKNOWN" : detail.current_job?.error_code} onChanged={() => void data.reload()} /> : null}
       voicePanel={<VoicePanel projectId={project.id} settings={draft.localization_settings} providers={providers.data ?? null} busy={busy}
-        locked={dirty} onChange={(s) => setDraft({ ...draft, localization_settings: s })} onUpload={upload} onClear={clear} />}
-      presetPanel={<PresetPanel presets={presets.data ?? null} busy={busy}
+        locked={draftDirty} pending={pendingReference} onPending={setPendingReference} onChange={(s) => setDraft({ ...draft, localization_settings: s })} onClear={clear} />}
+      presetMenu={<PresetMenu presets={presets.data ?? null} busy={busy}
         onApply={(p) => setDraft(applyPreset(draft, p))} onSaveAs={(n) => void saveAsPreset(n)} />}
     />}
-  </FramePicker>;
+  </FramePicker></>;
 }

@@ -17,7 +17,7 @@ from frameflow.domain.preset import VoiceSettings
 from frameflow.media.models.catalog import F5_MODEL_ID, MODEL_CATALOG, ModelSpec
 
 F5_ADAPTER = "f5_local"
-RECIPE_VERSION = 1
+RECIPE_VERSION = 2
 SEED = 42
 DEFAULT_SPEED = 0.65
 MIN_SPEED = 0.3

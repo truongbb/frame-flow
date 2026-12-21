@@ -3,8 +3,10 @@ import { useParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiLike } from "@/lib/api/api-like";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { ApiError } from "@/lib/api/errors";
 import {
   useEditorEvents,
+  useJob,
   type EditorEventSource,
 } from "@/features/jobs/sync-context";
 import { createEditorPersistence } from "./project-persistence";
@@ -18,6 +20,14 @@ import { SubtitleInspector } from "./SubtitleInspector";
 import { OverlayInspector } from "./OverlayInspector";
 import { AudioInspector } from "./AudioInspector";
 import { ApproximationNotice } from "./ApproximationNotice";
+import "@/features/sources/workspace-repair.css";
+import "./editor-inspectors.css";
+import { notify } from "@/lib/ui/notifications";
+import { generateAllVoices } from "./actions";
+import { JobProgress } from "@/lib/ui/JobProgress";
+import { attentionLabel, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
+import { getSource } from "@/features/sources/api";
+import { useResource } from "@/lib/use-resource";
 
 export function EditorRoute() {
   const { projectId = "", sourceId = "" } = useParams();
@@ -59,6 +69,21 @@ export function EditorPage({
   );
   const [currentMs, setCurrentMs] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [startingVoice, setStartingVoice] = useState(false);
+  const [voiceJobId, setVoiceJobId] = useState<string | null>(null);
+  const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId]);
+  const resumedVoice = source.data?.jobs
+    .filter((j) => j.kind === "tts" && j.state !== "created")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+  const trackedVoiceId = voiceJobId ?? resumedVoice?.id ?? null;
+  const voiceJob = useJob(trackedVoiceId, resumedVoice);
+  const voiceState = voiceJob?.state;
+  const voiceRunning = !!trackedVoiceId && (!voiceJob || ["created", "queued", "running"].includes(voiceJob.state));
+  useEffect(() => {
+    if (voiceState && JOB_TERMINAL_OR_REVIEW.has(voiceState)) {
+      store.getState().onJobEvent({ source_video_id: sourceId, state: voiceState });
+    }
+  }, [store, sourceId, trackedVoiceId, voiceState]);
   const [follow, setFollow] = useState(false);
   const [mode, setMode] = useState<StageMode>("output");
   const [renderedArtifactId, setRenderedArtifactId] = useState<string | null>(
@@ -85,6 +110,11 @@ export function EditorPage({
     void store
       .getState()
       .save()
+      .then((out) => {
+        if (out?.kind === "saved") { setSaveError(null); notify("Editor changes saved."); }
+        else if (out?.kind === "invalid") notify("Fix the highlighted editor fields before saving.", "warning");
+        else if (out?.kind === "conflict") notify("This video changed elsewhere. Review the conflict before saving.", "warning");
+      })
       .catch((e) =>
         setSaveError(e instanceof Error ? e.message : "Save failed"),
       );
@@ -129,38 +159,14 @@ export function EditorPage({
       />
     );
   return (
-    <div className="editor-page">
-      <div
-        role="toolbar"
-        aria-label="Editor actions"
-        className="section-actions"
-      >
-        <button
-          type="button"
-          className="button primary"
-          disabled={state.saving || !isDirty(draft)}
-          onClick={save}
-        >
-          Save{isDirty(draft) ? " changes" : ""}
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          disabled={!state.history?.past.length || state.saving}
-          onClick={() => store.getState().undo()}
-        >
-          Undo
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          disabled={!state.history?.future.length || state.saving}
-          onClick={() => store.getState().redo()}
-        >
-          Redo
-        </button>
-        <span className="chip">{isDirty(draft) ? "Unsaved" : "Saved"}</span>
-      </div>
+    <div className="editor-page text-editor-workspace">
+      <div className="editor-workspace-alerts">
+      {voiceRunning && <JobProgress label={voiceJob?.step || "Voice queued"} progress={voiceJob?.progress} startedAt={voiceJob?.startedAt} />}
+      {voiceJob && ["waiting_review", "failed", "cancelled"].includes(voiceJob.state) && (
+        <p role="alert" className="field-error">
+          {voiceJob.job?.error_code ? attentionLabel(voiceJob.job.error_code) : attentionLabel(voiceJob.state)}
+        </p>
+      )}
       {state.serverAhead && (
         <p role="status">
           This source changed in the background. Your edits are kept.
@@ -210,18 +216,26 @@ export function EditorPage({
           </button>
         </div>
       )}
-      <section aria-label="Stage">
+      </div>
+      <section aria-label="Stage" className="editor-stage">
         <div className="section-actions">
+          <button type="button" className="button primary" disabled={startingVoice || voiceRunning || state.status !== "ready" || !!state.conflict || !draft.segments.some((s) => s.voice_enabled && s.translated_text?.trim())} onClick={() => {
+            if (startingVoice || voiceRunning) return;
+            setSaveError(null);
+            setStartingVoice(true);
+            void generateAllVoices(api, store, projectId, sourceId).then((result) => {
+              setVoiceJobId(result.job_id); notify("Vietsub saved. Voice generation queued.");
+            }).catch((e) => {
+              const fields = e instanceof ApiError
+                ? Object.entries(e.fieldErrors).map(([field, errors]) => `${field}: ${errors.join("; ")}`)
+                : [];
+              setSaveError([e instanceof Error ? e.message : "Could not generate voice", ...fields].join(" — "));
+            }).finally(() => setStartingVoice(false));
+          }}>{startingVoice ? "Starting voice…" : voiceRunning ? "Generating voice…" : "Generate voice"}</button>
           <button
             type="button"
             className="button secondary"
-            onClick={() => player.current?.toggle()}
-          >
-            Play / pause
-          </button>
-          <button
-            type="button"
-            className="button secondary"
+            title="Compare the original frame with the subtitle and overlay changes"
             onClick={() => setMode(mode === "output" ? "source" : "output")}
           >
             {mode === "output" ? "Show source frame" : "Show output frame"}
@@ -244,7 +258,8 @@ export function EditorPage({
             </button>
           )}
         </div>
-        <VideoCanvas
+        <div className="editor-video-frame"><VideoCanvas
+          fillAvailableHeight
           ref={player}
           projectId={projectId}
           manifest={preview}
@@ -264,42 +279,59 @@ export function EditorPage({
             store.getState().apply((d) => upsertWatermark(d, w), key)
           }
           onTime={setCurrentMs}
-        />
-      </section>
+        /></div>
       <ApproximationNotice
         api={api}
         store={store}
         projectId={projectId}
         sourceId={sourceId}
       />
+      </section>
+      <aside className="editor-side-panel">
+      <div role="toolbar" aria-label="Editor actions" className="section-actions editor-actionbar editor-actionbar-top">
+        <button type="button" className="button primary" disabled={state.saving || !isDirty(draft)} onClick={save}>{state.saving ? "Saving…" : isDirty(draft) ? "Save changes" : "Save"}</button>
+        <button type="button" className="button secondary" disabled={!state.history?.past.length || state.saving} onClick={() => store.getState().undo()}>Undo</button>
+        <button type="button" className="button secondary" disabled={!state.history?.future.length || state.saving} onClick={() => store.getState().redo()}>Redo</button>
+        <span className="chip">{isDirty(draft) ? "Unsaved" : "Saved"}</span>
+      </div>
+      <div role="tablist" aria-label="Editor panels" className="editor-tabs">
+        {(["subtitles", "overlays", "audio"] as const).map((t) => (
+          <button
+            role="tab"
+            aria-selected={t === tab}
+            id={`editor-tab-${t}`}
+            aria-controls={`editor-panel-${t}`}
+            tabIndex={t === tab ? 0 : -1}
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            onKeyDown={(e) => {
+              const tabs = ["subtitles", "overlays", "audio"] as const;
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault(); const next = tabs[(tabs.indexOf(t) + (e.key === "ArrowRight" ? 1 : 2)) % 3];
+              setTab(next); document.getElementById(`editor-tab-${next}`)?.focus();
+            }}
+          >
+            {{ subtitles: "Subtitles", overlays: "Overlay", audio: "Audio" }[t]}
+          </button>
+        ))}
+      </div>
+      <div className="editor-tab-content" role="tabpanel" id={`editor-panel-${tab}`} aria-labelledby={`editor-tab-${tab}`}>
+      {tab === "subtitles" && (<>
       <SubtitleTimeline
         store={store}
         currentMs={currentMs}
         follow={follow}
         onSeek={(ms) => player.current?.seek(ms)}
       />
-      <label>
+      <label className="editor-toggle editor-follow" title="Automatically scroll the subtitle list to keep the currently playing subtitle visible. Your selected subtitle stays unchanged.">
         <input
           type="checkbox"
           checked={follow}
           onChange={(e) => setFollow(e.target.checked)}
         />
-        Follow playhead
+        <span>Follow playhead<small>Keep the playing subtitle in view</small></span>
       </label>
-      <div role="tablist" aria-label="Editor panels">
-        {(["subtitles", "overlays", "audio"] as const).map((t) => (
-          <button
-            role="tab"
-            aria-selected={t === tab}
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {tab === "subtitles" && (
         <SubtitleInspector
           key={state.selection.segmentId}
           store={store}
@@ -309,7 +341,7 @@ export function EditorPage({
           player={player}
           currentMs={currentMs}
         />
-      )}{" "}
+      </>)}
       {tab === "overlays" && (
         <OverlayInspector
           store={store}
@@ -319,6 +351,8 @@ export function EditorPage({
         />
       )}{" "}
       {tab === "audio" && <AudioInspector store={store} />}
+      </div>
+      </aside>
     </div>
   );
 }

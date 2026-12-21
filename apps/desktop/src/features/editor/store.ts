@@ -37,7 +37,7 @@ export interface EditorStoreState {
   }>;
   reloadDiscardingDraft(): Promise<void>;
   copyDraftText(): string;
-  onJobEvent(e: JobEvent): void;
+  onJobEvent(e: Pick<JobEvent, "source_video_id" | "state">): void;
   select(sel: Partial<EditorStoreState["selection"]>): void;
   dispose(): void;
 }
@@ -62,12 +62,16 @@ export function createEditorStore({
       if (stashTimer) clearTimeout(stashTimer);
       const d = get().history?.present;
       if (d && isDirty(d)) p.stash(d);
+      else if (d) p.clearStash();
     };
     const schedule = () => {
       if (stashTimer) clearTimeout(stashTimer);
       stashTimer = setTimeout(stash, stashDelayMs);
     };
     const refresh = async () => {
+      // A terminal job snapshot can arrive before the initial editor load.
+      // Refresh must not invalidate that load before it creates the draft.
+      if (get().status === "loading") { deferred = true; return; }
       const n = ++epoch;
       try {
         const [editor, preview] = await Promise.all([
@@ -104,8 +108,13 @@ export function createEditorStore({
         if (editor.editor_revision > h.present.expected_editor_revision) {
           if (isDirty(h.present)) set({ serverAhead: true });
           else set({ history: createHistory(draftFromState(editor)) });
+        } else if (editor.editor_revision === h.present.expected_editor_revision && !isDirty(h.present)) {
+          // Jobs can update translations, review and voice resources without a
+          // manual editor revision. Refresh the clean draft as well as preview.
+          set({ history: createHistory(draftFromState(editor)) });
         }
       } catch (e) {
+        if (n !== epoch) return;
         set({
           error:
             e instanceof ApiError
@@ -128,7 +137,7 @@ export function createEditorStore({
       selection: { segmentId: null, overlayId: null },
       async load() {
         const n = ++epoch;
-        set({ status: "loading" });
+        set({ status: "loading", error: null });
         try {
           const [editor, preview] = await Promise.all([
             p.load(),
@@ -161,6 +170,7 @@ export function createEditorStore({
               overlayId: null,
             },
           });
+          if (deferred) { deferred = false; void refresh(); }
         } catch (e) {
           if (n === epoch)
             set({
@@ -295,7 +305,7 @@ export function createEditorStore({
           )
         )
           return;
-        if (get().saving) {
+        if (get().saving || get().status === "loading") {
           deferred = true;
           return;
         }
@@ -307,6 +317,7 @@ export function createEditorStore({
       },
       dispose() {
         epoch++;
+        deferred = false;
         if (stashTimer) clearTimeout(stashTimer);
         if (refreshTimer) clearTimeout(refreshTimer);
         stash();

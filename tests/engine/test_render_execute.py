@@ -769,3 +769,40 @@ def test_install_render_handlers_registers_and_reports_encoder(app_context):
         "h264_nvenc",
         "libx264",
     )
+
+
+def test_timed_cover_moves_and_disappears_in_real_render(
+    app_db, worker_with_render, project, project_root, make_media, bundled_test_font, full_render
+):
+    from frameflow.domain.render import MaskKeyframe
+
+    r = build_render_ready_source(app_db, project, make_media("rotated", seconds=4))
+    top = NormalizedRect(x=0, y=0, width=1, height=0.4)
+    bottom = NormalizedRect(x=0, y=0.6, width=1, height=0.4)
+    edit_spec(
+        app_db,
+        r.source.id,
+        transform=Transform(target_width=240, target_height=320, speed=2),
+        masks=[
+            Mask(
+                id=new_id(),
+                rect=top,
+                mode="solid",
+                fill_rgba="#FFFFFFFF",
+                keyframes=[
+                    MaskKeyframe(start_ms=0, end_ms=1000, rect=top),
+                    MaskKeyframe(start_ms=2000, end_ms=3000, rect=bottom),
+                ],
+            )
+        ],
+    )
+    snap, job = enqueue_and_run(app_db, worker_with_render, project, r.source)
+    assert job.state == "completed", job.error_detail
+    video = out_dir(project_root, r.source.id, snap.id) / "video.mp4"
+    first = frame_rgb(full_render.tools, video, 0.25, (240, 320))
+    gap = frame_rgb(full_render.tools, video, 0.75, (240, 320))
+    moved = frame_rgb(full_render.tools, video, 1.25, (240, 320))
+    assert all(bright(pixel(first, x, 40)) for x in (20, 120, 220))
+    assert not all(bright(pixel(gap, x, 40)) for x in (20, 120, 220))
+    assert not all(bright(pixel(moved, x, 40)) for x in (20, 120, 220))
+    assert all(bright(pixel(moved, x, 270)) for x in (20, 120, 220))

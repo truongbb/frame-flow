@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { renderApp } from "../support/render-app";
 import { createFakeSidecar } from "../support/fake-sidecar";
+import type { SidecarConnection, SidecarState } from "@/lib/sidecar";
 import { createMockApi } from "../support/mock-api";
+import { ENGINE_RETRY_DELAY_MS } from "@/app/SidecarGate";
 import { useConnectionStore } from "@/lib/connection-store";
 import { paths } from "@/app/routes";
 import {
@@ -11,7 +13,64 @@ import {
 } from "../features/editor/fixtures";
 
 describe("sidecar gate", () => {
-  it("shows the starting overlay, then the app when ready", async () => {
+  afterEach(() => vi.useRealTimers());
+  async function exhaustRestarts() {
+    await act(async () => { await Promise.resolve(); });
+    for (let i = 0; i < 5; i++) await act(async () => { await vi.advanceTimersByTimeAsync(ENGINE_RETRY_DELAY_MS); });
+  }
+  const unavailable: SidecarState = { state: "unavailable", reason: "startup timeout", exit_code: null, stderr_tail: [] };
+  it("stops automatically after five failures even when restart rejects", async () => {
+    vi.useFakeTimers();
+    useConnectionStore.getState().reset();
+    const sidecar = createFakeSidecar(unavailable);
+    const restart = vi.spyOn(sidecar, "restart").mockRejectedValue(new Error("native failure"));
+    renderApp({ route: "/", sidecar });
+    await exhaustRestarts();
+    expect(restart).toHaveBeenCalledTimes(5);
+    expect(screen.getByRole("button", { name: "Engine unavailable" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(restart).toHaveBeenCalledTimes(5);
+  });
+  it("does not overlap restarts or retry after unmounting", async () => {
+    vi.useFakeTimers();
+    useConnectionStore.getState().reset();
+    const sidecar = createFakeSidecar(unavailable);
+    let finish!: (s: SidecarState) => void;
+    const restart = vi.spyOn(sidecar, "restart").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const { unmount } = renderApp({ route: "/", sidecar });
+    await act(async () => { await Promise.resolve(); await vi.advanceTimersByTimeAsync(ENGINE_RETRY_DELAY_MS); });
+    act(() => { sidecar.setState(unavailable); sidecar.setState(unavailable); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(restart).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finish(unavailable); await vi.advanceTimersByTimeAsync(60_000); });
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+  it("cancels a scheduled retry when the engine connects", async () => {
+    vi.useFakeTimers();
+    useConnectionStore.getState().reset();
+    const sidecar = createFakeSidecar(unavailable);
+    renderApp({ route: "/", sidecar, api: createMockApi().on("GET", "/projects", []) });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { sidecar.setState({ state: "ready", port: 5000 }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(sidecar.restartCalls).toBe(0);
+    expect(screen.getByRole("button", { name: "New project" })).toBeEnabled();
+  });
+  it("does not adopt an older Ready response after a failure event", async () => {
+    useConnectionStore.getState().reset();
+    const sidecar = createFakeSidecar({ state: "starting" });
+    let finish!: (c: SidecarConnection) => void;
+    vi.spyOn(sidecar, "getConnection").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const createApi = vi.fn(() => createMockApi());
+    renderApp({ route: "/", sidecar, api: createApi });
+    act(() => sidecar.setState(unavailable));
+    await act(async () => { finish({ state: { state: "ready", port: 5000 }, base_url: "http://127.0.0.1:5000", ws_url: "ws://127.0.0.1:5000/events", token: "old" }); });
+    expect(useConnectionStore.getState().sidecar.state).toBe("unavailable");
+    expect(createApi).not.toHaveBeenCalled();
+  });
+  it("shows screens while the engine starts and only enables their actions once it is ready", async () => {
     useConnectionStore.getState().reset();
     const sidecar = createFakeSidecar({ state: "starting" });
     renderApp({
@@ -19,16 +78,19 @@ describe("sidecar gate", () => {
       sidecar,
       api: createMockApi().on("GET", "/projects", []),
     });
-    expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Starting FrameFlow engine",
-    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Projects" })).toBeVisible();
+    expect(screen.queryByText(/The local engine is starting/)).toBeNull();
+    expect(screen.getByRole("button", { name: "New project" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Projects" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Live updates: Starting local engine" })).toBeVisible();
     act(() => sidecar.setState({ state: "ready", port: 5000 }));
-    expect(
-      await screen.findByRole("heading", { name: "Projects" }),
-    ).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "New project" })).toBeEnabled());
+    expect(screen.queryByText(/The local engine is starting/)).toBeNull();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
-  it("shows reason, exit code and stderr tail when unavailable and restarts on click", async () => {
+  it("keeps failure compact in the top status area and exposes recovery actions", async () => {
+    vi.useFakeTimers();
     useConnectionStore.getState().reset();
     const sidecar = createFakeSidecar({
       state: "unavailable",
@@ -37,13 +99,14 @@ describe("sidecar gate", () => {
       stderr_tail: ["boom"],
     });
     const { user } = renderApp({ route: "/", sidecar });
-    const dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(dialog).toHaveTextContent("Engine stopped"));
-    expect(dialog).toHaveTextContent("SIDECAR_BIND_FAILED");
-    expect(dialog).toHaveTextContent("Exit code 3");
-    expect(screen.getByText("boom").tagName).toBe("PRE");
+    await exhaustRestarts();
+    vi.useRealTimers();
+    expect(sidecar.restartCalls).toBe(5);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Engine unavailable" }));
+    expect(screen.getByRole("region", { name: "Engine recovery options" })).toHaveTextContent("SIDECAR_BIND_FAILED");
     await user.click(screen.getByRole("button", { name: "Restart engine" }));
-    expect(sidecar.restartCalls).toBe(1);
+    expect(sidecar.restartCalls).toBe(6);
   });
   it("shows the incompatible message with both API versions", async () => {
     useConnectionStore.getState().reset();
@@ -52,12 +115,10 @@ describe("sidecar gate", () => {
       expected_api_version: 1,
       actual_api_version: 99,
     });
-    renderApp({ route: "/", sidecar });
-    await waitFor(() =>
-      expect(screen.getByRole("dialog")).toHaveTextContent(
-        "Engine version mismatch (expected API 1, got 99). Reinstall FrameFlow.",
-      ),
-    );
+    const { user } = renderApp({ route: "/", sidecar });
+    await user.click(await screen.findByRole("button", { name: "Engine unavailable" }));
+    expect(screen.getByRole("region", { name: "Engine recovery options" })).toHaveTextContent("Engine version mismatch (expected API 1, got 99). Reinstall FrameFlow.");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
   it("keeps routed content mounted while the engine is unavailable", async () => {
     useConnectionStore.getState().reset();
@@ -76,10 +137,8 @@ describe("sidecar gate", () => {
         stderr_tail: [],
       }),
     );
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Engine stopped",
-    );
-    expect(name.closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("status", { name: "Live updates: Reconnecting engine (1/5)" })).toBeVisible();
+    expect(name).toBeDisabled();
     act(() => sidecar.setState({ state: "ready", port: 5000 }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByLabelText("Name", { selector: "input" })).toBe(name);
@@ -110,7 +169,8 @@ describe("sidecar gate", () => {
       token: "b",
     });
   });
-  it("opens diagnostics from the failure overlay with working native controls and no useApi call", async () => {
+  it("opens diagnostics from the status menu with working native controls and no useApi call", async () => {
+    vi.useFakeTimers();
     useConnectionStore.getState().reset();
     const sidecar = createFakeSidecar({
       state: "unavailable",
@@ -126,8 +186,11 @@ describe("sidecar gate", () => {
       sidecar,
       api: createApi,
     });
+    await exhaustRestarts();
+    vi.useRealTimers();
+    await user.click(screen.getByRole("button", { name: "Engine unavailable" }));
     await user.click(
-      await screen.findByRole("link", { name: "Open diagnostics" }),
+      screen.getByRole("link", { name: "Open diagnostics" }),
     );
     expect(
       await screen.findByRole("heading", { name: "Diagnostics" }),
@@ -135,7 +198,7 @@ describe("sidecar gate", () => {
     expect(location()).toBe(paths.diagnostics);
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Restart engine" }));
-    expect(sidecar.restartCalls).toBe(1);
+    expect(sidecar.restartCalls).toBe(6);
     expect(createApi).not.toHaveBeenCalled();
   });
   it("registers the editor route and loads its state", async () => {
@@ -157,7 +220,7 @@ describe("sidecar gate", () => {
       .on("GET", "/sources/s1/preview", fixturePreview());
     renderApp({ route: paths.editor("p1", "s1"), api });
     expect(
-      await screen.findByRole("listbox", { name: "Subtitles" }),
+      await screen.findByRole("grid", { name: "Subtitles" }),
     ).toBeVisible();
   });
   it("marks the active navigation link", async () => {

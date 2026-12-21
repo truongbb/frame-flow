@@ -362,6 +362,24 @@ def activate_extraction(
         if edited:
             raise EditsWouldBeReplaced(edited_segment_ids=edited)  # rolls back the CAS
     set_active_extraction(tx, source.id, extraction.id)
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.domain.types import NormalizedRect
+    from frameflow.media.extraction.cover import expand_subtitle_cover
+
+    raw_bounds = extraction.confidence_summary.get("subtitle_bounds")
+    if isinstance(raw_bounds, dict):
+        raw_frames = extraction.confidence_summary.get("subtitle_keyframes", [])
+        frames = (
+            tuple(MaskKeyframe.model_validate(k) for k in raw_frames)
+            if isinstance(raw_frames, list)
+            else ()
+        )
+        expand_subtitle_cover(
+            tx,
+            source.id,
+            NormalizedRect.model_validate(raw_bounds),
+            frames,
+        )
     if source.batch_id:
         bump_batch_revision(tx, source.batch_id)
     job = get_job(tx.conn, extraction.job_id) if extraction.job_id else None

@@ -7,8 +7,11 @@ from frameflow.db.repositories.localization import replace_provider_configs
 from frameflow.db.repositories.segments import get_segment
 from frameflow.domain.localization import ProviderConfig
 from frameflow.domain.preset import FittingOptions
+from frameflow.errors import ErrorCode
+from frameflow.jobs.service import retry_job
 from frameflow.media.localization.voice_deps import check_voice_dependencies
 from frameflow.providers.base import ProviderAvailability
+from frameflow.providers.errors import ProviderResponseInvalid
 from frameflow.providers.registry import AdapterSpec
 
 from localization.conftest import LLM, TTS
@@ -114,3 +117,29 @@ def test_paid_voice_with_local_translation_may_shorten(
     out = run_job(new_tts_job(app_db, src).id)
     assert out.state == "completed", out
     assert [r.operation for r in provider_rows(app_db)] == ["tts", "tts", "tts"]
+
+
+def test_invalid_optional_shortening_keeps_audio_and_continues_other_segments(
+    app_db, localization_runtime, fake_translator, fake_tts, overflowing, run_job,
+    finish_like_worker,
+):
+    _register_local(localization_runtime, "fake_local_tts", fake_tts)
+    _register_local(localization_runtime, "fake_local_llm", fake_translator)
+    _rows(app_db, "fake_local_llm", "fake_local_tts")
+    src, segs = overflowing
+    fake_translator.script(raise_always=ProviderResponseInvalid(
+        ErrorCode.TRANSLATION_RESPONSE_INVALID, reason="not_json"
+    ))
+    job = new_tts_job(app_db, src)
+    out = run_job(job.id)
+    assert out.state == "waiting_review" and out.error_code == "TTS_OVERFLOW"
+    assert len(fake_tts.calls) == 2
+    report = check_voice_dependencies(app_db.connection(), src.id)
+    assert report.overflow_segment_ids == [segs[0].id]
+    assert segs[1].id in report.voice_artifacts
+    finish_like_worker(job.id, out)
+    fake_translator.script(shorten_text="a b c")
+    with app_db.transaction() as tx:
+        retry_job(tx, job.id, acknowledge_possible_charge=False)
+    assert run_job(job.id).state == "completed"
+    assert len(fake_tts.calls) == 3  # only the newly shortened first cue is synthesized

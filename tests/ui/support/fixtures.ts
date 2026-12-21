@@ -62,7 +62,7 @@ function source(o?: unknown): SourceSummaryModel["source"] {
 function sourceSummary(o?: DeepPartial<SourceSummaryModel>): SourceSummaryModel {
   return merge<SourceSummaryModel>({
     source: source(), review: review(), source_artifact_id: "sa1", proxy_artifact_id: null, thumbnail_artifact_id: null,
-    active_extraction_status: null, current_job: null, latest_render: null, setup_status: "needs_setup",
+    active_extraction_status: null, pending_extraction_id: null, current_job: null, latest_render: null, setup_status: "needs_setup",
   }, o);
 }
 
@@ -80,7 +80,7 @@ export const fx = {
   }, o),
   review,
   batchView: (o?: DeepPartial<BatchView>): BatchView => merge<BatchView>({
-    batch: { id: "b1", project_id: "p1", status: "running", revision: 1, input_count: 1, completed_count: 0, failed_count: 0, applied_preset: null,
+    batch: { id: "b1", name: "Batch 1", project_id: "p1", status: "running", revision: 1, input_count: 1, completed_count: 0, failed_count: 0, applied_preset: null,
       preset_id: null, preset_revision: null, created_at: T0, started_at: T0, completed_at: null },
     sources: [],
   }, o),

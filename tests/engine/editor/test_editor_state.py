@@ -22,6 +22,19 @@ def test_state_uses_current_voice_keys(app_db, project, make_active_set, make_vo
     assert state.editor_revision == 1
 
 
+def test_overflow_voice_can_be_auditioned_without_becoming_render_ready(
+    app_db, project, make_active_set, make_voice
+):
+    active = make_active_set(texts=("A",))
+    voice = make_voice(active.segments[0], status="failed")
+    state = load_editor_state(app_db.connection(), project=project, source_id=active.source.id)
+    assert state.segments[0].voice.state == "failed"
+    assert state.segments[0].voice.artifact_id == voice.artifact_id
+    assert state.segments[0].voice.duration_ms == voice.duration_ms
+    assert state.dependencies.voice_failed == [active.segments[0].id]
+    assert state.dependencies.voice_track.state != "ready"
+
+
 def test_state_cross_project_is_404(app_db, make_project, make_active_set):
     s = make_active_set()
     with pytest.raises(NotFound):

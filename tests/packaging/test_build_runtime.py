@@ -66,11 +66,26 @@ def test_pyinstaller_tts_local_is_rejected_before_output_cleanup(tmp_path, monke
 
 
 def test_runtime_manifest_pbs_utf8_and_cross_target(monkeypatch):
-    assert runtime_manifest(cfg("pbs-uv"), "x86_64-pc-windows-msvc", "0.1.0")["sidecar_argv"][1:5] == ["-I", "-X", "utf8", "-m"]
+    assert runtime_manifest(cfg("pbs-uv"), "x86_64-pc-windows-msvc", "0.1.0")["sidecar_argv"][1:6] == ["-I", "-B", "-X", "utf8", "-m"]
     monkeypatch.setattr("build_runtime.host_target", lambda: "aarch64-apple-darwin")
     from build_runtime import build_runtime
     with pytest.raises(CrossTargetRefused):
         build_runtime(cfg("pbs-uv"), "x86_64-pc-windows-msvc", repo_root=Path("."), resources_dir=Path("r"), build_dir=Path("b"))
+
+
+def test_bundled_python_import_keeps_signed_resources_unchanged(tmp_path):
+    import subprocess
+    import sys
+
+    module = tmp_path / "signed_module.py"
+    module.write_text("answer = 42\n")
+    manifest = runtime_manifest(cfg("pbs-uv"), "aarch64-apple-darwin", "0.1.0")
+    flags = manifest["sidecar_argv"][1:-2]
+    subprocess.run(
+        [sys.executable, *flags, "-c", f"import sys; sys.path.insert(0, {str(tmp_path)!r}); import signed_module; assert signed_module.answer == 42"],
+        check=True,
+    )
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["signed_module.py"]
 
 
 @pytest.mark.parametrize("resources_relative,build_relative", [("resources", "."), ("resources", "resources"), ("resources", "resources/runtime/build"), ("build/resources", "build"), (".", "build")])

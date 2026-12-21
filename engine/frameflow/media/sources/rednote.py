@@ -58,11 +58,16 @@ class RedNoteAdapter(YtDlpAdapter):
     directory is searched.
     """
 
+    # Xiaohongshu's camera original can be several times larger than the published
+    # stream and is ranked first by upstream despite lacking resolution metadata.
+    # Prefer the best published video; keep the original when it is the only option.
+    format_selector = "b[format_id!=direct]/b"
+
     def __init__(
         self, *, tool: YtDlpTool, credentials: CredentialStore, ffmpeg: FfmpegTools
     ) -> None:
         super().__init__(Platform.rednote, tool=tool, credentials=credentials, ffmpeg=ffmpeg)
-        self.config_id = "ytdlp:rednote:plugin-v1"
+        self.config_id = "ytdlp:rednote:published-v2"
         self.extra_args = (
             "--no-plugin-dirs",
             "--plugin-dirs",

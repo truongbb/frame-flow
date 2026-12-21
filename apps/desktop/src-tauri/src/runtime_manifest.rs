@@ -84,8 +84,8 @@ pub fn validate_manifest_for_host(
     };
     let (s, c) = if m.mechanism == "pbs-uv" {
         (
-            vec![exe, "-I", "-X", "utf8", "-m", "frameflow.sidecar"],
-            vec![exe, "-I", "-X", "utf8", "-m", "frameflow"],
+            vec![exe, "-I", "-B", "-X", "utf8", "-m", "frameflow.sidecar"],
+            vec![exe, "-I", "-B", "-X", "utf8", "-m", "frameflow"],
         )
     } else {
         (vec![exe], vec![exe])
@@ -187,7 +187,7 @@ mod tests {
         fs::create_dir_all(d.join("runtime")).unwrap();
         fs::write(d.join("runtime/manifest.json"), v).unwrap();
     }
-    const BASE: &str = r#"{"schema_version":1,"mechanism":"pbs-uv","target":"aarch64-apple-darwin","app_version":"0.1","sidecar_argv":["runtime/python/bin/python3","-I","-X","utf8","-m","frameflow.sidecar"],"cli_argv":["runtime/python/bin/python3","-I","-X","utf8","-m","frameflow"],"ffmpeg_dir":"ffmpeg","bundled_tools_dir":"tools","env":{"FRAMEFLOW_RUNTIME_MECHANISM":"pbs-uv"}}"#;
+    const BASE: &str = r#"{"schema_version":1,"mechanism":"pbs-uv","target":"aarch64-apple-darwin","app_version":"0.1","sidecar_argv":["runtime/python/bin/python3","-I","-B","-X","utf8","-m","frameflow.sidecar"],"cli_argv":["runtime/python/bin/python3","-I","-B","-X","utf8","-m","frameflow"],"ffmpeg_dir":"ffmpeg","bundled_tools_dir":"tools","env":{"FRAMEFLOW_RUNTIME_MECHANISM":"pbs-uv"}}"#;
     #[test]
     fn parses_and_resolves() {
         let d = tempdir().unwrap();

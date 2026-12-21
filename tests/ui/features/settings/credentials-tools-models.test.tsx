@@ -6,7 +6,7 @@ import { fx } from "../../support/fixtures";
 import { resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
-const ROUTE = "/settings";
+const ROUTE = "/settings?section=models";
 const T1 = "2026-12-12T09:30:00.000Z";
 const group = (name: string) => screen.findByRole("group", { name });
 const socket = async (events: ReturnType<typeof renderApp>["events"]) => { await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0)); return events.sockets[0]; };
@@ -15,7 +15,7 @@ const global = { project_id: null, source_video_id: null, batch_id: null };
 describe("source cookies", () => {
   it("imports cookies.txt with a multipart PUT and shows status without contents", async () => {
     const api = settingsApi().on("PUT", "/settings/source-credentials/douyin", fx.credential({ platform: "douyin", present: true, kind: "cookies_txt", status: "unverified", imported_at: T1 }));
-    const { user } = renderApp({ route: ROUTE, api });
+    const { user } = renderApp({ route: "/settings?section=cookies", api });
     const block = await group("Cookies Douyin");
     expect(within(block).getByText("No cookies imported")).toBeVisible();
     const file = new File(["# Netscape HTTP Cookie File\n.douyin.com\tTRUE\t/\tTRUE\t0\tsessionid\tCOOKIE-SECRET-VALUE\n"], "cookies.txt", { type: "text/plain" });
@@ -31,7 +31,7 @@ describe("source cookies", () => {
 
   it("shows the field error of an invalid cookie file", async () => {
     const api = settingsApi().fail("PUT", "/settings/source-credentials/bilibili", { status: 422, code: "CREDENTIAL_INVALID", message: "Not a cookies.txt file", field_errors: { file: ["Not a Netscape cookies.txt file"] } });
-    const { user } = renderApp({ route: ROUTE, api });
+    const { user } = renderApp({ route: "/settings?section=cookies", api });
     const block = await group("Cookies Bilibili");
     await user.upload(within(block).getByLabelText("Import cookies.txt for Bilibili"), new File(["x"], "c.txt", { type: "text/plain" }));
     expect(await within(block).findByText("Not a Netscape cookies.txt file")).toBeVisible();
@@ -41,7 +41,7 @@ describe("source cookies", () => {
     const api = settingsApi()
       .on("GET", "/settings/source-credentials", [fx.credential({ present: true, kind: "cookies_txt", status: "failing", imported_at: T1, last_failure_at: T1, last_failure_code: "SOURCE_AUTH_REQUIRED" }), fx.credential({ platform: "douyin" })])
       .on("DELETE", "/settings/source-credentials/bilibili", undefined);
-    const { user } = renderApp({ route: ROUTE, api });
+    const { user } = renderApp({ route: "/settings?section=cookies", api });
     const block = await group("Cookies Bilibili");
     expect(within(block).getByText("Failing")).toBeVisible();
     expect(within(block).getByText("SOURCE_AUTH_REQUIRED")).toBeVisible();
@@ -58,7 +58,7 @@ describe("source cookies", () => {
     const api = settingsApi();
     const first = api.defer("PUT", "/settings/source-credentials/bilibili");
     const second = api.defer("PUT", "/settings/source-credentials/douyin");
-    const { user } = renderApp({ route: ROUTE, api });
+    const { user } = renderApp({ route: "/settings?section=cookies", api });
     const bilibili = await group("Cookies Bilibili");
     const douyin = await group("Cookies Douyin");
     await user.upload(within(bilibili).getByLabelText("Import cookies.txt for Bilibili"), new File(["b"], "b.txt"));
@@ -75,7 +75,7 @@ describe("yt-dlp", () => {
     const running = fx.job({ id: "initial-gap", kind: "tool_update", state: "running", project_id: null, source_video_id: null });
     const api = settingsApi().on("GET", "/tools", fx.tools({ ytdlp: { update_job: running } }));
     const events = createFakeEvents({ autoAuthenticate: false });
-    renderApp({ route: ROUTE, api, events });
+    renderApp({ route: "/settings?section=tools", api, events });
     const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
     await waitFor(() => expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeDisabled());
     api.on("GET", "/tools", fx.tools({ ytdlp: { active: { version: "2026.12.11" }, update_job: null } }));
@@ -87,7 +87,7 @@ describe("yt-dlp", () => {
 
   it("reconciles a missed terminal event after reconnect without remaining stuck", async () => {
     const api = settingsApi().on("POST", "/tools/yt-dlp/update", { job_id: "missed-tool" });
-    const { user, events } = renderApp({ route: ROUTE, api });
+    const { user, events } = renderApp({ route: "/settings?section=tools", api });
     const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
     await user.click(await within(section).findByRole("button", { name: "Update yt-dlp" }));
     const s = await socket(events);
@@ -102,7 +102,7 @@ describe("yt-dlp", () => {
 
   it("tracks a yt-dlp update job by events and refetches tools on completion", async () => {
     const api = settingsApi().on("POST", "/tools/yt-dlp/update", { job_id: "t1" });
-    const { user, events } = renderApp({ route: ROUTE, api });
+    const { user, events } = renderApp({ route: "/settings?section=tools", api });
     const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
     await waitFor(() => expect(within(section).getByText("2026.10.01")).toBeVisible());
     await user.click(within(section).getByRole("button", { name: "Update yt-dlp" }));
@@ -121,7 +121,7 @@ describe("yt-dlp", () => {
   it("reports a failed update and keeps showing the old active version", async () => {
     const running = fx.job({ id: "t2", kind: "tool_update", state: "running", step: "downloading", revision: 2, project_id: null, source_video_id: null });
     const api = settingsApi().on("GET", "/tools", fx.tools({ ytdlp: { update_job: running } }));
-    const { events } = renderApp({ route: ROUTE, api });
+    const { events } = renderApp({ route: "/settings?section=tools", api });
     const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
     await waitFor(() => expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeDisabled());
     api.on("GET", "/tools", fx.tools());
@@ -137,7 +137,7 @@ describe("yt-dlp", () => {
     const api = settingsApi()
       .on("GET", "/tools", fx.tools({ ytdlp: { previous } }))
       .fail("POST", "/tools/yt-dlp/rollback", { status: 502, code: "TOOL_SMOKE_TEST_FAILED", message: "smoke failed" });
-    const { user } = renderApp({ route: ROUTE, api });
+    const { user } = renderApp({ route: "/settings?section=tools", api });
     const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
     await user.click(await within(section).findByRole("button", { name: "Roll back to 2026.09.01" }));
     expect(await within(section).findByText("Previous version failed its check; current version kept")).toBeVisible();
@@ -176,7 +176,7 @@ describe("models", () => {
     await user.click(within(row).getByRole("button", { name: "Install" }));
     const s = await socket(events);
     s.emit({ ...global, job_id: "mi1", job_revision: 2, state: "running", step: "downloading", progress: 0.3 });
-    expect(await within(row).findByRole("progressbar", { name: "m1 install progress" })).toHaveAttribute("value", "0.3");
+    await waitFor(() => expect(within(row).getByRole("progressbar", { name: "m1 install progress" })).toHaveAttribute("value", "0.3"));
     api.on("GET", "/models", { models: [fx.model({ model_id: "m1", status: "installed" })] });
     s.emit({ ...global, job_id: "mi1", job_revision: 3, state: "completed", step: "done", progress: 1 });
     await waitFor(() => expect(within(row).getByText("Installed")).toBeVisible());
@@ -191,7 +191,7 @@ describe("models", () => {
     expect(within(screen.getByRole("group", { name: "ASR models" })).getByText("w1")).toBeVisible();
     const s = await socket(events);
     s.emit({ ...global, job_id: "m9", job_revision: 2, state: "running", progress: 0.6 });
-    expect(await within(row).findByRole("progressbar", { name: "w1 install progress" })).toHaveAttribute("value", "0.6");
+    await waitFor(() => expect(within(row).getByRole("progressbar", { name: "w1 install progress" })).toHaveAttribute("value", "0.6"));
     api.on("GET", "/models", { models: [fx.model({ model_id: "w1", area: "asr", status: "not_installed", installed_at: null, install_job_id: null })] });
     s.emit({ ...global, job_id: "m9", job_revision: 3, state: "failed" });
     expect(await within(row).findByText("Install failed")).toBeVisible();
@@ -219,4 +219,16 @@ it("requires non-commercial acknowledgement before installing F5 TTS", async () 
   expect(install).toBeDisabled();
   await user.click(within(block).getByRole("checkbox", { name: /non-commercial/ }));
   expect(install).toBeEnabled();
+});
+
+it("keeps model license acknowledgement after leaving and reopening Settings", async () => {
+  const api = settingsApi().on("GET", "/models", { models: [fx.model({ model_id: "f5-tts-vi-vivoice", area: "tts", license: "CC-BY-NC-4.0", status: "not_installed" })] });
+  const first = renderApp({ route: ROUTE, api });
+  const row = await group("Model f5-tts-vi-vivoice");
+  await first.user.click(within(row).getByRole("checkbox", { name: /non-commercial/ }));
+  first.unmount();
+  renderApp({ route: ROUTE, api });
+  const reopened = await group("Model f5-tts-vi-vivoice");
+  expect(within(reopened).getByRole("checkbox", { name: /non-commercial/ })).toBeChecked();
+  expect(within(reopened).getByRole("button", { name: "Install" })).toBeEnabled();
 });

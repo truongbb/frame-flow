@@ -32,7 +32,8 @@ export interface paths {
         get: operations["batch_view_batches__batch_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Batch */
+        delete: operations["delete_batch_batches__batch_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -325,7 +326,8 @@ export interface paths {
         get: operations["project_projects__project_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Project */
+        delete: operations["delete_project_projects__project_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -355,7 +357,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Batches
+         * @description Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter.
+         */
+        get: operations["list_batches_projects__project_id__batches_get"];
         put?: never;
         /** Create Batch */
         post: operations["create_batch_projects__project_id__batches_post"];
@@ -372,7 +378,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Sources */
+        /**
+         * List Sources
+         * @description Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter.
+         */
         get: operations["list_sources_projects__project_id__sources_get"];
         put?: never;
         post?: never;
@@ -550,6 +559,23 @@ export interface paths {
         put?: never;
         /** Activate */
         post: operations["activate_sources__source_id__extractions__extraction_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sources/{source_id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source Logs */
+        get: operations["source_logs_sources__source_id__logs_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -966,6 +992,11 @@ export interface components {
             id: string;
             /** Input Count */
             input_count: number;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
             /** Preset Id */
             preset_id?: string | null;
             /** Preset Revision */
@@ -986,6 +1017,8 @@ export interface components {
         BatchCreate: {
             /** Inputs */
             inputs: components["schemas"]["SourceInput"][];
+            /** Name */
+            name?: string | null;
             /** Preset Id */
             preset_id?: string | null;
         };
@@ -994,6 +1027,15 @@ export interface components {
             batch: components["schemas"]["Batch"];
             /** Items */
             items: components["schemas"]["IntakeItem"][];
+        };
+        /** BatchPage */
+        BatchPage: {
+            /** Items */
+            items: components["schemas"]["Batch"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Total */
+            total: number;
         };
         /** BatchSourceItem */
         BatchSourceItem: {
@@ -1159,6 +1201,15 @@ export interface components {
              * @enum {string}
              */
             op: "delete";
+        };
+        /** DeletionResult */
+        DeletionResult: {
+            /** Cleanup Pending */
+            cleanup_pending: boolean;
+            /** Deleted */
+            deleted: boolean;
+            /** Deleted Files */
+            deleted_files: number;
         };
         /** DependencyStatus */
         DependencyStatus: {
@@ -1739,8 +1790,18 @@ export interface components {
             fill_rgba?: string | null;
             /** Id */
             id: string;
+            /** Keyframes */
+            keyframes?: components["schemas"]["MaskKeyframe"][];
             mode: components["schemas"]["MaskMode"];
             rect: components["schemas"]["NormalizedRect"];
+        };
+        /** MaskKeyframe */
+        MaskKeyframe: {
+            /** End Ms */
+            end_ms: number;
+            rect: components["schemas"]["NormalizedRect"];
+            /** Start Ms */
+            start_ms: number;
         };
         /**
          * MaskMode
@@ -2408,6 +2469,8 @@ export interface components {
             jobs: components["schemas"]["Job"][];
             latest_render: components["schemas"]["LatestRenderModel"] | null;
             pending_extraction?: components["schemas"]["Extraction"] | null;
+            /** Pending Extraction Id */
+            pending_extraction_id: string | null;
             /** Proxy Artifact Id */
             proxy_artifact_id: string | null;
             review: components["schemas"]["SourceReviewModel"];
@@ -2432,12 +2495,28 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** SourceLogs */
+        SourceLogs: {
+            /** Entries */
+            entries: components["schemas"]["VideoLogEntry"][];
+            /** Jobs */
+            jobs: components["schemas"]["JobView"][];
+            /** Source Id */
+            source_id: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** SourcePage */
         SourcePage: {
             /** Items */
             items: components["schemas"]["SourceSummaryModel"][];
             /** Next Cursor */
             next_cursor: string | null;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** SourceReviewModel */
         SourceReviewModel: {
@@ -2461,12 +2540,14 @@ export interface components {
             expected_editor_revision: number;
             /** Expected Extraction Config Revision */
             expected_extraction_config_revision?: number | null;
+            /** Start From */
+            start_from?: ("download" | "extract" | "translate" | "tts") | null;
             /**
              * Until
              * @default preview_rendered
              * @enum {string}
              */
-            until: "voiced" | "preview_rendered";
+            until: "translated" | "voiced" | "preview_rendered";
         };
         /** SourceStartResponse */
         SourceStartResponse: {
@@ -2485,6 +2566,8 @@ export interface components {
             active_extraction_status: components["schemas"]["ExtractionStatus"] | null;
             current_job: components["schemas"]["Job"] | null;
             latest_render: components["schemas"]["LatestRenderModel"] | null;
+            /** Pending Extraction Id */
+            pending_extraction_id: string | null;
             /** Proxy Artifact Id */
             proxy_artifact_id: string | null;
             review: components["schemas"]["SourceReviewModel"];
@@ -2599,7 +2682,7 @@ export interface components {
              * @default preview_rendered
              * @enum {string}
              */
-            until: "voiced" | "preview_rendered";
+            until: "translated" | "voiced" | "preview_rendered";
         };
         /** StartReadyResponse */
         StartReadyResponse: {
@@ -2764,6 +2847,23 @@ export interface components {
          * @enum {string}
          */
         TranslationStatus: "pending" | "complete" | "stale" | "context_stale" | "failed";
+        /** VideoLogEntry */
+        VideoLogEntry: {
+            /** Attempt */
+            attempt: number;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id: string;
+            /** Kind */
+            kind: string;
+            /** Level */
+            level: string;
+            /** Message */
+            message: string;
+            /** Timestamp */
+            timestamp: string;
+        };
         /** VoiceOption */
         VoiceOption: {
             /** Gender */
@@ -2975,6 +3075,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_batch_batches__batch_id__delete: {
+        parameters: {
+            query: {
+                delete_files: boolean;
+            };
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResult"];
                 };
             };
             /** @description Unauthorized */
@@ -4614,7 +4803,9 @@ export interface operations {
     };
     projects_projects_get: {
         parameters: {
-            query?: never;
+            query?: {
+                activity?: ("downloading" | "rendering") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4867,6 +5058,93 @@ export interface operations {
             };
         };
     };
+    delete_project_projects__project_id__delete: {
+        parameters: {
+            query: {
+                delete_files: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     import_asset_projects__project_id__assets_post: {
         parameters: {
             query?: never;
@@ -4891,6 +5169,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Artifact"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_batches_projects__project_id__batches_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                offset?: number | null;
+                search?: string;
+                status?: components["schemas"]["BatchStatus"] | null;
+            };
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchPage"];
                 };
             };
             /** @description Unauthorized */
@@ -5054,8 +5425,10 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                offset?: number | null;
                 batch_id?: string | null;
                 status?: components["schemas"]["SourceStatus"] | null;
+                search?: string;
             };
             header?: {
                 "x-frameflow-project"?: string | null;
@@ -6297,6 +6670,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivateExtractionResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    source_logs_sources__source_id__logs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceLogs"];
                 };
             };
             /** @description Unauthorized */

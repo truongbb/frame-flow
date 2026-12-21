@@ -4,12 +4,15 @@ import { fx } from "../../support/fixtures";
 import type { HealthResponse } from "@/lib/api/types";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
+import { useModelInstallStore } from "@/features/settings/model-install-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 
 export function resetStores(): void {
+  localStorage.setItem("frameflow.model-onboarding.v1", "seen");
   useConnectionStore.getState().reset();
   useProjectStore.getState().clear();
   useSyncStore.getState().reset();
+  useModelInstallStore.setState({ jobs: {} });
 }
 
 export const health = (): HealthResponse => ({

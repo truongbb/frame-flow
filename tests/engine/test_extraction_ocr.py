@@ -24,6 +24,20 @@ from media_helpers import generate, plain_run
 BOTTOM = NormalizedRect(x=0.0, y=0.8, width=1.0, height=0.2)
 
 
+def test_filtered_brief_text_still_gets_source_cover(ffmpeg_tools, tmp_path):
+    class Backend(FakeOcrBackend):
+        last_subtitle_bounds = BOTTOM
+
+        def recognize_subtitles(self, image, region):
+            return self.recognize(image)
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "brief.mp4", duration_s=2)
+    fake = Backend([OcrResult("你好", .9)] * 2 + [OcrResult("", None), OcrResult("再见", .9)])
+    out = run_ocr(mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=fake))
+    assert [(c.start_ms, c.end_ms) for c in out.cues] == [(0, 1000)]
+    assert [(k.start_ms, k.end_ms) for k in out.subtitle_keyframes] == [(0, 1000), (1500, 2000)]
+
+
 def test_region_to_pixels_rounds_outward_and_intersects():
     assert region_to_pixels(
         NormalizedRect(x=0.1, y=0.8, width=0.8, height=0.2), 1920, 1080
@@ -53,6 +67,59 @@ def test_classify_ocr_result():
     )
 
 
+def test_mixed_vietnamese_ocr_removes_chinese_but_keeps_chinese_source():
+    assert classify_ocr_result(0, OcrResult("Xin chào 世界\n你好", 0.9)).text == "Xin chào"
+    assert classify_ocr_result(0, OcrResult("你好世界", 0.9)).text == "你好世界"
+    assert (
+        classify_ocr_result(0, OcrResult("今天买了一台 iPhone 手机", 0.9)).text
+        == "今天买了一台 iPhone 手机"
+    )
+    assert classify_ocr_result(0, OcrResult("®", 0.9)).kind == "unreadable"
+
+
+def test_production_cleanup_drops_half_second_noise_and_preserves_caption_span():
+    cues = merge_ocr_samples(
+        [
+            S(0, "Xin chào"),
+            S(500, "Xin chào"),
+            S(1000, "nhiễu"),
+            S(1500, "Xin chào"),
+            S(2000, "Xin chào"),
+            S(2500, ""),
+            S(3000, "rác"),
+        ],
+        fps=2,
+        merge_gap_ms=300,
+        duration_ms=3500,
+        min_duration_ms=500,
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [(0, 2500, "Xin chào")]
+
+
+def test_temporal_support_keeps_caption_split_by_single_noisy_frame():
+    cues = merge_ocr_samples(
+        [S(0, "Xin chào"), S(500, "nhiễu"), S(1000, "Xin chào")],
+        fps=2, merge_gap_ms=300, duration_ms=1500, min_duration_ms=500,
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [(0, 1500, "Xin chào")]
+
+
+@pytest.mark.requires_ffmpeg
+def test_geometry_aware_backend_receives_full_display_frames(ffmpeg_tools, tmp_path):
+    class MovingCaptionBackend(FakeOcrBackend):
+        def recognize_subtitles(self, image, region):
+            assert region == BOTTOM
+            assert image.shape == (180, 320)
+            return self.recognize(image)
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "moving.mp4", duration_s=2, width=320, height=180)
+    fake = MovingCaptionBackend([OcrResult("Xin chào", 0.9)] * 4)
+    out = run_ocr(
+        mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=fake, region=BOTTOM)
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in out.cues] == [(0, 2000, "Xin chào")]
+
+
 def test_merge_equal_text_across_adjacent_samples():
     cues = merge_ocr_samples(
         [S(0, "你好", 0.9), S(500, "你好 ", 0.8), S(1000, "再见", 0.9)],
@@ -72,6 +139,111 @@ def test_blank_sample_always_breaks_segment():
         [S(0, "你好"), S(500, ""), S(1000, "你好")], fps=2.0, merge_gap_ms=750, duration_ms=10_000
     )
     assert [(c.start_ms, c.end_ms) for c in cues] == [(0, 500), (1000, 1500)]
+
+
+def test_long_sentence_insertion_jitter_stays_one_reviewable_cue():
+    partial = "槐花里面我妈还用辣椒油拌了\n下\n简直不要太好吃"
+    full = "槐花里面我妈还用辣椒油拌了一\n下\n简直不要太好吃"
+    cues = merge_ocr_samples(
+        [S(0, partial, 0.994), S(500, full, 0.991), S(1000, full, 0.992)],
+        fps=2.0,
+        merge_gap_ms=750,
+        duration_ms=1500,
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [(0, 1500, full)]
+    assert "ocr_jitter" in cues[0].flags
+
+
+def test_real_frame_readings_with_missing_and_duplicate_particle_merge_after_row_ordering():
+    partial = "槐花里面我妈还用辣椒油拌了 下\n简直不要太好吃"
+    full = "槐花里面我妈还用辣椒油拌了一 下\n简直不要太好吃"
+    duplicate = "槐花里面我妈还用辣椒油拌了一 一下\n简直不要太好吃"
+    cues = merge_ocr_samples(
+        [
+            S(0, partial, 0.994),
+            S(500, full, 0.991),
+            S(1000, full, 0.992),
+            S(1500, duplicate, 0.987),
+        ],
+        fps=2,
+        merge_gap_ms=750,
+        duration_ms=2000,
+    )
+    assert [(c.start_ms, c.end_ms, c.text) for c in cues] == [(0, 2000, full)]
+    assert cues[0].flags == ("ocr_jitter",)
+
+
+def test_particle_insertion_and_duplication_are_ocr_jitter():
+    cues = merge_ocr_samples(
+        [
+            S(0, "槐花里面我妈还用辣椒油拌了 下\n简直不要太好吃"),
+            S(500, "槐花里面我妈还用辣椒油拌了一 下\n简直不要太好吃"),
+            S(1000, "槐花里面我妈还用辣椒油拌了一 一下\n简直不要太好吃"),
+        ],
+        fps=2,
+        merge_gap_ms=750,
+        duration_ms=1500,
+    )
+    assert [(cue.start_ms, cue.end_ms) for cue in cues] == [(0, 1500)]
+    assert cues[0].flags == ("ocr_jitter",)
+
+
+def test_reordered_ocr_rows_are_one_reviewable_cue():
+    cues = merge_ocr_samples(
+        [
+            S(0, "是什么馅的\n不知道这个是\n跟拆盲盒一样"),
+            S(500, "不知道这个是\n是什么馅的\n跟拆盲盒一样"),
+            S(1000, "不知道这个是什么馅的\n跟拆盲盒一样"),
+        ],
+        fps=2,
+        merge_gap_ms=750,
+        duration_ms=1500,
+    )
+    assert [(cue.start_ms, cue.end_ms) for cue in cues] == [(0, 1500)]
+    assert cues[0].flags == ("ocr_jitter",)
+
+
+def test_missing_particle_line_is_same_ocr_sentence():
+    cues = merge_ocr_samples(
+        [
+            S(0, "槐花里面我妈还用辣椒油拌了\n下\n简直不要太好吃"),
+            S(500, "槐花里面我妈还用辣椒油拌了一\n简直不要太好吃"),
+            S(1000, "槐花里面我妈还用辣椒油拌了一下\n简直不要太好吃"),
+        ],
+        fps=2,
+        merge_gap_ms=750,
+        duration_ms=1500,
+    )
+    assert [(cue.start_ms, cue.end_ms) for cue in cues] == [(0, 1500)]
+    assert cues[0].flags == ("ocr_jitter",)
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("这一份总共要付100元人民币", "这一份总共要付1000元人民币"),
+        ("这个东西里面真的非常的好吃", "这个东西里面真的非常的不好吃"),
+        ("今天我在这里买了一斤的苹果", "今天我在这里买了斤的苹果"),
+        ("这是一道非常非常好吃的菜呀", "这是一道非常非常难吃的菜呀"),
+        ("你好", "你真好"),
+    ],
+)
+def test_jitter_merge_preserves_numbers_negation_substitutions_and_short_changes(first, second):
+    cues = merge_ocr_samples(
+        [S(0, first), S(500, second)], fps=2, merge_gap_ms=750, duration_ms=1000
+    )
+    assert len(cues) == 2
+
+
+def test_jitter_does_not_chain_drift_into_a_new_sentence():
+    base = "abcdefghijklmnopqrstuvwxABCDEFGHIJKLMNOP"
+    cues = merge_ocr_samples(
+        [S(0, base), S(500, base + "p"), S(1000, base + "pq"), S(1500, base + "pqr")],
+        fps=2,
+        merge_gap_ms=750,
+        duration_ms=2000,
+    )
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(0, 1500), (1500, 2000)]
 
 
 def test_unreadable_samples_bridged_within_merge_gap():
@@ -122,7 +294,6 @@ def test_ocr_mode_samples_region_of_real_clip(ffmpeg_tools, tmp_path):
     assert out.status == "complete" and out.models == (fake.used,)
     assert [(c.start_ms, c.end_ms, c.text) for c in out.cues] == [
         (0, 1000, "你好"),
-        (1500, 2000, "再见"),
     ]
 
 

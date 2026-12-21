@@ -7,20 +7,32 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { deleteProviderKey, getProviderSettings, putProviderKey, putProviderSettings } from "./api";
 import { emptyProviderRow, rowsFromResponse, serverRowErrors, toProviderSettingsPut, validateProviderRows, type ProviderRow } from "./provider-form";
+import { Link } from "react-router";
+import { notify } from "@/lib/ui/notifications";
+import "@/app/workspace-settings.css";
 
 /** The API has no currency field: amounts are shown in the literal "configured monetary unit". */
 const MONEY = "configured monetary unit";
 const ROLE_LABEL: Record<ProviderRow["role"], string> = { translation: "Translation", tts: "Voice (TTS)" };
+
+function optionHelp(adapter: string, option: string): { help?: string; placeholder?: string } {
+  if (option === "speed" && adapter === "f5_local") return { help: "Vietnamese voice pace. Leave blank for 0.65, recommended for clear speech. Higher values speak faster.", placeholder: "0.65 — Vietnamese default" };
+  if (option === "speed") return { help: "Voice speed multiplier. Leave blank for 1 (normal); 0.9 is slower and 1.1 is faster.", placeholder: "1 — normal speed" };
+  if (option === "base_url" && adapter === "ollama_local") return { help: "Address of Ollama running on this computer. Leave blank to use http://127.0.0.1:11434.", placeholder: "http://127.0.0.1:11434" };
+  if (option === "base_url") return { help: "Provider API address. Leave blank to use the adapter default.", placeholder: "Adapter default" };
+  return {};
+}
 
 function formatAmount(n: number): string { return n.toLocaleString("en", { maximumFractionDigits: 6 }); }
 
 function LabeledField({ label, help, errors, children }: { label: string; help?: string; errors: string[]; children(id: string, describedBy: string | undefined): ReactNode }) {
   const id = useId();
   const errId = `${id}-err`;
+  const helpId = `${id}-help`;
   return <div className="field">
     <label className="form-label" htmlFor={id}>{label}</label>
-    {children(id, errors.length > 0 ? errId : undefined)}
-    {help && errors.length === 0 && <p className="field-help">{help}</p>}
+    {children(id, errors.length > 0 ? errId : help ? helpId : undefined)}
+    {help && errors.length === 0 && <p className="field-help" id={helpId}>{help}</p>}
     {errors.length > 0 && <div id={errId}>{errors.map((m) => <p key={m} className="field-error">{m}</p>)}</div>}
   </div>;
 }
@@ -127,6 +139,7 @@ export function ProvidersSection() {
     try {
       res.setData(await putProviderSettings(api, toProviderSettingsPut(form.rows)));
       setSaved(true);
+      notify("Provider settings saved.");
     } catch (e) {
       const err = toApiError(e);
       if (isApiError(err, "VALIDATION_FAILED")) setServerErrors(serverRowErrors(err.fieldErrors));
@@ -160,7 +173,7 @@ export function ProvidersSection() {
               {view && <><span className="chip">{ROLE_LABEL[view.role]}</span><span className="chip mono">{view.adapter}</span>
                 {needsKey && <span className={`chip ${view.key_present ? "chip-ok" : "chip-warn"}`}>{view.key_present ? "Key saved" : "No key"}</span>}</>}
             </div>
-            <button type="button" className="text-button danger-text" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))}>Remove provider</button>
+            <button type="button" className="provider-remove-button" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))}>Remove provider</button>
           </div>
           {!view && <div className="field-grid">
             <LabeledField label="Provider ID" help="Lowercase letters, digits, - or _" errors={errorsFor(i, "provider_id", row.provider_id)}>
@@ -178,8 +191,8 @@ export function ProvidersSection() {
             <LabeledField label="Model" errors={errorsFor(i, "model", row.model)}>
               {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.model} placeholder={caps?.default_model ?? "Adapter default"} aria-describedby={d} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
             </LabeledField>
-            {(caps?.option_keys ?? []).map((opt) => <LabeledField key={opt} label={opt} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
-              {(id, d) => <input disabled={saving} id={id} className="form-input" value={row.options[opt] ?? ""} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
+            {(caps?.option_keys ?? []).map((opt) => <LabeledField key={opt} label={opt} help={optionHelp(row.adapter, opt).help} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
+              {(id, d) => <input disabled={saving} id={id} className="form-input" placeholder={optionHelp(row.adapter, opt).placeholder} inputMode={opt === "speed" ? "decimal" : undefined} value={row.options[opt] ?? ""} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
             </LabeledField>)}
             {!isLocal && <><LabeledField label={unit ? `Price per ${unit}` : "Price per billing unit"} help={`In the ${MONEY}`} errors={errorsFor(i, "unit_price", row.unit_price)}>
               {(id, d) => <input disabled={saving} id={id} className="form-input" inputMode="decimal" value={row.unit_price} aria-invalid={d ? true : undefined} aria-describedby={d} onChange={(e) => edit(i, { unit_price: e.target.value }, "unit_price")} />}
@@ -191,7 +204,7 @@ export function ProvidersSection() {
           </div>
           {isLocal && <div className="provider-meta"><span className="chip">Local · no billing</span><p>{view?.availability?.available ? "Available" : view?.availability?.detail ?? "Readiness not checked"}</p>
             {!view?.availability?.available && row.adapter === "ollama_local" && <p>Start Ollama, then pull the selected model: <code>ollama pull {row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b"}</code></p>}
-            {!view?.availability?.available && row.adapter === "f5_local" && <a className="text-link" href="#settings-models">Install the F5 voice model in Models</a>}
+            {!view?.availability?.available && row.adapter === "f5_local" && <Link className="text-link" to="/settings?section=models">Install the F5 voice model in Models</Link>}
           </div>}
           {!isLocal && <div className="provider-meta">
             {view && <span>Reserved/used today: {formatAmount(view.usage_today)} ({MONEY})</span>}

@@ -4,6 +4,7 @@ import type { BatchView, JobEvent, JobLike, JobState, SourceReviewModel } from "
 export interface JobEntry {
   revision: number; complete: boolean; job: JobLike | null; state: JobState; step: string;
   progress: number | null; batchId: string | null; projectId: string | null;
+  startedAt?: string | null;
 }
 export interface BatchEntry { revision: number; view: BatchView }
 export interface SyncState {
@@ -19,7 +20,7 @@ export interface SyncState {
 
 /** Normalizes any job-shaped payload (M1 Job, M5 JobView) to the fields the store keeps. */
 export function toJobLike(j: JobLike): JobLike {
-  return { id: j.id, project_id: j.project_id, source_video_id: j.source_video_id, kind: j.kind, state: j.state, step: j.step, revision: j.revision, error_code: j.error_code ?? null };
+  return { id: j.id, project_id: j.project_id, source_video_id: j.source_video_id, kind: j.kind, state: j.state, step: j.step, revision: j.revision, error_code: j.error_code ?? null, error_detail: j.error_detail ?? null, started_at: j.started_at ?? null };
 }
 
 export const useSyncStore = create<SyncState>()((set, get) => ({
@@ -33,6 +34,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
     set((s) => ({ jobs: { ...s.jobs, [job.id]: {
       revision: job.revision, complete: true, job, state: job.state, step: job.step,
       progress: stored?.progress ?? null, batchId: stored?.batchId ?? null, projectId: job.project_id,
+      startedAt: job.state === "running" ? job.started_at ?? stored?.startedAt ?? null : null,
     } } }));
     return true;
   },
@@ -42,6 +44,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
     set((s) => ({ jobs: { ...s.jobs, [e.job_id]: {
       revision: e.job_revision, complete: false, job: stored?.job ?? null, state: e.state, step: e.step,
       progress: e.progress, batchId: e.batch_id, projectId: e.project_id,
+      startedAt: e.state !== "running" ? null : e.event_type === "state_changed" && stored?.state !== "running" ? e.created_at : stored?.startedAt ?? null,
     } } }));
     return true;
   },
@@ -53,6 +56,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
     set((s) => ({ jobs: { ...s.jobs, [id]: {
       revision: r.job_revision!, complete: false, job: stored?.job ?? null, state: r.job_state!, step: stored?.step ?? "",
       progress: stored?.progress ?? null, batchId: stored?.batchId ?? null, projectId: stored?.projectId ?? null,
+      startedAt: r.job_state === "running" ? stored?.startedAt ?? null : null,
     } } }));
     return true;
   },

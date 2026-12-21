@@ -206,12 +206,14 @@ def commit_preset_freeze(tx: Transaction, prepared: PreparedFreeze) -> Preset:
 
 
 def create_batch(
-    tx: Transaction, *, project: Project, input_count: int, prepared: PreparedFreeze | None
+    tx: Transaction, *, project: Project, input_count: int, prepared: PreparedFreeze | None,
+    name: str | None = None,
 ) -> Batch:
     frozen = commit_preset_freeze(tx, prepared) if prepared else None
     batch = Batch(
         id=new_id(),
         project_id=project.id,
+        name=(name or "").strip() or f"Batch {tx.conn.execute('SELECT COUNT(*)+1 FROM batches WHERE project_id=?', (project.id,)).fetchone()[0]}",
         preset_id=prepared.preset_id if prepared else None,
         preset_revision=prepared.preset_revision if prepared else None,
         applied_preset=frozen,

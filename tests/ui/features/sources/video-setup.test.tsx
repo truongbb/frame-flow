@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VideoSetupPage } from "@/features/sources/VideoSetupPage";
 import {
@@ -97,19 +97,37 @@ function Harness({ onChange = vi.fn(), onSave = vi.fn(), onStart = vi.fn(), busy
   return <VideoSetupPage title="Clip one" frame={{ src: null, kind: "image", width: 1920, height: 1080 }} draft={draft}
     onChange={(next) => { setDraft(next); onChange(next); }} onSave={onSave} onStart={onStart} busy={busy} dirty={dirty} canStart={canStart}
     conflict={conflict ? <div role="alert">{conflict}</div> : null}
-    voicePanel={<p>Reference voice picker</p>} presetPanel={<p>Preset picker</p>} advancedExtraction={<a href="#advanced">Advanced extraction</a>} />;
+    voicePanel={<p>Reference voice picker</p>} presetMenu={<button type="button">Preset picker</button>} />;
 }
 
 describe("Video setup page", () => {
+  it("keeps watermark creation and editing inside its own compact section", async () => {
+    render(<Harness />);
+    const boxes = screen.getByRole("region", { name: "Boxes" });
+    const watermarks = screen.getByRole("region", { name: "Watermarks" });
+    expect(within(boxes).queryByRole("button", { name: "Draw watermark" })).toBeNull();
+    await userEvent.setup().click(within(watermarks).getByRole("button", { name: "Draw watermark" }));
+    const surface = screen.getByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    for (let i = 0; i < 2; i++) {
+      fireEvent.pointerDown(surface, { clientX: 50 + 300*i, clientY: 25, pointerId: 1, button: 0 });
+      fireEvent.pointerMove(surface, { clientX: 250 + 300*i, clientY: 100, pointerId: 1 });
+      fireEvent.pointerUp(surface, { clientX: 250 + 300*i, clientY: 100, pointerId: 1 });
+    }
+    expect(within(watermarks).getAllByRole("button", { name: /^Remove watermark/ })).toHaveLength(2);
+    expect(screen.getAllByLabelText("Watermark text")).toHaveLength(1);
+    expect(within(boxes).queryByText(/^Watermark:/)).toBeNull();
+  });
   it("shows the stage, the sample line in the subtitle box and the panels; unsaved Start stays disabled", () => {
     render(<Harness dirty />);
     expect(screen.getByRole("heading", { name: "Clip one" })).toBeInTheDocument();
     expect(screen.getByText("Phụ đề tiếng Việt mẫu…")).toBeInTheDocument();
     expect(screen.getByLabelText("Original subtitles")).toHaveValue("blur");
     expect(screen.getByRole("region", { name: "Voice" })).toHaveTextContent("Reference voice picker");
-    expect(screen.getByRole("link", { name: "Advanced extraction" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preset picker" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Advanced extraction" })).toBeNull();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
-    expect(screen.getByText("Save setup before starting")).toBeInTheDocument();
+    expect(screen.getByText(/save setup before starting/)).toBeInTheDocument();
   });
   it("draws a logo box that becomes a mask and keeps the subtitle box", async () => {
     const change = vi.fn();
@@ -166,10 +184,92 @@ function routeApi(setupStatus: "needs_setup" | "ready_to_start" = "needs_setup",
 }
 
 describe("video setup route", () => {
+  it("saves other settings while an untranscribed reference clip waits, then imports its SRT transcript", async () => {
+    let editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null,
+      render_spec: { ...baseSpec(), subtitle_box: BOX } });
+    const api = routeApi("ready_to_start", BOX)
+      .on("GET", "/sources/s1/editor", () => editor)
+      .on("PUT", "/sources/s1/setup", (b: unknown) => {
+        const body = b as SetupPut;
+        editor = { ...editor, editor_revision: editor.editor_revision + 1, render_spec: body.render_spec,
+          localization_settings: body.localization_settings ?? null };
+        return { editor_revision: editor.editor_revision, extraction_config_revision: 1,
+          render_spec_revision: editor.editor_revision, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
+      })
+      .on("POST", "/sources/s1/voice-reference", (b: unknown) => {
+        expect((b as FormData).get("transcript")).toBe("Xin chào các bạn");
+        editor = { ...editor, localization_settings: { ...editor.localization_settings!, voice: {
+          ...editor.localization_settings!.voice, reference_artifact_id: "voice-ref", reference_text: "Xin chào các bạn" } } };
+        return { editor_revision: editor.editor_revision + 1, localization_settings: editor.localization_settings };
+      });
+    const app = renderApp({ route: ROUTE, api });
+    await app.user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), new File(["voice"], "voice.wav", { type: "audio/wav" }));
+    fireEvent.change(screen.getByLabelText("Subtitle size (px)"), { target: { value: "72" } });
+    await app.user.click(screen.getByRole("button", { name: "Save setup" }));
+    await screen.findByText(/Setup saved. The reference clip is kept/);
+    expect(api.calls.some((c) => c.path.endsWith("/voice-reference"))).toBe(false);
+    expect(screen.getByLabelText("Subtitle size (px)")).toHaveValue(72);
+    expect(screen.getByRole("button", { name: "Start pipeline" })).toBeDisabled();
+    const transcript = new File(["srt"], "voice.srt", { type: "text/plain" });
+    Object.defineProperty(transcript, "text", { value: async () => "1\n00:00:00,000 --> 00:00:02,000\nXin chào các bạn" });
+    await app.user.upload(screen.getByLabelText("Reference transcript file"), transcript);
+    await waitFor(() => expect(screen.getByLabelText("What the clip says")).toHaveValue("Xin chào các bạn"));
+    await app.user.click(screen.getByRole("button", { name: "Save setup" }));
+    expect(await screen.findByLabelText("Play reference voice")).toBeVisible();
+  });
+  it("requires a saved reference voice before starting local F5", async () => {
+    const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", active_extraction_id: null,
+      render_spec: { ...baseSpec(), subtitle_box: BOX } });
+    editor.localization_settings = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice, provider: "f5", reference_artifact_id: null } };
+    const api = routeApi("ready_to_start", BOX).on("GET", "/sources/s1/editor", editor);
+    renderApp({ route: ROUTE, api });
+    expect(await screen.findByRole("button", { name: "Start pipeline" })).toBeDisabled();
+    expect(screen.getByText(/Add and save a reference voice/)).toBeVisible();
+    expect(api.calls.some((c) => c.path.endsWith("/start"))).toBe(false);
+  });
+  it("saves a selected reference clip together with setup and restores it after reopening", async () => {
+    let editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null,
+      render_spec: { ...baseSpec(), subtitle_box: BOX } });
+    const api = routeApi("ready_to_start", BOX)
+      .on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "tts", role: "tts", adapter: "fake_tts", capabilities: { voices: [{ voice_id: "vi-1", label: "Voice one", gender: "female" }, { voice_id: "vi-2", label: "Voice two", gender: "male" }] } })] })
+      .on("GET", "/sources/s1/editor", () => editor)
+      .on("PUT", "/sources/s1/setup", (b: unknown) => {
+        const body = b as SetupPut;
+        editor = { ...editor, editor_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
+        return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5,
+          render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
+      })
+      .on("POST", "/sources/s1/voice-reference", (body: unknown) => {
+        const form = body as FormData;
+        expect(form.get("expected_editor_revision")).toBe("5");
+        expect(form.get("transcript")).toBe("Xin chào các bạn");
+        expect(form.get("file")).toBeInstanceOf(File);
+        editor = { ...editor, editor_revision: 6, localization_settings: { ...editor.localization_settings!,
+          voice: { ...editor.localization_settings!.voice, reference_artifact_id: "voice-ref", reference_text: "Xin chào các bạn", reference_sha256: "a".repeat(64) } } };
+        return { editor_revision: 6, localization_settings: editor.localization_settings };
+      });
+    const app = renderApp({ route: ROUTE, api });
+    const input = await screen.findByLabelText("Reference clip (3–15 s)");
+    await app.user.upload(input, new File(["voice"], "voice.wav", { type: "audio/wav" }));
+    await app.user.type(screen.getByLabelText("What the clip says"), "Xin chào các bạn");
+    fireEvent.change(screen.getByLabelText("Subtitle size (px)"), { target: { value: "72" } });
+    await app.user.selectOptions(screen.getByLabelText("Voice", { selector: "select" }), "vi-2");
+    await app.user.click(screen.getByLabelText("Mirror the video"));
+    await app.user.click(screen.getByRole("button", { name: "Save setup" }));
+    await waitFor(() => expect(api.calls.filter((c) => c.path.endsWith("/voice-reference"))).toHaveLength(1));
+    expect(await screen.findByLabelText("Play reference voice")).toBeVisible();
+    app.unmount();
+    renderApp({ route: ROUTE, api });
+    expect(await screen.findByLabelText("Play reference voice")).toBeVisible();
+    expect(screen.getByText("“Xin chào các bạn”")).toBeVisible();
+    expect(screen.getByLabelText("Subtitle size (px)")).toHaveValue(72);
+    expect(screen.getByLabelText("Voice", { selector: "select" })).toHaveValue("vi-2");
+    expect(screen.getByLabelText("Mirror the video")).toBeChecked();
+  });
   it("saves the drawn box with the expected revisions in one request", async () => {
     const api = routeApi().on("PUT", "/sources/s1/setup", (b: unknown) => {
       const body = b as SetupPut;
-      return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+      return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
     });
     renderApp({ route: ROUTE, api });
     const surface = await screen.findByTestId("region-surface");
@@ -189,17 +289,21 @@ describe("video setup route", () => {
   it("starts the saved setup and reports a revision conflict without losing the page", async () => {
     const api = routeApi("ready_to_start", BOX).on("POST", "/sources/s1/start", { started: true, job_ids: ["j1", "j2"] });
     renderApp({ route: ROUTE, api });
-    const start = await screen.findByRole("button", { name: "Start" });
+    const start = await screen.findByRole("button", { name: "Start pipeline" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
+    fireEvent.click(screen.getByRole("radio", { name: /Continue automatically/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Start processing" }));
     await screen.findByText(/Started: extract/);
     const body = api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/start")!.body as SourceStartRequest;
     expect(body).toEqual({ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" });
 
     api.fail("POST", "/sources/s1/start", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 6 } });
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start pipeline" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Continue automatically/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Start processing" }));
     expect(await screen.findByText(/changed elsewhere/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start pipeline" })).toBeDisabled();
   });
 });

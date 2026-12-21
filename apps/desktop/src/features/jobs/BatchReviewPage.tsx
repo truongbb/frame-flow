@@ -1,30 +1,29 @@
 import { useMemo, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
-import { paths } from "@/app/paths";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { useApi } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
-import type { BatchSourceItem, RenderReadyResponse } from "@/lib/api/types";
+import type { RenderReadyResponse } from "@/lib/api/types";
 import { toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { fromEnvelope, type BatchRouteState } from "@/features/sources/batch-route-state";
 import { intakeOutcomeLabel } from "@/features/sources/intake-rows";
-import { PLATFORM_LABEL } from "@/features/sources/labels";
 import { startReady } from "@/features/sources/api";
-import { SETUP_STATUS_LABEL } from "@/features/sources/video-setup-model";
 import { renderReady, startBatch } from "./api";
-import { JobActions } from "./JobActions";
-import { attentionLabel, jobKindLabel, jobStateLabel } from "./states";
+import { attentionLabel } from "./states";
 import { useBatch, useSync, useSyncStatus } from "./sync-context";
-import { useSyncStore } from "./sync-store";
+import { BatchSources } from "@/features/sources/BatchSources";
+import { Icon, type IconName } from "@/lib/ui/Icon";
+import { batchStatusLabel, batchStatusTone, type Tone } from "./status-tones";
+import { PipelineStartDialog, type PipelineUntil } from "@/features/sources/PipelineStartDialog";
+import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
+import { paths } from "@/app/paths";
 
-const GROUPS: { title: string; states: string[] }[] = [
-  { title: "Needs attention", states: ["needs_attention"] },
-  { title: "Ready", states: ["ready"] },
-  { title: "Failed", states: ["failed"] },
-  { title: "In progress", states: ["pending", "processing"] },
-];
-const BATCH_STATUS: Record<string, string> = { created: "Created", running: "Running", needs_review: "Needs review", completed: "Completed", failed: "Failed", cancelled: "Cancelled" };
+function StatTile({ icon, tone, value, label }: { icon: IconName; tone: Tone; value: number; label: string }) {
+  return <div className="stat-tile"><span className={`stat-icon tone-${tone}`} aria-hidden="true"><Icon name={icon} size={18} /></span>
+    <span className="stat-copy"><strong>{value}</strong><span>{label}</span></span></div>;
+}
+
 type Result = RenderReadyResponse["results"][number];
 
 function resultText(r: Result): string {
@@ -33,32 +32,13 @@ function resultText(r: Result): string {
   return r.job_id ? "Rendering" : "Not rendered";
 }
 
-function ItemRow({ projectId, item, result }: { projectId: string; item: BatchSourceItem; result?: Result }) {
-  const { source, review } = item;
-  const entry = useSyncStore((s) => (review.job_id ? s.jobs[review.job_id] ?? null : null));
-  const state = entry?.state ?? review.job_state;
-  const kind = entry?.job?.kind ?? review.job_kind;
-  const failed = review.state === "failed";
-  return <li className="review-row" aria-label={source.title ?? source.source_ref}>
-    <div className="review-main">
-      <div className="source-meta"><span className={`platform-badge platform-${source.platform}`}>{PLATFORM_LABEL[source.platform]}</span>
-        <span className={`setup-pill setup-${item.setup_status}`}>{SETUP_STATUS_LABEL[item.setup_status]}</span>
-        {kind && <span className="job-chip">{jobKindLabel(kind)} · {jobStateLabel(state)}{entry?.step ? ` · ${entry.step}` : ""}</span>}</div>
-      <p className="source-ref" title={source.source_ref}>{source.title && <strong>{source.title}</strong>}<span>{source.source_ref}</span></p>
-      {entry?.progress !== null && entry?.progress !== undefined && state === "running" && <progress value={entry.progress} max={1} aria-label={`${jobKindLabel(kind)} progress`} />}
-      {review.reasons.length > 0 && <ul className="reason-list">{review.reasons.map((r) => <li key={r}>{attentionLabel(r)}{failed && attentionLabel(r) !== r && <> <code className="reason-code">{r}</code></>}</li>)}</ul>}
-      {result && <p className="render-result" role="status">{resultText(result)}</p>}
-    </div>
-    <div className="review-actions">
-      <Link className="text-link" to={paths.setup(projectId, source.id)}>Set up</Link>
-      <Link className="text-link" to={paths.editor(projectId, source.id)}>Open in editor</Link>
-      {review.job_id && state && <JobActions projectId={projectId} jobId={review.job_id} state={state}
-        errorCode={review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN") ? "PROVIDER_OUTCOME_UNKNOWN" : entry?.job?.error_code ?? null} />}
-    </div>
-  </li>;
+export function BatchReviewPage() {
+  const { batchId = "" } = useParams();
+  return <BatchReviewContent key={batchId} />;
 }
 
-export function BatchReviewPage() {
+function BatchReviewContent() {
+  const navigate = useNavigate();
   const { batchId = "" } = useParams();
   const project = useCurrentProject();
   const api = useApi();
@@ -68,6 +48,7 @@ export function BatchReviewPage() {
   const entry = useBatch(batchId);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [busy, setBusy] = useState(false);
+  const [startDialog, setStartDialog] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [startError, setStartError] = useState<ApiError | null>(() => (routeState.startError ? fromEnvelope(routeState.startError) : null));
@@ -76,11 +57,12 @@ export function BatchReviewPage() {
   const startableCount = useMemo(() => view?.sources.filter((s) => s.setup_status === "ready_to_start").length ?? 0, [view]);
   const [startNotice, setStartNotice] = useState<string | null>(null);
 
-  async function startAllReady() {
+  async function startAllReady(until: PipelineUntil) {
     if (inFlight.current || startableCount === 0) return;
     inFlight.current = true; setBusy(true); setError(null); setStartNotice(null);
     try {
-      const response = await startReady(api, project.id, batchId);
+      const response = await startReady(api, project.id, batchId, { until });
+      setStartDialog(false);
       const started = response.results.filter((r) => r.started).length;
       const failed = response.results.filter((r) => r.error_code).length;
       setStartNotice(`Started ${started} video${started === 1 ? "" : "s"}${failed ? `; ${failed} could not start (open Set up)` : ""}.`);
@@ -116,12 +98,13 @@ export function BatchReviewPage() {
   const skipped = routeState.startResult?.skipped ?? [];
   const b = view?.batch;
   return <>
-    <Link className="text-link back-button" to={paths.project(project.id)}>← {project.name}</Link>
+    {startDialog && <PipelineStartDialog pending={busy} onClose={() => setStartDialog(false)} onStart={(until) => void startAllReady(until)} />}
     <div className="page-heading">
-      <div><div className="eyebrow">BATCH REVIEW</div><h1>Batch</h1>
-        {b && <p className="batch-summary"><span className="status-pill">{BATCH_STATUS[b.status] ?? b.status}</span> {b.completed_count + b.failed_count} of {b.input_count} done{b.applied_preset?.name ? ` · Preset: ${b.applied_preset.name}` : ""}</p>}</div>
+      <div><h1>{b?.name || "Batch"}</h1>
+        {b && <p className="batch-summary"><span className={`tone-pill tone-${batchStatusTone(b.status)}`}>{batchStatusLabel(b.status)}</span>{b.applied_preset?.name ? <span>Preset: {b.applied_preset.name}</span> : null}</p>}</div>
       <div className="heading-actions">
-        <button type="button" className="button secondary" disabled={startableCount === 0 || busy} onClick={() => void startAllReady()}>Start all ready ({startableCount})</button>
+        {b && <DeleteWorkspaceButton kind="batch" id={batchId} projectId={project.id} name={b.name || "Batch"} onDeleted={() => navigate(paths.project(project.id))} />}
+        <button type="button" className="button secondary" disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>Start all ready ({startableCount})</button>
         <button type="button" className="button primary" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>Render all ready ({readyCount})</button>
       </div>
     </div>
@@ -135,13 +118,22 @@ export function BatchReviewPage() {
         {skipped.map((s) => <li key={`s${s.source_id}`}>Not started ({s.source_id}): {s.reason === "failed_import" ? "import failed" : s.reason === "already_running" ? "already running" : s.reason}</li>)}
       </ul></section>}
     {!view && <div className="empty-state" role="status"><span className="loading-indicator" /><h3>Loading batch…</h3></div>}
-    {view && GROUPS.map((g) => {
-      const items = view.sources.filter((s) => g.states.includes(s.review.state));
-      if (items.length === 0) return null;
-      return <section key={g.title} className="review-group" aria-labelledby={`group-${g.title.replace(/\s+/g, "-")}`}>
-        <h2 id={`group-${g.title.replace(/\s+/g, "-")}`} className="section-heading">{g.title} <span className="count">{items.length}</span></h2>
-        <ul className="review-list">{items.map((item) => <ItemRow key={item.source.id} projectId={project.id} item={item} result={results[item.source.id]} />)}</ul>
-      </section>;
-    })}
+    {view && <>
+      <section className="stat-grid" aria-label="Batch summary">
+        <StatTile icon="film" tone="accent" value={view.sources.length} label="Videos" />
+        <StatTile icon="clock" tone="info" value={view.sources.filter((s) => s.setup_status === "processing" || s.setup_status === "downloading").length} label="Processing" />
+        <StatTile icon="play" tone="ok" value={readyCount} label="Ready to render" />
+        <StatTile icon="alert" tone="danger" value={view.sources.filter((s) => s.setup_status === "failed").length} label="Need retry" />
+      </section>
+      {b && <section className="batch-progress" aria-label="Batch progress">
+        <div className="batch-progress-head"><span>Pipeline outcomes</span><span><strong>{b.completed_count}</strong> completed · <strong>{b.failed_count}</strong> failed · {b.input_count} total</span></div>
+        <div className="progress-track" role="progressbar" aria-label="Batch completion" aria-valuemin={0} aria-valuemax={Math.max(b.input_count, 1)} aria-valuenow={b.completed_count + b.failed_count}>
+          <span className="done" style={{ width: `${(b.completed_count / Math.max(b.input_count, 1)) * 100}%` }} />
+          <span className="failed" style={{ width: `${(b.failed_count / Math.max(b.input_count, 1)) * 100}%` }} />
+        </div>
+      </section>}
+      {Object.entries(results).map(([id, r]) => <p key={id} role="status" className={r.error_code ? "field-error" : "ok-text"}>{view.sources.find((s) => s.source.id === id)?.source.title ?? "Video"}: {resultText(r)}</p>)}
+      <BatchSources key={`${project.id}:${batchId}`} projectId={project.id} batchId={batchId} />
+    </>}
   </>;
 }

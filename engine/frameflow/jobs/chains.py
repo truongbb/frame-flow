@@ -59,8 +59,9 @@ CHAIN_ORDER: tuple[JobKind, ...] = (
     JobKind.preview_render,
 )
 
-_UNTIL: Mapping[AutoRunUntil, JobKind] = {
+_UNTIL: Mapping[AutoRunUntil | Literal["translated"], JobKind] = {
     AutoRunUntil.extracted: JobKind.extract,
+    "translated": JobKind.translate,
     AutoRunUntil.voiced: JobKind.tts,
     AutoRunUntil.preview_rendered: JobKind.preview_render,
 }
@@ -173,7 +174,7 @@ def build_chain(
 def chain_kinds_for_source(
     source: SourceVideo,
     *,
-    until: AutoRunUntil,
+    until: AutoRunUntil | Literal["translated"],
     render_spec: RenderSpecValue | None = None,
     separation_ready: bool = False,
 ) -> list[JobKind]:

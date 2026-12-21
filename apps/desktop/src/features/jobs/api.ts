@@ -21,7 +21,7 @@ export function getBatch(api: ApiLike, projectId: string, batchId: string): Prom
 export function startBatch(api: ApiLike, projectId: string, batchId: string, opts?: { downloadOnly?: boolean }): Promise<BatchStartResponse> {
   return api.post<BatchStartResponse>(`/batches/${enc(batchId)}/start`, opts?.downloadOnly ? { download_only: true } : undefined, { projectId });
 }
-export function renderReady(api: ApiLike, projectId: string, batchId: string): Promise<RenderReadyResponse> {
-  const body: RenderReadyRequest = { source_ids: null };
+export function renderReady(api: ApiLike, projectId: string, batchId: string, sourceIds: string[] | null = null): Promise<RenderReadyResponse> {
+  const body: RenderReadyRequest = { source_ids: sourceIds };
   return api.post<RenderReadyResponse>(`/batches/${enc(batchId)}/render-ready`, body, { projectId });
 }

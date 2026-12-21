@@ -17,7 +17,7 @@ from frameflow.media.localization import tts_handler
 from frameflow.media.localization.fitting import raw_tts_key
 from frameflow.media.localization.voice_deps import check_voice_dependencies
 from frameflow.media.localization.wav import read_wav_info
-from frameflow.providers.errors import ProviderResponseInvalid
+from frameflow.providers.errors import ProviderHttpError, ProviderResponseInvalid
 
 from localization.helpers import (
     active,
@@ -61,6 +61,28 @@ def test_generates_fitted_voices_and_track(app_db, two_cues, fake_tts, run_job, 
     )
     va = rep.voice_artifacts[segs[0].id]
     assert va.fit["kind"] == "pad" and va.duration_ms == 2000 and va.overflow_ms == 0
+
+
+def test_retry_starts_progress_from_verified_completed_audio(
+    app_db, two_cues, fake_tts, run_job
+):
+    src, _ = two_cues
+    job = new_tts_job(app_db, src)
+    fake_tts.script(raise_always=ProviderHttpError(500), fail_on_call=2)
+    with pytest.raises(ProviderHttpError):
+        run_job(job.id)
+    with app_db.transaction() as tx:
+        transition_job(tx, job.id, "failed", attempt_state=JobAttemptState.failed,
+                       error_code="PROVIDER_REQUEST_FAILED")
+        retry_job(tx, job.id, acknowledge_possible_charge=False)
+    fake_tts.script()
+    contexts = []
+    out = run_job(job.id, before=contexts.append)
+    assert out.state == "completed"
+    assert len(fake_tts.calls) == 3  # completed first cue was not synthesized again
+    fraction, message = contexts[0].progress_calls[0]
+    assert fraction == pytest.approx(0.45)
+    assert "1 / 2" in message
 
 
 def test_timing_edit_reuses_raw_tts_and_refits_only(app_db, two_cues, fake_tts, run_job):

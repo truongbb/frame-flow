@@ -93,7 +93,15 @@ def classify_ytdlp_failure(stderr: str, *, had_cookies: bool) -> SourceFailure:
     for patterns, code, suggestion in _RULES:
         if any(p in text for p in patterns):
             return SourceFailure(code, _MESSAGES[code], suggestion, detail)
-    if "unable to download webpage" in text and any(p in text for p in _NETWORK):
+    if "http error 403" in text or "403 forbidden" in text:
+        return SourceFailure(
+            ErrorCode.SOURCE_AUTH_REQUIRED,
+            "The video host denied access (HTTP 403)",
+            "Open the video in your browser, then import fresh platform cookies in Settings → "
+            "Source cookies. Update yt-dlp in Settings → Download tool and retry if access is still denied.",
+            detail,
+        )
+    if any(p in text for p in _NETWORK):
         code = ErrorCode.SOURCE_NETWORK_ERROR
         return SourceFailure(
             code, _MESSAGES[code], "Check the internet connection and retry.", detail

@@ -39,6 +39,7 @@ from frameflow.errors import (
 from frameflow.jobs.handlers import HandlerOutcome, JobCancelled, JobContext
 from frameflow.media.extraction.asr import run_asr
 from frameflow.media.extraction.backends import AsrBackend, BackendRegistry, OcrBackend
+from frameflow.media.extraction.cover import expand_subtitle_cover
 from frameflow.media.extraction.cues import build_segments, confidence_summary, review_flags
 from frameflow.media.extraction.document import ExtractionDocument, write_extraction_document
 from frameflow.media.extraction.embedded import run_embedded
@@ -243,6 +244,10 @@ class ExtractHandler:
                 "sample_fps": inp.sample_fps,
                 "ocr_merge_gap_ms": inp.ocr_merge_gap_ms,
                 "resolved_input_hash": semantic_hash,
+                "subtitle_keyframes": [k.model_dump() for k in outcome.subtitle_keyframes],
+                "subtitle_bounds": outcome.subtitle_bounds.model_dump()
+                if outcome.subtitle_bounds
+                else None,
             },
             models=[{k: str(v) for k, v in asdict(m).items()} for m in outcome.models],
             asr_input=outcome.asr_input,
@@ -283,7 +288,7 @@ class ExtractHandler:
         except AttemptFenceRejected:
             return HandlerOutcome("failed", ErrorCode.ATTEMPT_FENCED)
         try:
-            with heavy_model_scope("asr", "asr" in inp.models):
+            with heavy_model_scope("extraction", bool(inp.models)):
                 outcome = self._run_mode(ctx, inp)
         except JobCancelled:
             self._mark_cancelled(ctx, inp.extraction_id)
@@ -449,10 +454,18 @@ class ExtractHandler:
                 "asr_input": outcome.asr_input,
                 "models": doc.models,
                 "resolved_input_hash": semantic_hash,
+                "subtitle_keyframes": [k.model_dump() for k in outcome.subtitle_keyframes],
+                "subtitle_bounds": outcome.subtitle_bounds.model_dump()
+                if outcome.subtitle_bounds
+                else None,
                 PROMOTION_KEY: _outcome_json(result),
             },
             warnings=warnings,
             model_name=primary.model_id if primary else None,
             model_version=primary.version if primary else None,
         )
+        if result.state == "completed" and outcome.status == "complete":
+            expand_subtitle_cover(
+                tx, source.id, outcome.subtitle_bounds, outcome.subtitle_keyframes
+            )
         return result

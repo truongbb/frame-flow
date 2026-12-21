@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 from frameflow.domain.render import OutputSettings, RenderSnapshotBody
+from frameflow.domain.types import NormalizedRect
 from frameflow.errors import MediaProbeFailed
 from frameflow.media.probe import MediaProbe
 from frameflow.media.render.encoder import EncoderChoice, encoder_args
@@ -47,6 +48,8 @@ class MaskStep:
     mode: Literal["blur", "solid"]
     blur_sigma: float | None
     fill_rgba: str | None
+    start_ms: int | None = None
+    end_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -235,14 +238,25 @@ def build_render_plan(
     for mask in spec.masks:
         if not mask.enabled:
             continue
-        px = rect_to_pixels(mask.rect, display_w, display_h)
-        if px is None:
-            continue
-        if str(mask.mode) == "blur":
-            steps.append(MaskStep(px, "blur", float(mask.blur_radius or 1), None))
-        else:
-            steps.append(MaskStep(px, "solid", None, mask.fill_rgba))
-
+        areas: list[tuple[NormalizedRect, int | None, int | None]] = [
+            (k.rect, k.start_ms, k.end_ms) for k in mask.keyframes
+        ]
+        if not areas:
+            areas = [(mask.rect, None, None)]
+        for area, start, end in areas:
+            px = rect_to_pixels(area, display_w, display_h)
+            if px is None:
+                continue
+            steps.append(
+                MaskStep(
+                    px,
+                    "blur" if str(mask.mode) == "blur" else "solid",
+                    float(mask.blur_radius or 1) if str(mask.mode) == "blur" else None,
+                    mask.fill_rgba,
+                    start,
+                    end,
+                )
+            )
     geometry = resolve_render_geometry(display_w, display_h, transform, preview=False)
     crop = PixelRect(geometry.crop_x, geometry.crop_y, geometry.crop_width, geometry.crop_height)
     if crop != PixelRect(0, 0, display_w, display_h):
@@ -345,6 +359,11 @@ def _video_graph(plan: RenderPlan) -> list[str]:
             continue
         if isinstance(step, MaskStep):
             r = step.rect
+            enable = (
+                f":enable='gte(t,{_seconds(step.start_ms)})*lt(t,{_seconds(step.end_ms)})'"
+                if step.start_ms is not None and step.end_ms is not None
+                else ""
+            )
             if step.mode == "blur":
                 # overlay snaps x/y to the chroma grid; grow the region to even edges.
                 r = _even_aligned(r, frame_w, frame_h)
@@ -354,12 +373,12 @@ def _video_graph(plan: RenderPlan) -> list[str]:
                     f"{region}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
                     f"gblur=sigma={_num(step.blur_sigma or 1.0)}{blurred}"
                 )
-                chains.append(f"{base}{blurred}overlay=x={r.x}:y={r.y}{out}")
+                chains.append(f"{base}{blurred}overlay=x={r.x}:y={r.y}{enable}{out}")
                 current = out
             else:
                 push(
                     f"drawbox=x={r.x}:y={r.y}:w={r.w}:h={r.h}"
-                    f":color={_drawbox_color(step.fill_rgba)}:t=fill"
+                    f":color={_drawbox_color(step.fill_rgba)}:t=fill{enable}"
                 )
         elif isinstance(step, CropStep):
             r = step.rect

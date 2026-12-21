@@ -31,6 +31,21 @@ describe("revision store", () => {
     expect(s.applyBatchSnapshot(fx.batchView({ batch: { revision: 6, status: "completed" } }))).toBe(false);
     expect(useSyncStore.getState().batches.b1.view.batch.status).toBe("running");
   });
+  it("keeps the running start time and clears it at terminal state", () => {
+    const s = useSyncStore.getState();
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 1, state: "running", event_type: "state_changed", created_at: "2026-12-16T08:00:00Z" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBe("2026-12-16T08:00:00Z");
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 2, state: "running", event_type: "progress", created_at: "2026-12-16T08:05:00Z" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBe("2026-12-16T08:00:00Z");
+    s.applyJobSnapshot(fx.jobView({ id: "j", revision: 2, state: "running", started_at: "2026-12-16T07:59:59Z" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBe("2026-12-16T07:59:59Z");
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 3, state: "queued", event_type: "state_changed" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBeNull();
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 4, state: "running", event_type: "state_changed", created_at: "2026-12-16T08:10:00Z" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBe("2026-12-16T08:10:00Z");
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 5, state: "completed", event_type: "state_changed" }));
+    expect(useSyncStore.getState().jobs.j.startedAt).toBeNull();
+  });
   it("batch snapshot feeds item review jobs through the job revision rule", () => {
     const s = useSyncStore.getState();
     s.applyJobSnapshot(fx.jobView({ id: "j", revision: 9, state: "running" }));

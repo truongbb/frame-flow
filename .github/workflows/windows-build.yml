@@ -1,0 +1,79 @@
+name: FrameFlow Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/windows-installer-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.28"
+          enable-cache: true
+
+      - name: Sync Python environment
+        shell: pwsh
+        run: uv sync --extra dev
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch pinned Windows runtime inputs
+        shell: pwsh
+        run: uv run python packaging/scripts/fetch_pinned.py --target x86_64-pc-windows-msvc --with-python
+
+      - name: Build bundled Python runtime
+        shell: pwsh
+        run: uv run python packaging/scripts/build_runtime.py --target x86_64-pc-windows-msvc
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: pnpm --filter desktop tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+
+      - name: Verify staged resources
+        shell: pwsh
+        run: uv run python packaging/scripts/verify_bundle.py --target x86_64-pc-windows-msvc --resources apps/desktop/src-tauri/resources --pins packaging/pins
+
+      - name: Collect installer metadata
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Get-FileHash -Algorithm SHA256 | Out-File evidence/installer.sha256
+          Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Select-Object FullName,Length | ConvertTo-Json | Out-File evidence/installer.json
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: frameflow-windows-installer
+          path: |
+            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            evidence/*
+          if-no-files-found: error
+          retention-days: 14

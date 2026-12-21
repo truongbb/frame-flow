@@ -1,0 +1,334 @@
+"""Delete records atomically, then remove files through a durable cleanup journal."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from frameflow.db.connection import Database
+from frameflow.db.repositories.projects import get_project
+from frameflow.domain.types import new_id
+from frameflow.errors import NotFound, PathOutsideProject, ProjectBusy, ProjectRootInvalid
+from frameflow.security.paths import normalize_rel_path
+
+log = logging.getLogger(__name__)
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs"}
+# Remaining rows in these tables can reference shared artifacts, including JSON
+# references without SQL foreign keys. Never remove files still used by them.
+REFERENCE_TABLES = (
+    "source_videos",
+    "batches",
+    "jobs",
+    "job_attempts",
+    "provider_requests",
+    "extractions",
+    "voice_artifacts",
+    "source_voice_tracks",
+    "render_specs",
+    "render_snapshots",
+    "localization_runs",
+    "localization_promotions",
+    "translation_cache",
+)
+
+
+@dataclass(frozen=True)
+class DeletionResult:
+    deleted: bool
+    deleted_files: int
+    cleanup_pending: bool
+
+
+def _ids(conn: sqlite3.Connection, table: str, column: str, values: list[str]) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            f"SELECT id FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))",
+            (json.dumps(values),),
+        )
+    ]
+
+
+def _references(rows: list[sqlite3.Row]) -> set[str]:
+    return {
+        match
+        for row in rows
+        for value in row
+        if isinstance(value, str)
+        for match in UUID.findall(value)
+    }
+
+
+def _files(root: Path, rel: str) -> list[Path]:
+    """Only inspect owned paths; never follow a symlinked parent/directory."""
+    rel = normalize_rel_path(rel)
+    if rel.split("/", 1)[0] not in OWNED_DIRS:
+        raise PathOutsideProject("Refusing to remove a file outside FrameFlow's folders")
+    path = root.joinpath(*rel.split("/"))
+    if any(p.is_symlink() for p in path.parents if p != root and p.is_relative_to(root)):
+        raise PathOutsideProject("Refusing to remove files through a symlink")
+    if path.is_symlink() or path.is_file():
+        return [path]
+    found: list[Path] = []
+    if path.is_dir():
+        for directory, dirs, names in os.walk(path, followlinks=False):
+            links = [d for d in dirs if (Path(directory) / d).is_symlink()]
+            dirs[:] = [d for d in dirs if d not in links]
+            found.extend(Path(directory) / name for name in names)
+            # Do not follow (or remove) unregistered directory links.
+    return found
+
+
+def delete_workspace(
+    db: Database,
+    project_id: str,
+    *,
+    batch_id: str | None = None,
+    current_job_id: Callable[[], str | None] = lambda: None,
+) -> DeletionResult:
+    cleanup_id = new_id()
+    root: Path | None = None
+    with db.transaction() as tx:
+        conn = tx.conn
+        project = get_project(conn, project_id)
+        if project is None:
+            raise NotFound("Project not found")
+        if not Path(project.root_path).is_dir():
+            raise ProjectRootInvalid("The project folder is unavailable. Reconnect it before deleting its files")
+        source_rows = list(
+            conn.execute(
+                "SELECT * FROM source_videos WHERE project_id=?"
+                + (" AND batch_id=?" if batch_id else ""),
+                (project_id, batch_id) if batch_id else (project_id,),
+            )
+        )
+        if (
+            batch_id
+            and not conn.execute(
+                "SELECT 1 FROM batches WHERE id=? AND project_id=?", (batch_id, project_id)
+            ).fetchone()
+        ):
+            raise NotFound("Batch not found")
+        sources = [r["id"] for r in source_rows]
+        jobs = [
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM jobs WHERE project_id=?"
+                + (" AND source_video_id IN (SELECT value FROM json_each(?))" if batch_id else ""),
+                (project_id, json.dumps(sources)) if batch_id else (project_id,),
+            )
+        ]
+        job_json = json.dumps(jobs)
+        if (
+            current_job_id() in jobs
+            or conn.execute(
+                "SELECT 1 FROM jobs WHERE id IN (SELECT value FROM json_each(?)) "
+                "AND state IN ('queued','running')",
+                (job_json,),
+            ).fetchone()
+        ):
+            raise ProjectBusy(
+                "Cancel running and queued jobs before deleting this batch or project"
+            )
+        attempts = _ids(conn, "job_attempts", "job_id", jobs)
+        segments = _ids(conn, "segments", "source_video_id", sources)
+        snapshots = _ids(conn, "render_snapshots", "source_video_id", sources)
+        all_artifacts = list(
+            conn.execute("SELECT * FROM artifacts WHERE project_id=?", (project_id,))
+        )
+        owned_refs = _references(source_rows)
+        for table in ("render_specs", "render_snapshots", "source_voice_tracks", "extractions"):
+            owned_refs |= _references(
+                list(
+                    conn.execute(
+                        f"SELECT * FROM {table} WHERE source_video_id IN (SELECT value FROM json_each(?))",
+                        (json.dumps(sources),),
+                    )
+                )
+            )
+        for table, column, values in (
+            ("voice_artifacts", "segment_id", segments),
+            ("jobs", "id", jobs),
+            ("job_attempts", "id", attempts),
+            ("provider_requests", "job_attempt_id", attempts),
+        ):
+            owned_refs |= _references(
+                list(
+                    conn.execute(
+                        f"SELECT * FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))",
+                        (json.dumps(values),),
+                    )
+                )
+            )
+        if batch_id:
+            owned_refs |= _references(
+                list(conn.execute("SELECT * FROM batches WHERE id=?", (batch_id,)))
+            )
+        candidates = {
+            a["id"]
+            for a in all_artifacts
+            if not batch_id or a["source_video_id"] in sources or a["id"] in owned_refs
+        }
+
+        def remove(table: str, column: str, values: list[str]) -> None:
+            conn.execute(
+                f"DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))",
+                (json.dumps(values),),
+            )
+
+        remove("translation_cache", "segment_id", segments)
+        remove("provider_requests", "segment_id", segments)
+        remove("provider_requests", "job_attempt_id", attempts)
+        remove("voice_artifacts", "segment_id", segments)
+        for table in (
+            "segments",
+            "extractions",
+            "extraction_configs",
+            "render_specs",
+            "render_snapshots",
+            "source_voice_tracks",
+        ):
+            remove(table, "source_video_id", sources)
+        for table in ("localization_promotions", "localization_runs"):
+            remove(table, "job_id", jobs)
+        for column in ("failed_job_id", "replacement_job_id"):
+            remove("job_resumptions", column, jobs)
+        conn.execute(
+            "UPDATE model_activations SET activated_by_attempt_id=NULL WHERE "
+            "activated_by_attempt_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(attempts),),
+        )
+        remove("job_attempts", "job_id", jobs)
+        remove("jobs", "id", jobs)
+        conn.execute(
+            "UPDATE source_videos SET duplicate_of_source_id=NULL WHERE "
+            "duplicate_of_source_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sources),),
+        )
+        conn.execute(
+            "UPDATE artifacts SET source_video_id=NULL WHERE "
+            "source_video_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sources),),
+        )
+        remove("source_videos", "id", sources)
+        if batch_id:
+            remove("batches", "id", [batch_id])
+        else:
+            remove("batches", "project_id", [project_id])
+        referenced = set().union(
+            *(
+                _references(list(conn.execute(f"SELECT * FROM {table}")))
+                for table in REFERENCE_TABLES
+            )
+        )
+        deleting = candidates - referenced
+        protected = {a["path"] for a in all_artifacts if a["id"] not in deleting}
+        for row in conn.execute(
+            "SELECT source_path,proxy_path,thumbnail_path FROM source_videos WHERE project_id=?",
+            (project_id,),
+        ):
+            protected.update(path for path in row if path)
+        # Distinct artifact records may share a path.
+        planned = {a["path"] for a in all_artifacts if a["id"] in deleting} - protected
+        for row in source_rows:
+            planned.update(
+                row[k] for k in ("source_path", "proxy_path", "thumbnail_path") if row[k]
+            )
+            planned.add(f"sources/{row['id']}")
+        planned.update(f"work/{jid}" for jid in jobs)
+        planned.update(f"snapshots/{sid}.json" for sid in snapshots)
+        root = Path(project.root_path)
+        if root.exists():
+            root = root.resolve(strict=True)
+            nested_roots = [
+                Path(r[0]).resolve()
+                for r in conn.execute("SELECT root_path FROM projects WHERE id<>?", (project_id,))
+            ]
+            paths = {
+                p
+                for rel in planned
+                for p in _files(root, rel)
+                if p.relative_to(root).as_posix() not in protected
+                and not any(p.is_relative_to(other) for other in nested_roots)
+            }
+            if paths:
+                entries = []
+                for path in sorted(paths):
+                    stat = path.lstat()
+                    entries.append(
+                        {
+                            "path": path.relative_to(root).as_posix(),
+                            "identity": [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns],
+                        }
+                    )
+                conn.execute(
+                    "INSERT INTO pending_file_deletions VALUES(?,?,?,?)",
+                    (cleanup_id, str(root), json.dumps(entries), tx.now_iso),
+                )
+        remove("artifacts", "id", list(deleting))
+        if not batch_id:
+            # A cross-project reference cannot justify dangling project FKs.
+            if referenced & candidates:
+                raise ProjectBusy("Another project still references files in this project")
+            remove("projects", "id", [project_id])
+    removed, pending = _cleanup_pending(db, cleanup_id)
+    return DeletionResult(True, removed, pending)
+
+
+def _cleanup_pending(db: Database, cleanup_id: str) -> tuple[int, bool]:
+    removed = 0
+    with db.transaction() as tx:
+        row = tx.conn.execute(
+            "SELECT * FROM pending_file_deletions WHERE id=?", (cleanup_id,)
+        ).fetchone()
+        if row is None:
+            return 0, False
+        root = Path(row["root_path"])
+        remaining = []
+        for entry in json.loads(row["files_json"]):
+            try:
+                if root.is_symlink() or root.resolve() != root:
+                    raise PathOutsideProject("The project folder has changed")
+                paths = _files(root, entry["path"])
+                path = root / entry["path"]
+                if path not in paths:
+                    if path.exists():
+                        raise PathOutsideProject("A planned file is now a directory")
+                    continue
+                stat = path.lstat()
+                if [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns] != entry["identity"]:
+                    raise PathOutsideProject("A planned file has changed; keeping its replacement")
+                path.unlink()
+                removed += 1
+                for parent in path.parents:
+                    if parent == root:
+                        break
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+            except (OSError, PathOutsideProject):
+                remaining.append(entry)
+                log.warning("Could not remove a planned workspace file: %s", entry["path"])
+        if remaining:
+            tx.conn.execute(
+                "UPDATE pending_file_deletions SET files_json=? WHERE id=?",
+                (json.dumps(remaining), cleanup_id),
+            )
+        else:
+            tx.conn.execute("DELETE FROM pending_file_deletions WHERE id=?", (cleanup_id,))
+    return removed, bool(remaining)
+
+
+def resume_file_deletions(db: Database) -> None:
+    """Retry committed file cleanup after restart, before the worker starts."""
+    ids = [r[0] for r in db.connection().execute("SELECT id FROM pending_file_deletions")]
+    for cleanup_id in ids:
+        _cleanup_pending(db, cleanup_id)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
 
+from fastapi import APIRouter, Query
+
+from frameflow.api.deletion import delete_from_context
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.batches import (
     BatchCreate,
     BatchCreateResponse,
+    BatchPage,
     BatchSourceItem,
     BatchView,
     IntakeItem,
@@ -17,9 +21,13 @@ from frameflow.api.schemas.batches import (
 from frameflow.api.schemas.common import ApiModel
 from frameflow.db.repositories.batches import get_batch_for_project
 from frameflow.db.repositories.sources import list_sources_by_batch
-from frameflow.errors import NotFound
+from frameflow.db.rows import decode
+from frameflow.domain.batch import Batch
+from frameflow.domain.enums import BatchStatus
+from frameflow.errors import AcknowledgementRequired, NotFound
+from frameflow.services.deletion import DeletionResult
 from frameflow.services.intake import create_batch_from_inputs
-from frameflow.services.source_view import build_source_summary
+from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
 
 router = APIRouter(tags=["batches"])
 
@@ -46,6 +54,7 @@ def create_batch(
         preset_id=body.preset_id,
         app_data_dir=ctx.settings.app_data_dir,
         disabled_platforms=ctx.settings.disabled_platforms,
+        name=body.name,
     )
     return BatchCreateResponse(
         batch=result.batch,
@@ -60,6 +69,49 @@ def create_batch(
             )
             for i in result.items
         ],
+    )
+
+
+@router.get("/projects/{project_id}/batches", response_model=BatchPage, responses=ERROR_RESPONSES)
+def list_batches(
+    project_id: str, project: ProjectDep, ctx: ContextDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    cursor: str | None = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
+    search: str = "",
+    status: BatchStatus | None = None,
+) -> BatchPage:
+    """Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter."""
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    conn = ctx.db.connection()
+    where = "project_id=? AND instr(lower(name), lower(?))>0"
+    args: list[object] = [project.id, search.strip()]
+    if status is not None:
+        where += " AND status=?"
+        args.append(status.value)
+    total = conn.execute(f"SELECT count(*) FROM batches WHERE {where}", args).fetchone()[0]
+    page_args: list[object] = []
+    if offset is not None:
+        tail = " LIMIT ? OFFSET ?"
+        page_args = [limit + 1, offset]
+    else:
+        if cursor:
+            created, batch_id = decode_cursor(cursor)
+            where += " AND (created_at, id) < (?, ?)"
+            args.extend([created, batch_id])
+        tail = " LIMIT ?"
+        page_args = [limit + 1]
+    rows = conn.execute(
+        f"SELECT * FROM batches WHERE {where} ORDER BY created_at DESC, id DESC{tail}",
+        [*args, *page_args],
+    ).fetchall()
+    items = [b for row in rows[:limit] if (b := decode(Batch, row)) is not None]
+    more = len(rows) > limit and bool(items)
+    return BatchPage(
+        items=items,
+        total=total,
+        next_cursor=encode_cursor(items[-1].created_at, items[-1].id) if more else None,
     )
 
 
@@ -137,3 +189,13 @@ def batch_render_ready(
     return RenderReadyResponse.model_validate(
         {"batch_id": batch_id, "results": [asdict(r) for r in results]}
     )
+
+
+@router.delete("/batches/{batch_id}", response_model=DeletionResult, responses=ERROR_RESPONSES)
+def delete_batch(
+    batch_id: str, project: ProjectDep, ctx: ContextDep,
+    delete_files: Annotated[bool, Query()],
+) -> DeletionResult:
+    if not delete_files:
+        raise AcknowledgementRequired("Confirm deletion of the batch and its generated files")
+    return delete_from_context(ctx, project.id, batch_id=batch_id)

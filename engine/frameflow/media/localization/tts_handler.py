@@ -10,10 +10,12 @@ segment content-hash check; otherwise they stay as cache artifacts. Overflow is 
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from frameflow.db.connection import Transaction
@@ -141,6 +143,7 @@ from frameflow.security.paths import resolve_existing_project_file
 
 PROMOTION_KEY = "tts:complete"
 SPEND_REFUSALS = (SpendCapReached, SpendPriceUnknown, SpendLimitUnset)
+log = logging.getLogger(__name__)
 
 
 class _Stop(Exception):
@@ -297,6 +300,7 @@ class _TtsJob:
         self.audio = current_localization_runtime().audio
         self.tts: TTSProvider | None = None
         self.translator: Translator | None = None
+        self.deferred_shortening: list[tuple[int, int, int]] = []
         assert ctx.job.project_id is not None
         self.project_id = ctx.job.project_id
 
@@ -758,13 +762,11 @@ class _TtsJob:
             borrow_limit_ms=limit,
             options=options,
         )
-        if (
-            plan.kind == "overflow"
-            and options.auto_shorten
-            and in_scope
-            and self._try_shorten(active, seg, text, raw_ms, limit)
-        ):
-            return
+        if plan.kind == "overflow" and options.auto_shorten and in_scope:
+            if self.run.voice_config.adapter == "f5_local":
+                self.deferred_shortening.append((index, raw_ms, limit))
+            elif self._try_shorten(active, seg, text, raw_ms, limit):
+                return
         fk = fit_key(
             raw_sha256=raw.sha256,
             start_ms=seg.start_ms,
@@ -778,10 +780,9 @@ class _TtsJob:
         elif plan.kind == "overflow":
             overflow.append(seg.id)
 
-    def _try_shorten(
+    def _prepare_shortening(
         self, active: list[Segment], seg: Segment, text: str, raw_ms: int, limit: int
-    ) -> bool:
-        """True when a shortened translation fits and was attached as needs_review."""
+    ) -> tuple[str, str, int] | None:
         options = self.run.settings.fitting
         available = (limit if options.allow_gap_borrow else seg.end_ms) - seg.start_ms
         target = shortened_target_syllables(
@@ -790,8 +791,35 @@ class _TtsJob:
         try:
             shortened = self.shorten(active, seg, text, target)
             if shortened is None or shortened[0] == text:
+                return None
+            return shortened[0], shortened[1], target
+        except DependenciesStale:
+            return None
+        except ProviderResponseInvalid as exc:
+            if exc.code != ErrorCode.TRANSLATION_RESPONSE_INVALID:
+                raise
+            log.warning("Voice shortening returned an invalid response (%s)", exc.reason)
+            return None
+
+    def _try_shorten(
+        self,
+        active: list[Segment],
+        seg: Segment,
+        text: str,
+        raw_ms: int,
+        limit: int,
+        prepared: tuple[str, str, int] | None = None,
+    ) -> bool:
+        """Attach fitting audio only while the full shortening request remains current."""
+        options = self.run.settings.fitting
+        prepared = prepared or self._prepare_shortening(active, seg, text, raw_ms, limit)
+        if prepared is None:
+            return False
+        short, short_hash, target = prepared
+        try:
+            # Check before synthesis as well as at attachment; edits must not waste inference.
+            if not self.shorten_current(self.db.connection(), seg, text, target, short_hash):
                 return False
-            short, short_hash = shortened
             rk, raw = self.raw_for(seg, short, synthesize=True)
         except DependenciesStale:
             return False
@@ -908,13 +936,53 @@ def _run_tts(ctx: JobContext, run: TtsRun, job: _TtsJob) -> HandlerOutcome:
     active = list_active_segments(conn, run.active_extraction_id)
     duration = source_duration_ms(source.duration_ms, active)
     enabled = [i for i, s in enumerate(active) if s.voice_enabled]
+    report = check_voice_dependencies(conn, run.source_video_id)
+    by_id = {s.id: s for s in active}
+    completed: set[str] = set()
+    for segment_id, voice in report.voice_artifacts.items():
+        ctx.cancel.raise_if_cancelled()
+        seg = by_id[segment_id]
+        assert seg.translated_text is not None
+        _, raw = job.raw_for(seg, seg.translated_text, synthesize=False)
+        artifact = get_artifact_for_project(conn, voice.artifact_id, job.project_id)
+        if raw is not None and job._usable(artifact) is not None:
+            completed.add(segment_id)
+    pending = [i for i in enabled if active[i].id not in completed]
     missing: list[str] = []
     overflow: list[str] = []
     try:
-        for n, index in enumerate(enabled):
+        started = perf_counter()
+        for n, index in enumerate(pending):
             ctx.cancel.raise_if_cancelled()
-            ctx.progress(n / max(1, len(enabled)) * 0.9, "Generating voice")
+            done = len(completed) + n
+            ctx.progress(
+                done / max(1, len(enabled)) * 0.9,
+                f"Generating voice · {done} / {len(enabled)} segments",
+            )
             job.segment(active, index, duration, missing, overflow)
+        log.info("TTS stage originals: %d segments in %.3f s", len(pending), perf_counter() - started)
+        started = perf_counter()
+        prepared = []
+        for n, (index, raw_ms, limit) in enumerate(job.deferred_shortening):
+            ctx.cancel.raise_if_cancelled()
+            ctx.progress(
+                0.9, f"Shortening voice text · {n + 1} / {len(job.deferred_shortening)} segments"
+            )
+            seg = active[index]
+            assert seg.translated_text is not None
+            result = job._prepare_shortening(active, seg, seg.translated_text, raw_ms, limit)
+            if result is not None:
+                prepared.append((index, raw_ms, limit, result))
+        log.info("TTS stage shortening: %d candidates in %.3f s", len(job.deferred_shortening), perf_counter() - started)
+        started = perf_counter()
+        for n, (index, raw_ms, limit, result) in enumerate(prepared):
+            ctx.cancel.raise_if_cancelled()
+            ctx.progress(0.9, f"Generating shortened voice · {n + 1} / {len(prepared)} segments")
+            seg = active[index]
+            assert seg.translated_text is not None
+            if job._try_shorten(active, seg, seg.translated_text, raw_ms, limit, result):
+                overflow.remove(seg.id)
+        log.info("TTS stage shortened audio: %d candidates in %.3f s", len(prepared), perf_counter() - started)
     except _Stop as stop:
         return stop.outcome
     if overflow:

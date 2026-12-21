@@ -8,6 +8,7 @@ import type {
 } from "@/lib/api/types";
 import { isRevisionConflict, isApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
+import { notify } from "@/lib/ui/notifications";
 
 type Schemas = components["schemas"];
 export type SaveOutcome =
@@ -38,6 +39,13 @@ export function createEditorPersistence(
   sourceId: string,
   storage: Storage = localStorage,
 ): EditorPersistence {
+  // Storage can be full or disabled. Draft backup must never throw during route cleanup.
+  const read = (key: string) => { try { return storage.getItem(key); } catch { return null; } };
+  const write = (key: string, value: string) => {
+    try { storage.setItem(key, value); }
+    catch { notify("Local draft backup is unavailable. Save your editor changes before leaving this screen.", "warning"); }
+  };
+  const remove = (key: string) => { try { storage.removeItem(key); } catch { /* A stale backup can be ignored on the next load. */ } };
   return {
     loadPreview: () =>
       api.get<PreviewManifest>(
@@ -69,22 +77,22 @@ export function createEditorPersistence(
         throw e;
       }
     },
-    stash: (d) => storage.setItem(draftStorageKey(sourceId), JSON.stringify(d)),
+    stash: (d) => write(draftStorageKey(sourceId), JSON.stringify(d)),
     readStash: () => {
-      const raw = storage.getItem(draftStorageKey(sourceId));
+      const raw = read(draftStorageKey(sourceId));
       if (!raw) return null;
       try {
         const d = migrateDraft(JSON.parse(raw));
         if (d) return d;
-        storage.setItem(quarantineKey(sourceId), raw);
+        write(quarantineKey(sourceId), raw);
         return null;
       } catch {
-        storage.setItem(quarantineKey(sourceId), raw);
+        write(quarantineKey(sourceId), raw);
         return null;
       }
     },
-    clearStash: () => storage.removeItem(draftStorageKey(sourceId)),
-    readUnsupportedStash: () => storage.getItem(quarantineKey(sourceId)),
-    clearUnsupportedStash: () => storage.removeItem(quarantineKey(sourceId)),
+    clearStash: () => remove(draftStorageKey(sourceId)),
+    readUnsupportedStash: () => read(quarantineKey(sourceId)),
+    clearUnsupportedStash: () => remove(quarantineKey(sourceId)),
   };
 }

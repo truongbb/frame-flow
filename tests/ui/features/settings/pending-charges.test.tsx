@@ -6,7 +6,7 @@ import { useProjectStore } from "@/features/projects/project-store";
 import { resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
-const ROUTE = "/settings";
+const ROUTE = "/settings?section=pending";
 const SECTION = "Requests with unknown outcome";
 
 describe("pending provider charges", () => {
@@ -27,7 +27,7 @@ describe("pending provider charges", () => {
     expect(row).toHaveTextContent("Translation");
     expect(within(section).queryByText("https://www.bilibili.com/video/BV1x")).toBeNull();
     expect(api.calls.filter((c) => c.path.startsWith("/projects/p1/sources")).every((c) => c.projectId === "p1")).toBe(true);
-    await user.click(within(row).getByRole("button", { name: "Retry" }));
+    await user.click(within(row).getByRole("button", { name: "Retry failed step" }));
     const dialog = screen.getByRole("dialog", { name: "Retry may charge again" });
     await user.click(within(dialog).getByLabelText("I understand this request may be charged again"));
     await user.click(within(dialog).getByRole("button", { name: "Retry" }));

@@ -61,7 +61,7 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
         raise ValueError("Runtime manifest mechanism is invalid")
     windows = data["target"] == "x86_64-pc-windows-msvc"
     executable = "runtime/sidecar/frameflow-sidecar" + (".exe" if windows else "") if mechanism == "pyinstaller" else "runtime/python/python.exe" if windows else "runtime/python/bin/python3"
-    expected_sidecar = [executable] if mechanism == "pyinstaller" else [executable, "-I", "-X", "utf8", "-m", "frameflow.sidecar"]
+    expected_sidecar = [executable] if mechanism == "pyinstaller" else [executable, "-I", "-B", "-X", "utf8", "-m", "frameflow.sidecar"]
     expected_cli = expected_sidecar if mechanism == "pyinstaller" else [*expected_sidecar[:-1], "frameflow"]
     if data.get("sidecar_argv") != expected_sidecar or data.get("cli_argv") != expected_cli or data.get("env") != {"FRAMEFLOW_RUNTIME_MECHANISM": mechanism}:
         raise ValueError("Runtime manifest argv or environment is invalid")

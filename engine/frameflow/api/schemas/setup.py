@@ -10,7 +10,7 @@ from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.types import NormalizedRect, UUIDStr
 
-StartUntil = Literal["voiced", "preview_rendered"]
+StartUntil = Literal["translated", "voiced", "preview_rendered"]
 
 
 class SetupPut(ApiModel):
@@ -39,6 +39,7 @@ class SourceStartRequest(ApiModel):
     expected_editor_revision: int
     expected_extraction_config_revision: int | None = None
     until: StartUntil = "preview_rendered"
+    start_from: Literal["download", "extract", "translate", "tts"] | None = None
 
 
 class SourceStartResponse(ApiModel):

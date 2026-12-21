@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   worker: { format: "es" },
-  server: { port: 1420, strictPort: true },
+  // Browser preview against a local engine (see src/lib/dev-engine.ts) serves project media via /@fs.
+  server: { port: 1420, strictPort: true, fs: process.env.VITE_FRAMEFLOW_DEV_ENGINE_URL ? { strict: false } : undefined },
   clearScreen: false,
 });

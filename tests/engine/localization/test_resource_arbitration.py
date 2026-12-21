@@ -6,19 +6,25 @@ from threading import Event, Thread
 import httpx
 import pytest
 from frameflow.domain.localization import ProviderConfig
-from frameflow.media.local_resources import HeavyModelLease, LocalResourcePolicy
+from frameflow.media.local_resources import HeavyModelLease, LocalResourcePolicy, ResourceSnapshot
 from frameflow.providers.base import TranslationRequest
 from frameflow.providers.translation_ollama import OllamaTranslator
 
 
 @pytest.mark.parametrize(
     ("first", "second"),
-    [("f5", "ollama"), ("ollama", "f5"), ("asr", "separation")],
+    [("f5", "ollama"), ("ollama", "f5"), ("asr", "separation"), ("f5", "f5")],
 )
 def test_heavy_and_ollama_operations_wait_for_entire_active_inference(first, second, monkeypatch):
     lease = HeavyModelLease(start_timers=False, release_memory=lambda: None)
     events = []
-    policy = LocalResourcePolicy(lease, ollama_unload=lambda: events.append("unload"))
+    policy = LocalResourcePolicy(
+        lease,
+        ollama_unload=lambda: events.append("unload"),
+        resource_probe=lambda path: ResourceSnapshot(
+            16 * 2**30, 8 * 2**30, 8 * 2**30, 0, 32 * 2**30
+        ),
+    )
     entered = Event()
     release = Event()
     second_entered = Event()
@@ -51,6 +57,7 @@ def test_heavy_and_ollama_operations_wait_for_entire_active_inference(first, sec
                 return httpx.Response(200, json={"message": {"content": '{"translations": []}'}})
 
             monkeypatch.setattr(translator._daemon, "chat", chat)
+            monkeypatch.setattr(translator._daemon, "loaded", list)
             request = TranslationRequest(
                 provider_id="ollama",
                 adapter="ollama_local",

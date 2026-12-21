@@ -5,9 +5,10 @@ Loading: weights with ``torch.load(weights_only=True)`` from the installed model
 files, with Hugging Face offline. Nothing is downloaded and no upstream preprocessing runs: the
 reference audio was normalized at upload (24 kHz mono, 3-15 s, untrimmed) and is read with
 soundfile (``torchaudio.load`` needs TorchCodec, which the runtime does not ship); the
-transcript is used verbatim (stripped, plus the separating space of the accepted recipe).
+reference and target text use NFC lowercase, matching Vietnamese training/inference.
+The displayed transcript and subtitle text are preserved.
 
-Recipe v1 (part of the synthesis identity): float32, nfe_step 32, cfg_strength 2.0,
+Recipe v2 (part of the synthesis identity): float32, nfe_step 32, cfg_strength 2.0,
 sway_sampling_coef -1, the speed option (default 0.65), ``torch.manual_seed(42)`` before every
 chunk, chunks synthesized sequentially, peak limited to 0.95, 24 kHz PCM16 output.
 """
@@ -16,10 +17,13 @@ from __future__ import annotations
 
 import io
 import os
+import unicodedata
 import wave
 from pathlib import Path
 from typing import Any, Protocol
 
+from frameflow.errors import TtsLocalOom
+from frameflow.media.local_resources import GIB, probe_system_resources
 from frameflow.media.tts_local.identity import (
     CFG_STRENGTH,
     NFE_STEP,
@@ -46,7 +50,26 @@ class LocalTtsEngine(Protocol):
 
 def is_out_of_memory(exc: BaseException) -> bool:
     name = type(exc).__name__
-    return name == "OutOfMemoryError" or "out of memory" in str(exc).lower()
+    return (
+        isinstance(exc, MemoryError)
+        or name == "OutOfMemoryError"
+        or "out of memory" in str(exc).lower()
+    )
+
+
+def limit_mps_memory(torch: Any, available_memory_bytes: int) -> float:
+    """Keep Metal allocations below half its recommended working set and reserve 2 GiB.
+
+    The allocator raises an ordinary OOM when this limit is reached. Zero (unlimited)
+    and ratios above Metal's recommendation are deliberately never used.
+    """
+    recommended = int(torch.mps.recommended_max_memory())
+    budget = available_memory_bytes - 2 * GIB
+    if recommended <= 0 or budget <= 0:
+        raise TtsLocalOom("Local voice paused: not enough system memory for the Metal device.")
+    fraction = min(0.5, budget / recommended)
+    torch.mps.set_per_process_memory_fraction(float(fraction))
+    return fraction
 
 
 def pick_device(torch: Any) -> str:
@@ -95,7 +118,11 @@ class F5Engine:
         from f5_tts.model.utils import get_tokenizer  # type: ignore[import-not-found]
         from omegaconf import OmegaConf  # type: ignore[import-not-found]
 
-        resolved = device or pick_device(torch)
+        available = probe_system_resources(model_dir).available_memory_bytes
+        # Small-headroom runs use CPU instead of allocating shared Metal memory.
+        resolved = device or ("cpu" if available < 4 * GIB else pick_device(torch))
+        if resolved == "mps":
+            limit_mps_memory(torch, probe_system_resources(model_dir).available_memory_bytes)
         cfg = OmegaConf.load(str(files("f5_tts").joinpath("configs/F5TTS_Base.yaml")))
         vocab_char_map, vocab_size = get_tokenizer(str(model_dir / VOCAB), "custom")
         model = CFM(
@@ -114,11 +141,29 @@ class F5Engine:
             },
             odeint_kwargs={"method": utils_infer.ode_method},
             vocab_char_map=vocab_char_map,
-        ).to(resolved)
-        # load_checkpoint reads with torch.load(weights_only=True) and keeps the EMA weights.
-        model = utils_infer.load_checkpoint(
-            model, str(model_dir / WEIGHTS), resolved, dtype=torch.float32, use_ema=True
         )
+        # Read and apply EMA weights on CPU first. Loading the checkpoint directly on
+        # Metal keeps both its tensors and the destination model in the MPS allocator,
+        # which can exceed the device budget even when system admission has passed.
+        # The helper drops checkpoint tensors before returning; only then move the model.
+        if resolved == "cpu" and available < 4 * GIB:
+            # Memory-map checkpoint storage so file-backed pages can be reclaimed
+            # instead of retaining an extra anonymous copy while assigning weights.
+            checkpoint = torch.load(str(model_dir / WEIGHTS), map_location="cpu", weights_only=True, mmap=True)
+            state = {
+                key.removeprefix("ema_model."): value
+                for key, value in checkpoint["ema_model_state_dict"].items()
+                if key not in ("initted", "step")
+            }
+            for key in ("mel_spec.mel_stft.mel_scale.fb", "mel_spec.mel_stft.spectrogram.window"):
+                state.pop(key, None)
+            model.load_state_dict(state)
+            del state, checkpoint
+        else:
+            model = utils_infer.load_checkpoint(
+                model, str(model_dir / WEIGHTS), "cpu", dtype=torch.float32, use_ema=True
+            )
+        model = model.to(resolved)
         vocoder = utils_infer.load_vocoder(
             vocoder_name="vocos",
             is_local=True,
@@ -132,7 +177,7 @@ class F5Engine:
 
         data, rate = sf.read(str(path), dtype="float32", always_2d=True)
         audio = self._torch.from_numpy(data.T.copy())
-        return (audio, int(rate), transcript.strip() + " ")
+        return (audio, int(rate), unicodedata.normalize("NFC", transcript).lower().strip() + " ")
 
     def infer_chunk(self, text: str, reference: object, *, speed: float) -> object:
         import numpy as np
@@ -145,7 +190,7 @@ class F5Engine:
                 self._infer(
                     (audio, rate),
                     ref_text,
-                    [text],
+                    [unicodedata.normalize("NFC", text).lower().strip()],
                     self._model,
                     self._vocoder,
                     mel_spec_type="vocos",

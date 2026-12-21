@@ -36,6 +36,43 @@ from media_helpers import plain_run
 
 OUT = OutputSettings()
 X264 = EncoderChoice("libx264", False)
+
+
+def test_timed_mask_only_covers_its_source_intervals(make_snapshot_body):
+    mask = Mask.model_validate(
+        {
+            "id": new_id(),
+            "rect": {"x": 0.1, "y": 0.5, "width": 0.8, "height": 0.3},
+            "mode": "blur",
+            "blur_radius": 12,
+            "keyframes": [
+                {
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "rect": {"x": 0.1, "y": 0.5, "width": 0.8, "height": 0.08},
+                },
+                {
+                    "start_ms": 4000,
+                    "end_ms": 5000,
+                    "rect": {"x": 0.1, "y": 0.72, "width": 0.8, "height": 0.08},
+                },
+            ],
+        }
+    )
+    spec = default_render_spec_value().model_copy(update={"masks": [mask]})
+    spec = spec.model_copy(update={"transform": spec.transform.model_copy(update={"speed": 2.0})})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec),
+        probe=make_probe(),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    graph = graph_of(compile_plan(plan))
+    assert "enable='gte(t,1.000)*lt(t,2.000)'" in graph
+    assert "enable='gte(t,4.000)*lt(t,5.000)'" in graph
+    assert graph.index("enable=") < graph.index("setpts=PTS/2")
+
+
 IMAGE_WM = "11111111-1111-4111-8111-111111111111"
 TEXT_WM = "22222222-2222-4222-8222-222222222222"
 HOSTILE_TEXT = "a:b\\c\"d %{pts} 'e' [f];g"

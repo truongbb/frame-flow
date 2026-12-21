@@ -30,6 +30,8 @@ export function OverlayInspector({
   const selected = useStore(store, (s) => s.selection.overlayId);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [speedInput, setSpeedInput] = useState<string | null>(null);
+  const [speedError, setSpeedError] = useState<string | null>(null);
   if (!draft) return null;
   const mask = draft.render_spec.masks.find((m) => m.id === selected);
   const watermark = draft.render_spec.watermarks.find((w) => w.id === selected);
@@ -77,10 +79,12 @@ export function OverlayInspector({
   return (
     <section aria-label="Overlays" className="editor-inspector">
       <h3>Overlays & framing</h3>
-      <div className="section-actions">
+      <p className="field-help">Hide source text with a mask, or add text and image watermarks. Select a layer to edit it.</p>
+      <div className="section-actions editor-layer-actions">
         <button
           type="button"
           className="button secondary"
+          title="Blur or cover a region of the source video"
           onClick={() => {
             const id = crypto.randomUUID();
             store.getState().apply((d) =>
@@ -101,6 +105,7 @@ export function OverlayInspector({
         <button
           type="button"
           className="button secondary"
+          title="Add a text watermark over the video"
           onClick={() =>
             addWatermark({
               id: crypto.randomUUID(),
@@ -115,7 +120,7 @@ export function OverlayInspector({
         >
           Add text
         </button>
-        <label className="button secondary">
+        <label className="button secondary" title="Import an image watermark or logo">
           Add image
           <input
             aria-label="Add image watermark"
@@ -131,7 +136,7 @@ export function OverlayInspector({
           />
         </label>
       </div>
-      <label>
+      <label className="editor-field">
         Overlay
         <select
           aria-label="Selected overlay"
@@ -154,9 +159,16 @@ export function OverlayInspector({
         </select>
       </label>
       {mask && (
-        <fieldset>
+        <fieldset className="inspector-group">
           <legend>Mask</legend>
-          <label>
+          {!!mask.keyframes?.length && (
+            <>
+              <p className="field-help">Automatic subtitle cover · {mask.keyframes.length} timed areas. Scrub the video to review each position.</p>
+              <button className="button" type="button" onClick={() => editMask({ keyframes: [] })}>Use static area</button>
+              <p className="field-help">Dragging this cover switches it to a static area.</p>
+            </>
+          )}
+          <label className="editor-toggle">
             Enabled
             <input
               type="checkbox"
@@ -214,12 +226,11 @@ export function OverlayInspector({
           )}
           {mask.id === draft.render_spec.subtitle_box_mask_id ? (
             <p className="field-help">
-              This mask hides the original subtitles under the subtitle
-              box. Move or remove it in Video setup.
+              This mask hides the original subtitles. OCR can follow their positions over time. Move or remove the subtitle box in Video setup.
             </p>
           ) : (
             <button
-              className="button secondary"
+              className="button danger"
               type="button"
               onClick={() =>
                 store.getState().apply((d) => removeMask(d, mask.id))
@@ -231,7 +242,7 @@ export function OverlayInspector({
         </fieldset>
       )}
       {watermark && (
-        <fieldset>
+        <fieldset className="inspector-group">
           <legend>Watermark</legend>
           {watermark.kind === "text" && (
             <label>
@@ -242,7 +253,7 @@ export function OverlayInspector({
               />
             </label>
           )}
-          <label>
+          <label className="editor-range-field">
             Opacity
             <input
               type="range"
@@ -255,7 +266,7 @@ export function OverlayInspector({
               }
             />
           </label>
-          <label>
+          <label className="editor-toggle">
             Enabled
             <input
               type="checkbox"
@@ -265,7 +276,7 @@ export function OverlayInspector({
           </label>
           <button
             type="button"
-            className="button secondary"
+            className="button danger"
             onClick={() =>
               store.getState().apply((d) => removeWatermark(d, watermark.id))
             }
@@ -274,7 +285,9 @@ export function OverlayInspector({
           </button>
         </fieldset>
       )}
-      <label>
+      <div className="inspector-group">
+      <h4>Framing</h4>
+      <label className="editor-field" title="Choose the output aspect ratio. Custom lets you drag or enter an exact crop.">
         Crop preset
         <select
           value={draft.render_spec.transform.crop_preset}
@@ -306,9 +319,9 @@ export function OverlayInspector({
         </select>
       </label>
       {draft.render_spec.transform.crop_preset === "custom" && (
-        <div className="inline-fields">
+        <div className="editor-field-grid">
           {(["x", "y", "width", "height"] as const).map((k) => (
-            <label key={k}>
+            <label key={k} className="editor-field">
               Crop {k}
               <input
                 type="number"
@@ -347,7 +360,7 @@ export function OverlayInspector({
           ))}
         </div>
       )}
-      <label>
+      <label className="editor-toggle" title="Flip the video horizontally">
         <input
           type="checkbox"
           checked={draft.render_spec.transform.mirror}
@@ -359,30 +372,63 @@ export function OverlayInspector({
         />
         Mirror
       </label>
-      <label>
-        Speed
+      </div>
+      <div className="inspector-group editor-speed-control">
+        <div className="editor-speed-header">
+          <label htmlFor="editor-video-speed">Speed</label>
+          <label className="editor-speed-number">
+            <input
+              id="editor-video-speed"
+              aria-label="Video speed multiplier"
+              type="number"
+              min="0.5"
+              max="2"
+              step="0.05"
+              value={speedInput ?? draft.render_spec.transform.speed}
+              aria-invalid={speedError ? true : undefined}
+              aria-describedby="editor-speed-help"
+              onChange={(e) => {
+                const value = e.target.value;
+                setSpeedInput(value);
+                const speed = Number(value);
+                if (value === "" || !Number.isFinite(speed) || speed < 0.5 || speed > 2) {
+                  setSpeedError("Enter a speed between 0.5 and 2.");
+                  return;
+                }
+                setSpeedError(null);
+                store.getState().apply((d) => updateTransform(d, { speed }), "transform:speed");
+              }}
+              onBlur={() => { if (!speedError) setSpeedInput(null); }}
+            /><span aria-hidden="true">×</span>
+          </label>
+        </div>
         <input
+          aria-label="Video speed"
           type="range"
           min="0.5"
           max="2"
           step="0.05"
           value={draft.render_spec.transform.speed}
-          onChange={(e) =>
+          onChange={(e) => {
+            setSpeedInput(null);
+            setSpeedError(null);
             store
               .getState()
               .apply(
                 (d) => updateTransform(d, { speed: Number(e.target.value) }),
                 "transform:speed",
-              )
-          }
+              );
+          }}
         />
-      </label>
-      <p className="muted">
+      <p id="editor-speed-help" className="field-help">1× is normal speed. Higher values shorten the whole video.</p>
+      {speedError && <p role="alert" className="field-error">{speedError}</p>}
+      <p className="editor-duration">
         Output duration ≈{" "}
         {formatTimecode(
           (draft.base.duration_ms ?? 0) / draft.render_spec.transform.speed,
         )}
       </p>
+      </div>
       {error && (
         <p role="alert" className="field-error">
           {error}

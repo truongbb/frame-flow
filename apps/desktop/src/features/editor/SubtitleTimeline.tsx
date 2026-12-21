@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type JSX,
@@ -8,7 +7,9 @@ import {
 } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
-export const ROW_HEIGHT = 56;
+import { deleteSegment, mergeSegments, patchSegment } from "./model";
+import { Icon } from "@/lib/ui/Icon";
+export const ROW_HEIGHT = 112;
 export function virtualRange(
   scrollTop: number,
   viewportHeight: number,
@@ -64,7 +65,7 @@ export function SubtitleTimeline({
   const active = segments.findIndex(
     (s) => currentMs >= s.start_ms && currentMs < s.end_ms,
   );
-  const range = virtualRange(scrollTop, 560, ROW_HEIGHT, segments.length);
+  const range = virtualRange(scrollTop, 280, ROW_HEIGHT, segments.length);
   useEffect(() => {
     if (!follow || active < 0 || !viewport.current) return;
     const top = active * ROW_HEIGHT,
@@ -77,8 +78,18 @@ export function SubtitleTimeline({
     store.getState().select({ segmentId: id });
     const s = segments.find((x) => x.id === id);
     if (s) onSeek(s.start_ms);
+    const index = segments.findIndex((s) => s.id === id);
+    const view = viewport.current;
+    if (view && index >= 0) {
+      const top = index * ROW_HEIGHT;
+      if (top < view.scrollTop || top + ROW_HEIGHT > view.scrollTop + (view.clientHeight || 224)) {
+        view.scrollTop = top;
+        setScrollTop(top);
+      }
+    }
   };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
     const idx = Math.max(
       0,
       segments.findIndex((s) => s.id === selected),
@@ -92,26 +103,37 @@ export function SubtitleTimeline({
     e.preventDefault();
     if (segments[next]) select(segments[next].id);
   };
-  const ids = useMemo(
-    () => segments.slice(range.start, range.end).map((s) => s.id),
-    [segments, range.start, range.end],
-  );
+  const ids = segments.slice(range.start, range.end).map((s) => s.id);
   return (
+    <>
+    <div className="subtitle-review-toolbar">
+      <button type="button" className="button primary small" disabled={state.saving || !segments.some((s) => s.review_status !== "approved")}
+        onClick={() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
+        Approve all
+      </button>
+      <small>Delete removes its timing. Merge repeated lines to keep their full display duration.</small>
+    </div>
     <div
       ref={viewport}
-      role="listbox"
+      role="grid"
+      aria-rowcount={segments.length}
+      aria-colcount={3}
       aria-label="Subtitles"
       tabIndex={0}
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       onKeyDown={key}
-      style={{ overflowY: "auto", height: 560 }}
+      className="subtitle-timeline"
+      style={{ overflowY: "auto", height: 224 }}
     >
       <div
         style={{ height: segments.length * ROW_HEIGHT, position: "relative" }}
       >
         {ids.map((id, i) => {
           const s = segments[range.start + i];
+          const next = segments[range.start + i + 1];
+          const duplicate = next && s.source_text.trim() === next.source_text.trim()
+            && (s.translated_text ?? "").trim() === (next.translated_text ?? "").trim();
           const markers = [s.translation_status, s.review_status].filter(
             (x) => x !== "complete" && x !== "untouched",
           );
@@ -119,7 +141,9 @@ export function SubtitleTimeline({
             <div
               key={id}
               id={`subtitle-${id}`}
-              role="option"
+              role="row"
+              aria-rowindex={range.start + i + 1}
+              className="subtitle-row"
               aria-selected={id === selected}
               onClick={() => select(id)}
               style={{
@@ -132,21 +156,37 @@ export function SubtitleTimeline({
                 cursor: "pointer",
               }}
             >
-              <span className="mono">
-                {formatTimecode(s.start_ms)} – {formatTimecode(s.end_ms)}
-              </span>
-              <span style={{ marginLeft: 12 }}>
+              <div role="gridcell" className="subtitle-row-text">
                 {s.translated_text || <em>{s.source_text}</em>}
-              </span>
-              {markers.map((m) => (
+              </div>
+              <div role="gridcell" className="subtitle-row-actions" onClick={(e) => e.stopPropagation()}>
+                {(["start_ms", "end_ms"] as const).map((field) => <input
+                  key={`${id}:${field}:${s[field]}`} aria-label={`${field === "start_ms" ? "Start" : "End"} subtitle ${range.start + i + 1}`}
+                  defaultValue={formatTimecode(s[field])} disabled={state.saving}
+                  onBlur={(e) => {
+                    const n = parseTimecode(e.currentTarget.value);
+                    if (n === null || (field === "start_ms" ? n >= s.end_ms : n <= s.start_ms) || n < 0 || n > (state.history?.present.base.duration_ms ?? Infinity)) {
+                      e.currentTarget.value = formatTimecode(s[field]); return;
+                    }
+                    store.getState().apply((d) => patchSegment(d, id, { [field]: n }));
+                  }} />)}
+                <button type="button" className="button secondary small" aria-label={`Approve subtitle ${range.start + i + 1}`} title="Approve this subtitle" disabled={state.saving || s.review_status === "approved"}
+                  onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))}><Icon name="check" size={14} /></button>
+                <button type="button" className="button danger small" aria-label={`Delete subtitle ${range.start + i + 1}`} title="Delete subtitle and its voice" disabled={state.saving}
+                  onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }}><Icon name="trash" size={14} /></button>
+                {duplicate && <button type="button" className="button secondary small" disabled={state.saving} title="Keep one reading from this start time through the next line’s end"
+                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>Merge repeat</button>}
+              </div>
+              <div role="gridcell" className="subtitle-row-status">{markers.map((m) => (
                 <span className="chip" key={m} style={{ marginLeft: 6 }}>
-                  {m}
+                  {({ pending: "Needs translation", stale: "Translation changed", context_stale: "Context changed", failed: "Failed", needs_review: "Needs review", edited: "Edited", approved: "Approved" } as Record<string, string>)[m] ?? m}
                 </span>
-              ))}
+              ))}</div>
             </div>
           );
         })}
       </div>
     </div>
+    </>
   );
 }

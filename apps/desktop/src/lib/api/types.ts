@@ -24,12 +24,14 @@ export type SourceInput = S["SourceInput"];
 export type BatchCreateResponse = S["BatchCreateResponse"];
 export type IntakeItem = S["IntakeItem"];
 export type Batch = S["Batch"];
+export type BatchPage = S["BatchPage"];
 export type BatchView = S["BatchView"];
 export type BatchSourceItem = S["BatchSourceItem"];
 export type SourceReviewModel = S["SourceReviewModel"];
 export type SourcePage = S["SourcePage"];
 export type SourceSummaryModel = S["SourceSummaryModel"];
 export type SourceDetail = S["SourceDetail"];
+export type SourceLogs = S["SourceLogs"];
 export type SourceVideo = S["SourceVideo"];
 export type LatestRenderModel = S["LatestRenderModel"];
 export type Extraction = S["Extraction"];
@@ -79,8 +81,12 @@ export type ProviderRole = S["ProviderRole"];
 export type CredentialStatus = S["CredentialStatus"];
 export type BackendAvailability = S["BackendAvailability"];
 
-// error_code is optional because M1's generated Job marks it optional (server default null); both Job and JobView satisfy it.
-export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision"> & { error_code?: string | null };
+// Error fields are optional because M1's generated Job uses server defaults; both Job and JobView satisfy it.
+export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "kind" | "state" | "step" | "revision"> & {
+  error_code?: string | null;
+  error_detail?: string | null;
+  started_at?: string | null;
+};
 
 export type TranslationStatus = S["TranslationStatus"];
 export type ReviewStatus = S["ReviewStatus"];

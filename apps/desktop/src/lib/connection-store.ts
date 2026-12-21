@@ -8,6 +8,9 @@ export interface ConnectionState {
   api: ApiLike | null;
   /** +1 whenever base_url or token changes. */
   generation: number;
+  recoveryAttempts: number;
+  restarting: boolean;
+  restartEngine: (() => void) | null;
   setSidecar(s: SidecarState): void;
   setConnection(c: SidecarConnection, api: ApiLike): void;
   reset(): void;
@@ -22,10 +25,13 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
   connection: null,
   api: null,
   generation: 0,
+  recoveryAttempts: 0,
+  restarting: false,
+  restartEngine: null,
   setSidecar: (sidecar) => set({ sidecar }),
   setConnection: (connection, api) => {
     if (sameConnection(get().connection, connection)) { set({ connection }); return; }
     set({ connection, api, generation: get().generation + 1 });
   },
-  reset: () => set({ sidecar: { state: "starting" }, connection: null, api: null, generation: 0 }),
+  reset: () => set({ sidecar: { state: "starting" }, connection: null, api: null, generation: 0, recoveryAttempts: 0, restarting: false, restartEngine: null }),
 }));

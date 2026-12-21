@@ -14,7 +14,7 @@ def manifest_tree(tmp_path: Path):
     executable = root / "runtime/python/bin/python3"
     executable.write_bytes(b"python")
     executable.chmod(0o755)
-    (root / "runtime/manifest.json").write_text(json.dumps({"schema_version": 1, "mechanism": "pbs-uv", "target": "aarch64-apple-darwin", "app_version": "1", "sidecar_argv": ["runtime/python/bin/python3", "-I", "-X", "utf8", "-m", "frameflow.sidecar"], "cli_argv": ["runtime/python/bin/python3", "-I", "-X", "utf8", "-m", "frameflow"], "ffmpeg_dir": "ffmpeg", "bundled_tools_dir": "tools", "env": {"FRAMEFLOW_RUNTIME_MECHANISM": "pbs-uv"}}))
+    (root / "runtime/manifest.json").write_text(json.dumps({"schema_version": 1, "mechanism": "pbs-uv", "target": "aarch64-apple-darwin", "app_version": "1", "sidecar_argv": ["runtime/python/bin/python3", "-I", "-B", "-X", "utf8", "-m", "frameflow.sidecar"], "cli_argv": ["runtime/python/bin/python3", "-I", "-B", "-X", "utf8", "-m", "frameflow"], "ffmpeg_dir": "ffmpeg", "bundled_tools_dir": "tools", "env": {"FRAMEFLOW_RUNTIME_MECHANISM": "pbs-uv"}}))
     return root
 
 
