@@ -33,7 +33,7 @@ it("starts a scoped run, polls review data, resumes, then cancels", async () => 
   await user.type(await screen.findByLabelText("Instructions (optional)"), "Review the subtitle timing");
   await user.click(screen.getByRole("button", { name: "Start AI workflow" }));
   expect(api.calls.find((c) => c.method === "POST" && c.path === sourceRuns)).toMatchObject({
-    projectId: "proj-1", body: { connection_id: "connection-1", expected_editor_revision: 4, max_turns: 20, max_repairs: 3, goal: "Review the subtitle timing" },
+    projectId: "proj-1", body: { connection_id: "connection-1", expected_editor_revision: 4, max_turns: 20, max_repairs: 5, goal: "Review the subtitle timing" },
   });
   const resume = await screen.findByRole("button", { name: "Resume run" }, { timeout: 3500 });
   expect(screen.getByText("Listen to the preview.")).toBeVisible();
@@ -49,6 +49,25 @@ it("starts a scoped run, polls review data, resumes, then cancels", async () => 
   expect(api.calls.find((c) => c.path === `${runPath}/cancel`)).toMatchObject({ projectId: "proj-1", method: "POST" });
 });
 
+it("accepts five repairs and validates the same repair range as the API", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [] })
+    .on("POST", sourceRuns, aiRun({ max_repairs: 5 }));
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const repairs = await screen.findByLabelText("Maximum repairs");
+  for (const value of ["0", "5", "10"]) {
+    fireEvent.change(repairs, { target: { value } });
+    expect(repairs).toBeValid();
+  }
+  for (const value of ["-1", "11", "2.5", ""]) {
+    fireEvent.change(repairs, { target: { value } });
+    expect(repairs).toBeInvalid();
+  }
+  fireEvent.change(repairs, { target: { value: "5" } });
+  await user.click(screen.getByRole("button", { name: "Start AI workflow" }));
+  expect(api.calls.find((c) => c.method === "POST" && c.path === sourceRuns)?.body).toMatchObject({ max_repairs: 5 });
+});
 it("recovers an existing run and retains a local subtitle edit when its server revision moves", async () => {
   const older = fixtureEditorState();
   const newer = { ...older, editor_revision: 5 };

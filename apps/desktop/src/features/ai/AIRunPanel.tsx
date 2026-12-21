@@ -98,7 +98,7 @@ export function AIRunPanel({
   const [selectedId, setSelectedId] = useState("");
   const [goal, setGoal] = useState("");
   const [maxTurns, setMaxTurns] = useState(20);
-  const [maxRepairs, setMaxRepairs] = useState(3);
+  const [maxRepairs, setMaxRepairs] = useState(5);
   const [resumeLimits, setResumeLimits] = useState<Record<string, number>>({});
   const [resumeTimeouts, setResumeTimeouts] = useState<Record<string, number>>({});
   const [resumeRepairs, setResumeRepairs] = useState<Record<string, number>>({});
@@ -224,7 +224,7 @@ export function AIRunPanel({
           <input className="form-input" type="number" min={1} max={200} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
         </label>
         <label className="field"><span className="form-label">Maximum repairs</span>
-          <input className="form-input" type="number" min={0} max={3} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
+          <input className="form-input" type="number" min={0} max={10} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
         </label>
       </div>
       <p className="field-help">The workflow can send subtitle text and media samples to the selected endpoint, make saved content changes, and generate voice and preview jobs. Provider charges may apply.</p>

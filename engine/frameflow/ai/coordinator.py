@@ -10,8 +10,9 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 from frameflow.ai import runs
+from frameflow.ai.evidence_batches import consume_batch, select_batch
 from frameflow.db.repositories.jobs import get_job
-from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError
+from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError, ValidationFailed
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
@@ -27,6 +28,8 @@ def _repeated_evidence(messages: list[dict[str, Any]]) -> bool:
     seen: set[str] = set()
     repeats = 0
     for message in messages:
+        if message.get("evidence_batch_summary"):
+            continue
         if message.get("role") != "assistant":
             continue
         calls = message.get("tool_calls") or []
@@ -143,6 +146,20 @@ class AICoordinator:
                     ),
                 }
             )
+        try:
+            request_messages, selected_media, more_media = select_batch(checkpoint["messages"])
+        except ValidationFailed as error:
+            self._pause(run, error.message, step="review_required")
+            return
+        if more_media:
+            definitions = []
+        elif checkpoint.get("evidence_batch_count"):
+            request_messages.append({
+                "role": "user",
+                "content": "This is the final pending evidence batch. Combine its media with "
+                "the saved observations from earlier batches and continue the workflow. "
+                "Earlier observations cover only their identified samples; retain uncertainty.",
+            })
         self._checkpoint(
             run, step="request_inflight", turn_count=run["turn_count"] + 1, checkpoint=checkpoint
         )
@@ -152,17 +169,30 @@ class AICoordinator:
         result = generate_turn(
             self.ctx,
             run["connection_id"],
-            checkpoint["messages"],
+            request_messages,
             definitions,
             **request_options,
         )
-        messages = checkpoint["messages"]
-        # Media is consumed by one model turn and discarded from prior messages.
-        for message in messages:
-            if isinstance(message.get("content"), list):
-                message["content"] = [
-                    block for block in message["content"] if block.get("type") == "text"
-                ] or "[Previously submitted media]"
+        if more_media:
+            observation = result.assistant_message.get("content")
+            if (result.tool_calls or not isinstance(observation, str)
+                    or not observation.strip() or len(observation) > 8000):
+                self._pause(
+                    run, "The model did not return text observations for this evidence batch. "
+                    "Pending media is kept; no requested tools were executed.",
+                    step="review_required", usage=_accumulate_usage(run["usage"], result.usage),
+                )
+                return
+            consume_batch(checkpoint["messages"], selected_media)
+            checkpoint["messages"].append({
+                "role": "assistant", "content": observation, "evidence_batch_summary": True,
+            })
+            checkpoint["evidence_batch_count"] = checkpoint.get("evidence_batch_count", 0) + 1
+            self._next(run, "request", checkpoint=checkpoint,
+                       usage=_accumulate_usage(run["usage"], result.usage))
+            return
+        consume_batch(checkpoint["messages"], selected_media)
+        checkpoint.pop("evidence_batch_count", None)
         checkpoint["messages"].append(result.assistant_message)
         # Run the first calls; the rest get a "deferred" result so the model can re-issue them
         # next turn instead of the whole response (and its paid turn) being discarded.
@@ -205,7 +235,7 @@ class AICoordinator:
         command_id = runs.command_id_for(run)
         self._checkpoint(run, step="tool_inflight")
         if checkpoint.get("evidence_loop_blocked") and call["name"] in _EVIDENCE_TOOLS:
-            result = {
+            result: dict[str, Any] = {
                 "status": "waiting_review",
                 "issues": [
                     {
