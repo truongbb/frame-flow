@@ -15,6 +15,8 @@ import {
 } from "./model";
 import { formatTimecode } from "./SubtitleTimeline";
 import type { StageMode } from "./preview/geometry";
+import { paths } from "@/app/paths";
+import { isApiError } from "@/lib/api/errors";
 
 export function OverlayInspector({
   store,
@@ -37,11 +39,13 @@ export function OverlayInspector({
   const [speedError, setSpeedError] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [regionError, setRegionError] = useState<string | null>(null);
+  const [regionNeedsOcr, setRegionNeedsOcr] = useState(false);
   if (!draft) return null;
   const recalcRegion = async () => {
     if (!sourceId) return;
     setDetecting(true);
     setRegionError(null);
+    setRegionNeedsOcr(false);
     try {
       const found = await api.get<components["schemas"]["SubtitleRegionResponse"]>(
         `/sources/${encodeURIComponent(sourceId)}/subtitle-region`,
@@ -49,7 +53,12 @@ export function OverlayInspector({
       );
       store.getState().apply((d) => applySubtitleRegion(d, found.subtitle_box, found.keyframes));
     } catch (e) {
-      setRegionError(e instanceof Error ? e.message : "Could not recalculate the subtitle region.");
+      const message = e instanceof Error ? e.message : "Could not recalculate the subtitle region.";
+      const needsOcr = isApiError(e) && e.status === 404 && /caption positions|OCR/i.test(message);
+      setRegionNeedsOcr(needsOcr);
+      setRegionError(needsOcr
+        ? "Chưa có dữ liệu vị trí chữ gốc. Chạy OCR để tìm vùng subtitle rồi quay lại tính lại."
+        : message);
     } finally {
       setDetecting(false);
     }
@@ -108,7 +117,10 @@ export function OverlayInspector({
             {detecting ? "Đang tính…" : "Tính lại vùng sub"}
           </button>
           <p className="field-help">Đặt vùng sub (nơi hiện sub Việt và bị làm mờ) về chỗ chữ gốc hiện lâu nhất. Bấm Save để lưu.</p>
-          {regionError && <p role="alert" className="field-error">{regionError}</p>}
+          {regionError && <div role="alert" className="field-error">
+            <p>{regionError}</p>
+            {regionNeedsOcr && <a className="button secondary small" href={`#${paths.extraction(projectId, sourceId)}`}>Mở OCR extraction</a>}
+          </div>}
         </div>
       )}
       <div className="section-actions editor-layer-actions">

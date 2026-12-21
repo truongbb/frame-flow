@@ -253,6 +253,9 @@ describe("recalculate subtitle region", () => {
     });
     render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId="src-x" onModeChange={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
-    expect(await screen.findByText(/No caption positions were detected/)).toBeVisible();
+    expect(await screen.findByText(/Chưa có dữ liệu vị trí chữ gốc/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Mở OCR extraction" })).toHaveAttribute(
+      "href", "#/projects/proj-1/sources/src-x/extraction",
+    );
   });
 });
