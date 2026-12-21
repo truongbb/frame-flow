@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
+import { paths } from "@/app/paths";
 import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
@@ -38,6 +39,45 @@ function RunEntries({ title, entries, empty }: { title: string; entries: AIRun["
   </div>;
 }
 
+const REVIEW_LABELS: Record<string, string> = {
+  audio_review: "Audio review",
+  audio_review_required: "Audio review",
+  audio_review_unavailable: "Audio review",
+  owner_review: "Your review",
+  preview_review_required: "Preview review",
+  source_review_required: "Source review",
+  translation_review_required: "Translation review",
+  translation_incomplete: "Translation still incomplete",
+  speech_plan_required: "Speech plan",
+  voice_needs_repair: "Voice audio needs repair",
+};
+
+function reviewIssue(entry: Record<string, unknown>) {
+  const type = String(entry.type ?? entry.code ?? "review");
+  return {
+    label: REVIEW_LABELS[type] ?? humanize(type),
+    detail: String(entry.detail ?? entry.message ?? entry.reason ?? "Review this item before resuming."),
+  };
+}
+
+function ReviewGuidance({ run, projectId, sourceId }: { run: AIRun; projectId: string; sourceId: string }) {
+  if (run.state !== "waiting_review" || ["request_unknown", "tool_unknown"].includes(run.step)) return null;
+  const issues = run.issues.map(reviewIssue);
+  const reviewLink = `${paths.editor(projectId, sourceId)}?view=approve`;
+  const genericReason = !run.error_detail || run.error_detail === "The workflow requested a review.";
+  return <aside className="ai-review-guidance" role="note" aria-label="Review required">
+    <strong>{issues.length > 0 ? "What needs your review" : "Review checkpoint"}</strong>
+    {issues.length > 0 ? <ul>{issues.map((issue, i) => <li key={`${issue.label}-${i}`}><strong>{issue.label}:</strong> {issue.detail}</li>)}</ul> :
+      <p>{genericReason ? "The workflow paused without specifying a review item. " : "The pause reason is shown above. "}Saved results are kept.</p>}
+    <p className="field-help">Subtitle approvals and this AI review checkpoint are tracked separately; approving subtitles does not approve audio or preview quality.</p>
+    <p>These findings were saved when the run paused. If you have already addressed them, save your changes and choose Resume run to let AI recheck and continue.</p>
+    <div className="section-actions">
+      <Link className="button secondary small" to={paths.setup(projectId, sourceId)}>Open Setup</Link>
+      {run.mode !== "manual_tab" && <Link className="button secondary small" to={reviewLink}>Duyệt</Link>}
+    </div>
+  </aside>;
+}
+
 export function AIRunPanel({
   api, projectId, sourceId, editorRevision, draftBlocked, onSourceChange,
 }: {
@@ -66,6 +106,9 @@ export function AIRunPanel({
   const [pollError, setPollError] = useState<ApiError | null>(null);
   const active = runs.data?.runs.find((r) => !TERMINAL.has(r.state));
   const run = runs.data?.runs.find((r) => r.id === selectedId) ?? active ?? runs.data?.runs[0];
+  const showPauseDetail = run?.error_detail && !(run.state === "waiting_review" && run.issues.length > 0
+    && (run.error_detail === "The workflow requested a review."
+      || run.issues.some((issue) => reviewIssue(issue).detail === run.error_detail)));
   const resumeLimit = run ? resumeLimits[run.id] ?? Math.min(200,
     run.turn_count >= run.max_turns ? run.max_turns + 20 : run.max_turns) : 20;
   const resumeLimitValid = !!run && Number.isInteger(resumeLimit) && resumeLimit <= 200
@@ -190,7 +233,8 @@ export function AIRunPanel({
       <div className="ai-run-summary">
         <p role="status"><strong>{STATE_LABEL[run.state]}</strong>{run.step && <span> · {humanize(run.step)}</span>}</p>
         <p className="muted">Turns {run.turn_count} / {run.max_turns} · Repairs {run.repair_count} / {run.max_repairs}</p>
-        {run.error_detail && <p className="field-error">{run.error_detail}</p>}
+        {showPauseDetail && <p className="field-error">{run.error_detail}</p>}
+        <ReviewGuidance run={run} projectId={projectId} sourceId={sourceId} />
         {run.state === "waiting_auth" && <p>Check the connection in <Link to={settingsLink}>AI Connections</Link>. If you replace the key or edit the connection, cancel this run and start a new one.</p>}
         {PAUSED.has(run.state) && <label className="field">
           <span className="form-label" id={`${heading}-resume-limit`}>Total turn limit</span>
@@ -232,7 +276,7 @@ export function AIRunPanel({
           {busy && <span role="status">Working…</span>}
         </div>
       </div>
-      <RunEntries title="Issues" entries={run.issues} empty="No issues reported." />
+      {(run.state !== "waiting_review" || ["request_unknown", "tool_unknown"].includes(run.step)) && <RunEntries title="Issues" entries={run.issues} empty="No issues reported." />}
       <AIRunChanges key={run.id} api={api} projectId={projectId} runId={run.id}
         changeCount={run.changes.length} runState={run.state} editorRevision={editorRevision}
         canRevert={!busy && !draftBlocked && (!active || PAUSED.has(active.state)) && (PAUSED.has(run.state) || TERMINAL.has(run.state))}

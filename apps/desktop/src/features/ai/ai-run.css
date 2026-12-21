@@ -8,6 +8,26 @@
   gap: 8px;
 }
 
+.ai-review-guidance {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--text-strong);
+}
+
+.ai-review-guidance ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.ai-review-guidance p { margin: 0; }
+
 .ai-run-panel .field-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }

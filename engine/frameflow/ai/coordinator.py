@@ -325,9 +325,14 @@ class AICoordinator:
             else:
                 next_step = "request"
         if status == "waiting_review":
+            reason = payload.get("reason") or "; ".join(
+                str(issue.get("detail") or issue.get("message") or issue.get("reason"))
+                for issue in issues
+                if issue.get("detail") or issue.get("message") or issue.get("reason")
+            )
             self._pause(
                 run,
-                str(payload.get("reason") or "The workflow requested a review."),
+                str(reason or "The workflow paused without specifying a review item."),
                 step="review_required",
                 checkpoint=checkpoint,
                 issues=issues,

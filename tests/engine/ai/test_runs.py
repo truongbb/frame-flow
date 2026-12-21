@@ -275,7 +275,10 @@ def test_request_for_review_pauses_remaining_tools(run_context, source_with_acti
 
     def dispatch(_ctx, _run, name, _args):
         assert name == "request_review"
-        return {"status": "waiting_review", "issues": [{"type": "needs_human"}]}
+        return {
+            "status": "waiting_review",
+            "issues": [{"type": "owner_review", "detail": "Compare the generated voice pace."}],
+        }
 
     def unexpected_gate(*_):
         pytest.fail("Explicit request for review advanced to final gate")
@@ -285,7 +288,8 @@ def test_request_for_review_pauses_remaining_tools(run_context, source_with_acti
     assert final.state == "waiting_review"
     assert final.turn_count == 1
     assert final.repair_count == 0
-    assert final.issues == [{"type": "needs_human"}]
+    assert final.issues == [{"type": "owner_review", "detail": "Compare the generated voice pace."}]
+    assert final.error_detail == "Compare the generated voice pace."
 
 
 def test_gate_can_pass_after_final_allowed_tool_turn(run_context, source_with_active_set, project):

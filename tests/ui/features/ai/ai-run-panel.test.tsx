@@ -92,6 +92,29 @@ it("extends an exhausted run in place when resuming", async () => {
   expect(api.calls.filter((c) => c.method === "POST" && c.path === sourceRuns)).toHaveLength(0);
 });
 
+it("explains what the review checkpoint needs when subtitles were already approved", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ mode: "ai_auto", state: "waiting_review", step: "review_required", issues: [] })] })
+    .on("GET", `${runPath}/changes`, { changes: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  expect(await screen.findByRole("note", { name: "Review required" })).toHaveTextContent("Subtitle approvals and this AI review checkpoint are tracked separately");
+  expect(screen.getByRole("note", { name: "Review required" })).toHaveTextContent("These findings were saved when the run paused.");
+  expect(screen.getByRole("link", { name: "Open Setup" })).toHaveAttribute("href", "/projects/proj-1/sources/src-1/setup");
+  expect(screen.getByRole("link", { name: "Duyệt" })).toHaveAttribute("href", expect.stringContaining("?view=approve"));
+});
+
+it("puts the reason for an audio review checkpoint beside the run status", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "review_required", issues: [{ type: "audio_review_required", detail: "Listen and compare the preview." }] })] })
+    .on("GET", `${runPath}/changes`, { changes: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const guidance = await screen.findByRole("note", { name: "Review required" });
+  expect(guidance).toHaveTextContent("Audio review");
+  expect(guidance).toHaveTextContent("Listen and compare the preview.");
+});
+
 it("requires an explicit choice to retry a missing model response with a longer timeout", async () => {
   const api = createMockApi()
     .on("GET", AI_CONNECTIONS, { connections: [connection()] })
