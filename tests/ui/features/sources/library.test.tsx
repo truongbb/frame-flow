@@ -165,6 +165,36 @@ describe("source card", () => {
     expect(api.calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(["/jobs/j1/retry"]);
     expect(screen.getByRole("button", { name: "Start Voice" })).toBeDisabled();
   });
+  it.each(["manual", "ai_auto", "ai_review"] as const)("%s can retry a failed download beside its stage and blocks duplicate clicks", async (mode) => {
+    const job = fx.job({ kind: "download", state: "failed", error_code: "SOURCE_AUTH_REQUIRED" });
+    const api = createMockApi();
+    const pending = api.defer("POST", "/jobs/j1/retry");
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ effective_workflow_mode: mode, setup_status: "failed", source: { source_status: "failed" }, current_job: job, review: { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: job.id, job_kind: "download", job_state: "failed" } })} />, api);
+    const download = screen.getByRole("button", { name: /Download.*[Ff]ailed/ });
+    const retry = screen.getByRole("button", { name: "Retry Download" });
+    expect(retry.closest(".stage-control")).toBe(download.closest(".stage-control"));
+    expect(retry).toBeEnabled();
+    await user.dblClick(retry);
+    expect(retry).toBeDisabled();
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([
+      expect.objectContaining({ path: "/jobs/j1/retry", body: { acknowledge_possible_charge: false }, projectId: "p1" }),
+    ]);
+    pending.resolve(fx.jobView({ kind: "download", state: "queued", revision: 2 }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry Download" })).toBeNull());
+    expect(screen.getByRole("progressbar")).toHaveAccessibleName(/Queued/);
+  });
+  it("shows a download retry error and allows another attempt", async () => {
+    const job = fx.job({ kind: "download", state: "failed" });
+    const summary = fx.sourceSummary({ source: { source_status: "failed" }, current_job: job, review: { state: "failed", job_id: job.id, job_kind: "download", job_state: "failed" } });
+    const api = createMockApi().fail("POST", "/jobs/j1/retry", { status: 409, code: "INVALID_STATE_TRANSITION", message: "Download could not be queued" });
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
+    await user.click(screen.getByRole("button", { name: "Retry Download" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Download could not be queued");
+    expect(screen.getByRole("button", { name: "Retry Download" })).toBeEnabled();
+    api.on("POST", "/jobs/j1/retry", fx.jobView({ kind: "download", state: "queued", revision: 2 }));
+    await user.click(screen.getByRole("button", { name: "Retry Download" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry Download" })).toBeNull());
+  });
   it.each(["TTS_LOCAL_OOM", "LOCAL_PROVIDER_UNAVAILABLE"])("shows the actual %s admission failure instead of implying storage is low", (code) => {
     const kind = code === "TTS_LOCAL_OOM" ? "tts" : "translate";
     const detail = `Local ${kind === "tts" ? "voice" : "translation"} paused: only 2.7 GiB of system memory is available; at least 4 GiB is required for this step. Close memory-heavy apps, then retry this step.`;

@@ -244,6 +244,7 @@ textarea.form-input { font: inherit; font-size: 14px; }
 .stage-strip li .stage-rerun { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--muted-strong); opacity: 0; pointer-events: none; transition: opacity .15s ease, color .15s ease, border-color .15s ease; }
 .stage-control:hover > .stage-rerun-anchor, .stage-control:focus-within > .stage-rerun-anchor { pointer-events: auto; }
 .stage-control:hover .stage-rerun, .stage-control:focus-within .stage-rerun { opacity: 1; pointer-events: auto; }
+.stage-control > .stage-retry-anchor, .stage-strip li .stage-retry-anchor .stage-rerun { opacity: 1; pointer-events: auto; }
 .stage-strip li .stage-rerun:hover { color: var(--accent); border-color: var(--accent); }
 @media (hover: none) { .stage-control > .stage-rerun-anchor, .stage-strip li .stage-rerun { opacity: 1; pointer-events: auto; } }
 .stage-strip li:not(:last-child)::after { content: ""; position: absolute; left: calc(50% + var(--step-size) / 2); width: calc(100% - var(--step-size)); height: 2px; background: var(--border-strong); }
