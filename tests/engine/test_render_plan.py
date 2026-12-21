@@ -754,6 +754,20 @@ def test_preview_plan_renders_reduced_with_real_ffmpeg(
 
 
 @pytest.mark.requires_ffmpeg
+def test_preview_really_stops_at_duration_limit(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path, monkeypatch
+):
+    from frameflow.media.render import plan as render_plan
+
+    # Two seconds of real media, with a one-second cap to keep this regression fast.
+    monkeypatch.setattr(render_plan, "PREVIEW_DURATION_MS", 1000)
+    body = make_snapshot_body(render_spec=default_render_spec_value())
+    plan, result = _run_render(ffmpeg_tools, tmp_path, body, preview=True, make_media=make_media)
+    assert plan.expected_duration_ms == 1000
+    assert abs(result.duration_ms - 1000) <= 100
+
+
+@pytest.mark.requires_ffmpeg
 def test_rotated_source_renders_in_display_orientation(
     ffmpeg_tools, make_media, make_snapshot_body, tmp_path
 ):
