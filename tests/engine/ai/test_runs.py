@@ -78,6 +78,137 @@ def _coordinator(ctx, generate, dispatch=None, gate=lambda *_: {"status": "pass"
     )
 
 
+def test_large_media_batch_is_reviewed_in_small_durable_requests(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    blocks = [
+        {"type": "audio", "mime_type": "audio/wav", "data_base64": chr(65 + i) * 1_280_000}
+        for i in range(5)
+    ] + [
+        {"type": "image", "mime_type": "image/jpeg", "data_base64": chr(75 + i) * 160_000}
+        for i in range(8)
+    ]
+    seen = []
+    requests = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = [b for m in messages if isinstance(m.get("content"), list)
+                 for b in m["content"] if b.get("type") != "text"]
+        assert sum(len(b["data_base64"]) for b in media) <= 1_500_000
+        seen.extend(b["data_base64"][0] for b in media)
+        requests.append(json.loads(json.dumps(messages)))
+        if not definitions:
+            return AITurn({"role": "assistant", "content": f"Observed batch {len(requests)}."},
+                          [], {"input_tokens": 2})
+        assert len(seen) == len(blocks)
+        assert any("Observed batch 1" in str(m.get("content")) for m in messages)
+        return AITurn({"role": "assistant", "content": "Finished"}, [], {"input_tokens": 2})
+
+    coordinator = AICoordinator(
+        ctx, generate=generate, definitions=lambda: [{"name": "get_quality_report"}],
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "text", "text": "Evidence for requested samples."}, *blocks,
+        ]}], check_completion=lambda *_: {"status": "pass"},
+    )
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed"
+    assert len(requests) > 1
+    assert len(seen) == len(set(seen)) == len(blocks)
+    assert final.usage == {"input_tokens": len(requests) * 2}
+    checkpoint = json.loads(ctx.db.connection().execute(
+        "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
+    ).fetchone()[0])
+    assert "data_base64" not in json.dumps(checkpoint["messages"])
+
+
+def test_media_batch_retry_keeps_only_unprocessed_media(
+    run_context, source_with_active_set, project
+):
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    received = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = [b["data_base64"][0] for m in messages if isinstance(m.get("content"), list)
+                 for b in m["content"] if b.get("type") == "audio"]
+        received.append(media)
+        if len(received) == 2:
+            raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=502)
+        return AITurn({"role": "assistant", "content": "Observed sample."}, [], {})
+
+    coordinator = AICoordinator(
+        ctx, generate=generate, definitions=lambda: [{"name": "get_quality_report"}],
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "audio", "mime_type": "audio/wav", "data_base64": c * 800_000}
+            for c in "AB"
+        ]}], check_completion=lambda *_: {"status": "pass"},
+    )
+    _drain(coordinator)
+    paused = runs.get_run(ctx, project.id, view.id)
+    assert paused.step == "request_unknown"
+    assert received == [["A"], ["B"]]
+    runs.resume_run(ctx, project.id, view.id, AIRunResume(retry_model_request=True))
+    _drain(coordinator)
+    assert received == [["A"], ["B"], ["B"]]
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+@pytest.mark.parametrize("response", ["empty", "tool_call", "too_long"])
+def test_invalid_batch_observations_keep_media_and_never_execute_tools(
+    response, run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    call = {"id": "unrequested", "name": "apply_segment_changes", "arguments": {}}
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        assert definitions == []
+        content = "" if response == "empty" else "X" * 8001 if response == "too_long" else "Edit"
+        return AITurn({"role": "assistant", "content": content},
+                      [call] if response == "tool_call" else [], {"input_tokens": 1})
+
+    def dispatch(*_args):
+        pytest.fail("No tools may execute while evidence is only partially reviewed")
+
+    coordinator = AICoordinator(
+        ctx, generate=generate, dispatch=dispatch, definitions=list,
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "audio", "mime_type": "audio/wav", "data_base64": c * 800_000}
+            for c in "AB"
+        ]}], check_completion=lambda *_: pytest.fail("Cannot complete a partial evidence batch"),
+    )
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "waiting_review"
+    assert final.usage == {"input_tokens": 1}
+    checkpoint = json.loads(ctx.db.connection().execute(
+        "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
+    ).fetchone()[0])
+    assert sum(len(b.get("data_base64", "")) for b in checkpoint["messages"][0]["content"]) == 1_600_000
+
+
+def test_oversized_single_sample_pauses_before_paying_for_a_request(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    coordinator = AICoordinator(
+        ctx, generate=lambda *_args, **_kwargs: pytest.fail("Oversized media must not be sent"),
+        definitions=list, initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "image", "mime_type": "image/jpeg", "data_base64": "A" * 1_500_001},
+        ]}],
+    )
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "waiting_review" and final.turn_count == 0
+    assert "1.5 MB" in final.error_detail
+
+
 def test_tool_results_media_repair_and_completion(run_context, source_with_active_set, project):
     ctx, create = run_context
     source, _ = source_with_active_set
