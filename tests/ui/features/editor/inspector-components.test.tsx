@@ -76,8 +76,9 @@ it("plays the media artifact rather than requesting the voice database row as a 
   renderWithApi(<SubtitleInspector store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" player={{ current: null }} currentMs={0} />, createMockApi(), createFakeNative({ requestMediaUrl }));
   await waitFor(() => expect(requestMediaUrl).toHaveBeenCalledWith("proj-1", "audio-file"));
   expect(await screen.findByLabelText("Segment voice")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Approve voice" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Reject voice" })).toBeEnabled();
+  // Listening must not silently approve/reject subtitle text as an audio review.
+  expect(screen.queryByRole("button", { name: "Approve voice" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reject voice" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Play voice" })).toBeNull();
   store.getState().dispose();
 });

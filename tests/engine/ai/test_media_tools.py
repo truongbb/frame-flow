@@ -147,6 +147,9 @@ def test_editor_shows_current_ai_voice_track_until_content_changes(
     assert state.dependencies.voice_track.artifact_id == outcome.output_artifact_id
     assert state.dependencies.voice_missing == []
     assert [s.voice.state for s in state.segments] == ["ready", "ready"]
+    assert all(s.voice.artifact_id for s in state.segments)
+    assert state.segments[0].voice.artifact_id == state.segments[1].voice.artifact_id
+    assert state.segments[0].voice.artifact_id != outcome.output_artifact_id
     manifest = build_preview_manifest(conn, project=project, source_id=source.id)
     assert manifest.voice_track.artifact_id == outcome.output_artifact_id
 
@@ -176,6 +179,27 @@ def test_editor_shows_current_ai_voice_track_until_content_changes(
     assert state.dependencies.voice_track.state == "current"
     assert state.dependencies.voice_track.artifact_id == outcome.output_artifact_id
     del saved
+    # Confirming already-approved stale translations keeps the text and AI audio.
+    conn.execute(
+        "UPDATE segments SET translation_status='stale', review_status='approved' "
+        "WHERE extraction_id=?", (state.active_extraction_id,),
+    )
+    confirmed = save_editor_draft(
+        ctx.db,
+        project=project,
+        source_id=source.id,
+        request=EditorSaveRequest(
+            expected_editor_revision=state.editor_revision,
+            expected_active_extraction_id=state.active_extraction_id,
+            commands=[{"op": "patch", "id": cue.id, "review_status": "approved"} for cue in cues],
+            render_spec=spec,
+        ),
+    )
+    state = confirmed.state
+    assert all(s.translation_status == "complete" for s in state.segments)
+    assert state.dependencies.voice_track.artifact_id == outcome.output_artifact_id
+    assert all(s.voice.artifact_id for s in state.segments)
+    conn.execute("UPDATE segments SET review_status='edited' WHERE extraction_id=?", (state.active_extraction_id,))
     # The editor is locked while a run works; this test saved anyway, so re-pin the run.
     with ctx.db.transaction() as tx:
         tx.conn.execute(

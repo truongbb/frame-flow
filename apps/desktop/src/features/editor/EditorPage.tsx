@@ -434,6 +434,8 @@ export function EditorPage({
               : "Subtitle approvals and other editor changes have not been saved yet. Save them here to enable Resume run."}
           onSaveDraft={!state.saving && !state.conflict && !state.layoutConflict && !state.serverAhead && !state.unsupportedStash && isDirty(draft) ? save : undefined}
           onReviewDraft={() => selectTab("subtitles")}
+          onListenAudio={() => selectTab("audio")}
+          editorState={state.derivedResources?.editor}
           onSourceChange={refreshResources}
         />
       </div>}

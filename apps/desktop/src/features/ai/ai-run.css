@@ -28,6 +28,24 @@
 
 .ai-review-guidance p { margin: 0; }
 
+.ai-run-settings,
+.ai-technical-details {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.ai-run-settings summary,
+.ai-technical-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ai-technical-details {
+  font-size: 0.9em;
+}
+
+.ai-technical-details summary { cursor: pointer; font-weight: 600; }
+
 .ai-run-panel .field-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }

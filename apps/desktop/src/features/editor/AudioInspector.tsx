@@ -4,12 +4,23 @@ import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
 import { setLocalization, updateAudio } from "./model";
 import type { LocalizationSettings } from "@/lib/api/types";
+import { useMediaUrl } from "./preview/useMediaUrl";
 import {
   GlossaryEditor,
   glossaryFromRows,
   glossaryRowErrors,
   rowsFromGlossary,
 } from "@/features/presets/GlossaryEditor";
+
+function VoiceTrackPlayer({ projectId, artifactId }: { projectId: string; artifactId: string }) {
+  const media = useMediaUrl(projectId, artifactId);
+  return <div className="inspector-group">
+    <h3>Generated voice</h3>
+    {media.url ? <audio src={media.url} controls preload="metadata" aria-label="Full voice track" />
+      : <p className="field-help">{media.error ? "Voice audio could not be loaded." : "Loading voice audio…"}</p>}
+    {media.error && <button type="button" className="button secondary small" onClick={() => void media.renew()}>Retry audio</button>}
+  </div>;
+}
 
 export function AudioInspector({
   store,
@@ -23,6 +34,7 @@ export function AudioInspector({
   const audio = draft.render_spec.audio,
     settings = draft.localization_settings;
   const missing = derived?.editor.dependencies.separation === "missing";
+  const track = derived?.editor.dependencies.voice_track;
   const edit = (patch: Partial<LocalizationSettings>) => {
     if (settings)
       store
@@ -31,6 +43,8 @@ export function AudioInspector({
   };
   return (
     <section aria-label="Audio" className="editor-inspector">
+      {track?.state === "current" && track.artifact_id && <VoiceTrackPlayer key={track.artifact_id} projectId={draft.base.project_id} artifactId={track.artifact_id} />}
+      <p className="field-help">Generated voice is available per subtitle in the Subtitles panel. Select a line to listen to it.</p>
       <h3>Audio mix</h3>
       <div className="inspector-group">
       <label className="editor-field">

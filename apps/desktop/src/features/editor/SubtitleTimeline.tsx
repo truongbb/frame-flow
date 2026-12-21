@@ -104,14 +104,17 @@ export function SubtitleTimeline({
     if (segments[next]) select(segments[next].id);
   };
   const ids = segments.slice(range.start, range.end).map((s) => s.id);
+  const needsConfirmation = (s: typeof segments[number]) => !!s.translated_text?.trim()
+    && ["stale", "context_stale"].includes(s.translation_status);
+  const confirmTranslations = segments.some(needsConfirmation);
   return (
     <>
     <div className="subtitle-review-toolbar">
-      <button type="button" className="button primary small" disabled={state.saving || !segments.some((s) => s.review_status !== "approved")}
+      <button type="button" className="button primary small" disabled={state.saving || !segments.some((s) => s.review_status !== "approved" || needsConfirmation(s))}
         onClick={() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
-        Approve all
+        {confirmTranslations ? "Confirm translations" : "Approve all"}
       </button>
-      <small>Delete removes its timing. Merge repeated lines to keep their full display duration.</small>
+      <small>{confirmTranslations ? "Confirm keeps the displayed translations for the current source and settings. Save changes to apply." : "Approve all confirms the subtitle text only. Save changes to apply."}</small>
     </div>
     <div
       ref={viewport}
@@ -170,7 +173,7 @@ export function SubtitleTimeline({
                     }
                     store.getState().apply((d) => patchSegment(d, id, { [field]: n }));
                   }} />)}
-                <button type="button" className="button secondary small" aria-label={`Approve subtitle ${range.start + i + 1}`} title="Approve this subtitle" disabled={state.saving || s.review_status === "approved"}
+                <button type="button" className="button secondary small" aria-label={`Approve subtitle ${range.start + i + 1}`} title="Approve this subtitle" disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
                   onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))}><Icon name="check" size={14} /></button>
                 <button type="button" className="button danger small" aria-label={`Delete subtitle ${range.start + i + 1}`} title="Delete subtitle and its voice" disabled={state.saving}
                   onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }}><Icon name="trash" size={14} /></button>

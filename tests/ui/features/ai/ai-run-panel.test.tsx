@@ -36,6 +36,7 @@ it("starts a scoped run, polls review data, resumes, then cancels", async () => 
     projectId: "proj-1", body: { connection_id: "connection-1", expected_editor_revision: 4, max_turns: 20, max_repairs: 5, goal: "Review the subtitle timing" },
   });
   const resume = await screen.findByRole("button", { name: "Resume run" }, { timeout: 3500 });
+  fireEvent.click(screen.getByText("Technical details"));
   expect(screen.getByText("Listen to the preview.")).toBeVisible();
   expect(screen.getByText("apply_segment_changes")).toBeVisible();
   expect(refresh).toHaveBeenCalled();
@@ -143,10 +144,8 @@ it("explains what the review checkpoint needs when subtitles were already approv
     .on("GET", sourceRuns, { runs: [aiRun({ mode: "ai_auto", state: "waiting_review", step: "review_required", issues: [] })] })
     .on("GET", `${runPath}/changes`, { changes: [] });
   renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
-  expect(await screen.findByRole("note", { name: "Review required" })).toHaveTextContent("Subtitle approvals and this AI review checkpoint are tracked separately");
-  expect(screen.getByRole("note", { name: "Review required" })).toHaveTextContent("These findings were saved when the run paused.");
-  expect(screen.getByRole("link", { name: "Open Setup" })).toHaveAttribute("href", "/projects/proj-1/sources/src-1/setup");
-  expect(screen.getByRole("link", { name: "Duyệt" })).toHaveAttribute("href", expect.stringContaining("?view=approve"));
+  expect(await screen.findByRole("note", { name: "Review required" })).toHaveTextContent("AI saved its progress before pausing");
+  expect(screen.getByRole("note", { name: "Review required" })).toHaveTextContent("Subtitle approval only confirms the text");
 });
 
 it("puts the reason for an audio review checkpoint beside the run status", async () => {
@@ -156,8 +155,34 @@ it("puts the reason for an audio review checkpoint beside the run status", async
     .on("GET", `${runPath}/changes`, { changes: [] });
   renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
   const guidance = await screen.findByRole("note", { name: "Review required" });
-  expect(guidance).toHaveTextContent("Audio review");
-  expect(guidance).toHaveTextContent("Listen and compare the preview.");
+  expect(guidance).toHaveTextContent("AI still needs to finish checking the generated audio");
+  expect(screen.getByText("Listen and compare the preview.")).not.toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
+  expect(screen.getByText("Listen and compare the preview.")).toBeVisible();
+});
+
+it("shows current subtitle and voice status while keeping the AI diagnostic collapsed", async () => {
+  const detail = 'Blocked: editor_revision=20, translation_status="stale", INVALID_STATE_TRANSITION';
+  const editor = fixtureEditorState();
+  editor.segments = editor.segments.map((s) => ({ ...s, review_status: "approved", translation_status: "stale" }));
+  editor.dependencies.voice_track = { state: "current", artifact_id: "track", engine_changed: false };
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "review_required", issues: [{ type: "owner_review", detail }] })] })
+    .on("GET", `${runPath}/changes`, { changes: [] });
+  const subtitles = vi.fn(), audio = vi.fn();
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={20} editorState={editor} draftBlocked={false} onReviewDraft={subtitles} onListenAudio={audio} onSourceChange={vi.fn()} />, api);
+  const guidance = await screen.findByRole("note", { name: "Review required" });
+  expect(guidance).toHaveTextContent("Your subtitles are approved");
+  expect(guidance).toHaveTextContent("3 translations need confirmation");
+  expect(guidance).toHaveTextContent("Voice audio is ready");
+  expect(screen.getByText(detail)).not.toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Open Subtitles" }));
+  expect(subtitles).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Listen to voice" }));
+  expect(audio).toHaveBeenCalledOnce();
+  await user.click(screen.getByText("Technical details"));
+  expect(screen.getByText(detail)).toBeVisible();
 });
 
 it("requires an explicit choice to retry a missing model response with a longer timeout", async () => {

@@ -17,6 +17,7 @@ class CurrentAIVoice:
     track: Artifact
     candidates: list[Artifact]
     segment_ids: frozenset[str]
+    segment_artifacts: dict[str, Artifact]
 
 
 def _ready(conn: sqlite3.Connection, artifact_id: str | None, project_id: str) -> Artifact | None:
@@ -63,22 +64,26 @@ def current_ai_voice(
     if track is None:
         return None
     candidates: list[Artifact] = []
+    candidate_by_utterance: dict[str, Artifact] = {}
     for cid in json.loads(row[2]):
         cand = conn.execute(
-            "SELECT fitted_artifact_id, status FROM ai_audio_candidates WHERE id=? AND run_id=?",
+            "SELECT utterance_id, fitted_artifact_id, status FROM ai_audio_candidates WHERE id=? AND run_id=?",
             (cid, row[0]),
         ).fetchone()
-        artifact = _ready(conn, cand[0], project_id) if cand and cand[1] == "ready" else None
+        artifact = _ready(conn, cand[1], project_id) if cand and cand[2] == "ready" else None
         if artifact is None:
             return None
         candidates.append(artifact)
-    segment_ids = frozenset(
-        sid
-        for u in json.loads(plan[2])
-        if u.get("voice_enabled", True)
-        for sid in u.get("segment_ids", [])
-    )
-    return CurrentAIVoice(track, candidates, segment_ids)
+        candidate_by_utterance[cand[0]] = artifact
+    segment_artifacts: dict[str, Artifact] = {}
+    for u in json.loads(plan[2]):
+        if u.get("voice_enabled", True):
+            candidate = candidate_by_utterance.get(u.get("id"))
+            if candidate is None:
+                continue
+            for sid in u.get("segment_ids", []):
+                segment_artifacts[sid] = candidate
+    return CurrentAIVoice(track, candidates, frozenset(segment_artifacts), segment_artifacts)
 
 
 def carry_ai_voice_forward(

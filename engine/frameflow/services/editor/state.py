@@ -199,7 +199,11 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
             vs = SegmentVoiceState(state="disabled")
         elif ai_voice is not None:
             # Voiced by the AI track (possibly merged with neighbours into one utterance).
-            vs = SegmentVoiceState(state="ready" if s.id in ai_voice.segment_ids else "missing")
+            candidate = ai_voice.segment_artifacts.get(s.id)
+            vs = SegmentVoiceState(
+                state="ready" if candidate is not None else "missing",
+                artifact_id=candidate.id if candidate is not None else None,
+            )
         elif s.id in voices:
             v = voices[s.id]
             a = get_artifact(conn, v.artifact_id)

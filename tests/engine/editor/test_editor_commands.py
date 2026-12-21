@@ -34,6 +34,26 @@ def test_approve_patch_sets_review_status_only(seven):
     assert a.user_edited_at is None  # status-only change keeps provenance as-is (R30)
 
 
+@pytest.mark.parametrize("status", ["stale", "context_stale"])
+def test_approval_confirms_existing_translation_without_changing_content(seven, status):
+    s = seven[0].model_copy(update={
+        "translated_text": "Bản dịch đã kiểm tra", "translation_status": status,
+        "review_status": "approved",
+    })
+    result = run([s, *seven[1:]], [{"op": "patch", "id": s.id, "review_status": "approved"}])
+    assert result.segments[0].translation_status == "complete"
+    assert result.segments[0].content_hash == segment_content_hash(
+        s.source_text, s.translated_text, s.start_ms, s.end_ms, s.voice_enabled
+    )
+    assert result.translated_text_changed == result.source_text_changed == frozenset()
+
+
+def test_approval_does_not_make_missing_translation_complete(seven):
+    s = seven[0].model_copy(update={"translated_text": None, "translation_status": "pending"})
+    result = run([s, *seven[1:]], [{"op": "patch", "id": s.id, "review_status": "approved"}])
+    assert result.segments[0].translation_status == "pending"
+
+
 def test_source_text_patch_marks_own_translation_stale(seven):
     r = run(seven, [{"op": "patch", "id": seven[2].id, "source_text": "改"}])
     c = next(s for s in r.segments if s.id == seven[2].id)
