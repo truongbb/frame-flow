@@ -19,7 +19,9 @@ from frameflow.security.paths import normalize_rel_path
 
 log = logging.getLogger(__name__)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
-OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs", "ai"}
+# AI extraction evidence uses a separate hidden tree; the rest of `.frameflow`
+# remains outside the folders this cleanup owns.
+OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs", "ai", ".frameflow/ai"}
 # Remaining rows in these tables can reference shared artifacts, including JSON
 # references without SQL foreign keys. Never remove files still used by them.
 REFERENCE_TABLES = (
@@ -69,7 +71,7 @@ def _references(rows: list[sqlite3.Row]) -> set[str]:
 def _files(root: Path, rel: str) -> list[Path]:
     """Only inspect owned paths; never follow a symlinked parent/directory."""
     rel = normalize_rel_path(rel)
-    if rel.split("/", 1)[0] not in OWNED_DIRS:
+    if not any(rel == directory or rel.startswith(directory + "/") for directory in OWNED_DIRS):
         raise PathOutsideProject("Refusing to remove a file outside FrameFlow's folders")
     path = root.joinpath(*rel.split("/"))
     if any(p.is_symlink() for p in path.parents if p != root and p.is_relative_to(root)):
