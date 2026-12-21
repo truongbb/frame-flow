@@ -55,6 +55,24 @@ describe("subtitle timeline", () => {
     expect(store.getState().history?.present.segments).toHaveLength(3);
     store.getState().dispose();
   });
+  it("confirms displayed stale translations when approving all", async () => {
+    const state = fixtureEditorState({
+      segments: fixtureEditorState().segments.map((s) => ({
+        ...s, translation_status: "stale", review_status: "approved",
+      })),
+    });
+    const p: EditorPersistence = {
+      load: async () => state, loadPreview: async () => fixturePreview(state), save: vi.fn(),
+      stash: vi.fn(), readStash: () => null, clearStash: vi.fn(),
+      readUnsupportedStash: () => null, clearUnsupportedStash: vi.fn(),
+    };
+    const store = createEditorStore({ persistence: p, sourceId: state.source_id });
+    await store.getState().load();
+    render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm translations" }));
+    expect(store.getState().history?.present.segments.every((s) => s.translation_status === "complete")).toBe(true);
+    store.getState().dispose();
+  });
   it("virtualizes 5000 segments and keyboard seeks to the new selection", async () => {
     const store = await storeWith(5000);
     const seek = vi.fn();

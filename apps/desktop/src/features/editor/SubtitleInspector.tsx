@@ -16,7 +16,6 @@ import { regenerateVoice, retranslateWithNewContext } from "./actions";
 import type { EditorStoreState } from "./store";
 import { formatTimecode, parseTimecode } from "./SubtitleTimeline";
 import { useMediaUrl } from "./preview/useMediaUrl";
-import { Icon } from "@/lib/ui/Icon";
 
 export function SubtitleInspector({
   store,
@@ -86,12 +85,8 @@ export function SubtitleInspector({
   return (
     <section aria-label="Inspector" className="editor-inspector">
       <div className="voice-review-dock" aria-label="Voice review player">
-        <div className="voice-review-dock-copy"><strong>Voice review</strong><small>{voiceState === "ready" ? "Listen and approve this line" : "No approved voice audio yet"}</small></div>
+        <div className="voice-review-dock-copy"><strong>Generated voice</strong><small>{voiceState === "ready" ? "Listen to this line’s audio" : "Voice audio is not ready for this line"}</small></div>
         {voiceMedia.url ? <audio src={voiceMedia.url} preload="metadata" controls onError={() => setNotice("Voice audio could not be loaded. Regenerate this line’s voice to try again.")} aria-label="Segment voice" /> : <span className="voice-review-unavailable">Audio unavailable</span>}
-        <div className="voice-review-actions">
-          <button type="button" className="button icon-only voice-approve" aria-label="Approve voice" title="Approve voice" disabled={!voiceMedia.url} onClick={() => apply((x) => patchSegment(x, seg.id, { review_status: "approved" }))}><Icon name="check" size={16} /></button>
-          <button type="button" className="button icon-only voice-reject" aria-label="Reject voice" title="Reject voice" onClick={() => apply((x) => patchSegment(x, seg.id, { review_status: "needs_review" }))}><Icon name="close" size={16} /></button>
-        </div>
       </div>
       <h3>Subtitle</h3>
       <p className="field-help">Edit the selected line, then adjust its timing or generated voice.</p>

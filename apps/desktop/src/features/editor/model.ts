@@ -198,6 +198,9 @@ function applyPatch(s: DraftSegment, patch: SegmentPatch): DraftSegment {
     next.translation_status = "stale";
   if ("translated_text" in patch)
     next.translation_status = statusFor(patch.translated_text ?? null);
+  if (patch.review_status === "approved" && next.translated_text?.trim()
+    && ["stale", "context_stale"].includes(next.translation_status))
+    next.translation_status = "complete";
   if (!("review_status" in patch) && edited) next.review_status = "edited";
   return next;
 }
@@ -213,7 +216,9 @@ export function patchSegment(
     keyof SegmentPatch,
     unknown,
   ][]) {
-    if (v === undefined || s[k] === v) continue;
+    const confirmsTranslation = k === "review_status" && v === "approved"
+      && !!s.translated_text?.trim() && ["stale", "context_stale"].includes(s.translation_status);
+    if (v === undefined || (s[k] === v && !confirmsTranslation)) continue;
     (changed as Record<string, unknown>)[k] = v;
   }
   const keys = (Object.keys(changed) as (keyof SegmentPatch)[]).sort();

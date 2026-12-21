@@ -179,6 +179,16 @@ class _Engine:
             w.voice_enabled = c.voice_enabled
         if c.review_status is not None:
             w.review_status = ReviewStatus(c.review_status)
+            # Approving the text is an explicit user confirmation that the currently
+            # visible translation is acceptable, even when an earlier context/profile
+            # change marked it stale. Do not promote an empty translation.
+            if (
+                c.review_status == "approved"
+                and w.translated_text
+                and w.translation_status
+                in (TranslationStatus.stale, TranslationStatus.context_stale)
+            ):
+                w.translation_status = TranslationStatus.complete
         elif edited:
             w.review_status = ReviewStatus.edited
 
