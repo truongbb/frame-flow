@@ -275,3 +275,25 @@ def test_subtitle_region_without_detected_captions_is_not_found(
     response = api_client.get(f"/sources/{source.id}/subtitle-region", headers=project_headers)
     assert response.status_code == 404
     assert "caption" in response.json()["message"].lower()
+
+
+def test_detect_subtitle_region_returns_geometry_without_replacing_subtitles(
+    api_client, project_headers, make_active_set, monkeypatch
+):
+    from frameflow.api.schemas.editor import SubtitleRegionResponse
+    from frameflow.services.editor import caption_detection
+
+    source = make_active_set(texts=("one", "two")).source
+    before = api_client.get(_editor_url(source.id), headers=project_headers).json()
+    def detect(_ctx, project, source_id):
+        assert source_id == source.id
+        assert project.id == source.project_id
+        return SubtitleRegionResponse(
+            subtitle_box={"x": 0.05, "y": 0.65, "width": 0.9, "height": 0.1},
+            keyframes=[],
+        )
+    monkeypatch.setattr(caption_detection, "detect_caption_region", detect)
+    result = api_client.post(f"/sources/{source.id}/subtitle-region/detect", headers=project_headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["subtitle_box"]["y"] == 0.65
+    assert api_client.get(_editor_url(source.id), headers=project_headers).json() == before
