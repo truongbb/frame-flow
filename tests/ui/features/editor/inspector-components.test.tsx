@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AudioInspector } from "@/features/editor/AudioInspector";
@@ -12,6 +12,8 @@ import { renderWithApi } from "../../support/render-with-api";
 import { createFakeNative } from "../../support/fake-native";
 import { ApproximationNotice } from "@/features/editor/ApproximationNotice";
 import { patchSegment } from "@/features/editor/model";
+import { useSyncStore } from "@/features/jobs/sync-store";
+import { fx } from "../../support/fixtures";
 
 it("saves pending edits then rebuilds a stale track from existing audio without requesting synthesis", async () => {
   const initial = fixtureEditorState();
@@ -28,7 +30,9 @@ it("saves pending edits then rebuilds a stale track from existing audio without 
   await waitFor(() => expect(api.calls).toHaveLength(1));
   expect(persistence.save).toHaveBeenCalledOnce();
   expect(api.calls[0]).toMatchObject({ path: "/sources/src-1/voice", body: { expected_editor_revision: 5, segment_ids: [], acknowledge_possible_charge: false } });
-  pending.resolve({ job_id: "job", segment_ids: [] });
+  pending.resolve({ job_id: "rebuild-job", segment_ids: [] });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeDisabled());
+  act(() => { useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "rebuild-job", kind: "tts", revision: 2, state: "completed" })); });
   await waitFor(() => expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeEnabled());
   store.getState().dispose();
 });
@@ -47,7 +51,9 @@ it("regenerates enabled translated segments when the engine changed instead of o
   const ids = initial.segments.filter((s) => s.voice_enabled && s.translated_text?.trim()).map((s) => s.id);
   expect(ids.length).toBeGreaterThan(0);
   expect(api.calls[0]).toMatchObject({ body: { expected_editor_revision: initial.editor_revision, segment_ids: ids, acknowledge_possible_charge: false } });
-  pending.resolve({ job_id: "job", segment_ids: ids });
+  pending.resolve({ job_id: "regenerate-job", segment_ids: ids });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate voice" })).toBeDisabled());
+  act(() => { useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "regenerate-job", kind: "tts", revision: 2, state: "completed" })); });
   await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate voice" })).toBeEnabled());
   store.getState().dispose();
 });
@@ -255,6 +261,9 @@ describe("recalculate subtitle region", () => {
     });
     render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId="src-x" onModeChange={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
-    expect(await screen.findByText(/No caption positions were detected/)).toBeVisible();
+    expect(await screen.findByText(/Chưa có dữ liệu vị trí chữ gốc/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Mở OCR extraction" })).toHaveAttribute(
+      "href", "#/projects/proj-1/sources/src-x/extraction",
+    );
   });
 });
