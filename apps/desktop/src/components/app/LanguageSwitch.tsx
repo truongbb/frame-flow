@@ -8,13 +8,15 @@ const LOCALES: ReadonlyArray<{ value: Locale; label: MessageKey }> = [
 ];
 
 /** Interface language choice bound to the locale store; items are named by their endonyms. */
-export function LanguageSwitch() {
+export function LanguageSwitch({ id: groupId, "aria-describedby": describedBy }: { id?: string; "aria-describedby"?: string } = {}) {
   const t = useT();
   const { locale, setLocale } = useLocale();
   const id = useId();
   return (
     <RadioGroup
       data-slot="language-switch"
+      id={groupId}
+      aria-describedby={describedBy}
       aria-label={t("settings.general.language")}
       value={locale}
       onValueChange={(value) => setLocale(value as Locale)}

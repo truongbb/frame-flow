@@ -12,9 +12,10 @@ it("switches the whole UI to Vietnamese without a restart and remembers it", asy
   const group = await screen.findByRole("radiogroup", { name: "Language" });
   expect(group).toBeVisible();
   await app.user.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
-  // The translated shell link ("Dự án") arrives with Task 12's AppShell; until then prove the live switch on this section.
-  expect(await screen.findByRole("heading", { name: "Chung" })).toBeVisible();
-  expect(screen.getByRole("radiogroup", { name: "Ngôn ngữ" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: "Dự án" })).toBeVisible();   // the shell follows the switch live
+  expect(screen.getByRole("heading", { name: "Chung" })).toBeVisible();
+  const vi = screen.getByRole("radiogroup", { name: "Ngôn ngữ" });
+  expect(vi).toHaveAccessibleDescription(document.getElementById("general-language-help")!.textContent!);
   expect(localStorage.getItem("frameflow.locale")).toBe("vi");
   expect(document.documentElement.lang).toBe("vi");
 });
@@ -23,4 +24,5 @@ it("offers the appearance switch in Settings", async () => {
   const radios = await screen.findAllByRole("radio", { name: "Dark" });
   await app.user.click(radios[radios.length - 1]);
   expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(document.getElementById("general-appearance")).toHaveAttribute("aria-describedby", "general-appearance-help");
 });

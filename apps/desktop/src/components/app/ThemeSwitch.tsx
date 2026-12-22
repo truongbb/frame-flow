@@ -14,13 +14,15 @@ const OPTIONS: ReadonlyArray<{ value: ThemeChoice; label: MessageKey; icon: Luci
 const ITEM = "inline-flex items-center justify-center gap-1.5 rounded-sm text-muted-strong transition outline-none hover:text-text-strong focus-visible:ring-2 focus-visible:ring-accent/40 data-[state=checked]:bg-surface data-[state=checked]:text-accent-strong data-[state=checked]:shadow-sm [&_svg]:size-4 [&_svg]:shrink-0";
 
 /** System / light / dark choice bound to the theme store. `icons` shows icon-only items with tooltips. */
-export function ThemeSwitch({ variant = "icons" }: { variant?: "icons" | "labeled" }) {
+export function ThemeSwitch({ variant = "icons", id, "aria-describedby": describedBy }: { variant?: "icons" | "labeled"; id?: string; "aria-describedby"?: string }) {
   const t = useT();
   const choice = useTheme((s) => s.choice);
   const setChoice = useTheme((s) => s.setChoice);
   return (
     <RadioGroupPrimitive.Root
       data-slot="theme-switch"
+      id={id}
+      aria-describedby={describedBy}
       data-variant={variant}
       aria-label={t("shell.appearance")}
       orientation="horizontal"

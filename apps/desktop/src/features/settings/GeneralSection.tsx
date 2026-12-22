@@ -10,11 +10,11 @@ export function GeneralSection() {
   const t = useT();
   return (
     <Section icon={Icons.settings} title={t("settings.general.title")}>
-      <Field label={t("settings.general.language")} help={t("settings.general.languageHelp")}>
-        <LanguageSwitch />
+      <Field label={t("settings.general.language")} htmlFor="general-language" help={t("settings.general.languageHelp")}>
+        <LanguageSwitch id="general-language" aria-describedby="general-language-help" />
       </Field>
-      <Field label={t("settings.general.appearance")} help={t("settings.general.appearanceHelp")}>
-        <ThemeSwitch variant="labeled" />
+      <Field label={t("settings.general.appearance")} htmlFor="general-appearance" help={t("settings.general.appearanceHelp")}>
+        <ThemeSwitch variant="labeled" id="general-appearance" aria-describedby="general-appearance-help" />
       </Field>
     </Section>
   );
