@@ -3,6 +3,7 @@ import type { components } from "./api/schema";
 import { getSidecarConnection, isDesktop, onSidecarState, restartSidecar } from "./sidecar";
 import type { SidecarConnection, SidecarState } from "./sidecar";
 import { open } from "@tauri-apps/plugin-dialog";
+import { translate } from "@/i18n";
 
 export type Project = components["schemas"]["Project"];
 export type Health = components["schemas"]["HealthResponse"];
@@ -16,7 +17,7 @@ export interface DesktopBridge {
 }
 export const desktopBridge: DesktopBridge = {
   isDesktop, connect: getSidecarConnection, listen: onSidecarState, restart: restartSidecar,
-  async chooseDirectory() { const path = await open({ directory: true, multiple: false, title: "Choose a project folder" }); return typeof path === "string" ? path : null; },
+  async chooseDirectory() { const path = await open({ directory: true, multiple: false, title: translate("common.chooseProjectFolder") }); return typeof path === "string" ? path : null; },
 };
 
 export interface ProjectService {
