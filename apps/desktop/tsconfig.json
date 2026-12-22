@@ -5,7 +5,7 @@
     "strict": true, "skipLibCheck": true, "noEmit": true,
     "esModuleInterop": true, "resolveJsonModule": true,
     "noUnusedLocals": true, "noUnusedParameters": true,
-    "baseUrl": ".", "paths": {"@/*": ["src/*"], "react-router": ["node_modules/react-router"], "zustand": ["node_modules/zustand"], "tailwindcss": ["node_modules/tailwindcss/dist/lib.d.mts"]},
+    "baseUrl": ".", "paths": {"@/*": ["src/*"], "react-router": ["node_modules/react-router"], "zustand": ["node_modules/zustand"], "tailwindcss": ["node_modules/tailwindcss/dist/lib.d.mts"], "eslint": ["node_modules/eslint"], "typescript-eslint": ["node_modules/typescript-eslint"]},
     "types": ["vite/client", "vitest/globals", "node"]
   },
   "include": ["src", "*.ts", "../../tests/ui"]
