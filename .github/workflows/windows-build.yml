@@ -51,7 +51,7 @@ jobs:
 
       - name: Build bundled Python runtime
         shell: pwsh
-        run: uv run python packaging/scripts/build_runtime.py --target x86_64-pc-windows-msvc
+        run: uv run python packaging/scripts/build_runtime.py --target x86_64-pc-windows-msvc --config packaging/build-config.toml
 
       - name: Build Windows portable app
         shell: pwsh

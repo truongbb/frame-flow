@@ -1,0 +1,10 @@
+[runtime]
+mechanism = "pbs-uv"
+decision_ref = "Packaging mechanism: pbs-uv"
+extras = ["ocr", "asr", "separation", "tts-local"]
+
+[targets.aarch64-apple-darwin]
+uv_extra_args = []
+
+[targets.x86_64-pc-windows-msvc]
+uv_extra_args = []

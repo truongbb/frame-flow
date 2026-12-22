@@ -401,10 +401,16 @@ def build_runtime(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", required=True, choices=TARGETS)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "packaging/build-config.toml",
+        help="Build profile TOML; the default profile excludes ML backends",
+    )
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     try:
-        config = load_build_config(repo / "packaging/build-config.toml")
+        config = load_build_config(args.config.resolve())
         print(
             build_runtime(
                 config,

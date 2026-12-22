@@ -60,7 +60,7 @@ jobs:
 
       - name: Build bundled Python runtime
         shell: bash
-        run: uv run python packaging/scripts/build_runtime.py --target '${{ matrix.target }}'
+        run: uv run python packaging/scripts/build_runtime.py --target '${{ matrix.target }}' --config packaging/build-config.toml
 
       - name: Build Windows portable package
         if: matrix.target == 'x86_64-pc-windows-msvc'

@@ -1,0 +1,96 @@
+name: Compare minimal app sizes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - os: macos-arm64
+            runner: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.11.28'
+          enable-cache: true
+
+      - name: Sync Python environment
+        shell: bash
+        run: uv sync --extra dev
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch minimal runtime inputs
+        shell: bash
+        run: uv run python packaging/scripts/fetch_pinned.py --target '${{ matrix.target }}' --with-python
+
+      - name: Build minimal Python runtime
+        shell: bash
+        run: uv run python packaging/scripts/build_runtime.py --target '${{ matrix.target }}' --config packaging/build-config.toml
+
+      - name: Build Windows package
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          pnpm --filter desktop tauri build --no-bundle --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -File -Include *.pyc,*.pyo -ErrorAction SilentlyContinue | Remove-Item -Force
+          uv run python packaging/scripts/verify_bundle.py --target x86_64-pc-windows-msvc --resources apps/desktop/src-tauri/resources --pins packaging/pins
+          New-Item -ItemType Directory -Force -Path size-assets | Out-Null
+          $appDir = (Resolve-Path apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release).Path
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip -mx=0 size-assets/FrameFlow-minimal-windows-x64.zip ($appDir + '\*') | Out-Host
+          $runtimeBytes = (Get-ChildItem apps/desktop/src-tauri/resources/runtime -Recurse -File | Measure-Object Length -Sum).Sum
+          @{ platform = 'windows-x64'; runtime_bytes = $runtimeBytes; package_bytes = (Get-Item size-assets/FrameFlow-minimal-windows-x64.zip).Length } | ConvertTo-Json | Out-File size-assets/size-report.json
+
+      - name: Build macOS package
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          pnpm --filter desktop tauri build --bundles dmg --target aarch64-apple-darwin --config src-tauri/tauri.bundle.conf.json
+          uv run python packaging/scripts/verify_bundle.py --target aarch64-apple-darwin --resources apps/desktop/src-tauri/resources --pins packaging/pins
+          mkdir -p size-assets
+          cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg size-assets/
+          runtime_bytes=$(du -sk apps/desktop/src-tauri/resources/runtime | awk '{print $1 * 1024}')
+          package_bytes=$(stat -f '%z' size-assets/*.dmg)
+          printf '{"platform":"macos-arm64","runtime_bytes":%s,"package_bytes":%s}\n' "$runtime_bytes" "$package_bytes" > size-assets/size-report.json
+
+      - name: Upload size comparison artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: size-comparison-${{ matrix.os }}
+          path: size-assets/*
+          if-no-files-found: error
+          retention-days: 14
