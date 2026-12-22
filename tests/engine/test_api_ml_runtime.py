@@ -156,3 +156,17 @@ def test_status_verifies_a_pending_generation_once(tmp_path, monkeypatch):
     monkeypatch.setattr(status_module, "verify_generation", lambda s, p: calls.append(p) or real(s, p))
     assert [status(load).state for _ in range(3)] == ["restart_required"] * 3
     assert len(calls) == 1
+
+
+def test_status_rechecks_files_after_the_cache_expires(tmp_path, monkeypatch):
+    from frameflow.ml_runtime import status as status_module
+
+    load, store = started(tmp_path)
+    install(store)
+    now = [1000.0]
+    monkeypatch.setattr(status_module.time, "monotonic", lambda: now[0])
+    assert status(load).state == "restart_required"
+    (store.generation_path(store.read_pointer()) / "site-packages/torch/__init__.py").unlink()
+    assert status(load).state == "restart_required"  # within the cache window
+    now[0] += status_module.VERIFY_TTL_S + 1
+    assert status(load).state == "damaged"

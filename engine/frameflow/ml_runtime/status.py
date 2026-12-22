@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Literal
 
 from frameflow.api.schemas.common import ApiModel
@@ -71,13 +72,18 @@ def runtime_status(
     return view("missing")
 
 
-# A full walk of ~35k files takes seconds; a pointer names an immutable generation, so the
-# result is kept per (store, generation, inventory hash) for the life of the process.
-_VERIFIED: dict[tuple[str, str, str], str | None] = {}
+# A walk of ~35k files takes seconds, and the UI polls while a restart is pending, so a
+# result is reused briefly; files can still change, so it expires (and the next process
+# re-verifies at start-up anyway).
+VERIFY_TTL_S = 60.0
+_VERIFIED: dict[tuple[str, str, str], tuple[float, str | None]] = {}
 
 
 def _verified(store: RuntimeStore, pointer: ActivePointer) -> str | None:
     key = (str(store.root), pointer.generation, pointer.inventory_sha256)
-    if key not in _VERIFIED:
-        _VERIFIED[key] = verify_generation(store, pointer)
-    return _VERIFIED[key]
+    now = time.monotonic()
+    cached = _VERIFIED.get(key)
+    if cached is None or now - cached[0] > VERIFY_TTL_S:
+        cached = (now, verify_generation(store, pointer))
+        _VERIFIED[key] = cached
+    return cached[1]

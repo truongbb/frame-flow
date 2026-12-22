@@ -64,6 +64,15 @@ export function ModelOnboarding() {
       if (justInstalled) notify("Local processing libraries installed. Restart the engine to finish once running jobs are done (Settings → Models).");
     }
   }
+  const restartPending = useMlRuntimeSession((s) => s.restartPending);
+  useEffect(() => {
+    // other_jobs_active covers every job kind, not only the model installs tracked here.
+    if (!restartPending) return;
+    const timer = setInterval(() => { void restartWhenIdle(false); }, 15_000);
+    return () => clearInterval(timer);
+    // restartWhenIdle reads live state through getState(); only the pending flag owns the timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restartPending]);
   const reloadHealth = readiness.reload;
   const reloadModels = res.reload;
   useEffect(() => {

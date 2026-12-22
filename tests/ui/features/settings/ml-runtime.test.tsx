@@ -124,3 +124,21 @@ it("restarts once the queued model installs finish after the libraries", async (
   act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null, job_id: "m-job", job_revision: 3, state: "completed", step: "Installed", progress: 1 }));
   await waitFor(() => expect(restartEngine).toHaveBeenCalledTimes(1));
 });
+
+it("keeps checking while a restart is pending and restarts when unrelated work finishes", async () => {
+  const restartEngine = vi.fn();
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/runtime/ml", view({ state: "installing", job_id: "rt-job" }));
+  const { events } = renderApp({ route: "/", api });
+  act(() => useConnectionStore.setState({ restartEngine }));
+  await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: true }));  // e.g. a render job
+    act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null, job_id: "rt-job", job_revision: 2, state: "completed", step: "Restart to finish", progress: 1 }));
+    expect(await screen.findByText(/Restart the engine to finish/)).toBeVisible();
+    expect(restartEngine).not.toHaveBeenCalled();
+    api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: false }));  // the render finished
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(restartEngine).toHaveBeenCalledTimes(1));
+  } finally { vi.useRealTimers(); }
+});
