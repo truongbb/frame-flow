@@ -106,3 +106,21 @@ it("Diagnostics verifies every installed library file on request", async () => {
   await user.click(within(row).getByRole("button", { name: "Verify files" }));
   expect(await within(row).findByText("All 1234 files match.")).toBeVisible();
 });
+
+it("restarts once the queued model installs finish after the libraries", async () => {
+  const restartEngine = vi.fn();
+  const model = fx.model({ model_id: "ocr-default", license: "MIT", status: "not_installed", install_job_id: "m-job" });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [model] })
+    .on("GET", "/runtime/ml", view({ state: "installing", job_id: "rt-job" }));
+  const { events } = renderApp({ route: "/", api });
+  act(() => useConnectionStore.setState({ restartEngine }));
+  await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+  api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: true }));
+  act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null, job_id: "rt-job", job_revision: 2, state: "completed", step: "Restart to finish", progress: 1 }));
+  expect(await screen.findByText(/Restart the engine to finish/)).toBeVisible();
+  expect(restartEngine).not.toHaveBeenCalled();
+  api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: false }));
+  api.on("GET", "/models", { models: [{ ...model, status: "installed", install_job_id: null }] });
+  act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null, job_id: "m-job", job_revision: 3, state: "completed", step: "Installed", progress: 1 }));
+  await waitFor(() => expect(restartEngine).toHaveBeenCalledTimes(1));
+});

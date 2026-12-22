@@ -8,21 +8,31 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+import portalocker
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 INVENTORY = "inventory.json"
 SITE_PACKAGES = "site-packages"
 # Files that can execute code or load native code; any of them outside the inventory is damage.
 GUARDED_SUFFIXES = frozenset({".py", ".pyd", ".so", ".dylib", ".pth"})
 _GENERATION_NAME = re.compile(r"^[0-9a-f]{16}-[1-9][0-9]*$")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+LOCK_FILE = ".lock"
+
+
+class StoreBusy(Exception):
+    """Another process is installing into (or cleaning) this runtime store."""
 _CHUNK = 1024 * 1024
 
 
@@ -39,6 +49,23 @@ class BundledMl(BaseModel):
     download_bytes: int = Field(ge=0)
     installed_bytes: int = Field(ge=0)
     bundle_dir: Path = Field(exclude=True)
+
+    @field_validator("lock_file")
+    @classmethod
+    def _plain_lock_name(cls, value: str) -> str:
+        if not _SAFE_NAME.fullmatch(value) or ".." in value:
+            raise ValueError("lock_file must be a plain file name in the bundle")
+        return value
+
+    @field_validator("wheels")
+    @classmethod
+    def _plain_wheels(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, digest in value.items():
+            if not _SAFE_NAME.fullmatch(name) or ".." in name or not name.endswith(".whl"):
+                raise ValueError(f"Unsafe wheel name: {name!r}")
+            if not _SHA256.fullmatch(digest):
+                raise ValueError(f"Invalid sha256 for {name}")
+        return value
 
     @property
     def lock_path(self) -> Path:
@@ -102,6 +129,20 @@ class RuntimeStore:
     def pointer_path(self) -> Path:
         return self.root / "active.json"
 
+    @contextlib.contextmanager
+    def install_lock(self) -> Iterator[None]:
+        """Exclusive across processes; raises StoreBusy instead of waiting."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        lock = portalocker.Lock(self.root / LOCK_FILE, mode="a", timeout=0, fail_when_locked=True)
+        try:
+            lock.acquire()
+        except (portalocker.AlreadyLocked, portalocker.LockException) as exc:
+            raise StoreBusy(str(self.root)) from exc
+        try:
+            yield
+        finally:
+            lock.release()
+
     def read_pointer(self) -> ActivePointer | None:
         try:
             return ActivePointer.model_validate_json(self.pointer_path.read_bytes())
@@ -153,8 +194,19 @@ class RuntimeStore:
     def collect_garbage(self) -> list[Path]:
         """Delete every generation the pointer does not name and every staging leftover.
 
-        Run only before the runtime is loaded: Windows keeps loaded DLLs locked.
+        Run only before the runtime is loaded: Windows keeps loaded DLLs locked. Skipped
+        (returns []) while another process holds the install lock, so an install in progress
+        in another process is never removed.
         """
+        if not self.root.is_dir():
+            return []
+        try:
+            with self.install_lock():
+                return self._collect_garbage_locked()
+        except StoreBusy:
+            return []
+
+    def _collect_garbage_locked(self) -> list[Path]:
         pointer = self.read_pointer()
         keep = self.generation_path(pointer) if pointer else None
         removed: list[Path] = []

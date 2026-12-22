@@ -14,7 +14,7 @@ export function resetStores(): void {
   useProjectStore.getState().clear();
   useSyncStore.getState().reset();
   useModelInstallStore.setState({ jobs: {} });
-  useMlRuntimeSession.setState({ jobId: null });
+  useMlRuntimeSession.setState({ jobId: null, restartPending: false });
 }
 
 export const health = (): HealthResponse => ({

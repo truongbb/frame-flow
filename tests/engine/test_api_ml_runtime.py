@@ -128,3 +128,31 @@ def test_diagnostics_collapse_missing_runtime_into_one_issue():
     assert not [i for i in issues if i.area in ("ocr", "asr", "separation")]
     damaged = collect_issues(inputs(ml_runtime_state="damaged"))
     assert [i.summary for i in damaged if i.area == "runtime"] == ["Local processing libraries are damaged."]
+
+
+def test_reinstall_after_damaged_start_reaches_restart_required(tmp_path):
+    load, store = started(tmp_path, installed=True)
+    (store.generation_path(store.read_pointer()) / "site-packages/torch/__init__.py").unlink()
+    damaged = load_ml_runtime(load.bundle.bundle_dir, store.root)
+    assert status(damaged).state == "damaged"
+    install(store)  # Reinstall finished while this engine kept running
+    assert status(damaged).state == "restart_required"
+
+
+def test_reinstall_after_import_failure_reaches_restart_required(tmp_path):
+    loaded, store = started(tmp_path, installed=True)
+    assert status(loaded, import_failure="ocr").state == "damaged"
+    install(store)
+    assert status(loaded, import_failure="ocr").state == "restart_required"
+
+
+def test_status_verifies_a_pending_generation_once(tmp_path, monkeypatch):
+    from frameflow.ml_runtime import status as status_module
+
+    load, store = started(tmp_path)
+    install(store)
+    calls = []
+    real = status_module.verify_generation
+    monkeypatch.setattr(status_module, "verify_generation", lambda s, p: calls.append(p) or real(s, p))
+    assert [status(load).state for _ in range(3)] == ["restart_required"] * 3
+    assert len(calls) == 1

@@ -46,19 +46,24 @@ export function ModelOnboarding() {
       notify("Local processing libraries could not be installed. Open Settings → Models to retry.", "error");
       return;
     }
-    void (async () => {
-      const latest = await getMlRuntime(api).catch(() => null);
-      void reloadRuntime();
-      if (latest?.state !== "restart_required") return;
-      const restart = useConnectionStore.getState().restartEngine;
-      if (!latest.other_jobs_active && restart) {
-        notify("Local processing libraries installed. Restarting the engine…");
-        restart();
-      } else {
-        notify("Local processing libraries installed. Restart the engine to finish once running jobs are done (Settings → Models).");
-      }
-    })();
+    void restartWhenIdle(true);
   }, () => void reloadRuntime());
+  /** Restart once the libraries wait for it and no other job runs; otherwise keep it pending. */
+  async function restartWhenIdle(justInstalled: boolean) {
+    const latest = await getMlRuntime(api).catch(() => null);
+    void reloadRuntime();
+    const session = useMlRuntimeSession.getState();
+    if (latest?.state !== "restart_required") { session.setRestartPending(false); return; }
+    const restart = useConnectionStore.getState().restartEngine;
+    if (!latest.other_jobs_active && restart) {
+      session.setRestartPending(false);
+      notify("Local processing libraries installed. Restarting the engine…");
+      restart();
+    } else {
+      session.setRestartPending(true);
+      if (justInstalled) notify("Local processing libraries installed. Restart the engine to finish once running jobs are done (Settings → Models).");
+    }
+  }
   const reloadHealth = readiness.reload;
   const reloadModels = res.reload;
   useEffect(() => {
@@ -79,6 +84,7 @@ export function ModelOnboarding() {
   }
   useJobEnds(ids, (id, state) => {
     useModelInstallStore.getState().forget(id);
+    if (useMlRuntimeSession.getState().restartPending) void restartWhenIdle(false);
     void res.reload();
     if (state === "failed") notify("A model could not be installed. Open Settings → Models to retry.", "error");
     if (state === "completed") notify("Model installed.");

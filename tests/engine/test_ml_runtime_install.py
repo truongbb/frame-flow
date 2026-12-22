@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -25,10 +26,11 @@ def make_bundle(tmp_path: Path) -> Path:
     bundle = tmp_path / "resources/runtime/ml"
     (bundle / "wheels").mkdir(parents=True)
     (bundle / "wheels/encodec-0.1.1-py3-none-any.whl").write_bytes(b"w")
+    wheel_sha = hashlib.sha256(b"w").hexdigest()
     (bundle / "requirements.lock.txt").write_text("torch==2.15.0 \\\n    --hash=sha256:" + "d" * 64 + "\n")
     (bundle / "manifest.json").write_text(json.dumps({
         "schema_version": 1, "target": "aarch64-apple-darwin", "python_abi": "cp312", "lock_id": LOCK,
-        "lock_file": "requirements.lock.txt", "wheels": {"encodec-0.1.1-py3-none-any.whl": "e" * 64},
+        "lock_file": "requirements.lock.txt", "wheels": {"encodec-0.1.1-py3-none-any.whl": wheel_sha},
         "imports": ["torch"], "download_bytes": 100, "installed_bytes": 300,
     }))
     return bundle
@@ -210,3 +212,25 @@ def test_top_level_pth_hooks_are_removed_before_smoke_and_inventory(tmp_path):
     site = store.generation_path(pointer) / "site-packages"
     assert not list(site.rglob("*.pth"))
     assert load_ml_runtime(bundle.bundle_dir, store.root).state == "loaded"
+
+
+def test_tampered_bundled_wheel_fails_before_uv_runs(tmp_path):
+    bundle = load_bundled_ml(make_bundle(tmp_path))
+    (bundle.bundle_dir / "wheels/encodec-0.1.1-py3-none-any.whl").write_bytes(b"tampered")
+    runner = FakeRunner()
+    with pytest.raises(RuntimeInstallFailed, match="encodec"):
+        install_runtime(
+            bundle, RuntimeStore(tmp_path / "root"), python=Path("/py"), uv=Path("/uv"), run=runner,
+            progress=lambda f, m: None, sign=None, free_bytes=lambda p: 10**12, clock=lambda: NOW,
+        )
+    assert runner.calls == []
+
+
+def test_concurrent_install_is_refused(tmp_path):
+    bundle = load_bundled_ml(make_bundle(tmp_path))
+    store = RuntimeStore(tmp_path / "root")
+    with store.install_lock(), pytest.raises(RuntimeInstallFailed, match="already"):
+        install_runtime(
+            bundle, RuntimeStore(tmp_path / "root"), python=Path("/py"), uv=Path("/uv"), run=FakeRunner(),
+            progress=lambda f, m: None, sign=None, free_bytes=lambda p: 10**12, clock=lambda: NOW,
+        )

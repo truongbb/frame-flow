@@ -202,3 +202,39 @@ def test_import_failure_only_reported_when_loaded(tmp_path):
     load_ml_runtime(bundle, tmp_path / "root")
     loader.report_import_failure("ocr")
     assert loader.IMPORT_FAILURE == "ocr"
+
+
+def test_gc_skips_while_an_install_holds_the_store_lock(tmp_path):
+    store = RuntimeStore(tmp_path / "root")
+    install(store)
+    with store.install_lock():
+        in_progress = store.new_generation(LOCK)
+        other = RuntimeStore(tmp_path / "root")  # e.g. a CLI status process
+        assert other.collect_garbage() == []
+        assert in_progress.is_dir()
+    assert in_progress in store.collect_garbage()
+
+
+def test_install_lock_is_exclusive(tmp_path):
+    from frameflow.ml_runtime.layout import StoreBusy
+
+    store = RuntimeStore(tmp_path / "root")
+    other = RuntimeStore(tmp_path / "root")
+    with store.install_lock(), pytest.raises(StoreBusy), other.install_lock():
+        pass
+
+
+@pytest.mark.parametrize("field,value", [
+    ("lock_file", "../evil.txt"),
+    ("lock_file", "sub/lock.txt"),
+    ("wheels", {"../x-1-py3-none-any.whl": "e" * 64}),
+    ("wheels", {"x.whl": "not-a-hash"}),
+    ("wheels", {"x.tar.gz": "e" * 64}),
+])
+def test_bundle_manifest_rejects_unsafe_paths_and_hashes(tmp_path, field, value):
+    bundle = make_bundle(tmp_path)
+    data = json.loads((bundle / "manifest.json").read_text())
+    data[field] = value
+    (bundle / "manifest.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        load_bundled_ml(bundle)

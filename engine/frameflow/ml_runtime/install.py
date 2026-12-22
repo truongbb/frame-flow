@@ -15,7 +15,14 @@ from pathlib import Path
 
 from frameflow.errors import RuntimeInstallFailed
 from frameflow.jobs.handlers import JobCancelled
-from frameflow.ml_runtime.layout import SITE_PACKAGES, ActivePointer, BundledMl, RuntimeStore
+from frameflow.ml_runtime.layout import (
+    SITE_PACKAGES,
+    ActivePointer,
+    BundledMl,
+    RuntimeStore,
+    StoreBusy,
+    sha256_path,
+)
 
 Runner = Callable[[list[str], dict[str, str]], subprocess.CompletedProcess[bytes]]
 SPACE_MARGIN = 1.2
@@ -48,7 +55,7 @@ def installed_packages(site_packages: Path) -> dict[str, str]:
     return packages
 
 
-def install_runtime(
+def _install_locked(
     bundle: BundledMl,
     store: RuntimeStore,
     *,
@@ -119,3 +126,33 @@ def install_runtime(
         raise RuntimeInstallFailed(f"Installing libraries failed: {type(exc).__name__}: {exc}") from exc
     progress(0.98, "Restart to finish")
     return pointer
+
+
+def install_runtime(
+    bundle: BundledMl,
+    store: RuntimeStore,
+    *,
+    python: Path,
+    uv: Path,
+    run: Runner,
+    progress: Callable[[float, str], None],
+    sign: Callable[[Path], list[Path]] | None,
+    free_bytes: Callable[[Path], int] = lambda p: shutil.disk_usage(p).free,
+    clock: Callable[[], str],
+) -> ActivePointer:
+    """Install under the store's exclusive lock; refuse while another process installs."""
+    for path in bundle.wheel_paths:
+        try:
+            digest = sha256_path(path)
+        except OSError as exc:
+            raise RuntimeInstallFailed(f"Bundled wheel {path.name} is missing") from exc
+        if digest != bundle.wheels[path.name]:
+            raise RuntimeInstallFailed(f"Bundled wheel {path.name} is damaged; reinstall FrameFlow")
+    try:
+        with store.install_lock():
+            return _install_locked(
+                bundle, store, python=python, uv=uv, run=run, progress=progress, sign=sign,
+                free_bytes=free_bytes, clock=clock,
+            )
+    except StoreBusy as exc:
+        raise RuntimeInstallFailed("Another install of the local processing libraries is already running") from exc
