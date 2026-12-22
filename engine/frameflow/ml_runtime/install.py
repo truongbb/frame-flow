@@ -82,6 +82,11 @@ def install_runtime(
             result = run(argv, env)
             if result.returncode != 0:
                 raise RuntimeInstallFailed(f"Installing libraries failed: {_tail(result)}")
+        # Wheels such as setuptools ship start-up hooks (.pth). The loader never processes
+        # them (sys.path.append, not site.addsitedir), so they are dropped here and any .pth
+        # found later counts as tampering.
+        for hook in site.glob("*.pth"):
+            hook.unlink()
         progress(0.80, "Installing libraries")
         if sign is not None:
             progress(0.85, "Signing libraries")

@@ -48,6 +48,9 @@ class FakeRunner:
             (target / "torch").mkdir(parents=True, exist_ok=True)  # partial download
             raise self.raise_on_uv
         if "-r" in argv:
+            # setuptools ships this hook; FrameFlow never processes .pth files.
+            (target / "distutils-precedence.pth").parent.mkdir(parents=True, exist_ok=True)
+            (target / "distutils-precedence.pth").write_text("import os; ...\n")
             (target / "torch").mkdir(parents=True, exist_ok=True)
             (target / "torch/__init__.py").write_text("x = 1\n")
             (target / "torch-2.15.0.dist-info").mkdir(exist_ok=True)
@@ -200,3 +203,10 @@ def test_handler_runs_install_through_the_job_context(tmp_path, monkeypatch):
     assert outcome.state == "completed" and store.read_pointer() is not None
     uv = "uv.exe" if sys.platform == "win32" else "uv"
     assert runner.calls[0][0][0] == str(tools / uv) and runner.calls[0][0][4] == sys.executable
+
+
+def test_top_level_pth_hooks_are_removed_before_smoke_and_inventory(tmp_path):
+    bundle, store, pointer = run_install(tmp_path, FakeRunner())
+    site = store.generation_path(pointer) / "site-packages"
+    assert not list(site.rglob("*.pth"))
+    assert load_ml_runtime(bundle.bundle_dir, store.root).state == "loaded"

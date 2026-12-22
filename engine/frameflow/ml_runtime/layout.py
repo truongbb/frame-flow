@@ -212,27 +212,44 @@ def _inventory(store: RuntimeStore, pointer: ActivePointer) -> tuple[Path, list[
     return generation, files
 
 
+def _scan(generation: Path) -> dict[str, int]:
+    """Relative POSIX path -> size for every regular file, in one directory walk."""
+    found: dict[str, int] = {}
+    stack = [(generation, "")]
+    while stack:
+        directory, prefix = stack.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                rel = prefix + entry.name
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((Path(entry.path), rel + "/"))
+                elif entry.is_file(follow_symlinks=False):
+                    found[rel] = entry.stat(follow_symlinks=False).st_size
+    return found
+
+
 def verify_generation(store: RuntimeStore, pointer: ActivePointer) -> str | None:
     """Cheap launch check: inventory hash, then every file's existence and size; None if intact."""
     checked = _inventory(store, pointer)
     if isinstance(checked, str):
         return checked
     generation, files = checked
+    try:
+        on_disk = _scan(generation)
+    except OSError:
+        return "installed generation is unreadable"
     listed: set[str] = set()
     for entry in files:
         rel = str(entry["path"])
         listed.add(rel)
-        path = generation / rel
-        try:
-            if not path.is_file() or path.stat().st_size != entry["size"]:
-                return f"file changed or missing: {rel}"
-        except OSError:
+        if on_disk.get(rel) != entry["size"]:
             return f"file changed or missing: {rel}"
-    for path in generation.rglob("*"):
-        if path.suffix == ".pth":
-            return f"unexpected .pth file: {path.relative_to(generation).as_posix()}"
-        if path.suffix in GUARDED_SUFFIXES and path.relative_to(generation).as_posix() not in listed:
-            return f"unexpected file: {path.relative_to(generation).as_posix()}"
+    for rel in sorted(on_disk):
+        suffix = PurePosixPath(rel).suffix
+        if suffix == ".pth":
+            return f"unexpected .pth file: {rel}"
+        if suffix in GUARDED_SUFFIXES and rel not in listed:
+            return f"unexpected file: {rel}"
     return None
 
 
