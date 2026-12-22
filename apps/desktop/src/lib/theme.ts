@@ -1,7 +1,9 @@
 import { create } from "zustand";
 
 export type ThemeChoice = "system" | "light" | "dark";
+export type ResolvedTheme = "light" | "dark";
 const KEY = "frameflow.theme";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function read(): ThemeChoice {
   try {
@@ -12,11 +14,19 @@ function read(): ThemeChoice {
   }
 }
 
-/** Applies the choice to <html>; "system" removes the override so `prefers-color-scheme` decides. */
+function systemIsDark(): boolean {
+  return window.matchMedia?.(DARK_QUERY)?.matches ?? false;
+}
+
+export function resolveTheme(choice: ThemeChoice, systemDark: boolean): ResolvedTheme {
+  if (choice === "system") return systemDark ? "dark" : "light";
+  return choice;
+}
+
+/** Applies the choice to <html>, always as the resolved light/dark value so tokens never depend on the media query. */
 export function applyTheme(choice: ThemeChoice, root: HTMLElement = document.documentElement): void {
   root.classList.add("theme-switching");
-  if (choice === "system") delete root.dataset.theme;
-  else root.dataset.theme = choice;
+  root.dataset.theme = resolveTheme(choice, systemIsDark());
   requestAnimationFrame(() => root.classList.remove("theme-switching"));
 }
 
@@ -31,10 +41,18 @@ export const useTheme = create<ThemeState>()((set) => ({
   },
 }));
 
-/** Call once before the first render so the saved theme paints without a flash. */
-export function initTheme(): void {
+/**
+ * Call once before the first render so the saved theme paints without a flash.
+ * While the choice is "system" it re-applies when the OS appearance changes; returns the unsubscribe.
+ */
+export function initTheme(): () => void {
   // Development screenshots can force a theme with ?theme=light|dark before the hash route.
   const forced = import.meta.env.DEV ? new URLSearchParams(location.search).get("theme") : null;
   if (forced === "light" || forced === "dark" || forced === "system") useTheme.setState({ choice: forced });
   applyTheme(useTheme.getState().choice);
+  const media = window.matchMedia?.(DARK_QUERY);
+  if (!media) return () => {};
+  const onChange = () => { if (useTheme.getState().choice === "system") applyTheme("system"); };
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
 }

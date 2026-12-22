@@ -6,6 +6,7 @@ import { getSidecarConnection, isDesktop, onSidecarState, restartSidecar, type S
 import { defaultNative } from "@/lib/native";
 import { SyncProvider } from "@/features/jobs/sync-context";
 import { devEngine } from "@/lib/dev-engine";
+import { LocaleProvider, type Locale } from "@/i18n";
 
 export type { ApiLike } from "@/lib/api/api-like";
 
@@ -24,7 +25,7 @@ export interface NativeBridge {
 }
 export interface AppProvidersProps {
   sidecar?: SidecarBridge; createApi?: ApiFactory; connectEvents?: EventConnector; native?: NativeBridge;
-  pollIntervalMs?: number; children: ReactNode;
+  pollIntervalMs?: number; locale?: Locale; children: ReactNode;
 }
 export interface Bridges {
   sidecar: SidecarBridge; createApi: ApiFactory; connectEvents: EventConnector; native: NativeBridge; pollIntervalMs: number;
@@ -51,7 +52,7 @@ export function BridgeProvider({ sidecar = defaultSidecar, createApi = defaultCr
   return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
 }
 export function AppProviders(props: AppProvidersProps) {
-  return <BridgeProvider {...props}><SyncProvider>{props.children}</SyncProvider></BridgeProvider>;
+  return <LocaleProvider initialLocale={props.locale}><BridgeProvider {...props}><SyncProvider>{props.children}</SyncProvider></BridgeProvider></LocaleProvider>;
 }
 export function useBridges(): Bridges {
   const value = useContext(BridgeContext);
