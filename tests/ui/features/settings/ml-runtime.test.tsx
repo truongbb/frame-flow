@@ -142,3 +142,22 @@ it("keeps checking while a restart is pending and restarts when unrelated work f
     await waitFor(() => expect(restartEngine).toHaveBeenCalledTimes(1));
   } finally { vi.useRealTimers(); }
 });
+
+it("a failed status check does not cancel a pending restart", async () => {
+  const restartEngine = vi.fn();
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/runtime/ml", view({ state: "installing", job_id: "rt-job" }));
+  const { events } = renderApp({ route: "/", api });
+  act(() => useConnectionStore.setState({ restartEngine }));
+  await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: true }));
+    act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null, job_id: "rt-job", job_revision: 2, state: "completed", step: "Restart to finish", progress: 1 }));
+    expect(await screen.findByText(/Restart the engine to finish/)).toBeVisible();
+    api.fail("GET", "/runtime/ml", { status: 503, code: "INTERNAL_ERROR", message: "busy" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    api.on("GET", "/runtime/ml", view({ state: "restart_required", other_jobs_active: false }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(restartEngine).toHaveBeenCalledTimes(1));
+  } finally { vi.useRealTimers(); }
+});

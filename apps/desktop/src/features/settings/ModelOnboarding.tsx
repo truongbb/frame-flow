@@ -53,7 +53,12 @@ export function ModelOnboarding() {
     const latest = await getMlRuntime(api).catch(() => null);
     void reloadRuntime();
     const session = useMlRuntimeSession.getState();
-    if (latest?.state !== "restart_required") { session.setRestartPending(false); return; }
+    if (latest === null) {
+      // Engine briefly unreachable: keep any pending restart and let the next poll retry.
+      if (justInstalled) session.setRestartPending(true);
+      return;
+    }
+    if (latest.state !== "restart_required") { session.setRestartPending(false); return; }
     const restart = useConnectionStore.getState().restartEngine;
     if (!latest.other_jobs_active && restart) {
       session.setRestartPending(false);
