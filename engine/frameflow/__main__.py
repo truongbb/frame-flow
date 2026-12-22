@@ -133,11 +133,18 @@ def main(argv: list[str] | None = None) -> int:
     relocation.add_argument("--project-id", required=True)
     relocation.add_argument("--new-root", type=Path, required=True)
     relocation.add_argument("--no-verify-hashes", action="store_true")
+    ml_runtime = sub.add_parser("ml-runtime", help="Install or check the local processing libraries")
+    ml_runtime.add_argument("action", choices=("install", "status"))
+    ml_runtime.add_argument("--app-data", type=Path)  # consumed by configure_bundle_environment
     migration = sub.add_parser("migrate")
     migration.add_argument("--app-data", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return doctor()
+    if args.command == "ml-runtime":
+        from frameflow.ml_runtime.cli import ml_runtime_command
+
+        return ml_runtime_command(args.action)
     if args.command == "run":
         from frameflow.cli import run_command
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
+from frameflow.ml_runtime.signing import MACHO_MAGICS, adhoc_sign_unsigned_macho  # noqa: F401
 from ml_lock import (
     ML_EXTRAS,
     download_estimate,
@@ -155,42 +156,6 @@ def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict
         "bundled_tools_dir": "tools",
         "env": {"FRAMEFLOW_RUNTIME_MECHANISM": config.mechanism},
     }
-
-
-MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
-
-
-def adhoc_sign_unsigned_macho(root: Path, *, run=subprocess.run) -> list[Path]:
-    """Ad-hoc sign every Mach-O under root that fails `codesign --verify --strict`.
-
-    Some wheels (e.g. universal .so files) ship without any signature; the bundle
-    verifier refuses them and macOS may refuse to load them. Returns the signed files.
-    """
-    signed: list[Path] = []
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        with path.open("rb") as f:
-            if f.read(4) not in MACHO_MAGICS:
-                continue
-        if (
-            run(
-                ["codesign", "--verify", "--strict", str(path)],
-                check=False,
-                capture_output=True,
-                text=True,
-            ).returncode
-            == 0
-        ):
-            continue
-        run(
-            ["codesign", "--force", "--sign", "-", str(path)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        signed.append(path)
-    return signed
 
 
 def _run(args: list[str], repo_root: Path, *, env: Mapping[str, str] | None = None) -> None:

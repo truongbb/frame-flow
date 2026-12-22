@@ -18,6 +18,7 @@ from frameflow.media.models.install import Downloader, HttpsDownloader
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.separation.handler import SeparateHandler
 from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.ml_runtime.handler import RuntimeInstallHandler, collect_runtime_garbage
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
@@ -49,11 +50,12 @@ def install_media_services(
     register_handler(
         JobKind.model_install, ModelInstallHandler(registry, downloader or HttpsDownloader())
     )
+    register_handler(JobKind.runtime_install, RuntimeInstallHandler())
     areas: tuple[Literal["ocr", "asr", "separation"], ...] = ("ocr", "asr", "separation")
     for area in areas:
         ctx.probes.register_backend_probe(area, partial(backends.availability, area, registry))
     ctx.probes.set_models_provider(registry.list_states)
-    for hook in (clean_model_staging, fail_interrupted_extractions):
+    for hook in (clean_model_staging, fail_interrupted_extractions, collect_runtime_garbage):
         if hook not in RECOVERY_HOOKS:
             RECOVERY_HOOKS.append(hook)
     return registry

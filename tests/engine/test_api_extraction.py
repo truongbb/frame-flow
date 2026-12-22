@@ -461,6 +461,10 @@ def test_install_media_services_registers_handlers_and_probes(
     assert isinstance(get_handler(JobKind.extract), ExtractHandler)
     assert isinstance(get_handler(JobKind.separate), SeparateHandler)
     assert isinstance(get_handler(JobKind.model_install), ModelInstallHandler)
+    from frameflow.ml_runtime.handler import RuntimeInstallHandler, collect_runtime_garbage
+
+    assert isinstance(get_handler(JobKind.runtime_install), RuntimeInstallHandler)
+    assert RECOVERY_HOOKS.count(collect_runtime_garbage) == 1
     assert app_context.model_registry is not registry or registry.catalog == FAKE_CATALOG
     probes = app_context.probes.backend_probes
     assert set(probes) >= {"ocr", "asr", "separation"}

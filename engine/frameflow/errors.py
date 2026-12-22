@@ -52,6 +52,7 @@ class ErrorCode(StrEnum):
     MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
     MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
     BACKEND_UNAVAILABLE = "BACKEND_UNAVAILABLE"
+    RUNTIME_INSTALL_FAILED = "RUNTIME_INSTALL_FAILED"
     FFMPEG_UNAVAILABLE = "FFMPEG_UNAVAILABLE"
     NO_AUDIO_STREAM = "NO_AUDIO_STREAM"
     IMAGE_SUBTITLES_UNSUPPORTED = "IMAGE_SUBTITLES_UNSUPPORTED"
@@ -412,6 +413,13 @@ class ModelChecksumMismatch(FrameFlowError):
 class BackendUnavailable(FrameFlowError):
     def __init__(self, message: str = "The processing backend is unavailable") -> None:
         super().__init__(ErrorCode.BACKEND_UNAVAILABLE, message, status_code=503)
+
+
+class RuntimeInstallFailed(FrameFlowError):
+    """The local processing libraries could not be installed; the previous state is kept."""
+
+    def __init__(self, message: str = "The local processing libraries could not be installed") -> None:
+        super().__init__(ErrorCode.RUNTIME_INSTALL_FAILED, message, status_code=502, retryable=True)
 
 
 class FfmpegUnavailable(FrameFlowError):
