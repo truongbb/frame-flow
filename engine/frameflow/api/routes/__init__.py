@@ -11,6 +11,7 @@ from . import (
     presets,
     projects,
     render,
+    runtime,
     settings,
     setup,
     sources,
@@ -34,6 +35,7 @@ ROUTERS = [
     settings.router,
     setup.router,
     tools.router,
+    runtime.router,
 ]
 
 

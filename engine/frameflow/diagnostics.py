@@ -96,6 +96,8 @@ class DiagnosticInputs:
     # Additive (local providers): configured keyless local providers that are not ready,
     # as (provider_id, role, reason code, hint). Ollama is not bundled.
     local_providers: Sequence[tuple[str, str, str, str]] = ()
+    # Additive (ML runtime auto-install): state of the downloadable local processing libraries.
+    ml_runtime_state: str = "not_needed"
 
 
 _FFMPEG_ACTION = (
@@ -215,10 +217,24 @@ def _probe_issues(inputs: DiagnosticInputs) -> list[DiagnosticIssue]:
                 "Reinstall FrameFlow; do not replace files inside the app.",
             )
         )
+    runtime_missing = inputs.ml_runtime_state in ("missing", "mismatch", "damaged")
+    if runtime_missing:
+        damaged = inputs.ml_runtime_state == "damaged"
+        issues.append(
+            _issue(
+                DiagnosticCode.BACKEND_UNAVAILABLE,
+                "warning",
+                "runtime",
+                f"Local processing libraries are {'damaged' if damaged else 'not installed'}.",
+                "Install them in Settings → Models.",
+            )
+        )
     for area in ("ocr", "asr", "separation"):
         state = inputs.backends.get(area)
         if state is None or state.status != "unavailable":
             continue
+        if runtime_missing and state.detail == "not installed":
+            continue  # one runtime issue instead of one per area
         area_name: Area = "ocr" if area == "ocr" else "asr" if area == "asr" else "separation"
         detail = state.detail or "unknown reason"
         issues.append(
@@ -356,7 +372,17 @@ def gather_diagnostic_inputs(ctx: AppContext) -> DiagnosticInputs:
         probes_complete=probes.complete,
         encoder_probed=probes.selected_encoder_probe is not None,
         local_providers=local_provider_issues(ctx),
+        ml_runtime_state=_ml_runtime_state(ctx),
     )
+
+
+def _ml_runtime_state(ctx: AppContext) -> str:
+    from frameflow.api.routes.runtime import current_view
+
+    try:
+        return current_view(ctx.db.connection()).state
+    except sqlite3.Error:
+        return "not_needed"
 
 
 def local_provider_issues(ctx: AppContext) -> list[tuple[str, str, str, str]]:

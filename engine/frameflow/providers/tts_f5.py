@@ -250,6 +250,9 @@ class F5Synthesizer:
             except (FrameFlowError, JobCancelled):
                 raise
             except ImportError:
+                from frameflow.ml_runtime.loader import report_import_failure
+
+                report_import_failure("tts")
                 raise LocalProviderUnavailable(EXTRA_HINT) from None
             except Exception as exc:
                 if not is_out_of_memory(exc):

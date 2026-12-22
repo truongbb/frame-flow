@@ -102,6 +102,9 @@ class BackendRegistry:
         except FrameFlowError:
             raise
         except ImportError as exc:
+            from frameflow.ml_runtime.loader import report_import_failure
+
+            report_import_failure(area)
             raise BackendUnavailable(f"The {area} library is not installed") from exc
         except Exception as exc:
             log.warning("Backend %s failed to initialise: %s", spec.backend, type(exc).__name__)

@@ -6,12 +6,11 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
 
 from frameflow.domain.time import format_utc
 from frameflow.errors import FrameFlowError
 from frameflow.ml_runtime import loader
-from frameflow.ml_runtime.handler import bundled_uv, default_signer, loaded_bundle
+from frameflow.ml_runtime.handler import bundled_uv, default_signer, loaded_bundle, runtime_python
 from frameflow.ml_runtime.install import install_runtime
 
 
@@ -33,7 +32,7 @@ def ml_runtime_command(action: str) -> int:
         pointer = install_runtime(
             bundle,
             store,
-            python=Path(sys.executable),
+            python=runtime_python(),
             uv=bundled_uv(),
             run=_run,
             progress=lambda fraction, message: print(f"{fraction:.2f} {message}", file=sys.stderr),

@@ -7,7 +7,6 @@ import platform
 import shutil
 import sqlite3
 import subprocess
-import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,11 +44,21 @@ def default_signer() -> Callable[[Path], list[Path]] | None:
     return adhoc_sign_unsigned_macho if platform.system() == "Darwin" else None
 
 
+def runtime_python() -> Path:
+    """The interpreter that runs the engine (audited in frameflow.runtime); never a frozen exe."""
+    from frameflow.runtime import detect_runtime
+
+    info = detect_runtime()
+    if info.mechanism == "pyinstaller":
+        raise RuntimeInstallFailed("This build cannot install the local processing libraries")
+    return Path(info.executable)
+
+
 def bundled_uv() -> Path:
     tools = os.environ.get("FRAMEFLOW_BUNDLED_TOOLS_DIR", "")
     if not tools:
         raise RuntimeInstallFailed("The bundled uv tool is not available")
-    return Path(tools) / ("uv.exe" if sys.platform == "win32" else "uv")
+    return Path(tools) / ("uv.exe" if os.name == "nt" else "uv")
 
 
 Signer = Callable[[Path], list[Path]]
@@ -77,7 +86,7 @@ class RuntimeInstallHandler:
         install_runtime(
             bundle,
             store,
-            python=Path(sys.executable),
+            python=runtime_python(),
             uv=bundled_uv(),
             run=run,
             progress=ctx.progress,
