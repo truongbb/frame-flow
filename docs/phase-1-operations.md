@@ -4,7 +4,7 @@ Phase 1 is an unsigned personal build. Record the exact commit, platform and pac
 
 ## Install and uninstall
 
-On macOS open the DMG and move FrameFlow to Applications. For a personal unsigned build use Finder's Open action when Gatekeeper asks; record the prompt in the acceptance evidence. On Windows run the NSIS installer and record the SmartScreen choice. Uninstall from Applications or Windows Installed apps after quitting FrameFlow; retain the app-data folder only if you need projects, logs or credentials.
+On macOS open the DMG and move FrameFlow to Applications. For a personal unsigned build use Finder's Open action when Gatekeeper asks; record the prompt in the acceptance evidence. On Windows extract the portable ZIP from the GitHub release into its own folder, run `frameflow-desktop.exe` and record the SmartScreen choice. Uninstall from Applications or Windows Installed apps after quitting FrameFlow; retain the app-data folder only if you need projects, logs or credentials.
 
 ## Data locations
 
@@ -37,6 +37,10 @@ Exit 0 with `updated: true` means every ready artifact was present and verified.
 ## Models folder
 
 Choose a writable folder outside the app bundle in Diagnostics. Install the selected model from Settings and confirm files appear in that folder. Choosing a file or an app-bundle path is rejected and leaves the previous setting unchanged. Returning to the default path requires reinstalling or moving models before extraction.
+
+## Optional local engines
+
+Release builds ship only hashed lock files for the OCR, ASR, separation and F5-TTS libraries (`runtime/optional/` in the app resources). On first launch the engine installs any lock entry missing from `$AD/runtime-packages` with `pip --require-hashes --only-binary :all:` in the background and records `.installed.json`; later launches reuse it and install only what an app update adds. Until the install finishes, those backends report that their library is not installed. To reinstall from scratch, quit FrameFlow and delete `$AD/runtime-packages`.
 
 ## Backup and recovery
 
