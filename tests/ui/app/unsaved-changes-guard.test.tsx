@@ -85,6 +85,28 @@ describe("window close", () => {
     await waitFor(() => expect(ok.native.destroyWindow).toHaveBeenCalled());
     expect(ok.save).toHaveBeenCalled();
   });
+  it("Save and close waits for the save before destroying the window", async () => {
+    let resolveSave!: () => void;
+    const s = setup({ save: vi.fn(() => new Promise<void>((r) => { resolveSave = r; })) });
+    await s.close();
+    await s.user.click(await screen.findByRole("button", { name: "Save and close" }));
+    await waitFor(() => expect(s.save).toHaveBeenCalled());
+    expect(s.native.destroyWindow).not.toHaveBeenCalled();
+    await act(async () => { resolveSave(); });
+    await waitFor(() => expect(s.native.destroyWindow).toHaveBeenCalledTimes(1));
+  });
+  it("a window close during Save and leave is kept and closes the window once the save succeeds", async () => {
+    let resolveSave!: () => void;
+    const s = setup({ save: vi.fn(() => new Promise<void>((r) => { resolveSave = r; })) });
+    await s.user.click(screen.getByRole("link", { name: "Leave" }));
+    await s.user.click(await screen.findByRole("button", { name: "Save and leave" }));
+    const e = await s.close();
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(s.native.destroyWindow).not.toHaveBeenCalled();
+    await act(async () => { resolveSave(); });
+    await waitFor(() => expect(s.native.destroyWindow).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
   it("does not destroy the window when Save and close fails", async () => {
     const s = setup({ save: vi.fn(() => Promise.reject(new Error("disk full"))) });
     await s.close();

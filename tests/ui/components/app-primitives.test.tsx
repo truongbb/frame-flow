@@ -92,6 +92,11 @@ describe("ThemeSwitch", () => {
     await user.click(screen.getByRole("radio", { name: "Dark" }));
     expect(useTheme.getState().choice).toBe("dark");
     expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
+    // The icons variant puts each item inside a TooltipTrigger, which overwrites data-state; the selected look must key on aria-checked.
+    const dark = screen.getByRole("radio", { name: "Dark" });
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(dark.className).toMatch(/(^|\s)aria-checked:bg-surface(\s|$)/);
+    expect(dark.className).not.toMatch(/data-\[state=checked\]/);
     expect(document.documentElement.dataset.theme).toBe("dark");
     useTheme.getState().setChoice("system");
   });

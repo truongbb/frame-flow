@@ -17,6 +17,10 @@ export interface UnsavedChangesGuardOptions {
  * close is prevented and the dialog asks; "close" choices end with `native.destroyWindow()`, which
  * does not emit another close-requested event, so no re-entry guard is needed.
  * If `save()` rejects, the dialog closes and the user stays (the page shows its own error).
+ * A close requested while a save is running is held and carried out once that save succeeds.
+ *
+ * Mount at most one guard at a time: Tauri destroys the window when any close listener does not
+ * prevent the close, so a second, clean guard would close the window under a dirty one.
  */
 export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesGuardOptions): { dialog: ReactNode } {
   const native = useNative();
@@ -25,6 +29,8 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
   // Which wording the dialog last opened with; kept after it closes so the text does not flip during the exit animation.
   const [lastIntent, setLastIntent] = useState<"leave" | "close">("leave");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const closeQueuedRef = useRef(false);
   const dirtyRef = useRef(dirty);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
 
@@ -32,6 +38,7 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void native.onCloseRequested((event) => {
+      if (savingRef.current) { event.preventDefault(); closeQueuedRef.current = true; return; }
       if (!dirtyRef.current) return;
       event.preventDefault();
       setCloseAsked(true);
@@ -57,15 +64,23 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
   };
   const onSaveAndLeave = async () => {
     setSaving(true);
+    savingRef.current = true;
+    closeQueuedRef.current = false;
     try {
       await save();
     } catch {
+      savingRef.current = false;
+      closeQueuedRef.current = false;
       setSaving(false);
       stay();
       return;
     }
+    savingRef.current = false;
     setSaving(false);
+    const closeAfter = closeQueuedRef.current && leaving;
+    closeQueuedRef.current = false;
     await finish();
+    if (closeAfter) await native.destroyWindow();
   };
   const onDiscard = () => { discard(); void finish(); };
 
