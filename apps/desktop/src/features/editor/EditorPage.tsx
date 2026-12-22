@@ -104,7 +104,7 @@ export function EditorPage({
   // A job event for this video can mean an AI run just started (chain hand-off): re-read the
   // source so the lock engages while the run works.
   const reloadSourceRef = useRef(reloadSource);
-  reloadSourceRef.current = reloadSource;
+  useEffect(() => { reloadSourceRef.current = reloadSource; }, [reloadSource]);
   useEffect(
     () => events.subscribe((e) => { if (e.source_video_id === sourceId) void reloadSourceRef.current(); }),
     [events, sourceId],
