@@ -1,0 +1,147 @@
+@layer legacy, theme, base, components, utilities;
+
+/*
+ * The single global stylesheet. Legacy sheets keep today's cascade order inside `layer(legacy)`
+ * (the lowest layer): `main.tsx` used to import theme/styles/app first, the per-screen sheets landed
+ * in module-import order, and `app/ui.css` came last on purpose. Tailwind runs without preflight
+ * until P4, so legacy screens render exactly as before.
+ */
+@import "../theme.css" layer(legacy);
+@import "../styles.css" layer(legacy);
+@import "../app.css" layer(legacy);
+@import "../features/sources/library-repair.css" layer(legacy);
+@import "../app/compact-shell.css" layer(legacy);
+@import "../app/workspace-settings.css" layer(legacy);
+@import "../features/sources/workspace-repair.css" layer(legacy);
+@import "../features/sources/extraction-logs.css" layer(legacy);
+@import "../features/sources/video-setup.css" layer(legacy);
+@import "../features/editor/editor-inspectors.css" layer(legacy);
+@import "../features/ai/ai-run.css" layer(legacy);
+@import "../app/ui.css" layer(legacy);
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+
+/*
+ * Tailwind scans every source file. Legacy markup uses `inline` as a modifier class (`form-label inline`,
+ * `source-workspace-actions inline`) styled `display:flex` in legacy CSS; a generated `.inline{display:inline}`
+ * would outrank it from the utilities layer. Drop that one candidate until P4 removes the legacy modifier.
+ */
+@source not inline("inline");
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Direction-A scales. The stock palette, type, radius and shadow scales are cleared. */
+@theme {
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+
+  --spacing: 4px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-md: 14px;
+  --text-md--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  --color-black: #000;
+  --color-white: #fff;
+}
+
+/*
+ * Colour tokens map 1:1 onto the legacy variables in `theme.css`, inlined so utilities read the live
+ * variable and follow `html[data-theme]` (and the OS scheme) without duplicating light/dark values.
+ */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-text-strong: var(--text-strong);
+  --color-text: var(--text);
+  --color-text-body: var(--text-body);
+  --color-muted-strong: var(--muted-strong);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
+  --color-accent-tint: var(--accent-tint);
+  --color-accent-tint-strong: var(--accent-tint-strong);
+  --color-accent-border: var(--accent-border);
+  --color-accent-border-strong: var(--accent-border-strong);
+  --color-on-accent: var(--on-accent);
+
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-border: var(--ok-border);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-border: var(--warn-border);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-border: var(--info-border);
+
+  --color-media: var(--media-bg);
+
+  --shadow-sm: 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
+  --shadow-md: 0 4px 12px rgb(var(--shadow-rgb) / 0.10);
+  --shadow-lg: 0 12px 32px rgb(var(--shadow-rgb) / 0.16);
+}
+
+@utility scrollbar-stable {
+  scrollbar-gutter: stable;
+}
+
+/*
+ * Scoped base reset for shadcn/project components only (every one carries `data-slot`). It beats legacy
+ * element rules such as `button{border:0}`, `h1{font-size:32px}` and `main{max-width:1300px}` for those
+ * elements and leaves legacy screens untouched.
+ */
+@layer base {
+  :where([data-slot]) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  :where(button, input, textarea, select)[data-slot] {
+    background-color: transparent;
+    border-radius: 0;
+  }
+}
+
+/*
+ * Overlay z-index scale: legacy layers top out at 80 (`.toast-viewport`). Dialog, alert-dialog, popover,
+ * dropdown-menu, select content and tooltip use `z-100` and stack by portal order; sonner toasts use `z-110`.
+ */

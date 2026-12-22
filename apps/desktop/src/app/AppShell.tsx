@@ -8,8 +8,6 @@ import { useCurrentProjectName, useSyncStatusLabel } from "./shell-status";
 import { ToastViewport } from "@/lib/ui/notifications";
 import { ModelOnboarding } from "@/features/settings/ModelOnboarding";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
-import "./compact-shell.css";
-import "./workspace-settings.css";
 import { BreadcrumbSlot, NavigationSlot } from "@/lib/ui/navigation-slot";
 
 function engineText(state: SidecarState): string {

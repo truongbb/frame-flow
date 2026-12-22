@@ -21,7 +21,6 @@ import { formFromConfig, sameForm, validateExtractionForm, withDefaultModels, ty
 import { Icon } from "@/lib/ui/Icon";
 import { WorkspaceActions } from "./SourceLayout";
 import { JobProgress } from "@/lib/ui/JobProgress";
-import "./extraction-logs.css";
 
 const ACTIVE = new Set(["queued", "running"]);
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {

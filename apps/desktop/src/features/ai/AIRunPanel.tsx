@@ -11,7 +11,6 @@ import {
 import { AIRunChanges } from "./AIRunChanges";
 import { ReviewGuidance } from "./ReviewGuidance";
 import type { EditorState } from "@/lib/api/types";
-import "./ai-run.css";
 
 const POLL_MS = 1500;
 const TERMINAL = new Set<AIRunState>(["completed", "failed", "cancelled"]);

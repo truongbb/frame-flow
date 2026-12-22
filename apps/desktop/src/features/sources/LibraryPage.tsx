@@ -15,7 +15,6 @@ import { usePageSize } from "@/lib/use-page-size";
 import { listBatches } from "./api";
 import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
 import { forgetRecentProject } from "@/features/projects/recent";
-import "./library-repair.css";
 
 export function LibraryPage() {
   const project = useCurrentProject();

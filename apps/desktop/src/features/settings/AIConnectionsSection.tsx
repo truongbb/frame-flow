@@ -9,7 +9,6 @@ import {
   type AICapability, type AIConnection, type AIConnectionInput, type AIModel, type AIProtocol,
 } from "@/features/ai/ai-api";
 import { Icon } from "@/lib/ui/Icon";
-import "@/app/workspace-settings.css";
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_COMPAT_URL = `${GEMINI_URL}/openai`;
