@@ -34,14 +34,14 @@ export function ThemeSwitch({ variant = "icons", id, "aria-describedby": describ
       {OPTIONS.map(({ value, label, icon: Icon }) => variant === "icons" ? (
         <Tooltip key={value}>
           <TooltipTrigger asChild>
-            <RadioGroupPrimitive.Item value={value} aria-label={t(label)} className={cn(ITEM, "size-7")}>
+            <RadioGroupPrimitive.Item data-slot="theme-switch-item" value={value} aria-label={t(label)} className={cn(ITEM, "size-7")}>
               <Icon aria-hidden="true" />
             </RadioGroupPrimitive.Item>
           </TooltipTrigger>
           <TooltipContent>{t(label)}</TooltipContent>
         </Tooltip>
       ) : (
-        <RadioGroupPrimitive.Item key={value} value={value} className={cn(ITEM, "h-7 px-2.5 text-sm font-medium")}>
+        <RadioGroupPrimitive.Item key={value} data-slot="theme-switch-item" value={value} className={cn(ITEM, "h-7 px-2.5 text-sm font-medium")}>
           <Icon aria-hidden="true" />
           {t(label)}
         </RadioGroupPrimitive.Item>

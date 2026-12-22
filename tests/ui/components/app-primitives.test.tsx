@@ -97,6 +97,8 @@ describe("ThemeSwitch", () => {
     expect(dark).toHaveAttribute("aria-checked", "true");
     expect(dark.className).toMatch(/(^|\s)aria-checked:bg-surface(\s|$)/);
     expect(dark.className).not.toMatch(/data-\[state=checked\]/);
+    // Items are <button>s: without data-slot the scoped base reset skips them and WebKit paints its default button background.
+    for (const r of screen.getAllByRole("radio")) expect(r).toHaveAttribute("data-slot", "theme-switch-item");
     expect(document.documentElement.dataset.theme).toBe("dark");
     useTheme.getState().setChoice("system");
   });
