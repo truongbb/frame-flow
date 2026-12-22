@@ -10,7 +10,6 @@ import frameflow from "./eslint/frameflow-ui.js";
 export const LEGACY_UNTRANSLATED = [
   "src/app/AppShell.tsx",
   "src/app/SidecarGate.tsx",
-  "src/app/routes.tsx",
   "src/features/ai/AIRunChanges.tsx",
   "src/features/ai/AIRunPanel.tsx",
   "src/features/ai/ApprovalPage.tsx",

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, Link, Route, RouterProvider, Routes } from "react-router";
 import { AppProviders } from "@/app/providers";
 import { EngineGate, SidecarGate } from "@/app/SidecarGate";
 import { projectChildRoutes } from "@/app/routes";
@@ -29,7 +29,7 @@ describe("source workspace navigation", () => {
       .on("GET", "/sources/s2/editor", second);
     const events = createFakeEvents({ autoAuthenticate: true });
     render(<AppProviders sidecar={createFakeSidecar({ state: "ready", port: 5000 })} createApi={() => api} native={createFakeNative()} connectEvents={events.connect}>
-      <SidecarGate><MemoryRouter initialEntries={["/projects/p1/sources/s1/setup"]}><EngineGate><Routes><Route path="/projects/:projectId/*" element={<ProjectRoute><Link to="/projects/p1/sources/s2/setup">Switch source</Link><Routes>{projectChildRoutes()}</Routes></ProjectRoute>} /></Routes></EngineGate></MemoryRouter></SidecarGate>
+      <SidecarGate><RouterProvider router={createMemoryRouter([{ path: "*", element: <EngineGate><Routes><Route path="/projects/:projectId/*" element={<ProjectRoute><Link to="/projects/p1/sources/s2/setup">Switch source</Link><Routes>{projectChildRoutes()}</Routes></ProjectRoute>} /></Routes></EngineGate> }], { initialEntries: ["/projects/p1/sources/s1/setup"] })} /></SidecarGate>
     </AppProviders>);
     await screen.findByRole("heading", { name: "First video" });
     fireEvent.change(screen.getByLabelText("Subtitle size (px)"), { target: { value: "72" } });
