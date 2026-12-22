@@ -38,3 +38,25 @@ def test_bundle_env_rejects_bad_manifest_resource(tmp_path):
     (root / "runtime/manifest.json").write_text(json.dumps(data))
     with pytest.raises(ValueError):
         configure_bundle_environment(resources=root)
+
+
+def test_ml_runtime_root_is_local_on_windows_and_app_data_on_macos(tmp_path):
+    from frameflow.bundle_env import ml_runtime_root
+
+    app = tmp_path / "Roaming/app.frameflow.desktop"
+    local = tmp_path / "Local"
+    assert ml_runtime_root(app, system="Windows", env={"LOCALAPPDATA": str(local)}) == local / "app.frameflow.desktop/ml-runtime"
+    assert ml_runtime_root(app, system="Darwin", env={}) == app / "ml-runtime"
+
+
+def test_bundle_env_exports_ml_runtime_dir_and_loads(tmp_path, monkeypatch):
+    from frameflow.ml_runtime import loader
+
+    root = manifest_tree(tmp_path)
+    app = tmp_path / "app"
+    app.mkdir()
+    monkeypatch.setenv("FRAMEFLOW_ML_RUNTIME_DIR", "")
+    monkeypatch.setattr(loader, "LOAD_RESULT", loader.LOAD_RESULT)
+    configure_bundle_environment(resources=root, app_data=app)
+    assert os.environ["FRAMEFLOW_ML_RUNTIME_DIR"] == str(app.resolve() / "ml-runtime")
+    assert loader.LOAD_RESULT.state == "not_needed"  # no runtime/ml in this tree

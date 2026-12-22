@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -95,5 +96,19 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
     default_models = (Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "app.frameflow.desktop/models") if platform.system() == "Windows" else app_root / "models"
     explicit_models = models_dir or os.environ.get("FRAMEFLOW_MODELS_DIR")
     effective_models = Path(explicit_models).resolve() if explicit_models else configured.resolve() if configured else default_models
-    os.environ.update({"FRAMEFLOW_RUNTIME_MECHANISM": mechanism, "FRAMEFLOW_FFMPEG_DIR": str(ffmpeg), "FRAMEFLOW_BUNDLED_TOOLS_DIR": str(tools), "FRAMEFLOW_APP_DATA": str(app_root), "FRAMEFLOW_MODELS_DIR": str(effective_models)})
+    ml_root = ml_runtime_root(app_root)
+    os.environ.update({"FRAMEFLOW_RUNTIME_MECHANISM": mechanism, "FRAMEFLOW_FFMPEG_DIR": str(ffmpeg), "FRAMEFLOW_BUNDLED_TOOLS_DIR": str(tools), "FRAMEFLOW_APP_DATA": str(app_root), "FRAMEFLOW_MODELS_DIR": str(effective_models), "FRAMEFLOW_ML_RUNTIME_DIR": str(ml_root)})
+    # Before any ML import: verifies the installed libraries and appends them to sys.path.
+    from frameflow.ml_runtime.loader import load_ml_runtime
+
+    load_ml_runtime(root / "runtime/ml", ml_root)
     return root
+
+
+def ml_runtime_root(app_root: Path, *, system: str | None = None, env: Mapping[str, str] | None = None) -> Path:
+    """Local (non-roaming) app data on Windows, like the default models folder."""
+    system = system or platform.system()
+    env = os.environ if env is None else env
+    if system == "Windows":
+        return Path(env.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "app.frameflow.desktop/ml-runtime"
+    return app_root / "ml-runtime"
