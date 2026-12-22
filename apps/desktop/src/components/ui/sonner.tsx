@@ -1,0 +1,65 @@
+import type * as React from "react"
+import {
+  CircleCheckIcon,
+  InfoIcon,
+  Loader2Icon,
+  OctagonXIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
+import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { useT } from "@/i18n"
+import { useTheme } from "@/lib/theme"
+
+// Sonner injects its own unlayered stylesheet, which beats every Tailwind layer; the stacking order
+// (above Radix overlays at z-100) and the tone colours therefore go in as inline style.
+const TONES = {
+  zIndex: 110,
+  "--normal-bg": "var(--surface)",
+  "--normal-text": "var(--text)",
+  "--normal-border": "var(--border)",
+  "--success-bg": "var(--ok-bg)",
+  "--success-text": "var(--ok)",
+  "--success-border": "var(--ok-border)",
+  "--error-bg": "var(--danger-bg)",
+  "--error-text": "var(--danger)",
+  "--error-border": "var(--danger-border)",
+  "--warning-bg": "var(--warn-bg)",
+  "--warning-text": "var(--warn)",
+  "--warning-border": "var(--warn-border)",
+  "--info-bg": "var(--info-bg)",
+  "--info-text": "var(--info)",
+  "--info-border": "var(--info-border)",
+  "--border-radius": "8px",
+} as React.CSSProperties
+
+function Toaster({ toastOptions, style, ...props }: ToasterProps) {
+  const t = useT()
+  // Sonner themes its own chrome (close button, loader) from this; the tone colours come from TONES.
+  const theme = useTheme((s) => s.choice)
+  // Sonner does not forward unknown props, so the data-slot marker sits on a layout-neutral wrapper.
+  return (
+    <div data-slot="toaster" className="contents">
+      <Sonner
+        theme={theme}
+        className="toaster group z-110"
+        position="bottom-right"
+        visibleToasts={4}
+        closeButton
+        richColors
+        containerAriaLabel={t("common.notifications")}
+        toastOptions={{ closeButtonAriaLabel: t("common.dismissNotification"), ...toastOptions }}
+        icons={{
+          success: <CircleCheckIcon className="size-4" />,
+          info: <InfoIcon className="size-4" />,
+          warning: <TriangleAlertIcon className="size-4" />,
+          error: <OctagonXIcon className="size-4" />,
+          loading: <Loader2Icon className="size-4 animate-spin" />,
+        }}
+        style={{ ...TONES, ...style }}
+        {...props}
+      />
+    </div>
+  )
+}
+
+export { Toaster }

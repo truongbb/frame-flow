@@ -63,7 +63,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/lib/ui/Modal.tsx",
   "src/lib/ui/Pagination.tsx",
   "src/lib/ui/WorkspaceIllustration.tsx",
-  "src/lib/ui/notifications.tsx",
 ];
 
 export default tseslint.config(
