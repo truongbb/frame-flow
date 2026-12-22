@@ -42,7 +42,7 @@ describe("sidebar submenu disclosure", () => {
     expect(nav.getByRole("link", { name: "AI Connections" })).toBeVisible();
     await app.user.click(nav.getByRole("link", { name: "About" }));
     expect(app.location()).toBe("/settings?section=about");
-    expect(nav.getByRole("link", { name: "About" })).toHaveClass("is-active");
+    expect(nav.getByRole("link", { name: "About" })).toHaveAttribute("aria-current", "page");
     await app.user.click(nav.getByRole("button", { name: "Collapse Settings menu" }));
     expect(nav.queryByRole("link", { name: "About" })).toBeNull();
     expect(app.location()).toBe("/settings?section=about");
