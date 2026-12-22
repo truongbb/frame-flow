@@ -1,0 +1,113 @@
+name: FrameFlow release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - os: macos-arm64
+            runner: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.11.28'
+          enable-cache: true
+
+      - name: Sync Python environment
+        shell: bash
+        run: uv sync --extra dev
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch pinned runtime inputs
+        shell: bash
+        run: uv run python packaging/scripts/fetch_pinned.py --target '${{ matrix.target }}' --with-python
+
+      - name: Build bundled Python runtime
+        shell: bash
+        run: uv run python packaging/scripts/build_runtime.py --target '${{ matrix.target }}'
+
+      - name: Build Windows portable package
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          pnpm --filter desktop tauri build --no-bundle --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -File -Include *.pyc,*.pyo -ErrorAction SilentlyContinue | Remove-Item -Force
+          uv run python packaging/scripts/verify_bundle.py --target x86_64-pc-windows-msvc --resources apps/desktop/src-tauri/resources --pins packaging/pins
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $appDir = (Resolve-Path apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release).Path
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -tzip -mx=0 release-assets/FrameFlow-${{ github.ref_name }}-windows-x64-portable.zip ($appDir + '\*') | Out-Host
+
+      - name: Build macOS DMG
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          pnpm --filter desktop tauri build --bundles dmg --target aarch64-apple-darwin --config src-tauri/tauri.bundle.conf.json
+          uv run python packaging/scripts/verify_bundle.py --target aarch64-apple-darwin --resources apps/desktop/src-tauri/resources --pins packaging/pins
+          mkdir -p release-assets
+          cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/
+
+      - name: Upload release asset
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.os }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum release-assets/* > release-assets/SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "FrameFlow $GITHUB_REF_NAME" \
+            --generate-notes

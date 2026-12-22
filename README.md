@@ -16,6 +16,7 @@
 - [Tính năng](#tính-năng)
 - [Quy trình sử dụng](#quy-trình-sử-dụng)
 - [Cài đặt bản build](#cài-đặt-bản-build)
+- [Các phiên bản phát hành](#các-phiên-bản-phát-hành)
 - [Kiến trúc](#kiến-trúc)
 - [Cấu trúc thư mục](#cấu-trúc-thư-mục)
 - [Phát triển](#phát-triển)
@@ -88,7 +89,22 @@ Nên cài model trước khi chạy lần đầu: **Settings → Models**. Nếu
 
 **macOS**: mở file `FrameFlow_<phiên bản>_aarch64.dmg`, kéo FrameFlow vào *Applications*. Vì bản build chưa ký số, lần đầu mở hãy **chuột phải → Open** (hoặc *System Settings → Privacy & Security → Open Anyway*) khi Gatekeeper hỏi.
 
-**Windows**: chạy bộ cài NSIS; khi SmartScreen cảnh báo, chọn *More info → Run anyway*.
+**Windows**: tải gói portable ZIP từ trang Releases, giải nén vào thư mục riêng rồi chạy `frameflow-desktop.exe`. Khi SmartScreen cảnh báo, chọn *More info → Run anyway*.
+
+## Các phiên bản phát hành
+
+Trang [GitHub Releases](https://github.com/truongbb/frame-flow/releases) là nơi theo dõi các version chính thức. Mỗi release chứa changelog tự sinh từ các commit và artifact theo hệ điều hành:
+
+- Windows 11 x64: gói portable ZIP.
+- macOS Apple Silicon: file DMG.
+- `SHA256SUMS.txt`: checksum để kiểm tra file tải về.
+
+Release mới được tạo khi đẩy tag theo dạng `vMAJOR.MINOR.PATCH`, ví dụ:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 Sau mỗi lần cài đặt hoặc khởi động lại engine, nên mở **Diagnostics** để kiểm tra runtime, FFmpeg, yt-dlp và thư mục model. Chi tiết vận hành xem [`docs/phase-1-operations.md`](docs/phase-1-operations.md).
 
