@@ -89,6 +89,39 @@ jobs:
           package_bytes=$(stat -f '%z' size-assets/*.dmg)
           printf '{"platform":"macos-arm64","runtime_bytes":%s,"package_bytes":%s}\n' "$runtime_bytes" "$package_bytes" > size-assets/size-report.json
 
+      - name: Install and smoke-test ML runtime (Windows)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $R = (Resolve-Path apps/desktop/src-tauri/resources).Path
+          foreach ($f in @("$R\runtime\manifest.json", "$R\runtime\ml\manifest.json")) { if (-not (Test-Path $f -PathType Leaf)) { throw "missing $f" } }
+          $env:FRAMEFLOW_RESOURCES = $R
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\ff-local"
+          $AppData = "$env:RUNNER_TEMP\ff-appdata"
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $AppData | Out-Null
+          $Py = "$R\runtime\python\python.exe"
+          & $Py -I -B -X utf8 -m frameflow ml-runtime install --app-data $AppData
+          if ($LASTEXITCODE -ne 0) { throw "ml-runtime install failed" }
+          $status = & $Py -I -B -X utf8 -m frameflow ml-runtime status --app-data $AppData
+          Write-Output $status
+          if ($LASTEXITCODE -ne 0 -or -not ($status -match '"state": "loaded"')) { throw "ML runtime did not load in a fresh process" }
+
+      - name: Install and smoke-test ML runtime (macOS)
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          R="$PWD/apps/desktop/src-tauri/resources"
+          test -f "$R/runtime/manifest.json" && test -f "$R/runtime/ml/manifest.json"
+          export FRAMEFLOW_RESOURCES="$R"
+          APP_DATA="$RUNNER_TEMP/ff-appdata"
+          mkdir -p "$APP_DATA"
+          PY="$R/runtime/python/bin/python3"
+          "$PY" -I -B -X utf8 -m frameflow ml-runtime install --app-data "$APP_DATA"
+          STATUS=$("$PY" -I -B -X utf8 -m frameflow ml-runtime status --app-data "$APP_DATA")
+          echo "$STATUS"
+          echo "$STATUS" | grep -q '"state": "loaded"'
+
       - name: Upload size comparison artifact
         uses: actions/upload-artifact@v6
         with:

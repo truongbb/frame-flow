@@ -67,6 +67,22 @@ jobs:
         shell: pwsh
         run: uv run python packaging/scripts/verify_bundle.py --target x86_64-pc-windows-msvc --resources apps/desktop/src-tauri/resources --pins packaging/pins
 
+      - name: Install and smoke-test ML runtime
+        shell: pwsh
+        run: |
+          $R = (Resolve-Path apps/desktop/src-tauri/resources).Path
+          foreach ($f in @("$R\runtime\manifest.json", "$R\runtime\ml\manifest.json")) { if (-not (Test-Path $f -PathType Leaf)) { throw "missing $f" } }
+          $env:FRAMEFLOW_RESOURCES = $R
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\ff-local"
+          $AppData = "$env:RUNNER_TEMP\ff-appdata"
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $AppData | Out-Null
+          $Py = "$R\runtime\python\python.exe"
+          & $Py -I -B -X utf8 -m frameflow ml-runtime install --app-data $AppData
+          if ($LASTEXITCODE -ne 0) { throw "ml-runtime install failed" }
+          $status = & $Py -I -B -X utf8 -m frameflow ml-runtime status --app-data $AppData
+          Write-Output $status
+          if ($LASTEXITCODE -ne 0 -or -not ($status -match '"state": "loaded"')) { throw "ML runtime did not load in a fresh process" }
+
       - name: Collect installer metadata
         shell: pwsh
         run: |
