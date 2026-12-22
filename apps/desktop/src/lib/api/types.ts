@@ -4,6 +4,8 @@ import type { components } from "./schema";
 type S = components["schemas"];
 
 export type HealthResponse = S["HealthResponse"];
+export type MlRuntimeView = S["MlRuntimeView"];
+export type MlRuntimeVerifyResult = S["MlRuntimeVerifyResult"];
 export type CapabilitiesResponse = S["CapabilitiesResponse"];
 export type Project = S["Project"];
 export type ProjectCreate = S["ProjectCreate"];

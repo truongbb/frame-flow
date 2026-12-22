@@ -1,6 +1,6 @@
 import type { ApiLike } from "@/lib/api/api-like";
 import type {
-  HealthResponse, JobAccepted, ModelInstallResponse, ModelState, ModelsResponse, ProviderCredentialPut, ProviderCredentialState,
+  HealthResponse, JobAccepted, MlRuntimeVerifyResult, MlRuntimeView, ModelInstallResponse, ModelState, ModelsResponse, ProviderCredentialPut, ProviderCredentialState,
   ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState,
 } from "@/lib/api/types";
 
@@ -14,6 +14,19 @@ export function listModels(api: ApiLike): Promise<ModelState[]> {
 export function installModel(api: ApiLike, modelId: string): Promise<ModelInstallResponse> {
   return api.post<ModelInstallResponse>(`/models/${enc(modelId)}/install`);
 }
+
+// Local processing libraries (ML runtime) installed after first launch.
+export function getMlRuntime(api: ApiLike): Promise<MlRuntimeView> {
+  return api.get<MlRuntimeView>("/runtime/ml");
+}
+export function installMlRuntime(api: ApiLike): Promise<MlRuntimeView> {
+  return api.post<MlRuntimeView>("/runtime/ml/install");
+}
+export function verifyMlRuntime(api: ApiLike): Promise<MlRuntimeVerifyResult> {
+  return api.post<MlRuntimeVerifyResult>("/runtime/ml/verify");
+}
+/** States in which the libraries must be (re)installed before local processing works. */
+export const ML_RUNTIME_NEEDS_INSTALL: readonly MlRuntimeView["state"][] = ["missing", "mismatch", "damaged"];
 
 // M4 provider settings. Stored keys are write-only: responses carry key_present, never the key.
 export function getProviderSettings(api: ApiLike): Promise<ProviderSettingsResponse> {

@@ -6,6 +6,7 @@ import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useModelInstallStore } from "@/features/settings/model-install-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
+import { useMlRuntimeSession } from "@/features/settings/ml-runtime-store";
 
 export function resetStores(): void {
   localStorage.setItem("frameflow.model-onboarding.v1", "seen");
@@ -13,6 +14,7 @@ export function resetStores(): void {
   useProjectStore.getState().clear();
   useSyncStore.getState().reset();
   useModelInstallStore.setState({ jobs: {} });
+  useMlRuntimeSession.setState({ jobId: null });
 }
 
 export const health = (): HealthResponse => ({

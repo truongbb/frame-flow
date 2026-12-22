@@ -11,6 +11,7 @@ import { installModel, listModels } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 import { useModelInstallStore } from "./model-install-store";
 import { JobProgress } from "@/lib/ui/JobProgress";
+import { MlRuntimeRow } from "./MlRuntimeRow";
 
 const AREAS: { area: ModelState["area"]; label: string; title: string }[] = [
   { area: "tts", label: "TTS", title: "Voice synthesis (TTS)" },
@@ -110,6 +111,7 @@ export function ModelsSection() {
     <p className="muted">Recognition, separation and voice models run on this computer. FrameFlow never downloads a model until you install it here.</p>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
+    <MlRuntimeRow />
     {res.data && models.length === 0 && <p className="muted">No models are available for this computer.</p>}
     {AREAS.map(({ area, label, title }) => {
       const group = models.filter((m) => m.area === area);
