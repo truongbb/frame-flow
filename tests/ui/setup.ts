@@ -21,6 +21,19 @@ if (typeof window.matchMedia === "undefined") {
   });
 }
 
+// Radix (select, slider, popper content) needs these browser APIs that jsdom lacks.
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+}
+if (!Element.prototype.hasPointerCapture) Element.prototype.hasPointerCapture = () => false;
+if (!Element.prototype.setPointerCapture) Element.prototype.setPointerCapture = () => {};
+if (!Element.prototype.releasePointerCapture) Element.prototype.releasePointerCapture = () => {};
+if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
+
 // The default test locale is en, so existing English assertions keep passing.
 beforeEach(() => setActiveLocale("en"));
 
