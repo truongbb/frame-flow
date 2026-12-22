@@ -2,6 +2,8 @@ name: Compare minimal app sizes
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/windows-installer-build]
 
 permissions:
   contents: read
