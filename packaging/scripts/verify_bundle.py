@@ -19,7 +19,13 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
-from build_runtime import RUNTIME_MANIFEST_SCHEMA_VERSION, BuildConfig, runtime_manifest
+from build_runtime import (
+    RUNTIME_MANIFEST_SCHEMA_VERSION,
+    BuildConfig,
+    check_requirements_hashed,
+    runtime_manifest,
+)
+from ml_lock import ML_MANIFEST_SCHEMA_VERSION, lock_id
 from pins import TARGETS, PinsInvalid, load_pins
 
 WINDOWS_MAX_REL_PATH = 160
@@ -63,6 +69,35 @@ def _checked_manifest(resources: Path, target: str) -> dict:
     if not executable.is_relative_to(resources.resolve()):
         raise ValueError("runtime manifest executable escapes resources")
     return manifest
+
+
+def _verify_ml_bundle(resources: Path, target: str) -> list[str]:
+    """runtime/ml/ is optional (full builds bundle the libraries); when present it must agree."""
+    ml = resources / "runtime/ml"
+    manifest_path = ml / "manifest.json"
+    if not manifest_path.exists():
+        return []
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        lock_text = (ml / manifest["lock_file"]).read_text(encoding="utf-8")
+        wheels = dict(manifest["wheels"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"runtime/ml/manifest.json: {exc}"]
+    problems: list[str] = []
+    if manifest.get("schema_version") != ML_MANIFEST_SCHEMA_VERSION:
+        problems.append("runtime/ml/manifest.json: unsupported schema_version")
+    if manifest.get("target") != target:
+        problems.append("runtime/ml/manifest.json: target mismatch")
+    problems.extend(f"runtime/ml/{manifest['lock_file']}: unhashed {r}" for r in check_requirements_hashed(lock_text))
+    for name, digest in wheels.items():
+        wheel = ml / "wheels" / name
+        if not wheel.is_file():
+            problems.append(f"runtime/ml/wheels/{name}: missing")
+        elif _sha(wheel) != digest:
+            problems.append(f"runtime/ml/wheels/{name}: sha256 mismatch")
+    if manifest.get("lock_id") != lock_id(lock_text, wheels):
+        problems.append("runtime/ml/manifest.json: lock_id does not match the lock and wheels")
+    return problems
 
 
 def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
@@ -115,6 +150,7 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
                 problems.append(f"{record_path.relative_to(resources)}: metadata disagrees with pins")
         except (OSError, ValueError):
             problems.append(f"{record_path.relative_to(resources)}: missing or invalid")
+    problems.extend(_verify_ml_bundle(resources, target))
     notices = resources / "THIRD_PARTY_NOTICES.txt"
     if not notices.is_file():
         problems.append("THIRD_PARTY_NOTICES.txt: missing")

@@ -116,3 +116,43 @@ def test_main_passes_an_absolute_resources_path_to_smoke_launch(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     verify_bundle.main(["--target", "aarch64-apple-darwin", "--resources", "resources", "--pins", "pins"])
     assert seen["resources"].is_absolute() and seen["resources"] == (tmp_path / "resources").resolve()
+
+
+def add_ml_bundle(resources: Path, target: str) -> Path:
+    from ml_lock import ml_manifest
+
+    ml = resources / "runtime/ml"
+    (ml / "wheels").mkdir(parents=True)
+    wheel = ml / "wheels/encodec-0.1.1-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    lock = "torch==2.15.0 \\\n    --hash=sha256:" + "b" * 64 + "\n"
+    (ml / "requirements.lock.txt").write_text(lock)
+    wheels = {wheel.name: hashlib.sha256(b"wheel").hexdigest()}
+    manifest = ml_manifest(target=target, lock_text=lock, wheels=wheels, download_bytes=5)
+    (ml / "manifest.json").write_text(json.dumps(manifest))
+    return ml
+
+
+def test_verify_accepts_a_consistent_ml_bundle(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    add_ml_bundle(resources, "aarch64-apple-darwin")
+    assert verify_resources(resources, "aarch64-apple-darwin", pins) == []
+
+
+def test_verify_rejects_tampered_ml_wheel_and_unhashed_lock(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    ml = add_ml_bundle(resources, "aarch64-apple-darwin")
+    (ml / "wheels/encodec-0.1.1-py3-none-any.whl").write_bytes(b"tampered")
+    problems = verify_resources(resources, "aarch64-apple-darwin", pins)
+    assert "runtime/ml/wheels/encodec-0.1.1-py3-none-any.whl: sha256 mismatch" in problems
+    assert "runtime/ml/manifest.json: lock_id does not match the lock and wheels" not in problems
+    (ml / "requirements.lock.txt").write_text("torch==2.15.0\n")
+    problems = verify_resources(resources, "aarch64-apple-darwin", pins)
+    assert "runtime/ml/requirements.lock.txt: unhashed torch==2.15.0" in problems
+    assert "runtime/ml/manifest.json: lock_id does not match the lock and wheels" in problems
+
+
+def test_verify_rejects_ml_manifest_for_another_target(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    add_ml_bundle(resources, "x86_64-pc-windows-msvc")
+    assert "runtime/ml/manifest.json: target mismatch" in verify_resources(resources, "aarch64-apple-darwin", pins)

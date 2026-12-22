@@ -149,8 +149,12 @@ def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monke
             executable.parent.mkdir(parents=True)
             executable.write_text("fake frozen executable")
     monkeypatch.setattr(module, "_run", run)
+    ml_calls = []
+    monkeypatch.setattr(module, "stage_ml_bundle", lambda **kw: ml_calls.append(kw))
     manifest = module.build_runtime(cfg(mechanism), "aarch64-apple-darwin", repo_root=repo, resources_dir=resources, build_dir=repo / "build")
     assert json.loads(manifest.read_text())["mechanism"] == mechanism
+    # Minimal pbs-uv builds ship the ML lock; PyInstaller cannot carry the ML set at all.
+    assert [c["base_requirements"] for c in ml_calls] == (["fastapi==1 --hash=sha256:" + "a" * 64] if mechanism == "pbs-uv" else [])
     assert any("--require-hashes" in command for command in commands)
     assert any("--no-deps" in command and any(str(value).endswith(".whl") for value in command) for command in commands)
     assert "FFmpeg" in (resources / "THIRD_PARTY_NOTICES.txt").read_text()
@@ -210,3 +214,68 @@ def test_local_voice_extra_overrides_unused_upstream_dependencies():
     lock = (root / "uv.lock").read_text(encoding="utf-8")
     for name in removed:
         assert f'[[package]]\nname = "{name}"' not in lock
+
+
+def test_stage_ml_bundle_writes_lock_wheels_and_manifest(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    import build_runtime as module
+
+    a, b = "a" * 64, "b" * 64
+    repo, resources, build = tmp_path / "repo", tmp_path / "repo/resources", tmp_path / "repo/build"
+    repo.mkdir()
+    sdists = {
+        name: (f"https://x/{name}-{version}.tar.gz", hashlib.sha256(name.encode()).hexdigest())
+        for name, version in module.SOURCE_BUILD_PACKAGES.items()
+    }
+    (repo / "uv.lock").write_text(
+        "".join(
+            f'[[package]]\nname = "{name}"\nversion = "{module.SOURCE_BUILD_PACKAGES[name]}"\n'
+            f'sdist = {{ url = "{url}", hash = "sha256:{digest}", size = 1 }}\n'
+            for name, (url, digest) in sdists.items()
+        )
+        + '[[package]]\nname = "torch"\nversion = "2.15.0"\nwheels = [\n'
+        + '    { url = "https://x/torch-2.15.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:' + b + '", size = 1000 },\n]\n'
+    )
+    base = f"fastapi==1 \\\n    --hash=sha256:{a}\n"
+    full = base + f"torch==2.15.0 \\\n    --hash=sha256:{b}\n" + "".join(
+        f"{name}=={version} \\\n    --hash=sha256:{sdists[name][1]}\n"
+        for name, version in module.SOURCE_BUILD_PACKAGES.items()
+    )
+    commands, downloads = [], []
+
+    def run(args, repo_root, *, env=None):
+        commands.append(args)
+        if args[:2] == ["uv", "export"]:
+            Path(args[args.index("-o") + 1]).write_text(full)
+        elif args[:2] == ["uv", "build"]:
+            out = Path(args[args.index("--out-dir") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            stem = Path(args[-1]).name.removesuffix(".tar.gz")
+            (out / f"{stem}-py3-none-any.whl").write_bytes(stem.encode())
+
+    def download(url, sha, dest, **kw):
+        downloads.append((url, sha))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"sdist")
+        return dest
+
+    monkeypatch.setattr(module, "_run", run)
+    monkeypatch.setattr(module, "download_verified", download)
+    manifest_path = module.stage_ml_bundle(
+        repo_root=repo, resources_dir=resources, build_dir=build,
+        target="aarch64-apple-darwin", base_requirements=base,
+    )
+    ml = resources / "runtime/ml"
+    manifest = json.loads(manifest_path.read_text())
+    lock = (ml / "requirements.lock.txt").read_text()
+    assert manifest_path == ml / "manifest.json"
+    assert "torch==2.15.0" in lock and "fastapi" not in lock and "encodec" not in lock
+    assert sorted(manifest["wheels"]) == sorted(p.name for p in (ml / "wheels").glob("*.whl")) and len(manifest["wheels"]) == 2
+    assert all(hashlib.sha256((ml / "wheels" / n).read_bytes()).hexdigest() == h for n, h in manifest["wheels"].items())
+    assert manifest["download_bytes"] == 1000 + sum((ml / "wheels" / n).stat().st_size for n in manifest["wheels"])
+    assert sorted(downloads) == sorted(sdists.values())
+    export = next(c for c in commands if c[:2] == ["uv", "export"])
+    assert [export[i + 1] for i, v in enumerate(export) if v == "--extra"] == ["ocr", "asr", "separation", "tts-local"]
+    assert all("--build-constraints" in c for c in commands if c[:2] == ["uv", "build"])

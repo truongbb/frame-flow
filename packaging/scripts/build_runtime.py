@@ -16,8 +16,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
+from ml_lock import (
+    ML_EXTRAS,
+    download_estimate,
+    ml_manifest,
+    sdist_for,
+    split_ml_requirements,
+    wheel_sizes,
+)
 from notices import BinaryNotice, collect_package_notices, render_notices
-from pins import TARGETS, load_pins, stage_artifact
+from pins import TARGETS, download_verified, load_pins, sha256_file, stage_artifact
 
 Mechanism = Literal["pyinstaller", "pbs-uv"]
 RUNTIME_MANIFEST_SCHEMA_VERSION = 1
@@ -205,6 +213,79 @@ def verify_wheel_resources(wheel: Path, repo_root: Path) -> None:
             raise ValueError(f"Wheel missing package resources: {sorted(missing)}")
 
 
+def stage_ml_bundle(
+    *, repo_root: Path, resources_dir: Path, build_dir: Path, target: str, base_requirements: str
+) -> Path:
+    """Write resources/runtime/ml/: the hash-pinned ML lock, pre-built sdist wheels, manifest.
+
+    Minimal builds ship without the ML libraries; the app installs this exact set on first
+    launch. Source-only packages are built here so the user's machine never compiles.
+    """
+    build_dir.mkdir(parents=True, exist_ok=True)
+    full = build_dir / "requirements.full.lock.txt"
+    _run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--no-dev",
+            "--no-emit-project",
+            *[arg for extra in ML_EXTRAS for arg in ("--extra", extra)],
+            "--format",
+            "requirements-txt",
+            "-o",
+            str(full),
+        ],
+        repo_root,
+    )
+    lock_text = split_ml_requirements(
+        base_requirements,
+        full.read_text(encoding="utf-8"),
+        exclude=SOURCE_BUILD_PACKAGES,
+        target=target,
+    )
+    ml_dir = resources_dir / "runtime/ml"
+    wheels_dir = ml_dir / "wheels"
+    shutil.rmtree(ml_dir, ignore_errors=True)
+    wheels_dir.mkdir(parents=True)
+    uv_lock = (repo_root / "uv.lock").read_text(encoding="utf-8")
+    constraints = build_dir / "source-build-constraints.txt"
+    constraints.write_text(SOURCE_BUILD_CONSTRAINTS, encoding="utf-8")
+    for name, version in SOURCE_BUILD_PACKAGES.items():
+        url, digest = sdist_for(uv_lock, name, version)
+        sdist = download_verified(url, digest, build_dir / "sdist" / url.rsplit("/", 1)[-1])
+        _run(
+            [
+                "uv",
+                "build",
+                "--wheel",
+                "--build-constraints",
+                str(constraints),
+                "--out-dir",
+                str(wheels_dir),
+                str(sdist),
+            ],
+            repo_root,
+        )
+    wheels = {p.name: sha256_file(p) for p in sorted(wheels_dir.glob("*.whl"))}
+    if len(wheels) != len(SOURCE_BUILD_PACKAGES):
+        raise ValueError(f"Expected {len(SOURCE_BUILD_PACKAGES)} pre-built ML wheels, got {sorted(wheels)}")
+    (ml_dir / "requirements.lock.txt").write_text(lock_text, encoding="utf-8")
+    download = download_estimate(lock_text, wheel_sizes(uv_lock, target)) + sum(
+        (wheels_dir / n).stat().st_size for n in wheels
+    )
+    manifest = ml_dir / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            ml_manifest(target=target, lock_text=lock_text, wheels=wheels, download_bytes=download),
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
 def build_runtime(
     config: BuildConfig, target: str, *, repo_root: Path, resources_dir: Path, build_dir: Path
 ) -> Path:
@@ -338,6 +419,14 @@ def build_runtime(
         ],
         repo_root,
     )
+    if config.mechanism == "pbs-uv" and not set(ML_EXTRAS) <= set(config.extras):
+        stage_ml_bundle(
+            repo_root=repo_root,
+            resources_dir=resources_dir,
+            build_dir=build_dir,
+            target=target,
+            base_requirements=requirements_text,
+        )
     packages = collect_package_notices(python)
     if config.mechanism == "pyinstaller":
         env = dict(os.environ, FRAMEFLOW_BUILD_EXTRAS=json.dumps(config.extras))
