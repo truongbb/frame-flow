@@ -4,7 +4,7 @@ Phase 1 is an unsigned personal build. Record the exact commit, platform and pac
 
 ## Install and uninstall
 
-On macOS open the DMG and move FrameFlow to Applications. For a personal unsigned build use Finder's Open action when Gatekeeper asks; record the prompt in the acceptance evidence. On Windows run the NSIS installer and record the SmartScreen choice. Uninstall from Applications or Windows Installed apps after quitting FrameFlow; retain the app-data folder only if you need projects, logs or credentials.
+On macOS open the DMG and move FrameFlow to Applications. For a personal unsigned build use Finder's Open action when Gatekeeper asks; record the prompt in the acceptance evidence. On Windows extract the portable ZIP into its own folder, run `frameflow-desktop.exe` and record the SmartScreen choice. Uninstall from Applications or Windows Installed apps after quitting FrameFlow; retain the app-data folder only if you need projects, logs or credentials.
 
 ## Data locations
 
@@ -37,6 +37,15 @@ Exit 0 with `updated: true` means every ready artifact was present and verified.
 ## Models folder
 
 Choose a writable folder outside the app bundle in Diagnostics. Install the selected model from Settings and confirm files appear in that folder. Choosing a file or an app-bundle path is rejected and leaves the previous setting unchanged. Returning to the default path requires reinstalling or moving models before extraction.
+
+## Local processing libraries
+
+Release builds are minimal: they do not contain the OCR, speech recognition, separation and F5-TTS Python libraries. On first launch the "Prepare local processing" dialog lists them (about 500 MB download) and installs them only after **Install**; **Later** asks again on the next launch. Settings → Models shows the same row with Install, Reinstall, Restart engine and Verify files.
+
+- Location: `~/Library/Application Support/app.frameflow.desktop/ml-runtime/` on macOS, `%LOCALAPPDATA%\app.frameflow.desktop\ml-runtime\` on Windows (it does not follow the models folder).
+- Each install is a new folder under `generations/`; `active.json` names the one in use. Files are downloaded from PyPI with the hashes pinned in the app (`runtime/ml/requirements.lock.txt`), checked by importing them in a separate process, and listed in `inventory.json`. The engine restarts after an install; until then the row says "restart the engine to finish".
+- At every start the engine checks the inventory (file sizes and unexpected native or `.pth` files). A mismatch marks the libraries damaged and they are not loaded; **Verify files** re-hashes every file.
+- To reset, quit FrameFlow and delete the `ml-runtime` folder; the dialog appears on the next launch. Support CLI: `"${CLI[@]}" ml-runtime status` and `"${CLI[@]}" ml-runtime install --app-data "$AD"`.
 
 ## Backup and recovery
 
