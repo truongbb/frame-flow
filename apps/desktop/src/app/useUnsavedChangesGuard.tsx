@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useBlocker } from "react-router";
+import { useNative } from "@/app/providers";
+import { ConfirmLeaveDialog } from "@/components/app/ConfirmLeaveDialog";
+
+export interface UnsavedChangesGuardOptions {
+  dirty: boolean;
+  save(): Promise<void>;
+  discard(): void;
+}
+
+/**
+ * Guards unsaved drafts against leaving the page (a pathname change; search/hash-only changes such
+ * as `?panel=` never block) and against closing the window. Render the returned `dialog`.
+ *
+ * Window close: clean → the close goes through (Tauri's wrapper destroys the window). Dirty → the
+ * close is prevented and the dialog asks; "close" choices end with `native.destroyWindow()`, which
+ * does not emit another close-requested event, so no re-entry guard is needed.
+ * If `save()` rejects, the dialog closes and the user stays (the page shows its own error).
+ */
+export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesGuardOptions): { dialog: ReactNode } {
+  const native = useNative();
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const [closeAsked, setCloseAsked] = useState(false);
+  // Which wording the dialog last opened with; kept after it closes so the text does not flip during the exit animation.
+  const [lastIntent, setLastIntent] = useState<"leave" | "close">("leave");
+  const [saving, setSaving] = useState(false);
+  const dirtyRef = useRef(dirty);
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void native.onCloseRequested((event) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      setCloseAsked(true);
+      setLastIntent("close");
+    }).then((off) => {
+      if (disposed) off();
+      else unlisten = off;
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }, [native]);
+
+  const leaving = blocker.state === "blocked";
+  const open = leaving || closeAsked;
+  const intent = leaving ? "leave" : lastIntent;
+
+  const finish = async () => {
+    if (leaving) { setLastIntent("leave"); blocker.proceed?.(); }
+    else { setCloseAsked(false); await native.destroyWindow(); }
+  };
+  const stay = () => {
+    if (leaving) { setLastIntent("leave"); blocker.reset?.(); }
+    setCloseAsked(false);
+  };
+  const onSaveAndLeave = async () => {
+    setSaving(true);
+    try {
+      await save();
+    } catch {
+      setSaving(false);
+      stay();
+      return;
+    }
+    setSaving(false);
+    await finish();
+  };
+  const onDiscard = () => { discard(); void finish(); };
+
+  const dialog = (
+    <ConfirmLeaveDialog
+      open={open}
+      saving={saving}
+      intent={intent}
+      onSaveAndLeave={() => { void onSaveAndLeave(); }}
+      onDiscard={onDiscard}
+      onStay={stay}
+    />
+  );
+  return { dialog };
+}

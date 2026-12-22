@@ -42,6 +42,8 @@ function native(): NativeBridge {
     pickVideoFiles: async () => [],
     revealInFolder: async () => undefined,
     requestMediaUrl: async (_project, artifact) => `asset://${artifact}`,
+    onCloseRequested: async () => () => undefined,
+    destroyWindow: async () => undefined,
   };
 }
 
