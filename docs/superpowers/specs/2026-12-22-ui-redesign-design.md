@@ -416,7 +416,8 @@ are rebuilt on the components and i18n. Their layout stays the same, but they ad
   real app.
 - Delete each legacy CSS file once nothing imports it: `ui.css`, `app.css`, `compact-shell.css`,
   `workspace-settings.css`, `video-setup.css`, `editor-inspectors.css`, `ai-run.css`,
-  `workspace-repair.css`, `extraction-logs.css`. `theme.css` folds into the Tailwind theme file.
+  `workspace-repair.css`, `extraction-logs.css`, `library-repair.css`, `styles.css`. `theme.css`
+  folds into the Tailwind theme file.
 
 ## Phasing (each phase shippable, app always works)
 
@@ -438,8 +439,8 @@ are rebuilt on the components and i18n. Their layout stays the same, but they ad
 
 ## Testing
 
-- The existing UI tests are updated rather than deleted. They query by role and translated name
-  in the default locale (`vi`). A test helper renders with a chosen locale.
+- The existing UI tests are updated rather than deleted. They query by role and translated name.
+  The default test locale is `en`; a test helper renders with a chosen locale.
 - New tests:
   - i18n key parity;
   - no literal strings (lint);
