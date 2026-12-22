@@ -4,13 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "node scripts/copy-jassub.mjs",
-    "prebuild": "node scripts/copy-jassub.mjs",
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/check-dist-jassub.mjs",
     "tauri": "tauri",
     "api:types": "uv run --project ../.. python -m frameflow.api.export_openapi src/lib/api/openapi.json && openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts"
   },

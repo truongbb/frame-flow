@@ -2,7 +2,6 @@
 __pycache__/
 node_modules/
 dist/
-apps/desktop/public/jassub/
 apps/desktop/src-tauri/target/
 work/
 .superpowers/
