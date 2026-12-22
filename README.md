@@ -255,7 +255,7 @@ docs/                    Design, plans, feasibility results, operations, release
 | Tool | Version |
 |---|---|
 | Python | 3.12, managed with [`uv`](https://docs.astral.sh/uv/) |
-| Node.js | 26.x (`engines` in `package.json`) |
+| Node.js | 24.x (`engines` in `package.json`, `.node-version`) |
 | pnpm | 11.25.0 (`packageManager`; available through `corepack`) |
 | Rust | 1.99.0 (`rust-toolchain.toml`) |
 | FFmpeg | on `PATH`, for media tests in development |
