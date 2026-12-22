@@ -73,7 +73,7 @@ describe("source workspace navigation", () => {
       return original.call(this, key, value);
     });
     try {
-      await app.user.click(screen.getByRole("link", { name: "Projects" }));
+      await app.user.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Workspace" }));
       expect(await screen.findByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
       expect(app.location()).toBe("/");
       await waitFor(() => expect(screen.queryByRole("grid", { name: "Subtitles" })).toBeNull());

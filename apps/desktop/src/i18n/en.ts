@@ -66,6 +66,14 @@ export const en = {
     themeLight: "Light",
     themeDark: "Dark",
     liveUpdates: "Live updates: {status}",
+    sync: {
+      live: "Live",
+      syncing: "Syncing…",
+      connecting: "Connecting…",
+      reconnecting: "Reconnecting…",
+      error: "Live updates stopped",
+      stopped: "Offline",
+    },
     engine: {
       connected: "Local engine connected",
       starting: "Starting local engine",

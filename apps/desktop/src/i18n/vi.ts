@@ -67,6 +67,14 @@ export const vi = {
     themeLight: "Sáng",
     themeDark: "Tối",
     liveUpdates: "Cập nhật trực tiếp: {status}",
+    sync: {
+      live: "Trực tiếp",
+      syncing: "Đang đồng bộ…",
+      connecting: "Đang kết nối…",
+      reconnecting: "Đang kết nối lại…",
+      error: "Đã dừng cập nhật trực tiếp",
+      stopped: "Ngoại tuyến",
+    },
     engine: {
       connected: "Đã kết nối engine cục bộ",
       starting: "Đang khởi động engine cục bộ",
