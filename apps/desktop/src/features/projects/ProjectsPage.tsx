@@ -13,7 +13,6 @@ import { CreateProjectDialog } from "./CreateProjectDialog";
 import { DeleteWorkspaceButton } from "./DeleteWorkspaceButton";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
-import "@/app/workspace-settings.css";
 
 function ProjectRows({ projects, label, onDeleted }: { projects: Project[]; label: string; onDeleted(id: string): void }) {
   return <ul className="project-card-grid" aria-label={label}>

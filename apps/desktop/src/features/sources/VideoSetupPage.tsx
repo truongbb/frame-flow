@@ -26,8 +26,6 @@ import {
   draftFromServer, newId, presetFromDraft, sameDraft, setSubtitleCover, setupErrors, setupPayload, subtitleCover,
   type SetupBox, type SetupBoxKind, type SetupDraft,
 } from "./video-setup-model";
-import "./video-setup.css";
-import "./workspace-repair.css";
 import { notify } from "@/lib/ui/notifications";
 import { JobActions } from "@/features/jobs/JobActions";
 import { useJob, useSyncOptional } from "@/features/jobs/sync-context";

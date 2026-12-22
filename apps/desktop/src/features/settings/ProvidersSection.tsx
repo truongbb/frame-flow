@@ -9,7 +9,6 @@ import { deleteProviderKey, getProviderSettings, putProviderKey, putProviderSett
 import { emptyProviderRow, rowsFromResponse, serverRowErrors, toProviderSettingsPut, validateProviderRows, type ProviderRow } from "./provider-form";
 import { Link } from "react-router";
 import { notify } from "@/lib/ui/notifications";
-import "@/app/workspace-settings.css";
 
 /** The API has no currency field: amounts are shown in the literal "configured monetary unit". */
 const MONEY = "configured monetary unit";

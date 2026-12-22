@@ -8,7 +8,6 @@ import { toApiError, useResource } from "@/lib/use-resource";
 import { listAIConnections, type AIConnection } from "@/features/ai/ai-api";
 import { getVoiceEngines, getWorkflowSettings, putWorkflowSettings, type VoiceEngineStatus } from "./api";
 import { WORKFLOW_MODES } from "./workflow-modes";
-import "@/app/workspace-settings.css";
 
 type VoiceEngine = WorkflowSettings["voice_engine"];
 const VOICE_ENGINE_OPTIONS: { value: VoiceEngine; label: string }[] = [

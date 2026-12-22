@@ -6,7 +6,6 @@ import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { jobKindLabel, jobStateLabel } from "@/features/jobs/states";
 import { getSourceLogs } from "./api";
-import "./extraction-logs.css";
 
 function time(value: string | null) {
   if (!value) return "—";

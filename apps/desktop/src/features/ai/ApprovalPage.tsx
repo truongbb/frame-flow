@@ -9,7 +9,6 @@ import { toApiError, useResource } from "@/lib/use-resource";
 import { getSource } from "@/features/sources/api";
 import { useJob } from "@/features/jobs/sync-context";
 import { continueAIRun, getAIRunSummary, listAIRuns, renderFinal } from "./ai-api";
-import "./ai-run.css";
 
 const entryText = (entry: Record<string, unknown>) =>
   Object.values(entry).filter((v) => v !== null && v !== "").map((v) => typeof v === "object" ? JSON.stringify(v) : String(v)).join(" — ");

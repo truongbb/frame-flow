@@ -29,7 +29,6 @@ import { SETUP_STATUS_LABEL } from "./video-setup-model";
 import { aiRunActive, pipelineStages, STAGE_TONE, type StageKey } from "./pipeline-stages";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
-import "./library-repair.css";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
 
 const SETUP_TONE: Record<string, Tone> = {

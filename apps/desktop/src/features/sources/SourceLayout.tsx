@@ -7,7 +7,6 @@ import { paths } from "@/app/paths";
 import { Icon } from "@/lib/ui/Icon";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { getSource } from "./api";
-import "./workspace-repair.css";
 import { BreadcrumbSlot, NavigationSlot } from "@/lib/ui/navigation-slot";
 import { getBatch } from "@/features/jobs/api";
 

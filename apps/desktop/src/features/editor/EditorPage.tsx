@@ -21,8 +21,6 @@ import { SubtitleInspector } from "./SubtitleInspector";
 import { OverlayInspector } from "./OverlayInspector";
 import { AudioInspector } from "./AudioInspector";
 import { ApproximationNotice } from "./ApproximationNotice";
-import "@/features/sources/workspace-repair.css";
-import "./editor-inspectors.css";
 import { notify } from "@/lib/ui/notifications";
 import { generateAllVoices } from "./actions";
 import { JobProgress } from "@/lib/ui/JobProgress";
