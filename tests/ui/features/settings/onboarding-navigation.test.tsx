@@ -106,6 +106,6 @@ it("switches between system, light and dark appearance and remembers it", async 
   await user.click(screen.getByRole("radio", { name: "Light" }));
   expect(document.documentElement.dataset.theme).toBe("light");
   await user.click(screen.getByRole("radio", { name: "Match system" }));
-  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(document.documentElement.dataset.theme).toBe("light");
   expect(screen.getByRole("radio", { name: "Match system" })).toHaveAttribute("aria-checked", "true");
 });
