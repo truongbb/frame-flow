@@ -238,9 +238,9 @@ def build_runtime(
     pins = load_pins(
         repo_root / "packaging/pins",
         target,
-        names=("ffmpeg", "yt-dlp", "python-runtime")
+        names=("ffmpeg", "yt-dlp", "uv", "python-runtime")
         if config.mechanism == "pbs-uv"
-        else ("ffmpeg", "yt-dlp"),
+        else ("ffmpeg", "yt-dlp", "uv"),
     )
     pyinstaller_reqs = repo_root / "packaging/pyinstaller/requirements-pyinstaller.txt"
     if config.mechanism == "pyinstaller" and check_requirements_hashed(

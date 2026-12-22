@@ -22,6 +22,9 @@ def good_tree(tmp_path: Path, target: str):
         for p in (ff, fp, yt): p.write_bytes(p.name.encode())
     (pins / "ffmpeg.json").write_text(json.dumps({"name":"ffmpeg","version":"1","license":"GPL","source_url":"https://example/ff","targets":{target:{"url":"https://example/ff","sha256":"a"*64,"kind":"archive","files":[{"dest":f"ffmpeg/ffmpeg{ext}","archive_member":"x","sha256":digest(ff)},{"dest":f"ffmpeg/ffprobe{ext}","archive_member":"y","sha256":digest(fp)}]}}}))
     (pins / "yt-dlp.json").write_text(json.dumps({"name":"yt-dlp","version":"1","license":"Unlicense","source_url":"https://example/yt","targets":{target:{"url":"https://example/yt","sha256":"a"*64,"kind":"file","files":[{"dest":f"tools/yt-dlp{ext if ext else '_macos'}","sha256":digest(yt)}]}}}))
+    uv = resources / f"tools/uv{ext}"
+    uv.write_bytes(b"uv")
+    (pins / "uv.json").write_text(json.dumps({"name":"uv","version":"1","license":"MIT OR Apache-2.0","source_url":"https://example/uv","targets":{target:{"url":"https://example/uv","sha256":"a"*64,"kind":"archive","files":[{"dest":f"tools/uv{ext}","archive_member":"uv","sha256":digest(uv)}]}}}))
     config=BuildConfig("pbs-uv","Packaging mechanism: pbs-uv",(),{target:TargetConfig()})
     python = resources / ("runtime/python/python.exe" if target.startswith("x86") else "runtime/python/bin/python3")
     python.parent.mkdir(parents=True)
@@ -40,6 +43,12 @@ def test_verify_good_tree_and_hash_mismatch(tmp_path):
     assert verify_resources(resources,"aarch64-apple-darwin",pins) == []
     (resources/"ffmpeg/ffmpeg").write_bytes(b"tampered")
     assert any("ffmpeg/ffmpeg" in p and "sha256" in p for p in verify_resources(resources,"aarch64-apple-darwin",pins))
+
+
+def test_verify_reports_missing_uv(tmp_path):
+    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+    (resources / "tools/uv").unlink()
+    assert "tools/uv: missing" in verify_resources(resources, "aarch64-apple-darwin", pins)
 
 
 def test_scrubbed_env_drops_python_path(tmp_path):

@@ -1,0 +1,35 @@
+{
+  "_status": "Pinned 2026-12-22: archive hashes match the release's .sha256 files; member hashes computed from the extracted binaries. Same version as CI (astral-sh/setup-uv).",
+  "name": "uv",
+  "version": "0.11.28",
+  "license": "MIT OR Apache-2.0",
+  "source_url": "https://github.com/astral-sh/uv/releases/tag/0.11.28",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.11.28/uv-aarch64-apple-darwin.tar.gz",
+      "sha256": "33540eb7c883ab857eff79bd5ac2aa31fe27b595abecb4a9c003a2c998447232",
+      "kind": "archive",
+      "files": [
+        {
+          "dest": "tools/uv",
+          "archive_member": "uv-aarch64-apple-darwin/uv",
+          "sha256": "0e71bad1f36bc9762cdecef1932f68ea3db541e45495c60dd474e1c860e21edf"
+        }
+      ],
+      "notice_members": []
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/astral-sh/uv/releases/download/0.11.28/uv-x86_64-pc-windows-msvc.zip",
+      "sha256": "0a23463216d09c6a72ff80ef5dc5a795f07dc1575cb84d24596c2f124a441b7b",
+      "kind": "archive",
+      "files": [
+        {
+          "dest": "tools/uv.exe",
+          "archive_member": "uv.exe",
+          "sha256": "533fe4044bc50b05ac89f4d07925597fdb5285369724e8986ecab356818f09ee"
+        }
+      ],
+      "notice_members": []
+    }
+  }
+}

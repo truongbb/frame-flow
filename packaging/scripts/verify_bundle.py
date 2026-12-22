@@ -88,7 +88,7 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
         problems.append(f"runtime/manifest.json: {exc}")
     try:
         mechanism = manifest.get("mechanism")
-        names = ("ffmpeg", "yt-dlp", "python-runtime") if mechanism == "pbs-uv" else ("ffmpeg", "yt-dlp")
+        names = ("ffmpeg", "yt-dlp", "uv", "python-runtime") if mechanism == "pbs-uv" else ("ffmpeg", "yt-dlp", "uv")
         pins = load_pins(pins_dir, target, names=names)
     except (PinsInvalid, OSError, ValueError) as exc:
         return [*problems, f"pins: {exc}"]

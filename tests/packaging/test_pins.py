@@ -525,6 +525,40 @@ def _synthetic_pins(tmp_path: Path) -> tuple[Path, dict[str, bytes]]:
     return pins, blobs
 
 
+def _add_uv_pin(pins: Path, blobs: dict[str, bytes]) -> None:
+    """Synthetic uv release archive, laid out like the upstream macOS tarball."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("uv-aarch64-apple-darwin/uv")
+        info.size = len(b"uv-bytes")
+        tar.addfile(info, io.BytesIO(b"uv-bytes"))
+    blobs["https://example.invalid/uv.tar.gz"] = buf.getvalue()
+    (pins / "uv.json").write_text(
+        json.dumps(
+            {
+                "name": "uv",
+                "version": "0.11.28",
+                "license": "MIT OR Apache-2.0",
+                "source_url": "https://example.invalid/uv",
+                "targets": {
+                    MAC: {
+                        "url": "https://example.invalid/uv.tar.gz",
+                        "sha256": sha(buf.getvalue()),
+                        "kind": "archive",
+                        "files": [
+                            {
+                                "dest": "tools/uv",
+                                "archive_member": "uv-aarch64-apple-darwin/uv",
+                                "sha256": sha(b"uv-bytes"),
+                            }
+                        ],
+                    }
+                },
+            }
+        )
+    )
+
+
 def test_fetch_refuses_cross_target(tmp_path):
     with pytest.raises(CrossTargetRefused):
         fetch(WIN, pins_dir=tmp_path, host=lambda: MAC)
@@ -554,6 +588,7 @@ def test_fetch_writes_records_the_engine_verifies(tmp_path, sidecar_settings_fac
     from frameflow.runtime import verify_ffmpeg_integrity
 
     pins, blobs = _synthetic_pins(tmp_path)
+    _add_uv_pin(pins, blobs)
     r = tmp_path / "r"
     fetch(
         MAC,
@@ -573,6 +608,7 @@ def test_fetch_writes_records_the_engine_verifies(tmp_path, sidecar_settings_fac
         "version": "2026.01.01",
         "sha256": sha(b"yt-dlp-bytes"),
     }
+    assert (r / "tools/uv").read_bytes() == b"uv-bytes"
     if sys.platform != "win32":
         settings = dataclasses.replace(sidecar_settings_factory(tmp_path), ffmpeg_dir=r / "ffmpeg")
         assert verify_ffmpeg_integrity(resolve_ffmpeg_tools(settings), r / "ffmpeg") == "verified"
@@ -674,6 +710,7 @@ def test_fetch_merges_the_ffmpeg_record_across_archives(tmp_path):
             }
         )
     )
+    _add_uv_pin(pins, blobs)
     r = tmp_path / "r"
     fetch(
         MAC,
@@ -696,7 +733,7 @@ def test_fetch_merges_the_ffmpeg_record_across_archives(tmp_path):
 def test_committed_pins_are_real_for_both_targets():
     for target in (MAC, WIN):
         artifacts = load_pins(
-            REPO / "packaging/pins", target, names=("ffmpeg", "yt-dlp", "python-runtime")
+            REPO / "packaging/pins", target, names=("ffmpeg", "yt-dlp", "uv", "python-runtime")
         )
         dests = {f.dest for a in artifacts for f in a.files}
         exe = ".exe" if target == WIN else ""
@@ -720,3 +757,16 @@ def test_default_opener_sends_a_generic_user_agent(monkeypatch):
     pins._urlopen("https://example.invalid/ffmpeg.zip")
     assert seen["url"] == "https://example.invalid/ffmpeg.zip"
     assert seen["ua"] and not seen["ua"].startswith("Python-urllib")
+
+
+def test_uv_pin_loads_for_both_targets():
+    for target, dest, member, digest in [
+        (MAC, "tools/uv", "uv-aarch64-apple-darwin/uv",
+         "0e71bad1f36bc9762cdecef1932f68ea3db541e45495c60dd474e1c860e21edf"),
+        (WIN, "tools/uv.exe", "uv.exe",
+         "533fe4044bc50b05ac89f4d07925597fdb5285369724e8986ecab356818f09ee"),
+    ]:
+        [artifact] = load_pins(REPO / "packaging/pins", target, names=("uv",))
+        file = artifact.files[0]
+        assert (artifact.version, artifact.kind, file.dest, file.archive_member, file.sha256) == (
+            "0.11.28", "archive", dest, member, digest)

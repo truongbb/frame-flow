@@ -92,11 +92,12 @@ def fetch(
             f"target {target} is not this host ({host()}); build each target on its own OS"
         )
     names: Sequence[str] = (
-        ("ffmpeg", "yt-dlp", "python-runtime")
+        ("ffmpeg", "yt-dlp", "uv", "python-runtime")
         if with_python
         else (
             "ffmpeg",
             "yt-dlp",
+            "uv",
         )
     )
     # load_pins validates every requested file before anything is downloaded.
