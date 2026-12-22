@@ -30,3 +30,7 @@ fixtures/media/generated/
 .DS_Store
 packaging/build/
 apps/desktop/src-tauri/resources/
+
+# Local environment links (never commit; CI creates real ones)
+.venv
+node_modules
