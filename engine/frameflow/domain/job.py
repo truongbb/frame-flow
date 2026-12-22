@@ -40,11 +40,16 @@ class Job(DomainModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.project_id is None and self.kind not in ("tool_update", "model_install"):
+        if self.project_id is None and self.kind not in (
+            "tool_update",
+            "model_install",
+            "runtime_install",
+        ):
             raise ValueError("Project required")
         if self.source_video_id is None and self.kind not in (
             "cleanup",
             "model_install",
+            "runtime_install",
             "tool_update",
         ):
             raise ValueError("Source required")

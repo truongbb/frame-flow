@@ -39,7 +39,7 @@ export function attentionLabel(reason: string): string { return ATTENTION_COPY[r
 
 const JOB_KIND_LABEL: Record<string, string> = {
   download: "Download", proxy: "Preview copy", separate: "Audio separation", extract: "Subtitle extraction", translate: "Translation",
-  tts: "Vietnamese voice", render: "Render", preview_render: "Preview render", model_install: "Model install", tool_update: "Tool update", cleanup: "Cleanup",
+  tts: "Vietnamese voice", render: "Render", preview_render: "Preview render", model_install: "Model install", runtime_install: "Local libraries install", tool_update: "Tool update", cleanup: "Cleanup",
 };
 export function jobKindLabel(kind: string | null | undefined): string { return kind ? JOB_KIND_LABEL[kind] ?? kind : "—"; }
 const JOB_STATE_LABEL: Record<string, string> = {

@@ -2727,6 +2727,7 @@
           "render",
           "preview_render",
           "model_install",
+          "runtime_install",
           "tool_update",
           "cleanup"
         ],

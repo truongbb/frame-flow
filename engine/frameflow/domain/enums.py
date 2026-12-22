@@ -128,6 +128,7 @@ class JobKind(StrEnum):
     render = "render"
     preview_render = "preview_render"
     model_install = "model_install"
+    runtime_install = "runtime_install"
     tool_update = "tool_update"
     cleanup = "cleanup"
 

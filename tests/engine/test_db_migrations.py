@@ -143,3 +143,55 @@ def test_v7_rebuild_keeps_populated_v6_rows_and_foreign_keys(tmp_path):
     owners = {r[0] for r in conn.execute("SELECT owner_preset_id FROM preset_assets")}
     assert owners == {None}
     db.close()
+
+
+def test_v11_rebuild_keeps_jobs_and_accepts_runtime_install(tmp_path):
+    db = Database(tmp_path / "v10.db")
+    assert migrate(db, target=10) == 10
+    conn = db.connection()
+    job_id, attempt_id = new_id(), new_id()
+    cols = (
+        "id,project_id,source_video_id,kind,state,step,revision,attempts,max_attempts,"
+        "input_snapshot_hash,created_at,updated_at,input_json"
+    )
+    conn.execute(
+        f"INSERT INTO jobs({cols}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (job_id, None, None, "model_install", "completed", "done", 2, 1, 3, "1" * 64, T0, T0, '{"model_id":"m"}'),
+    )
+    conn.execute(
+        "INSERT INTO job_attempts(id,job_id,attempt_number,input_snapshot_hash,work_path,state,started_at)"
+        " VALUES(?,?,?,?,?,?,?)",
+        (attempt_id, job_id, 1, "1" * 64, "jobs/a", "completed", T0),
+    )
+    assert migrate(db, target=11) == 11
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    row = conn.execute(f"SELECT {cols} FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert tuple(row) == (job_id, None, None, "model_install", "completed", "done", 2, 1, 3, "1" * 64, T0, T0, '{"model_id":"m"}')
+    assert conn.execute("SELECT job_id FROM job_attempts").fetchone()[0] == job_id
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='jobs'")}
+    assert {"jobs_queue", "jobs_source"} <= indexes
+    conn.execute(
+        f"INSERT INTO jobs({cols}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (new_id(), None, None, "runtime_install", "queued", "queued", 1, 0, 3, "2" * 64, T0, T0, None),
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            f"INSERT INTO jobs({cols}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_id(), None, None, "bogus", "queued", "queued", 1, 0, 3, "3" * 64, T0, T0, None),
+        )
+    with pytest.raises(sqlite3.IntegrityError):  # project-less is still limited to the listed kinds
+        conn.execute(
+            f"INSERT INTO jobs({cols}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_id(), None, None, "render", "queued", "queued", 1, 0, 3, "4" * 64, T0, T0, None),
+        )
+    db.close()
+
+
+def test_runtime_install_job_is_project_and_source_less():
+    from frameflow.domain.job import Job
+
+    job = Job(
+        id=new_id(), project_id=None, source_video_id=None, kind="runtime_install",
+        input_snapshot_hash="5" * 64, created_at=T0, updated_at=T0,
+    )
+    assert job.kind == "runtime_install"

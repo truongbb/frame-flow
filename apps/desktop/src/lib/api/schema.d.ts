@@ -1704,7 +1704,7 @@ export interface components {
          * JobKind
          * @enum {string}
          */
-        JobKind: "download" | "proxy" | "separate" | "extract" | "translate" | "tts" | "render" | "preview_render" | "model_install" | "tool_update" | "cleanup";
+        JobKind: "download" | "proxy" | "separate" | "extract" | "translate" | "tts" | "render" | "preview_render" | "model_install" | "runtime_install" | "tool_update" | "cleanup";
         /**
          * JobState
          * @enum {string}
