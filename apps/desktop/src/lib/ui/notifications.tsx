@@ -1,24 +1,14 @@
-import { create } from "zustand";
-import { Icon, type IconName } from "./Icon";
+import { toast } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
 
-type Toast = { id: number; message: string; tone: "error" | "warning" | "success" };
-let sequence = 0;
-const useToasts = create<{ items: Toast[] }>(() => ({ items: [] }));
-export function notify(message: string, tone: Toast["tone"] = "success") {
-  if (useToasts.getState().items.some((t) => t.message === message && t.tone === tone)) return;
-  const id = ++sequence;
-  useToasts.setState((s) => ({ items: [...s.items.filter((t) => t.message !== message), { id, message, tone }].slice(-4) }));
-  setTimeout(() => dismiss(id), tone === "success" ? 5000 : 12000);
+type Tone = "error" | "warning" | "success";
+
+/** Shows a toast; the same message and tone at once shows only one toast (the id dedupes it). */
+export function notify(message: string, tone: Tone = "success"): void {
+  toast[tone](message, { id: `${tone}:${message}`, duration: tone === "success" ? 5000 : 12000 });
 }
-function dismiss(id: number) { useToasts.setState((s) => ({ items: s.items.filter((t) => t.id !== id) })); }
-const ICON: Record<Toast["tone"], IconName> = { success: "check", error: "alert", warning: "alert" };
+
+/** The app's toast region (AppShell mounts it once). */
 export function ToastViewport() {
-  const items = useToasts((s) => s.items);
-  return <div className="toast-viewport" aria-live="polite" aria-label="Notifications">
-    {items.map((t) => <div key={t.id} className={`toast toast-${t.tone}`} role="status">
-      <span className="toast-icon" aria-hidden="true"><Icon name={ICON[t.tone]} size={15} /></span>
-      <span>{t.message}</span>
-      <button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => dismiss(t.id)}><Icon name="close" size={15} /></button>
-    </div>)}
-  </div>;
+  return <Toaster />;
 }

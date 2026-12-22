@@ -1,16 +1,15 @@
 import { expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { notify, ToastViewport } from "@/lib/ui/notifications";
+import { renderWithLocale } from "./render-with-locale";
 
-it("shows an error notification with a close control and removes only that toast", async () => {
-  notify("Unable to generate the voice", "error");
-  notify("Setup saved", "success");
-  render(<ToastViewport />);
-  const user = userEvent.setup();
-  const error = screen.getAllByRole("status").find((item) => item.textContent?.includes("Unable to generate"))!;
-  await user.click(within(error).getByRole("button", { name: "Dismiss notification" }));
-  expect(screen.queryByText("Unable to generate the voice")).toBeNull();
+it("shows each notification once with a translated close control and removes only that toast", async () => {
+  const { user } = renderWithLocale(<ToastViewport />);
+  act(() => { notify("Unable to generate the voice", "error"); notify("Unable to generate the voice", "error"); notify("Setup saved", "success"); });
+  expect(await screen.findAllByText("Unable to generate the voice")).toHaveLength(1);
+  const region = screen.getByRole("region", { name: /Notifications/ });
+  const toast = within(region).getByText("Unable to generate the voice").closest("li")!;
+  await user.click(within(toast).getByRole("button", { name: "Dismiss notification" }));
+  await waitFor(() => expect(screen.queryByText("Unable to generate the voice")).toBeNull());
   expect(screen.getByText("Setup saved")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
 });
