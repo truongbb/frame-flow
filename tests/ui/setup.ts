@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { setActiveLocale } from "@/i18n";
 
 // jsdom has no matchMedia; report a light OS with inert listeners.
 if (typeof window.matchMedia === "undefined") {
@@ -19,6 +20,9 @@ if (typeof window.matchMedia === "undefined") {
     }),
   });
 }
+
+// The default test locale is en, so existing English assertions keep passing.
+beforeEach(() => setActiveLocale("en"));
 
 afterEach(() => {
   cleanup();
