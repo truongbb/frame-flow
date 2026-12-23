@@ -8,13 +8,10 @@ import frameflow from "./eslint/frameflow-ui.js";
 // Files that still hold user-visible JSX literals. Remove a file in the same
 // commit that translates it; P4 empties the list.
 export const LEGACY_UNTRANSLATED = [
-  "src/app/SidecarGate.tsx",
   "src/features/ai/AIRunChanges.tsx",
   "src/features/ai/AIRunPanel.tsx",
   "src/features/ai/ApprovalPage.tsx",
   "src/features/ai/ReviewGuidance.tsx",
-  "src/features/diagnostics/DiagnosticsPage.tsx",
-  "src/features/diagnostics/ModelsDirSetting.tsx",
   "src/features/editor/ApproximationNotice.tsx",
   "src/features/editor/AudioInspector.tsx",
   "src/features/editor/EditorPage.tsx",
