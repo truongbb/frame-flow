@@ -98,6 +98,9 @@ packages = ["engine/frameflow"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/engine"]
+# The pytest entry point does not put the repository root on sys.path, but shared fixtures are
+# loaded by their full name ("tests.engine.ai.test_runs").
+pythonpath = ["."]
 addopts = "--allow-hosts=127.0.0.1,::1 --timeout=60 -p no:cacheprovider"
 markers = [
     "pending_milestone(name): feature test owned by a later milestone; xfail(strict=True)",
