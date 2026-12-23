@@ -19,6 +19,7 @@ import { useStudioShortcuts } from "./use-studio-shortcuts";
 import { Stage } from "./Stage";
 import { StageActions } from "./StageActions";
 import { Timeline } from "./Timeline";
+import { LogsPanel } from "./panels/LogsPanel";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -142,9 +143,12 @@ function StudioLayout({ locked }: { locked: boolean }) {
           <Timeline />
         </div>
         <section aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l border-border p-3">
-          <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">
-            <PanelContent panel={panel} />
-          </fieldset>
+          {/* Logs are read-only, so they stay usable while the video is locked or busy. */}
+          {panel === "logs" ? <LogsPanel /> : (
+            <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">
+              <PanelContent panel={panel} />
+            </fieldset>
+          )}
         </section>
       </div>
     </div>
