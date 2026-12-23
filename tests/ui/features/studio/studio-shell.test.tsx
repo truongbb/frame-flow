@@ -17,6 +17,15 @@ describe("studio shell", () => {
     await user.click(screen.getByRole("button", { name: "Audio & voice" }));
     expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
   });
+  it("asks the engine gate for a fixed height, so a tall panel scrolls instead of stretching the stage off screen", async () => {
+    // jsdom has no layout: this pins the two halves of the contract (SidecarGate.tsx and Studio.tsx).
+    renderStudio({ api: studioApi(), panel: "regions" });
+    await screen.findByRole("button", { name: "Subtitles" });
+    const studio = document.querySelector("[data-fill-height]");
+    expect(studio).toHaveClass("h-full", "min-h-0", "overflow-hidden");
+    expect(studio?.parentElement?.tagName).toBe("FIELDSET");
+    expect(studio?.parentElement).toHaveClass("has-[>[data-fill-height]]:h-full");
+  });
   it("switches panels with 1–6 and keeps the editor draft", async () => {
     const { user, location } = renderStudio({ api: studioApi(), panel: "subtitles" });
     const field = await screen.findByLabelText("Translated text");

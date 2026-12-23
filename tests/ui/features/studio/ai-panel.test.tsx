@@ -162,6 +162,25 @@ describe("approval state (approval-page.test.tsx)", () => {
     expect(within(approval).getByRole("button", { name: "Render final" })).toBeEnabled();
   });
 
+  it("Review video plays the rendered preview of a manual video, which the AI panel does not show", async () => {
+    const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null });
+    const preview = fixturePlayablePreview(editor);
+    preview.dependencies.preview_render = { ...preview.dependencies.preview_render, artifact_id: "manual-preview", state: "current" };
+    const api = modeApi({ mode: "manual", effective: "manual", setup: "review" }).on("GET", "/sources/s1/preview", preview);
+    const { user } = renderStudio({ api, panel: "audio" });
+    await user.click(await screen.findByRole("button", { name: "Review video" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rendered preview" });
+    expect(await within(dialog).findByTestId("rendered-preview")).toHaveAttribute("src", "asset://thumb-manual-preview");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Review video goes to the approval state while the AI result waits for approval", async () => {
+    const { user } = renderStudio({ api: approvalApi(), panel: "audio" });
+    await user.click(await screen.findByRole("link", { name: "Review video" }));
+    expect(within(await approvalRegion()).getByRole("button", { name: "Render final" })).toBeVisible();
+  });
+
   it("continue posts note and reloads the summary", async () => {
     const api = approvalApi();
     const { user } = renderStudio({ api, panel: "ai" });

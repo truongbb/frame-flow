@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { hasMessage, useT, type MessageKey } from "@/i18n";
 import type { LucideIcon } from "./icons";
 
@@ -25,7 +26,7 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
 };
 
 /** An icon-only button that always carries an accessible name and a tooltip with the same text. */
-export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, disabledReason, ...props }: IconButtonProps) {
+export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, disabledReason, className, ...props }: IconButtonProps) {
   const t = useT();
   const name = hasMessage(label) ? t(label) : label;
   const button = (
@@ -37,6 +38,7 @@ export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", 
       aria-label={name}
       aria-pressed={pressed}
       aria-keyshortcuts={shortcut}
+      className={cn("aria-pressed:bg-accent-tint aria-pressed:text-accent-strong", className)}
       {...props}
     >
       <Icon aria-hidden="true" />

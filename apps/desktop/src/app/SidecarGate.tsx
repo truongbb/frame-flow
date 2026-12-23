@@ -115,5 +115,6 @@ export function EngineGate({ children }: { children: ReactNode }) {
   const sidecar = useConnectionStore((s) => s.sidecar);
   const hasApi = useConnectionStore((s) => s.api !== null);
   const ready = sidecar.state === "ready" && hasApi;
-  return <fieldset className="m-0 min-h-full min-w-0 border-0 p-0" disabled={!ready} aria-busy={!ready}>{children}</fieldset>;
+  // A page that fills the window (the studio) needs a definite height here; min-h-full alone lets its content stretch it.
+  return <fieldset className="m-0 min-h-full min-w-0 border-0 p-0 has-[>[data-fill-height]]:h-full" disabled={!ready} aria-busy={!ready}>{children}</fieldset>;
 }

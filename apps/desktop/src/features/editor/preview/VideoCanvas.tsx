@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
 import type { EditorDraft } from "../model";
+import { BUNDLED_FONT_URLS } from "./bundled-fonts";
 import { computeStageLayout, type StageMode } from "./geometry";
 import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
 import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
@@ -127,7 +128,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
             [
               f.family.toLowerCase(),
               f.bundled_file
-                ? `/fonts/${encodeURIComponent(f.bundled_file)}`
+                ? (BUNDLED_FONT_URLS[f.bundled_file] ?? "")
                 : f.artifact_id
                   ? await native.requestMediaUrl(projectId, f.artifact_id)
                   : "",

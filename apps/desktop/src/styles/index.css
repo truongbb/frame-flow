@@ -64,6 +64,7 @@
   --color-ok-bg: #ebf4ee;
   --color-ok-border: #cfe3d4;
   --color-danger: #a8433b;
+  --color-on-danger: #ffffff;
   --color-danger-bg: #fbefee;
   --color-danger-border: #f0d6d2;
   --color-warn: #8a6514;
@@ -129,6 +130,7 @@
     --color-ok-bg: #17261c;
     --color-ok-border: #2a4632;
     --color-danger: #f0938a;
+    --color-on-danger: #2d1a1a;
     --color-danger-bg: #2d1a1a;
     --color-danger-border: #4d2b29;
     --color-warn: #e2b95e;

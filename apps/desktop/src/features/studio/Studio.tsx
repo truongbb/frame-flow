@@ -144,7 +144,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
   const [visitedAI, setVisitedAI] = useState(panel === "ai");
   if (panel === "ai" && !visitedAI) setVisitedAI(true);
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
+    <div data-fill-height="" className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <Rail />

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import { hasMessage, useT } from "@/i18n";
 import { jobStateLabel } from "@/i18n/engine";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Icons } from "@/components/app/icons";
 import { useJob } from "@/features/jobs/sync-context";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
+import { RenderedPreviewDialog } from "./RenderedPreviewDialog";
 import { useVideoBlocked } from "./use-video-blocked";
 
 /** Under the stage: the rendered preview's state, Render preview, Export full video and Review video. */
@@ -18,6 +20,9 @@ export function StageActions() {
   const video = useStudio((s) => s.video);
   const job = useJob(video.jobId);
   const disabled = useVideoBlocked();
+  // The AI panel plays the preview only while it asks for approval (AIPanel.tsx); otherwise it opens here.
+  const approving = useStudio((s) => s.detail?.effective_workflow_mode !== "manual" && s.detail?.workflow_status === "awaiting_approval");
+  const [reviewing, setReviewing] = useState(false);
 
   const previewState = previewDep?.state ?? "none";
   const stateKey = `studio.stage.previewStates.${previewState}`;
@@ -34,9 +39,13 @@ export function StageActions() {
       {status && <p role="status" className="text-sm text-text-body">{status}</p>}
       <div role="group" aria-label={t("studio.stage.actions")} className="flex flex-wrap items-center gap-2">
         {engineChanged && <p role="status" className="text-sm text-warn">{t("studio.stage.voiceRegenerate")}</p>}
-        {previewDep?.artifact_id && <Button asChild variant="outline">
-          <Link to={paths.source(projectId, sourceId, "ai")}><Icons.approve aria-hidden="true" />{t("studio.stage.reviewVideo")}</Link>
-        </Button>}
+        {previewDep?.artifact_id && (approving
+          ? <Button asChild variant="outline">
+              <Link to={paths.source(projectId, sourceId, "ai")}><Icons.approve aria-hidden="true" />{t("studio.stage.reviewVideo")}</Link>
+            </Button>
+          : <Button type="button" variant="outline" onClick={() => setReviewing(true)}>
+              <Icons.approve aria-hidden="true" />{t("studio.stage.reviewVideo")}
+            </Button>)}
         <Button type="button" variant="outline" disabled={disabled} onClick={() => void studio.getState().renderPreview()}>
           <Icons.render aria-hidden="true" />{t("studio.stage.renderPreview")}
         </Button>
@@ -44,6 +53,8 @@ export function StageActions() {
           <Icons.export aria-hidden="true" />{t("studio.stage.exportFull")}
         </Button>
       </div>
+      {reviewing && previewDep?.artifact_id && <RenderedPreviewDialog projectId={projectId} artifactId={previewDep.artifact_id}
+        stale={previewDep.state !== "current"} onClose={() => setReviewing(false)} />}
     </div>
   );
 }
