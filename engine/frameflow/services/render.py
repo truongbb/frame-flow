@@ -304,27 +304,27 @@ def build_snapshot_body(
         pinned_voices = [_pin(artifact) for artifact in candidates]
     elif voice_enabled:
         ref = get_voice_track(conn, source.id)
-        track = report.voice_track
+        saved_track = report.voice_track
         if (
-            track is None
+            saved_track is None
             or ref is None
             or ref.stale
-            or ref.artifact_id != track.id
-            or _ready_in_project(conn, track.id, project.id) is None
+            or ref.artifact_id != saved_track.id
+            or _ready_in_project(conn, saved_track.id, project.id) is None
         ):
             stale("voice_track")
         else:
-            voice_track = _pin(track)
+            voice_track = _pin(saved_track)
         for seg_id, voice in report.voice_artifacts.items():
-            artifact = _ready_in_project(conn, voice.artifact_id, project.id)
-            if artifact is None:
+            voice_artifact = _ready_in_project(conn, voice.artifact_id, project.id)
+            if voice_artifact is None:
                 stale(seg_id)
             else:
-                pinned_voices.append(_pin(artifact))
+                pinned_voices.append(_pin(voice_artifact))
     if voice_artifact_ids is not None:
-        current = {v.id for v in report.voice_artifacts.values()}
+        current_ids = {v.id for v in report.voice_artifacts.values()}
         requested = set(voice_artifact_ids)
-        for vid in sorted(requested ^ current):
+        for vid in sorted(requested ^ current_ids):
             stale(vid)
 
     spec = get_render_spec(conn, source.id)
@@ -343,11 +343,11 @@ def build_snapshot_body(
             if w.enabled and w.image_artifact_id is not None
         ]
         for aid in dict.fromkeys(referenced):
-            artifact = _ready_in_project(conn, aid, project.id)
-            if artifact is None:
+            asset = _ready_in_project(conn, aid, project.id)
+            if asset is None:
                 stale(aid)
             else:
-                assets.append(_pin(artifact))
+                assets.append(_pin(asset))
         mode = str(value.audio.music_mode)
         if mode != "original":
             ids = source.separation_artifact_ids

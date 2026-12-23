@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any
 
 from frameflow.ai import media_bridge as media
 from frameflow.ai import setup_tools as setup
@@ -10,8 +11,16 @@ from frameflow.ai.prompts import workflow_prompt
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.errors import FrameFlowError, ValidationFailed
 
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
 
-def _definition(name, description, properties=None, required=None):
+
+def _definition(
+    name: str,
+    description: str,
+    properties: dict[str, Any] | None = None,
+    required: list[str] | None = None,
+) -> dict[str, Any]:
     return {
         "name": name,
         "description": description,
@@ -33,7 +42,7 @@ _BOX = {
 }
 
 
-def _setup_definitions() -> list[dict]:
+def _setup_definitions() -> list[dict[str, Any]]:
     return [
         _definition(
             "run_extraction",
@@ -109,7 +118,7 @@ _MODE_EXTRAS = {
 }
 
 
-def tool_definitions(mode: str = "manual_tab") -> list[dict]:
+def tool_definitions(mode: str = "manual_tab") -> list[dict[str, Any]]:
     """Per-mode tool set. AI modes stop at an approved preview, so they never get render_final."""
     if mode not in _MODE_EXTRAS:
         raise ValueError(f"Unknown AI run mode {mode!r}")
@@ -125,14 +134,14 @@ def tool_definitions(mode: str = "manual_tab") -> list[dict]:
     return [d for d in base if d not in tail] + extras + tail
 
 
-def _without_music_mode(definition: dict) -> dict:
+def _without_music_mode(definition: dict[str, Any]) -> dict[str, Any]:
     properties = {
         k: v for k, v in definition["parameters"]["properties"].items() if k != "music_mode"
     }
     return {**definition, "parameters": {**definition["parameters"], "properties": properties}}
 
 
-def _base_definitions() -> list[dict]:
+def _base_definitions() -> list[dict[str, Any]]:
     string = {"type": "string"}
     strings = {"type": "array", "items": string}
     timestamp = {"type": "integer", "minimum": 0}
@@ -278,7 +287,7 @@ def _base_definitions() -> list[dict]:
     ]
 
 
-def source_context(ctx, run) -> dict:
+def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     _, source = media.scoped_source(ctx, run)
     active = (
         list_active_segments(ctx.db.connection(), source.active_extraction_id)
@@ -324,7 +333,7 @@ _DEFAULT_GOALS = {
 }
 
 
-def initial_context(ctx, run: dict) -> list[dict]:
+def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]]:
     from frameflow.ai.runs import run_voice_engine
 
     mode = run.get("mode") or "manual_tab"
@@ -347,7 +356,7 @@ def initial_context(ctx, run: dict) -> list[dict]:
     ]
 
 
-def _latest_reports(ctx, run):
+def _latest_reports(ctx: AppContext, run: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     from frameflow.ai.content import get_speech_plan
 
     speech = get_speech_plan(ctx, run)
@@ -367,17 +376,18 @@ def _latest_reports(ctx, run):
 
 
 def record_review(
-    ctx,
-    run,
+    ctx: AppContext,
+    run: dict[str, Any],
     *,
     scope: str,
     evidence_ids: list[str],
     outcome: str,
     summary: str,
-    findings: list[dict],
+    findings: list[dict[str, Any]],
     subject_id: str = "",
-) -> dict:
-    from frameflow.ai.content import assert_run_write, get_speech_plan
+) -> dict[str, Any]:
+    from frameflow.ai.content import get_speech_plan
+    from frameflow.ai.runs import assert_run_write
     from frameflow.domain.types import new_id
 
     if scope not in ("source", "translation", "audio", "preview", "final") or outcome not in (
@@ -495,7 +505,13 @@ def record_review(
     }
 
 
-def readiness(ctx, run, *, include_preview=False, include_final=False) -> dict:
+def readiness(
+    ctx: AppContext,
+    run: dict[str, Any],
+    *,
+    include_preview: bool = False,
+    include_final: bool = False,
+) -> dict[str, Any]:
     from frameflow.ai.content import get_speech_plan
 
     _, source = media.scoped_source(ctx, run)
@@ -582,20 +598,20 @@ def readiness(ctx, run, *, include_preview=False, include_final=False) -> dict:
     }
 
 
-def check_completion(ctx, run: dict) -> dict:
+def check_completion(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     return readiness(ctx, run, include_preview=True, include_final=run.get("mode") not in _AI_MODES)
 
 
 def _update_render(
-    ctx,
-    run,
-    render_spec: dict,
+    ctx: AppContext,
+    run: dict[str, Any],
+    render_spec: dict[str, Any],
     reason: str,
     *,
     allow_create: bool = False,
     allow_music_mode: bool = False,
-):
-    from frameflow.ai.content import assert_run_write
+) -> dict[str, Any]:
+    from frameflow.ai.runs import assert_run_write
     from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
     from frameflow.domain.render import (
         RenderSpec,
@@ -654,7 +670,9 @@ def _update_render(
     return {"status": "ok", "render_spec_revision": source.editor_revision, "reason": reason}
 
 
-def dispatch_tool(ctx, run: dict, name: str, arguments: dict) -> dict:
+def dispatch_tool(
+    ctx: AppContext, run: dict[str, Any], name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
     """Never trust model-provided project/run identifiers or filesystem paths."""
     from frameflow.ai.content import apply_segment_changes, save_speech_plan
 

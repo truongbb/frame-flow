@@ -7,6 +7,7 @@ import io
 import json
 import re
 import wave
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -73,9 +74,9 @@ def _request_json(
     url: str,
     *,
     transport: httpx.BaseTransport | None = None,
-    body: dict | None = None,
-    params: dict | None = None,
-) -> dict:
+    body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     paid = method == "POST"
     headers = {"Accept": "application/json"}
     if key:
@@ -133,8 +134,8 @@ def _request_json(
 def generate_turn(
     ctx: AppContext,
     connection_id: str,
-    messages: list[dict],
-    tools: list[dict],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
     expected_revision: int | None = None,
     *,
     transport: httpx.BaseTransport | None = None,
@@ -203,11 +204,11 @@ def _probe_status(error: FrameFlowError) -> ProbeStatus:
     return "failed"
 
 
-def _user_message(content: str | list[dict]) -> dict:
+def _user_message(content: str | list[dict[str, Any]]) -> dict[str, Any]:
     return {"role": "user", "content": content}
 
 
-def _media_fixture(kind: str) -> dict:
+def _media_fixture(kind: str) -> dict[str, Any]:
     if kind == "image":
         # A synthetic red PNG that contains no user data.
         return {
@@ -266,7 +267,7 @@ def probe_connection(
     if connection.protocol in ("openai_chat_completions", "anthropic_messages"):
         capabilities["video"] = False
 
-    def turn(messages: list[dict], tools: list[dict]) -> AITurn:
+    def turn(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AITurn:
         result = generate_turn(
             ctx, connection_id, messages, tools, connection.revision, transport=transport
         )

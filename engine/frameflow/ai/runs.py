@@ -101,11 +101,12 @@ def check_pins(tx: Transaction, run: dict[str, Any]) -> SourceVideo:
 
 
 def _active_run(conn: sqlite3.Connection, source_id: str) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT id FROM ai_runs WHERE source_id=? "
         "AND state NOT IN ('completed','failed','cancelled')",
         (source_id,),
     ).fetchone()
+    return row
 
 
 def run_voice_engine(run: Mapping[str, Any], conn: sqlite3.Connection | None = None) -> VoiceEngine:

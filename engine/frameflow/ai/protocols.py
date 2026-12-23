@@ -6,6 +6,7 @@ import base64
 import binascii
 import json
 import re
+from typing import Any
 from uuid import uuid4
 
 from frameflow.ai.contracts import AITurn
@@ -19,13 +20,13 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def _content_parts(content: str | list[dict]) -> list[dict]:
+def _content_parts(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     return content
 
 
-def _media(part: dict) -> tuple[str, str]:
+def _media(part: dict[str, Any]) -> tuple[str, str]:
     mime, data = part["mime_type"], part["data_base64"]
     if not re.fullmatch(rf"{part['type']}/[A-Za-z0-9.+-]+", mime):
         raise ValidationFailed("The evidence MIME type does not match the message part")
@@ -37,7 +38,7 @@ def _media(part: dict) -> tuple[str, str]:
     return mime, data
 
 
-def _gemini_part(part: dict) -> dict:
+def _gemini_part(part: dict[str, Any]) -> dict[str, Any]:
     if part["type"] == "text":
         return {"text": part["text"]}
     if part["type"] in ("image", "audio", "video"):
@@ -46,7 +47,7 @@ def _gemini_part(part: dict) -> dict:
     raise ValidationFailed("Unsupported Gemini message part")
 
 
-def _function_result(content: object) -> dict:
+def _function_result(content: object) -> dict[str, Any]:
     if isinstance(content, str):
         try:
             content = json.loads(content)
@@ -55,10 +56,10 @@ def _function_result(content: object) -> dict:
     return content if isinstance(content, dict) else {"result": content}
 
 
-def _gemini_request(messages: list[dict], tools: list[dict]) -> dict:
-    system_parts: list[dict] = []
-    contents: list[dict] = []
-    response_parts: list[dict] = []
+def _gemini_request(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    system_parts: list[dict[str, Any]] = []
+    contents: list[dict[str, Any]] = []
+    response_parts: list[dict[str, Any]] = []
     native_ids: set[str] = set()
     for message in messages:
         role = message["role"]
@@ -108,7 +109,7 @@ def _gemini_request(messages: list[dict], tools: list[dict]) -> dict:
             raise ValidationFailed("Unsupported AI conversation role")
     if response_parts:
         contents.append({"role": "user", "parts": response_parts})
-    body = {"contents": contents}
+    body: dict[str, Any] = {"contents": contents}
     if system_parts:
         body["systemInstruction"] = {"parts": system_parts}
     if tools:
@@ -127,7 +128,7 @@ def _gemini_request(messages: list[dict], tools: list[dict]) -> dict:
     return body
 
 
-def _chat_part(part: dict) -> dict:
+def _chat_part(part: dict[str, Any]) -> dict[str, Any]:
     kind = part["type"]
     if kind == "text":
         return {"type": "text", "text": part["text"]}
@@ -141,7 +142,7 @@ def _chat_part(part: dict) -> dict:
     raise ValidationFailed("This chat protocol accepts images and WAV or MP3 audio")
 
 
-def _anthropic_part(part: dict) -> dict:
+def _anthropic_part(part: dict[str, Any]) -> dict[str, Any]:
     kind = part["type"]
     if kind == "text":
         return {"type": "text", "text": part["text"]}
@@ -151,9 +152,9 @@ def _anthropic_part(part: dict) -> dict:
     raise ValidationFailed("Anthropic Messages accepts text and image evidence")
 
 
-def _anthropic_messages(messages: list[dict]) -> tuple[str | None, list[dict]]:
+def _anthropic_messages(messages: list[dict[str, Any]]) -> tuple[str | None, list[dict[str, Any]]]:
     system: list[str] = []
-    result: list[dict] = []
+    result: list[dict[str, Any]] = []
     for message in messages:
         role = message["role"]
         if role == "system":
@@ -189,7 +190,7 @@ def _anthropic_messages(messages: list[dict]) -> tuple[str | None, list[dict]]:
     return ("\n".join(system) if system else None), result
 
 
-def _anthropic_request(messages: list[dict], tools: list[dict]) -> dict:
+def _anthropic_request(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     system, normalized = _anthropic_messages(messages)
     body = {"messages": normalized, "max_tokens": 1024}
     if system:
@@ -202,7 +203,7 @@ def _anthropic_request(messages: list[dict], tools: list[dict]) -> dict:
     return body
 
 
-def _chat_message(message: dict) -> dict:
+def _chat_message(message: dict[str, Any]) -> dict[str, Any]:
     role = message["role"]
     content = message.get("content")
     if role == "tool":
@@ -235,8 +236,8 @@ def _chat_message(message: dict) -> dict:
 
 
 def generation_request(
-    connection: AIConnectionView, messages: list[dict], tools: list[dict]
-) -> tuple[str, dict]:
+    connection: AIConnectionView, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+) -> tuple[str, dict[str, Any]]:
     if connection.protocol == "gemini_native":
         return (
             f"{connection.base_url}/models/{connection.model}:generateContent",
@@ -255,7 +256,7 @@ def generation_request(
     return f"{connection.base_url}/chat/completions", body
 
 
-def _token_counts(usage: dict, keys: tuple[str, ...]) -> dict:
+def _token_counts(usage: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     normalized = ("input_tokens", "output_tokens", "total_tokens")
     return {
         target: usage[source]
@@ -264,7 +265,7 @@ def _token_counts(usage: dict, keys: tuple[str, ...]) -> dict:
     }
 
 
-def _call(call_id: str, name: str, arguments: object) -> dict:
+def _call(call_id: str, name: str, arguments: object) -> dict[str, Any]:
     if not isinstance(call_id, str) or not call_id or not isinstance(name, str) or not name:
         raise ValueError
     if not isinstance(arguments, dict):
@@ -274,7 +275,7 @@ def _call(call_id: str, name: str, arguments: object) -> dict:
     return {"id": call_id, "name": name, "arguments": arguments}
 
 
-def _gemini_turn(data: dict) -> AITurn:
+def _gemini_turn(data: dict[str, Any]) -> AITurn:
     candidate = data["candidates"][0]
     if candidate.get("finishReason") not in (None, "STOP"):
         raise ValueError
@@ -308,7 +309,7 @@ def _gemini_turn(data: dict) -> AITurn:
     )
 
 
-def _chat_turn(data: dict) -> AITurn:
+def _chat_turn(data: dict[str, Any]) -> AITurn:
     choice = data["choices"][0]
     if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
         raise ValueError
@@ -336,7 +337,7 @@ def _chat_turn(data: dict) -> AITurn:
     return AITurn(assistant, calls, usage)
 
 
-def _anthropic_turn(data: dict) -> AITurn:
+def _anthropic_turn(data: dict[str, Any]) -> AITurn:
     if data.get("stop_reason") not in (None, "end_turn", "tool_use", "max_tokens"):
         raise ValueError
     parts = data["content"]
@@ -355,7 +356,7 @@ def _anthropic_turn(data: dict) -> AITurn:
     )
 
 
-def parse_turn(connection: AIConnectionView, data: dict) -> AITurn:
+def parse_turn(connection: AIConnectionView, data: dict[str, Any]) -> AITurn:
     try:
         if connection.protocol == "gemini_native":
             turn = _gemini_turn(data)

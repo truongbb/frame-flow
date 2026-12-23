@@ -38,7 +38,7 @@ def handoff_mode(conn: sqlite3.Connection, job_id: str) -> WorkflowMode | None:
     if not isinstance(marker, dict):
         return None
     try:
-        mode = WorkflowMode(marker.get("mode"))
+        mode = WorkflowMode(marker.get("mode", ""))
     except ValueError:
         return None
     return mode if mode in AI_MODES else None

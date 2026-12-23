@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from frameflow.ai import runs
 from frameflow.ai.evidence_batches import consume_batch, select_batch
@@ -226,7 +226,7 @@ class AICoordinator:
         prior_result = runs.tool_receipt(self.ctx.db.connection(), run)
         if prior_result is not None:
             return prior_result
-        return cast(dict[str, Any], dispatch_tool(self.ctx, run, name, arguments))
+        return dispatch_tool(self.ctx, run, name, arguments)
 
     def _tool(self, run: dict[str, Any]) -> None:
         checkpoint = run["checkpoint"]

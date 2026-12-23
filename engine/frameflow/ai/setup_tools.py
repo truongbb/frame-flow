@@ -40,6 +40,7 @@ from pydantic import ValidationError
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
     from frameflow.db.connection import Transaction
+    from frameflow.domain.job import Job
 
 EXTRACTION_MODES = ("ocr", "asr", "hybrid")
 SEPARATION_MUSIC_MODES = ("background_only", "background_plus_vocals")
@@ -131,7 +132,7 @@ def run_extraction(
         "extraction_id": prepared.extraction_id,
     }
 
-    def create(tx):
+    def create(tx: Transaction) -> Job:
         current = get_extraction_config(tx.conn, source.id)
         if config is not old:
             upsert_extraction_config(tx, config, expected_revision=old.revision if old else None)
@@ -240,7 +241,7 @@ def run_separation(
     project, source = media.scoped_source(ctx, run)
     require_downloaded(source)
 
-    def create(tx):
+    def create(tx: Transaction) -> Job:
         current = get_source_video_for_project(tx.conn, source.id, project.id)
         if current is None:
             raise NotFound("Source not found")

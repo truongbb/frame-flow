@@ -7,9 +7,10 @@ import math
 import sys
 import wave
 from pathlib import Path
+from typing import Any
 
 
-def analyze_wav(path: Path) -> dict:
+def analyze_wav(path: Path) -> dict[str, Any]:
     """Inspect PCM16 audio in bounded chunks; never label ASR/naturalness as measured."""
     count = silent = clipped = 0
     square_sum = 0

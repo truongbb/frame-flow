@@ -102,7 +102,9 @@ def normalize_model(value: str, protocol: AIProtocol) -> str:
 
 
 def _row(conn: Connection, connection_id: str) -> Row:
-    row = conn.execute("SELECT * FROM ai_connections WHERE id = ?", (connection_id,)).fetchone()
+    row: Row | None = conn.execute(
+        "SELECT * FROM ai_connections WHERE id = ?", (connection_id,)
+    ).fetchone()
     if row is None:
         raise NotFound("AI connection was deleted or does not exist")
     return row
