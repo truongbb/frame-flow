@@ -243,12 +243,37 @@ export const vi = {
   library: {
     header: {
       title: "Thư viện dự án",
+      back: "Dự án",
+      folder: "Thư mục dự án",
+      newBatch: "Lô mới",
     },
     filters: {
       title: "Bộ lọc",
+      name: "Tên lô",
+      search: "Tìm lô",
+      placeholder: "Tìm theo tên",
+      status: "Trạng thái",
+      byStatus: "Lọc theo trạng thái",
+      all: "Tất cả trạng thái",
+      clear: "Xóa bộ lọc",
+      find: "Tìm kiếm lô",
     },
     table: {
       title: "Lô",
+      batch: "Lô",
+      status: "Trạng thái",
+      videos: "Video",
+      done: "Đã xong",
+      failed: "Thất bại",
+      created: "Ngày tạo",
+      actions: "Thao tác",
+      untitled: "Lô chưa đặt tên",
+      preset: "Preset: {name}",
+      loading: "Đang tải các lô…",
+      emptyFiltered: "Không có lô phù hợp",
+      emptyFilteredHelp: "Hãy thử tên hoặc trạng thái khác.",
+      empty: "Chưa có lô nào",
+      emptyHelp: "Tạo một lô để thêm và sắp xếp video của bạn.",
     },
     batchStatus: {
       title: "Trạng thái lô",
@@ -261,6 +286,7 @@ export const vi = {
     },
     pager: {
       title: "Trang",
+      noun: "lô",
     },
   },
   batch: {

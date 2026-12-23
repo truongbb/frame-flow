@@ -38,7 +38,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/sources/BatchIntakePage.tsx",
   "src/features/sources/BatchSources.tsx",
   "src/features/sources/ExtractionSetupPage.tsx",
-  "src/features/sources/LibraryPage.tsx",
   "src/features/sources/SourceCard.tsx",
   "src/features/sources/SourceLayout.tsx",
   "src/features/sources/SourceLogsPage.tsx",
