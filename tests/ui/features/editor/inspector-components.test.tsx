@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AudioInspector } from "@/features/editor/AudioInspector";
-import { OverlayInspector } from "@/features/editor/OverlayInspector";
 import { createEditorStore } from "@/features/editor/store";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
@@ -100,89 +99,6 @@ it("keeps the newly merged subtitle selected instead of jumping to the first lin
   store.getState().dispose();
 });
 
-describe("overlay inspector", () => {
-  it("keeps typed video speed and slider in sync while rejecting out-of-range values", async () => {
-    const user = userEvent.setup();
-    const { store } = storeFor();
-    await store.getState().load();
-    render(<OverlayInspector store={store} api={createMockApi()} projectId="proj-1" onModeChange={vi.fn()} />);
-    const input = screen.getByRole("spinbutton", { name: "Video speed multiplier" });
-    const slider = screen.getByRole("slider", { name: "Video speed" });
-
-    await user.clear(input);
-    await user.type(input, "1.3");
-    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.3);
-    expect(slider).toHaveValue("1.3");
-    await user.clear(input);
-    await user.type(input, "1.5");
-    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.5);
-
-    await user.clear(input);
-    await user.type(input, "3");
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("alert")).toHaveTextContent("between 0.5 and 2");
-    expect(store.getState().history?.present.render_spec.transform.speed).toBe(1.5);
-
-    fireEvent.change(slider, { target: { value: "0.75" } });
-    expect(input).toHaveValue(0.75);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(store.getState().history?.present.render_spec.transform.speed).toBe(0.75);
-    store.getState().dispose();
-  });
-  it("adds a default mask, switches crop mode and edits mirror/speed", async () => {
-    const user = userEvent.setup();
-    const { store } = storeFor();
-    await store.getState().load();
-    render(
-      <OverlayInspector
-        store={store}
-        api={createMockApi()}
-        projectId="proj-1"
-        onModeChange={vi.fn()}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: "Add mask" }));
-    expect(store.getState().history?.present.render_spec.masks).toHaveLength(1);
-    await user.selectOptions(screen.getByLabelText("Crop preset"), "custom");
-    expect(
-      store.getState().history?.present.render_spec.transform.crop_preset,
-    ).toBe("custom");
-    await user.click(screen.getByRole("checkbox", { name: /Mirror/ }));
-    expect(store.getState().history?.present.render_spec.transform.mirror).toBe(
-      true,
-    );
-  });
-  it("uploads an image watermark using the project asset endpoint", async () => {
-    const user = userEvent.setup();
-    const { store } = storeFor();
-    await store.getState().load();
-    const api = createMockApi().on("POST", "/projects/proj-1/assets", {
-      id: "wm-1",
-      kind: "watermark",
-    });
-    render(
-      <OverlayInspector
-        store={store}
-        api={api}
-        projectId="proj-1"
-        onModeChange={vi.fn()}
-      />,
-    );
-    const input = screen.getByLabelText("Add image watermark");
-    await user.upload(
-      input,
-      new File(["image"], "mark.png", { type: "image/png" }),
-    );
-    expect(
-      api.calls.find((c) => c.path === "/projects/proj-1/assets")?.body,
-    ).toBeInstanceOf(FormData);
-    expect(
-      store.getState().history?.present.render_spec.watermarks[0]
-        .image_artifact_id,
-    ).toBe("wm-1");
-  });
-});
-
 describe("audio inspector", () => {
   it("disables separated modes without separation and keeps voice/original volumes independent", async () => {
     const { store } = storeFor({
@@ -222,48 +138,5 @@ describe("audio inspector", () => {
       "background_plus_vocals",
     );
     expect(screen.getByRole("slider", { name: "Vocals volume" })).toBeVisible();
-  });
-});
-
-describe("recalculate subtitle region", () => {
-  const region = { x: 0.05, y: 0.67, width: 0.9, height: 0.08 };
-
-  it("puts the detected region on the subtitle box and its blur, as an undoable draft edit", async () => {
-    const user = userEvent.setup();
-    const { store } = storeFor();
-    await store.getState().load();
-    const sourceId = "src-1";
-    const api = createMockApi().on("GET", `/sources/${sourceId}/subtitle-region`, {
-      subtitle_box: region,
-      keyframes: [{ start_ms: 0, end_ms: 1000, rect: region }],
-    });
-    render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId={sourceId} onModeChange={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
-    await waitFor(() => expect(store.getState().history?.present.render_spec.subtitle_box).toEqual(region));
-    const spec = store.getState().history!.present.render_spec;
-    const linked = spec.masks.find((m) => m.id === spec.subtitle_box_mask_id);
-    expect(linked?.rect).toEqual(region);
-    expect(linked?.keyframes).toEqual([{ start_ms: 0, end_ms: 1000, rect: region }]);
-    store.getState().undo();
-    expect(store.getState().history?.present.render_spec.subtitle_box).not.toEqual(region);
-  });
-
-  it("explains when no caption positions were detected", async () => {
-    const user = userEvent.setup();
-    const { store } = storeFor();
-    await store.getState().load();
-    const api = createMockApi().fail("GET", "/sources/src-x/subtitle-region", {
-      status: 404,
-      code: "NOT_FOUND",
-      message: "No caption positions were detected for this video.",
-    }).fail("POST", "/sources/src-x/subtitle-region/detect", {
-      status: 404, code: "NOT_FOUND", message: "Could not find visible captions in the sampled frames.",
-    });
-    render(<OverlayInspector store={store} api={api} projectId="proj-1" sourceId="src-x" onModeChange={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
-    expect(await screen.findByText(/Chưa có dữ liệu vị trí chữ gốc/)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Mở OCR extraction" })).toHaveAttribute(
-      "href", "#/projects/proj-1/sources/src-x/extraction",
-    );
   });
 });

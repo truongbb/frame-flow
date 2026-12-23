@@ -6,10 +6,10 @@ import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
 import { cn } from "@/lib/utils";
 import {
-  applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, newId, SAMPLE_LINE, SUBTITLE_BOX_ID,
-  type SetupBox, type SetupBoxKind,
+  boxesFromSpec, newId, SAMPLE_LINE, SUBTITLE_BOX_ID, type SetupBoxKind,
 } from "@/features/sources/video-setup-model";
 import type { DrawTarget } from "./studio-store";
+import { selectBox, writeBoxes } from "./setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSpec } from "./use-studio-spec";
 
@@ -57,13 +57,14 @@ function FittedFrame({ children }: { children: ReactNode }) {
 }
 
 /**
- * Draws the setup boxes on a still frame (VideoSetupPage.tsx:141-163): a new subtitle box replaces the old one and
- * sizes an untouched font, logos and watermarks accumulate. The OCR search area is the subtitle box, so `target`
- * "boxes" covers it. Every change goes through studio.editSpec, whichever side owns the spec.
+ * Draws the setup boxes on a still frame (VideoSetupPage.tsx:141-163) through `writeBoxes`: a new subtitle box replaces
+ * the old one and sizes an untouched font, logos and watermarks accumulate. The OCR search area is the subtitle box, so
+ * `target` "boxes" covers it. Every change goes through studio.editSpec, whichever side owns the spec.
  */
 export function StageRegionEditor({ target }: { target: DrawTarget }) {
   const t = useT();
-  const { studio, projectId } = useStudioContext();
+  const ctx = useStudioContext();
+  const { projectId } = ctx;
   const detail = useStudio((s) => s.detail);
   const kind = useStudio((s) => s.ui.boxKind);
   const selectedId = useStudio((s) => s.ui.selectedBoxId);
@@ -75,27 +76,11 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
   if (!detail) return null;
   const boxes = target === "boxes" ? boxesFromSpec(spec) : [];
 
+  // RegionEditor reports once per finished draw or move, arrow key or Delete (which removes the selected box; the
+  // panel's remove buttons share writeBoxes). The key is not a "gesture:" one, so only edits within the 1 s window
+  // (a burst of arrow keys) share an undo step; each draw, move or Delete is its own (history.ts:31-35).
   const updateBoxes = (rects: EditableRect[], frameHeight: number) => {
-    if (blocked) return;
-    const known = new Map(boxes.map((b) => [b.id, b.kind]));
-    const created = rects.filter((r) => !known.has(r.id));
-    const drewSubtitle = created.length > 0 && kind === "subtitle";
-    const next: SetupBox[] = rects
-      // A newly drawn subtitle box replaces the previous one; logos and watermarks accumulate.
-      .filter((r) => !(drewSubtitle && known.get(r.id) === "subtitle"))
-      .map((r) => {
-        const k = known.get(r.id) ?? kind;
-        return { ...r, kind: k, id: k === "subtitle" ? SUBTITLE_BOX_ID : r.id };
-      });
-    studio.getState().editSpec((s) => {
-      const nextSpec = applyBoxes(s, next);
-      const firstBox = !s.subtitle_box && nextSpec.subtitle_box;
-      // Plan B §4.1: an untouched size follows the first box drawn (two lines fit in the box).
-      if (!firstBox || nextSpec.subtitle_style.font_size_px !== DEFAULT_FONT_SIZE_PX) return nextSpec;
-      return { ...nextSpec, subtitle_style: { ...nextSpec.subtitle_style, font_size_px: fontSizeForBox(firstBox.height * frameHeight) } };
-    }, "gesture:boxes");
-    const made = created[0];
-    if (made) studio.getState().setUi({ selectedBoxId: kind === "subtitle" ? SUBTITLE_BOX_ID : made.id });
+    if (!blocked) writeBoxes(ctx, rects, frameHeight, "stage:boxes");
   };
 
   const { source } = detail;
@@ -110,7 +95,7 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
           onSelect={(id) => {
             const next = id === NEW_SUBTITLE_ID ? SUBTITLE_BOX_ID : id;
             // Only boxes that exist can be selected; updateBoxes selects the one it just drew.
-            if (next === null || boxes.some((b) => b.id === next)) studio.getState().setUi({ selectedBoxId: next });
+            if (next === null || boxes.some((b) => b.id === next)) selectBox(ctx, next);
           }}
           maxRects={100} onChange={(rects) => updateBoxes(rects, frame.height)}
           createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}
