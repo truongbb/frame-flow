@@ -3,6 +3,7 @@ import { waitFor } from "@testing-library/react";
 import { createEditorStore } from "@/features/editor/store";
 import { createEditorPersistence, draftStorageKey } from "@/features/editor/project-persistence";
 import { patchSegment } from "@/features/editor/model";
+import { formFromConfig, validateExtractionForm } from "@/features/sources/extraction-form";
 import {
   createStudioStore, extractionValue, selectCanSave, selectDirty, selectUnsaved,
 } from "@/features/studio/studio-store";
@@ -10,7 +11,6 @@ import type { EditorSaveRequest, EditorState, ExtractionConfig, ModelState, Prev
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
-
 
 const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };
 
@@ -394,9 +394,106 @@ describe("studio store: drafts across server changes", () => {
   });
 });
 
+describe("studio store: follow-up rules", () => {
+  it("ignores spec and localization edits while a save runs, whatever the owner", async () => {
+    const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+    const MOVED = { x: 0.1, y: 0.5, width: 0.8, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OLD, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const extraction = api.defer("PUT", "/sources/s1/extraction-config");
+    const { studio, editor } = await loadStudio(api);
+    expect(studio.getState().owner()).toBe("editor");
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    const saving = studio.getState().saveAll();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/extraction-config")).toBe(true));
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: MOVED }));
+    studio.getState().editLocalization({ ...state.localization_settings!, fitting: { ...state.localization_settings!.fitting, max_speed: 1.5 } });
+    studio.getState().applyPresetValue(fx.presetValue());
+    const sent = api.calls.find((c) => c.path === "/sources/s1/extraction-config")!.body as object;
+    extraction.resolve(extractionConfig({ ...sent, revision: 2 }));
+    await expect(saving).resolves.toEqual({ ok: true, referenceWaiting: false });
+    expect(sent).toMatchObject({ region: BOX });
+    const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/editor")!.body as EditorSaveRequest;
+    expect(put.render_spec.subtitle_box).toEqual(BOX);
+    expect(put.localization_settings).toBeUndefined();
+    expect(editor.getState().history!.present.render_spec.subtitle_box).toEqual(BOX);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  });
+  it("does not start the pipeline while a save runs", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) }).on("POST", "/sources/s1/start", { started: true, job_ids: [] });
+    const put = api.defer("PUT", "/sources/s1/editor");
+    const { studio, editor } = await loadStudio(api);
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    const saving = studio.getState().saveAll();
+    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().changeMode("ai_review");
+    expect(api.calls.some((c) => c.path === "/sources/s1/start" || c.path === "/sources/s1/workflow")).toBe(false);
+    put.resolve({ state: { ...state, editor_revision: 5 }, id_map: {} });
+    await expect(saving).resolves.toMatchObject({ ok: true });
+    expect(studio.getState().setup.conflict).toBe(false);
+  });
+  it("does not save while a pipeline action runs, and says so", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+    const start = api.defer("POST", "/sources/s1/start");
+    const { studio, editor } = await loadStudio(api);
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    const starting = studio.getState().startPipeline("preview_rendered");
+    await waitFor(() => expect(studio.getState().busy).toBe(true));
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "setup", busy: true });
+    expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
+    expect(studio.getState().saving).toBe(false);
+    expect(studio.getState().saveFailure).toBeNull();
+    start.resolve({ started: true, job_ids: [] });
+    await starting;
+    expect(studio.getState().busy).toBe(false);
+  });
+  it("rebases a dirty extraction form key by key when another writer changes the config", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const config = (revision: number, gap: number) => extractionConfig({ revision, mode: "asr", ocr_merge_gap_ms: gap, asr_model_id: "whisper" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: config(1, 750) }) });
+    const { studio } = await loadStudio(api);
+    studio.getState().setExtraction("sample_fps", 3);
+    api.on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: config(2, 1000) }));
+    await studio.getState().reloadDetail();
+    expect(studio.getState().extraction.savedRevision).toBe(2);
+    expect(studio.getState().extraction.form).toMatchObject({ sample_fps: 3, ocr_merge_gap_ms: 1000 });
+  });
+  it("Start first writes the subtitle box over a legacy OCR area that differs from it", async () => {
+    const OTHER = { x: 0.2, y: 0.1, width: 0.5, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 3, mode: "ocr", region: OTHER, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 4 }))
+      .on("POST", "/sources/s1/start", { started: true, job_ids: [] });
+    const { studio, editor } = await loadStudio(api);
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+    await studio.getState().startPipeline("preview_rendered");
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/extraction-config", "POST /sources/s1/start"]);
+    expect(writes[0].body).toMatchObject({ expected_revision: 3, mode: "ocr", region: BOX });
+    expect(writes[1].body).toMatchObject({ expected_extraction_config_revision: 4 });
+  });
+  it("Start does not rewrite an OCR area that already is the subtitle box", async () => {
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 3, mode: "ocr", region: BOX, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("POST", "/sources/s1/start", { started: true, job_ids: [] });
+    const { studio } = await loadStudio(api);
+    await studio.getState().startPipeline("preview_rendered");
+    expect(api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["POST /sources/s1/start"]);
+  });
+});
+
 describe("extraction validation keys", () => {
-  it("reports message keys for each invalid field", async () => {
-    const { validateExtractionForm, formFromConfig } = await import("@/features/sources/extraction-form");
+  it("reports message keys for each invalid field", () => {
     const bad = { ...formFromConfig(null), mode: "hybrid" as const, region: { x: 0.9, y: 0.9, width: 0.5, height: 0.5 }, sample_fps: 9, ocr_merge_gap_ms: 1.5 };
     expect(validateExtractionForm(bad, [fx.model({ status: "not_installed" })])).toEqual({
       region: ["studio.errors.regionOutside"], sample_fps: ["studio.errors.sampleFps"], ocr_merge_gap_ms: ["studio.errors.mergeGap"],

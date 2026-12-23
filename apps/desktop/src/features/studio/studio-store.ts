@@ -4,7 +4,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, LocalizationSettings, ModelState, PresetValue, SourceDetail, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, WorkflowMode } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -100,8 +100,6 @@ function latestServer(e: EditorStoreState): EditorState | null {
   if (!loaded || !base) return loaded ?? base;
   return base.editor_revision > loaded.editor_revision ? base : loaded;
 }
-/** Only the setup owner edits the setup draft, so a dirty draft means the setup owns the spec. */
-const setupChanged = (s: StudioState): boolean => pendingSetup(s);
 /** Three-way rebase of a setup draft: changed spec and localization keys stay, the rest follow the server;
  *  the reference voice is always the server's (it is never edited in the draft). */
 function rebaseSetup(draft: SetupDraft, oldBase: SetupDraft, newBase: SetupDraft): SetupDraft {
@@ -127,7 +125,7 @@ function extractionValid(s: StudioState, e: EditorStoreState): boolean {
 
 /** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it (VideoSetupPage.tsx:493, 626). */
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
-  return setupChanged(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e)
+  return pendingSetup(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e)
     || (!!e.history && isDirty(e.history.present));
 }
 /** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
@@ -138,11 +136,11 @@ export function selectConflict(s: StudioState, e: EditorStoreState): boolean {
   return s.setup.conflict || s.extraction.conflict !== null || !!e.conflict || !!e.layoutConflict || !!e.unsupportedStash;
 }
 export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
-  if (s.status !== "ready" || s.saving || e.saving || selectConflict(s, e)) return false;
+  if (s.status !== "ready" || s.saving || s.busy || e.saving || selectConflict(s, e)) return false;
   const valid = extractionValid(s, e);
   if (!selectUnsaved(s, e) && !(s.extraction.savedRevision === null && valid)) return false;
   const { draft } = s.setup;
-  if (setupChanged(s) && draft && setupErrors({ ...draft, extraction_mode: s.extraction.form?.mode ?? draft.extraction_mode }).length) return false;
+  if (pendingSetup(s) && draft && setupErrors({ ...draft, extraction_mode: s.extraction.form?.mode ?? draft.extraction_mode }).length) return false;
   return !extractionChanged(s, e) || valid;
 }
 
@@ -189,7 +187,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         const { form, baseline: old } = get().extraction;
         patchExtraction({
           baseline, savedRevision: detail.extraction_config?.revision ?? null,
-          form: !form || !old || sameForm(form, old) ? baseline : form,
+          form: form && old ? rebaseValue(form, old, baseline) : baseline,
         });
       }
       const server = ed().derivedResources?.editor ?? null;
@@ -209,7 +207,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
     }
     /** VideoSetupPage.tsx:506-513: one action at a time; a revision conflict flags the setup, anything else is shown. */
     async function run(work: () => Promise<void>) {
-      if (running) return;
+      if (running || get().saving) return;
       running = true; set({ busy: true, error: null });
       try { await work(); } catch (e) {
         const err = toApiError(e);
@@ -265,7 +263,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       {
         const st = get(); const e = ed();
         const server = latestServer(e);
-        if (setupChanged(st) && st.setup.draft && server && st.detail) {
+        if (pendingSetup(st) && st.setup.draft && server && st.detail) {
           const draft = { ...st.setup.draft, extraction_mode: st.extraction.form?.mode ?? st.setup.draft.extraction_mode };
           try {
             const saved = await saveSetup(api, p, s, setupPayload(draft, server, st.detail));
@@ -408,15 +406,18 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       localization() {
         return get().owner() === "editor" ? ed().history?.present.localization_settings ?? null : get().setup.draft?.localization_settings ?? null;
       },
+      // While a save runs, the box it is writing (and the OCR area derived from it) must not move under it.
       editSpec(fn, key) {
+        if (get().saving) return;
         if (get().owner() === "editor") { ed().apply((d) => ({ ...d, render_spec: fn(d.render_spec) }), key); return; }
         const { draft } = get().setup;
-        if (draft && !get().saving) patchSetup({ draft: { ...draft, render_spec: fn(draft.render_spec) } });
+        if (draft) patchSetup({ draft: { ...draft, render_spec: fn(draft.render_spec) } });
       },
       editLocalization(value) {
+        if (get().saving) return;
         if (get().owner() === "editor") { ed().apply((d) => setLocalization(d, value)); return; }
         const { draft } = get().setup;
-        if (draft && !get().saving) patchSetup({ draft: { ...draft, localization_settings: value } });
+        if (draft) patchSetup({ draft: { ...draft, localization_settings: value } });
       },
       setExtraction(k, v) {
         const { form, serverErrors } = get().extraction;
@@ -438,7 +439,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       applyPresetValue(preset) {
         const st = get();
         const form = st.extraction.form;
-        if (!form) return;
+        if (!form || st.saving) return;
         const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
         st.editSpec(() => next.render_spec);
         if (next.localization_settings) st.editLocalization(next.localization_settings);
@@ -448,6 +449,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
 
       saveAll() {
         if (saveRun) return saveRun;
+        // A Start, mode change or engine switch is writing: a Save now would race its revisions.
+        if (running) return Promise.resolve({ ok: false, part: "setup", busy: true });
         saveRun = runSave().finally(() => { saveRun = null; set({ saving: false }); });
         return saveRun;
       },
@@ -482,9 +485,27 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           const detail = st.detail;
           if (!detail) return;
           if (noteChanged(st)) await putSourceWorkflow(api, p, s, { mode: detail.workflow_mode, note: st.noteEdit || null });
+          let configRevision = detail.extraction_config?.revision ?? null;
+          // The OCR area is the subtitle box. A legacy config whose stored area differs is not a change (no Save is
+          // asked for), but the pipeline must not extract from the old area: write the box first.
+          const config = detail.extraction_config;
+          const box = draftBox(get(), ed());
+          if (config && OCR_MODES.has(config.mode) && box && stableJson(config.region ?? null) !== stableJson(box)) {
+            const value = extractionValue(get().extraction.form ?? withDefaultModels(formFromConfig(config), get().models), box);
+            let saved: ExtractionConfig;
+            try { saved = await saveExtractionConfig(api, p, s, config.revision, value); } catch (err) {
+              const a = toApiError(err);
+              if (a.code !== "REVISION_CONFLICT") throw err;
+              patchExtraction({ conflict: typeof a.details?.current_revision === "number" ? a.details.current_revision : -1 });
+              return;
+            }
+            const adopted = withDefaultModels(formFromConfig(saved), get().models);
+            patchExtraction({ form: adopted, baseline: adopted, savedRevision: saved.revision });
+            configRevision = saved.revision;
+          }
           const r = await startSource(api, p, s, {
             expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
-            expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
+            expected_extraction_config_revision: configRevision,
             until,
           });
           await fetchDetail();
