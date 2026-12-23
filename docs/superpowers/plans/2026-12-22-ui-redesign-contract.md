@@ -203,9 +203,11 @@ it as the first section. P3 restyles the other sections and does not move Genera
     portals and the `group-has-[.breadcrumb-parent]` variant. The studio portals its back link
     and crumbs into them, as `SourceLayout.tsx:43-49` does today.
   - The shell's `area` crumb renders nothing on the studio index route.
-- Cross-owned tests: P2's redirects change location expectations in
-  `tests/ui/features/sources/library.test.tsx:71,104` and `batch-review.test.tsx:98`. P2 edits only
-  those expectations. When P2 and P3 run in parallel, P3 rebases onto P2's change to those lines.
+- Cross-owned tests: P2's redirects change one location expectation, `batch-review.test.tsx:98`
+  (it renders through `renderApp`). P2 edits only that expectation. When P2 and P3 run in parallel,
+  P3 rebases onto P2's change to that line. `tests/ui/features/sources/library.test.tsx:71,104` are
+  not affected: they use `renderWithApi`, whose router is a single catch-all route, so no redirect
+  runs there. P2 does not change them.
 - `PipelineStartDialog.tsx` is used unchanged by P2 and restyled by P3. P3 owns it.
 - Toast and dialog strings: the JSX-literal lint rule does not see `notify("…")`, `confirm("…")` or
   `throw new Error("…")` messages shown to the user. Each phase translates these in the files it

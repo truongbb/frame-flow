@@ -51,7 +51,8 @@ The old page shells are deleted. Their inner components are reused, restyled wit
 - Every file a task translates is removed from `LEGACY_UNTRANSLATED` in `apps/desktop/eslint.config.js`, in that same task. Lint ("no JSX literal strings") must pass.
 
 **Components and icons**
-- An icon-only control is always an `IconButton`, which gives it a tooltip and an `aria-label`. Text stays on primary actions, destructive confirmations and form labels.
+- An icon-only control is always an `IconButton`, which gives it a tooltip and an `aria-label`. Extra tooltip detail goes in its `tooltip` prop; the accessible name stays the label. Text stays on primary actions, destructive confirmations and form labels.
+- Every `Slider` gets an `aria-label` (or `aria-labelledby`); P1's `Slider` copies it onto each thumb, which is where `role="slider"` sits.
 - Features import icons only from `components/app/icons.ts`. P2 may add entries there but never changes existing ones.
 - Overlays (dialog, alert-dialog, popover, dropdown-menu, tooltip) share one layer, `z-100`, and toasts sit at `z-110`. There is no Combobox: use `select`, or `popover` plus a list.
 
@@ -80,7 +81,7 @@ The old page shells are deleted. Their inner components are reused, restyled wit
 ## Review Focus
 
 1. **The editor revision moves during a save.** An AI job or a second window can commit between our setup PUT and our editor PUT. The user expects a conflict banner and the draft kept. The foreign revision must never be absorbed silently. Pinned in Task 4: `stops with an editor conflict when the server moved past our own write`.
-2. **A reference clip is pending without a transcript, alongside other edits.** Save writes everything else and keeps the clip, then warns. The studio stays dirty (VideoSetupPage.tsx:517-538). Pinned in Task 4: `saves everything but a reference clip that still has no transcript`.
+2. **A reference clip is pending without a transcript, alongside other edits.** Save writes everything else and keeps the clip, then warns. The studio stays dirty (VideoSetupPage.tsx:517-538). Pinned in Task 4: `saves everything but a reference clip that still has no transcript`. "Save and leave" / "Save and close" must not drop the clip: the leave dialog stays open and says the transcript is missing. Pinned in Task 14: `Save and leave keeps the dialog open while a reference clip has no transcript` and its window-close twin.
 3. **Save is triggered twice.** For example Cmd+S plus a click, or Save-and-leave during a save. Exactly one sequence runs. Pinned in Task 4: `runs one save sequence when saveAll is called twice`.
 4. **Digits are typed in a text field.** In segment text, a transcript or a note, the digit must be typed, not switch panels. Pinned in Task 5: `does not switch panels when 1–6 is typed in a text field`.
 5. **The user goes from one dirty video to another**, through the breadcrumb or the library. The guard asks first. After leaving, no draft, reference clip or AI note leaks into the next video. Pinned in Task 14: `asks before leaving for another video and starts the next video clean`.
@@ -95,7 +96,7 @@ New (`apps/desktop/src/`):
 |---|---|
 | `features/studio/primary-action.ts` | Pure `primaryAction(input)` (the spec's 10 ordered rules), `startBlockers(input)`, `buildPrimaryActionInput(...)`. |
 | `features/studio/save-model.ts` | Pure helpers: `hasPlayablePreview`, `specOwner`, `rebaseValue`, `specOf`, plus the `SavePart` and `SaveAllResult` types. |
-| `features/studio/studio-store.ts` | `createStudioStore`. Holds the setup and extraction slices, the owner adapter, and the reference/engine/note edits. Provides `saveAll`, `discardAll`, `startPipeline`, `changeMode`, a UI slice and the video actions. Exports the selectors `selectDirty`, `selectConflict` and `selectCanSave`. |
+| `features/studio/studio-store.ts` | `createStudioStore`. Holds the setup and extraction slices, the owner adapter, and the reference/engine/note edits. Provides `saveAll`, `discardAll`, `startPipeline`, `changeMode`, a UI slice and the video actions. Exports `extractionValue` (the OCR area is derived from the subtitle box) and the selectors `selectDirty`, `selectUnsaved`, `selectConflict` and `selectCanSave`. |
 | `features/studio/colors.ts` | `rgbOf`, `withRgb` (moved from VideoSetupPage.tsx:60-62). |
 | `features/studio/StudioContext.tsx` | `StudioProvider`, `useStudioContext()`, `useStudio(selector)`, `useEditorState(selector)`. |
 | `features/studio/StudioRoute.tsx` | Route element, keyed by generation + source, and `LegacySourceRedirect`. |
@@ -135,17 +136,20 @@ Modified:
 - `i18n/vi.ts` and `i18n/en.ts` (`studio.*` and `common.p2*` only);
 - `components/app/icons.ts` (additions only);
 - `apps/desktop/eslint.config.js` (removals from `LEGACY_UNTRANSLATED` only);
+- `app/useUnsavedChangesGuard.tsx` and `components/app/ConfirmLeaveDialog.tsx` (P1 files; one additive, backward-compatible change in Task 14: `LeaveBlockedError` and an optional `error` line), with `tests/ui/app/unsaved-changes-guard.test.tsx`;
 - `styles/index.css` (removing the five studio `@import` lines, Task 15 only);
 - `tests/ui/features/editor/fixtures.ts`.
 
 Deleted in Task 15:
 
 - `features/sources/{SourceLayout,VideoSetupPage,ExtractionSetupPage,SourceLogsPage}.tsx`;
-- `features/editor/{EditorPage,ApproximationNotice}.tsx`;
+- `features/editor/{EditorPage,ApproximationNotice,OverlayInspector,AudioInspector}.tsx`;
 - `features/ai/ApprovalPage.tsx`;
 - `features/sources/{video-setup.css,workspace-repair.css,extraction-logs.css}`;
 - `features/editor/editor-inspectors.css`;
 - `features/ai/ai-run.css`.
+
+Every remaining importer of these files, source and test, is listed with its migration in Task 15's Files table; test importers are migrated by Tasks 6, 7, 9, 10, 11 and 13 before Task 15 deletes anything.
 
 Before P1, these stylesheets' only importers were P2 files: AIRunPanel.tsx:14, ApprovalPage.tsx:12, ExtractionSetupPage.tsx:24, SourceLogsPage.tsx:9, SourceLayout.tsx:10, VideoSetupPage.tsx:29-30 and EditorPage.tsx:24-25.
 
@@ -568,14 +572,19 @@ git commit -m "feat(studio): owner and rebase helpers"
   - from Tasks 2–3: `rebaseOnto`, `markConflict`, `discardDraft`, `rebaseValue`, `specOwner`, `specOf`, `SavePart`, `SaveAllResult`;
   - from `features/sources/api.ts`: `getSource` (:30), `getEditorState` (:56), `saveSetup` (:60), `startSource` (:64), `putSourceWorkflow` (:68), `putSourceVoiceEngine` (:73), `uploadSourceVoiceReference` (:80), `saveExtractionConfig` (:43);
   - `listModels` (`features/settings/api.ts`, `GET /models`);
-  - from `video-setup-model.ts`: `draftFromServer`, `setupPayload`, `sameDraft`, `applyPreset`, `setupErrors`;
+  - from `video-setup-model.ts`: `draftFromServer`, `setupPayload`, `sameDraft`, `applyPreset`, `setupErrors`, `OCR_MODES` (:33);
   - from `extraction-form.ts`: `formFromConfig`, `withDefaultModels`, `sameForm`, `validateExtractionForm`;
   - from `features/editor/actions.ts`: `renderPreview`, `exportFullVideo`, `generateAllVoices`, `rebuildVoiceTrack`;
   - `translate` and `notify`.
 - Produces:
   ```ts
   export interface PendingReference { file: File | null; transcript: string }
-  export type DrawTarget = "boxes" | "ocrRegion";
+  /** One drawing target: the OCR search area is the subtitle box (see extractionValue), so there is no separate OCR target. */
+  export type DrawTarget = "boxes";
+  /** The extraction value that is validated, compared and saved. Its region is never edited on its own:
+   *  OCR modes read inside the subtitle box (engine services/setup.py:105-123), other modes send null. */
+  export function extractionValue(form: ExtractionFormValue, subtitleBox: NormRect | null): ExtractionFormValue;
+  // = { ...form, region: OCR_MODES.has(form.mode) ? subtitleBox : null }
   export interface StudioState {
     status: "loading" | "ready" | "error"; error: ApiError | null;
     detail: SourceDetail | null; models: ModelState[];
@@ -591,7 +600,7 @@ git commit -m "feat(studio): owner and rebase helpers"
     owner(): SpecOwner; spec(): DraftRenderSpec; localization(): LocalizationSettings | null;
     editSpec(fn: (s: DraftRenderSpec) => DraftRenderSpec, key?: string): void;
     editLocalization(s: LocalizationSettings): void;
-    setExtraction<K extends keyof ExtractionFormValue>(k: K, v: ExtractionFormValue[K]): void;
+    setExtraction<K extends Exclude<keyof ExtractionFormValue, "region">>(k: K, v: ExtractionFormValue[K]): void;
     setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReference): void;
     applyPresetValue(p: PresetValue): void;
     setUi(patch: Partial<StudioState["ui"]>): void;
@@ -603,9 +612,10 @@ git commit -m "feat(studio): owner and rebase helpers"
   }
   export function createStudioStore(deps: { api: ApiLike; projectId: string; sourceId: string;
     editor: StoreApi<EditorStoreState> }): StoreApi<StudioState>;
+  /** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it (VideoSetupPage.tsx:493, 626). */
   export function selectDirty(s: StudioState, e: EditorStoreState): boolean;
-  /** selectDirty, or a changed AI note. Arms the leave/close guard only; Start and the AI draft gates keep using selectDirty. */
-  export function selectGuardDirty(s: StudioState, e: EditorStoreState): boolean;
+  /** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
+  export function selectUnsaved(s: StudioState, e: EditorStoreState): boolean;
   export function selectConflict(s: StudioState, e: EditorStoreState): boolean;
   export function selectCanSave(s: StudioState, e: EditorStoreState): boolean;
   ```
@@ -615,7 +625,7 @@ git commit -m "feat(studio): owner and rebase helpers"
   Setup for these tests:
   - Use `createMockApi()`, the editor fixtures, and a real `createEditorStore` built on `createEditorPersistence(api, "p1", "s1", memoryStorage)`.
   - `loadStudio(api)` creates both stores, awaits `editor.load()` and `studio.load()`, and returns `{ studio, editor }`.
-  - `baseApi({ editor, preview, detail })` mocks `GET /sources/s1`, `GET /sources/s1/editor`, `GET /sources/s1/preview` and `GET /models`. `detail` defaults to `fx.sourceDetail()`. Re-registering a route with `api.on` inside a reply changes what later GETs return; the tests use that to model the server after a write.
+  - `baseApi({ editor, preview, detail, models })` mocks `GET /sources/s1`, `GET /sources/s1/editor`, `GET /sources/s1/preview` and `GET /models` (`{ models }`). `detail` defaults to `fx.sourceDetail()`, whose `extraction_config` is `null`; `models` defaults to `[]`. `fx.model()` is an installed default OCR model (`rapidocr-v1`). Re-registering a route with `api.on` inside a reply changes what later GETs return; the tests use that to model the server after a write.
   - `loadStudio(api, { storage })` takes an optional `Storage` (default `memoryStorage()`) for the editor persistence.
   - `memoryStorage()` is a `Map`-backed `Storage`. `extractionConfig(over)` returns a full `ExtractionConfig` (`revision 1`, `mode "ocr"`, `region null`, `sample_fps 2`, `ocr_merge_gap_ms 750`, `asr_model_id null`, `ocr_model_id null`, `source_hash null`) merged with `over`.
   - `BOX` is a valid `NormalizedRect`, such as `{ x: 0.1, y: 0.8, width: 0.8, height: 0.1 }`. Types come from `@/lib/api/types` (`SetupPut`, `EditorSaveRequest`); `draftStorageKey` comes from `features/editor/project-persistence.ts:22`.
@@ -679,7 +689,7 @@ it("uploads a reference voice and saves a segment edit on the revision the uploa
 it("rebases the extraction form after setup wrote the config, keeping the user's fps", async () => {
   const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
   const detail = fx.sourceDetail({ extraction_config: null });
-  const api = baseApi({ editor: state, preview: fixturePreview(state), detail });
+  const api = baseApi({ editor: state, preview: fixturePreview(state), detail, models: [fx.model()] });
   api.on("PUT", "/sources/s1/setup", (b) => {
     const body = b as SetupPut;
     api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
@@ -692,6 +702,56 @@ it("rebases the extraction form after setup wrote the config, keeping the user's
   await expect(studio.getState().saveAll()).resolves.toMatchObject({ ok: true });
   const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/extraction-config")!;
   expect(put.body).toMatchObject({ expected_revision: 1, region: BOX, sample_fps: 3 });
+});
+it("setup owner: moving the subtitle box moves the OCR area through the setup PUT alone", async () => {
+  const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+  const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+  const config = (revision: number, region: typeof OLD) => extractionConfig({ revision, mode: "ocr", region, ocr_model_id: "rapidocr-v1" });
+  const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: config(1, OLD) }), models: [fx.model()] });
+  api.on("PUT", "/sources/s1/setup", (b) => {
+    const body = b as SetupPut;   // the engine sets config.region = subtitle_box for OCR modes (services/setup.py:105-123, 189-205)
+    api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
+    api.on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: config(2, body.render_spec.subtitle_box!) }));
+    return { editor_revision: 5, extraction_config_revision: 2, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+  });
+  const { studio, editor } = await loadStudio(api);
+  expect(studio.getState().owner()).toBe("setup");
+  studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+  expect(extractionValue(studio.getState().extraction.form!, studio.getState().spec().subtitle_box ?? null).region).toEqual(BOX);
+  await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+  const writes = api.calls.filter((c) => c.method !== "GET");
+  expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/setup"]);   // no second, competing region write
+  const body = writes[0].body as SetupPut;
+  expect(body.render_spec.subtitle_box).toEqual(BOX);
+  expect(body.extraction_mode).toBe("ocr");
+  expect(body.extraction_region ?? null).toBeNull();                                          // the engine derives it; never a mismatching value
+  expect(studio.getState().extraction.savedRevision).toBe(2);
+  expect(studio.getState().extraction.baseline?.region).toEqual(BOX);
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+});
+it("editor owner: moving the subtitle box writes the OCR area and the box in the same Save, and undo takes both back", async () => {
+  const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+  const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+  const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+    detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OLD, ocr_model_id: "rapidocr-v1" }) }) })
+    .on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 2 }))
+    .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+  const { studio, editor } = await loadStudio(api);
+  expect(studio.getState().owner()).toBe("editor");
+  studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }), "gesture:boxes");
+  expect(selectDirty(studio.getState(), editor.getState())).toBe(true);
+  editor.getState().undo();
+  expect(extractionValue(studio.getState().extraction.form!, studio.getState().spec().subtitle_box ?? null).region).toEqual(OLD);
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);                   // box and OCR area went back together
+  editor.getState().redo();
+  await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+  const writes = api.calls.filter((c) => c.method !== "GET");
+  expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/extraction-config", "PUT /sources/s1/editor"]);
+  expect(writes[0].body).toMatchObject({ expected_revision: 1, mode: "ocr", region: BOX });
+  expect((writes[1].body as EditorSaveRequest).render_spec.subtitle_box).toEqual(BOX);
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
 });
 it("stops at the first failure and names the part", async () => {
   const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
@@ -746,11 +806,26 @@ it("runs one save sequence when saveAll is called twice", async () => {
   expect(a).toEqual(b);
   expect(api.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
 });
-it("is not dirty for a video without an extraction config, but can save it", async () => {
-  const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-  const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail: fx.sourceDetail({ extraction_config: null }) }));
+it("is not dirty for a video without an extraction config, but can save it once the form is valid", async () => {
+  const boxed = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const state = { ...boxed, render_spec: { ...boxed.render_spec, subtitle_box: BOX } };   // OCR reads inside this box
+  const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail: fx.sourceDetail({ extraction_config: null }), models: [fx.model()] }));
   expect(selectDirty(studio.getState(), editor.getState())).toBe(false);   // ExtractionSetupPage.tsx:95 counted savedRevision===null as dirty
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
   expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);
+  const empty = await loadStudio(baseApi({ editor: boxed, preview: fixturePlayablePreview(boxed), detail: fx.sourceDetail({ extraction_config: null }) }));
+  expect(selectCanSave(empty.studio.getState(), empty.editor.getState())).toBe(false);   // no box and no OCR model: nothing valid to create
+});
+it("derives the OCR search area from the subtitle box; a stored area that differs is not a change", async () => {
+  const OTHER = { x: 0.2, y: 0.1, width: 0.5, height: 0.1 };
+  const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX } };
+  const detail = fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OTHER, ocr_model_id: "rapidocr-v1" }) });
+  const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail, models: [fx.model()] }));
+  const s = studio.getState();
+  expect(extractionValue(s.extraction.form!, s.spec().subtitle_box ?? null).region).toEqual(BOX);
+  expect(extractionValue({ ...s.extraction.form!, mode: "asr" }, BOX).region).toBeNull();
+  expect(selectUnsaved(s, editor.getState())).toBe(false);
 });
 it("discardAll drops setup, extraction, engine, note, reference and editor drafts and clears the stash", async () => {
   const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
@@ -765,7 +840,7 @@ it("discardAll drops setup, extraction, engine, note, reference and editor draft
   studio.getState().discardAll();
   const s = studio.getState();
   expect(selectDirty(s, editor.getState())).toBe(false);
-  expect(selectGuardDirty(s, editor.getState())).toBe(false);
+  expect(selectUnsaved(s, editor.getState())).toBe(false);
   expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "" }]);
   expect(storage.getItem(draftStorageKey("s1"))).toBeNull();
 });
@@ -793,17 +868,26 @@ it("starts the pipeline with the expected revisions after saving a changed note"
   expect(writes[0].body).toEqual({ mode: "ai_review", note: "x" });
   expect(writes[1].body).toEqual({ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" });
 });
-it("a changed note keeps the leave guard armed and Save writes it, without blocking Start", async () => {
-  const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-  const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: null }) })
-    .on("PUT", "/sources/s1/workflow", (b) => b);
+it("a note-only edit is unsaved and saveable, and Save writes only the note, without blocking Start", async () => {
+  const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });   // no subtitle box, no extraction config, no models
+  const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: null }) });
+  api.on("PUT", "/sources/s1/workflow", (b) => {
+    api.on("GET", "/sources/s1", fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: "giữ tên riêng" }));
+    return { mode: "ai_review", effective_mode: "ai_review", note: (b as { note: string }).note };
+  });
   const { studio, editor } = await loadStudio(api);
+  expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);     // nothing to save yet
   studio.getState().setNote("giữ tên riêng");
   expect(selectDirty(studio.getState(), editor.getState())).toBe(false);       // Start/AI draft gates unchanged (VideoSetupPage.tsx:493)
-  expect(selectGuardDirty(studio.getState(), editor.getState())).toBe(true);
-  await expect(studio.getState().saveAll()).resolves.toMatchObject({ ok: true });
-  expect(api.calls.find((c) => c.path === "/sources/s1/workflow")?.body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);      // badge and guard
+  expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);      // untouched setup/extraction errors do not block it
+  await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+  const writes = api.calls.filter((c) => c.method !== "GET");
+  expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow"]);   // no editor sync, no extraction write
+  expect(writes[0].body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
   expect(studio.getState().noteEdit).toBeNull();
+  expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  expect(editor.getState().conflict).toBeNull();
 });
 it("in ai_auto a voice-engine change is saved at once, as today", async () => {   // VideoSetupPage.tsx:566-570
   const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
@@ -837,6 +921,11 @@ it("in ai_auto a voice-engine change is saved at once, as today", async () => { 
     - the setup draft's `extraction_mode` is never edited directly;
     - every setup payload is built as `setupPayload({ ...setup.draft, extraction_mode: form.mode }, editorState, detail)`;
     - `applyPresetValue(p)` runs `applyPreset({ render_spec: spec(), localization_settings: localization(), extraction_mode: form.mode }, p)`, then writes the result through `editSpec`, `editLocalization` and `setExtraction("mode", …)`.
+  - **The OCR search area has one source: the subtitle box.** The engine already treats them as one ("The subtitle box is the OCR region", services/setup.py:105-123): every setup PUT rewrites `config.region` to the box and rejects a different `extraction_region`.
+    - `extraction.form.region` is never edited: `setExtraction` does not accept `"region"`, and there is no separate OCR drawing target.
+    - Everything that reads the extraction value uses `extractionValue(form, spec().subtitle_box)`: validation, the change check and the PUT body. So whichever owner holds the box (setup draft before the preview plays, editor draft after) also holds the OCR area, and the editor's undo/redo moves both.
+    - The change check compares `extractionValue(form, spec().subtitle_box)` with `extractionValue(baseline, serverBox)`, where `serverBox = editor.derivedResources.editor.render_spec.subtitle_box`. A stored area that already differs from the box (drawn on the old Extraction tab) therefore does not make a freshly opened video dirty; the next extraction write replaces it with the box.
+    - The setup payload keeps leaving `extraction_region` out, so the engine derives it.
 
   **`saveAll()`.** If a sequence is already in flight, return it. Otherwise set `saving` and run these steps in order:
 
@@ -845,7 +934,7 @@ it("in ai_auto a voice-engine change is saved at once, as today", async () => { 
      - For any owner: if `engineEdit !== undefined && engineEdit !== detail.voice_engine`, call `putSourceVoiceEngine`, then reset `engineEdit`. This was part of Save setup (VideoSetupPage.tsx:524-527).
      - If the note changed (`noteEdit !== null && noteEdit !== (detail.workflow_note ?? "")`), call `putSourceWorkflow(api, p, s, { mode: detail.workflow_mode, note: noteEdit || null })` and set `noteEdit = null`. Today the note is written only by Start or a mode change (VideoSetupPage.tsx:541, 553). Save now writes it too, so the new leave guard never drops a typed note.
   2. **reference.** If `reference.file && reference.transcript.trim()`, call `uploadSourceVoiceReference(api, p, s, currentEditorRevision, file, transcript)` and reset `reference`. A file without a transcript is skipped, and the result gets `referenceWaiting: true`.
-  3. **sync.** Runs after any committed write in steps 1–2.
+  3. **sync.** Runs after a committed setup PUT (step 1) or reference upload (step 2), the two writes that return a new `editor_revision`. The note and voice-engine PUTs leave the editor revision alone (engine api/routes/workflow.py:46-82), so a Save that wrote only those skips this step.
      - Fetch `server = await getEditorState(...)`.
      - If `server.editor_revision` is not the revision our last write returned, call `editor.markConflict(server.editor_revision)` and return `{ ok: false, part: "editor" }`.
      - Otherwise:
@@ -853,8 +942,8 @@ it("in ai_auto a voice-engine change is saved at once, as today", async () => { 
        - call `reloadDetail()`;
        - rebase the setup baseline from `draftFromServer(server, detail)`;
        - rebase the extraction form with `rebaseValue(form, oldBaseline, newBaseline)` and the new `savedRevision`.
-  4. **extraction.** Runs if `!sameForm(form, baseline) || savedRevision === null`, and only when `validateExtractionForm` reports no errors.
-     - Call `saveExtractionConfig(api, p, s, savedRevision, form)`. On success, adopt the response as the form, the baseline and `savedRevision`.
+  4. **extraction.** Let `value = extractionValue(form, spec().subtitle_box)`. Runs if the extraction value changed (the check above) `|| savedRevision === null`, and only when `validateExtractionForm(value, models)` reports no errors. It runs before the editor PUT, so when the editor owns the box a moved box and its OCR area are written in the same Save; if the editor PUT then fails, the editor draft stays dirty and the next Save writes both again.
+     - Call `saveExtractionConfig(api, p, s, savedRevision, value)`. On success, adopt the response as the form, the baseline and `savedRevision`.
      - On `REVISION_CONFLICT`, set `extraction.conflict` (ExtractionSetupPage.tsx:111-116).
      - On a 422 with field errors, set `serverErrors` and strip the `body.` prefix (:35-37).
   5. **editor.** If `isDirty(editor.history.present)`, call `editor.save()`. A `conflict` or `invalid` outcome returns `{ ok: false, part: "editor" }`.
@@ -870,15 +959,17 @@ it("in ai_auto a voice-engine change is saved at once, as today", async () => { 
     - `owner === "setup" && !sameDraft(setup)`;
     - the voice engine changed;
     - `reference.file !== null`;
-    - `!sameForm(extraction)`;
+    - the extraction value changed (derived region, see the owner adapter);
     - `isDirty(editor.present)`.
-  - The note is deliberately **not** part of `selectDirty`, so Start stays enabled with a typed note, as today (VideoSetupPage.tsx:493, 626). `selectGuardDirty` = `selectDirty || noteChanged`.
+  - The note is deliberately **not** part of `selectDirty`, so Start stays enabled with a typed note, as today (VideoSetupPage.tsx:493, 626); `startPipeline` writes the note itself.
+  - `selectUnsaved` = `selectDirty || noteChanged`, where `noteChanged = noteEdit !== null && noteEdit !== (detail.workflow_note ?? "")`. It is the one "is there something to save" signal: the top-bar badge, `selectCanSave` and the leave/close guard all use it. `selectDirty` stays for the gates that must ignore a note: the primary action's `dirty` input (rule 1), Start, the AI draft actions and the stage actions.
   - `setEngine(e)`: when `detail.effective_workflow_mode === "ai_auto"`, it saves at once, as today (VideoSetupPage.tsx:566-570): `putSourceVoiceEngine(…, e)`, then `reloadDetail()`, leaving `engineEdit` undefined. AI auto has no Save step for it. In the other modes it only sets `engineEdit`.
   - `selectConflict` is true when any of these is set: `setup.conflict`, `extraction.conflict !== null`, `editor.conflict`, `editor.layoutConflict`, `editor.unsupportedStash`.
-  - `selectCanSave` is true when:
+  - `selectCanSave` is true when all of these hold:
     - not saving, and `!selectConflict`;
-    - `selectDirty || savedRevision === null`;
-    - no `setupErrors` or extraction client errors are left.
+    - `selectUnsaved`, or `savedRevision === null` with a valid extraction value (Save then creates the config);
+    - the setup draft is unchanged or `setupErrors` is empty. An untouched new video without a box can still save a note or a subtitle edit; today's Save setup also needed a changed draft (VideoSetupPage.tsx:287);
+    - the extraction value is unchanged or has no client errors. An untouched, invalid form is skipped by step 4 and does not block the rest.
 
   **Other actions.**
   - `startPipeline(until)` saves a changed note with `putSourceWorkflow`. It then calls `startSource(...)` with `expected_editor_revision` and `expected_extraction_config_revision`, followed by `reloadDetail()`. It notifies with the started copy (VideoSetupPage.tsx:540-551).
@@ -917,6 +1008,16 @@ git commit -m "feat(studio): studio store with ordered save and rebase"
 **Interfaces:**
 - Consumes:
   - from P1: `IconButton`, `Toolbar`, `StatusBadge`, `Icons`, `useT`, `useFocusMode`, `renderApp` (with `locale` and `native`), and `NavigationSlot` / `BreadcrumbSlot`. P1's AppShell keeps both slots.
+  - P1 extras that are already on the branch (components/app/IconButton.tsx, components/ui/slider.tsx), used by every later task:
+    ```ts
+    // IconButton: `tooltip` adds already-translated detail under the label in the tooltip (e.g. why Save or Start is disabled).
+    // The accessible name stays `label`; `tooltip` never changes it, so tests keep querying getByRole("button", { name: <label> }).
+    type IconButtonProps = { icon: LucideIcon; label: MessageKey | string; variant?: "ghost" | "outline" | "default";
+      size?: "sm" | "md"; pressed?: boolean; shortcut?: string; tooltip?: ReactNode } & ButtonProps;
+    // Slider (Radix): role="slider" sits on each thumb, so the root's `aria-label` / `aria-labelledby` is copied onto every thumb.
+    // Always pass one; tests then query getByRole("slider", { name: <that label> }) (Task 7 speed, Task 10 volumes).
+    function Slider(props: ComponentProps<typeof SliderPrimitive.Root>): JSX.Element;
+    ```
   - `useCurrentProject` (project-store.ts:41) and `getBatch` (`features/jobs/api.ts`, `GET /batches/:id`).
   - `useApi`, `useGeneration` and `useEditorEvents`.
   - `createEditorStore` + `createEditorPersistence`, as in EditorPage.tsx:67-74.
@@ -1076,7 +1177,9 @@ it("paths.source builds the studio URL", () => {
 
   **Undo/redo** call `editor.undo()` / `editor.redo()`. Each is disabled when there is no past/future, or while saving (EditorPage.tsx:331-332).
 
-  **The badge** is a `StatusBadge` showing saving, unsaved (`selectDirty`) or saved.
+  **The badge** is a `StatusBadge` showing saving, unsaved (`selectUnsaved`, so a typed AI note counts) or saved.
+
+  **Save** is an `IconButton` (`Icons.save`, label `studio.topbar.save`, `shortcut="Mod+S"`), disabled unless `selectCanSave`. Its `tooltip` names what blocks it (a conflict, or the first setup/extraction error) when disabled for a reason other than "nothing to save".
 
   **Lint.** Remove nothing from `LEGACY_UNTRANSLATED`; these files are new.
 - [ ] **Step 4: Run** `pnpm --filter desktop test studio-shell`. Expected: PASS.
@@ -1097,11 +1200,14 @@ git commit -m "feat(studio): route, crumbs, rail, panel URL and shortcuts"
 - Modify: `features/editor/preview/VideoCanvas.tsx`. Its `aria-label`s become `studio.stage.*` keys with the same English copy: "Video preview", "Vietnamese voice", "Background audio", "Original vocals".
 - Modify: `lib/ui/FramePicker.tsx`, `lib/ui/RegionEditor.tsx` and `lib/ui/JobProgress.tsx` (all P2-owned). Restyle each with utilities and translate its strings under `common.p2*`, appended at the end of `common`:
 
-  | File | Strings → keys |
-  |---|---|
-  | FramePicker.tsx:29-36 | "Frame time", the help line, "Frame shape" |
-  | RegionEditor.tsx:64,79 | "At most {n} areas", "Region too small" |
-  | JobProgress.tsx:29 | "Waiting for progress" |
+  | File | Key (`common.p2.*`, one nested `p2` group at the end of `common`) | English | Vietnamese |
+  |---|---|---|---|
+  | FramePicker.tsx:29-30 | `frameTime` (label text and the range's `aria-label`) | "Frame time" | "Thời điểm khung hình" |
+  | FramePicker.tsx:32 | `frameHelp` | "Choose a frame with visible subtitles to position the boxes. This changes the preview frame only." | "Chọn khung hình có phụ đề để đặt các khung. Việc này chỉ đổi khung hình xem trước." |
+  | FramePicker.tsx:33-34 | `frameShape` | "Frame shape" | "Tỉ lệ khung hình" |
+  | RegionEditor.tsx:64 | `maxAreas` | "At most {n} areas" | "Tối đa {n} vùng" |
+  | RegionEditor.tsx:79 | `regionTooSmall` | "Region too small" | "Vùng quá nhỏ" |
+  | JobProgress.tsx:29 | `waitingProgress` | "Waiting for progress" | "Đang chờ tiến độ" |
 
   Keep the `region-surface` test id and every prop. These components are also used by P3 screens (PresetEditor, ModelsSection, ModelOnboarding, SourceCard), and their call sites do not change.
 - Modify: `apps/desktop/eslint.config.js`. Remove these from `LEGACY_UNTRANSLATED`:
@@ -1109,6 +1215,7 @@ git commit -m "feat(studio): route, crumbs, rail, panel URL and shortcuts"
   - `src/features/editor/SubtitleTimeline.tsx`;
   - `src/features/editor/preview/VideoCanvas.tsx`.
 - Test: `tests/ui/features/studio/stage.test.tsx`. These existing tests keep passing: `tests/ui/lib/ui/region-editor.test.tsx` and `tests/ui/support/job-progress.test.tsx`.
+- Modify: `tests/ui/features/editor/preview-components.test.tsx`. **Migrate, not drop**, its `ApproximationNotice voice engine` describe (:203-224) into `stage.test.tsx` as the two tests below, then delete that describe and the `ApproximationNotice` import (:13), plus any import only it used. Why migrate: the "Voice needs regenerating" line is shipped behaviour that moves into `StageActions` (ApproximationNotice.tsx:59), so its coverage must move with it; deleting it would leave the notice untested. This happens here, not in Task 15, so the file never imports a deleted module.
 
 **Interfaces:**
 - Consumes:
@@ -1129,6 +1236,7 @@ git commit -m "feat(studio): route, crumbs, rail, panel URL and shortcuts"
   ```
 - Rules:
   - **Canvas or picker.** The stage shows `VideoCanvas` when `hasPlayablePreview(preview) && ui.draw === null`. Otherwise it shows `StageRegionEditor` with `target = ui.draw ?? "boxes"`.
+  - **Picker source.** `FramePicker` gets `videoArtifactId={detail.proxy_artifact_id ?? detail.source_artifact_id}`, `thumbnailArtifactId={detail.thumbnail_artifact_id}` and the source's `width`/`height`, as VideoSetupPage.tsx:607-608 does. So the "Frame time" range is shown whenever the video resolves (in tests: `fx.sourceDetail()` has `source_artifact_id: "sa1"`, which the fake native resolves).
   - **The video stays mounted.** While the preview is playable, `VideoCanvas` stays mounted. It is hidden with the `hidden` attribute, never unmounted, both in draw mode and across panel changes.
   - **Source ↔ edited toggle.** An `IconButton` that flips `ui.stageMode` between `output` and `source`. It is labelled `studio.stage.showSource` "Show original frame" or `studio.stage.showEdited` "Show edited frame" (EditorPage.tsx:312-314). It appears only when the preview is playable.
   - **Frame scrubbing.** In picker mode this is FramePicker's "Frame time" range (FramePicker.tsx:29-32). In canvas mode it is the video's own controls.
@@ -1139,7 +1247,7 @@ git commit -m "feat(studio): route, crumbs, rail, panel URL and shortcuts"
     - every change is written as `studio.editSpec((s) => applyBoxes(s, next), "gesture:boxes")`;
     - `SubtitleSample` is drawn inside the subtitle box.
 
-    With `target "ocrRegion"` it edits `extraction.form.region` through `setExtraction("region", …)` (ExtractionSetupPage.tsx:195-199).
+    There is no separate OCR-region target: the OCR search area is the subtitle box (Task 4, owner adapter), so drawing it is drawing the subtitle box through `editSpec`, whichever owner holds the spec. ExtractionSetupPage.tsx:195-199's own region editor is not reproduced.
   - **Leaving draw mode.** While `ui.draw !== null`, the stage shows a "Done drawing" button (`studio.stage.doneDrawing`) that sets `ui.draw = null`; Escape does the same. Over a playable preview this returns to the canvas.
   - **Stage actions.** Under the stage:
     - the preview line "Rendered preview: {state}" and the 60-second note (ApproximationNotice.tsx:51-58);
@@ -1213,7 +1321,29 @@ it("groups video controls with preview and exports the full video without a prev
   expect(api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/render")?.body)
     .toEqual({ expected_editor_revision: 4, voice_artifact_ids: null });
 });
-it("frame picker labels follow the locale", async () => { /* renderStudio({ locale: "vi", preview: "none" }) → the Frame time range has the vi label */ });
+it("frame picker labels follow the locale", async () => {
+  renderStudio({ api: studioApi({ preview: "none" }), locale: "vi" });
+  expect(await screen.findByRole("slider", { name: "Thời điểm khung hình" })).toBeInTheDocument();
+  expect(screen.getByText("Chọn khung hình có phụ đề để đặt các khung. Việc này chỉ đổi khung hình xem trước.")).toBeInTheDocument();
+  expect(screen.queryByRole("slider", { name: "Frame time" })).toBeNull();
+  expect(screen.queryByText(/Choose a frame with visible subtitles/)).toBeNull();
+});
+// ported from preview-components.test.tsx:203-224 (ApproximationNotice voice engine)
+const voiceTrack = (engine_changed: boolean) => {
+  const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  return { dependencies: { ...base.dependencies, voice_track: { state: "current" as const, artifact_id: "track", engine_changed } } };
+};
+it("tells the user the voice needs regenerating after an engine change", async () => {
+  renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(true) }) });
+  const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+  expect(actions.getByText("Voice needs regenerating")).toBeVisible();
+});
+it("stays quiet while the voice engine is unchanged", async () => {
+  renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(false) }) });
+  const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+  expect(actions.getByRole("button", { name: "Render preview" })).toBeInTheDocument();
+  expect(screen.queryByText("Voice needs regenerating")).toBeNull();
+});
 ```
 
 - [ ] **Step 2: Run** `pnpm --filter desktop test studio/stage`. Expected: FAIL.
@@ -1222,7 +1352,7 @@ it("frame picker labels follow the locale", async () => { /* renderStudio({ loca
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/features/studio apps/desktop/src/features/editor apps/desktop/src/lib/ui apps/desktop/src/i18n apps/desktop/eslint.config.js tests/ui/features/studio
+git add apps/desktop/src/features/studio apps/desktop/src/features/editor apps/desktop/src/lib/ui apps/desktop/src/i18n apps/desktop/eslint.config.js tests/ui/features/studio tests/ui/features/editor/preview-components.test.tsx
 git commit -m "feat(studio): stage, timeline and stage actions; translate frame and progress primitives"
 ```
 
@@ -1232,9 +1362,10 @@ git commit -m "feat(studio): stage, timeline and stage actions; translate frame 
 
 **Files:**
 - Create: `features/studio/panels/RegionsPanel.tsx`, `features/editor/OverlayFields.tsx`
-- Modify: `features/editor/OverlayInspector.tsx`, which becomes a thin wrapper over `OverlayFields`. Task 15 deletes it if nothing imports it.
+- Modify: `features/editor/OverlayInspector.tsx`, which becomes a thin wrapper over `OverlayFields` until Task 15 deletes it with `EditorPage`, its last source importer. Its test importer is handled in this task's Step 4.
 - Modify: `apps/desktop/eslint.config.js`. Remove `src/features/editor/OverlayInspector.tsx` from `LEGACY_UNTRANSLATED`.
 - Test: `tests/ui/features/studio/regions-panel.test.tsx`
+- Modify: `tests/ui/features/editor/inspector-components.test.tsx`: remove the five ported overlay/recalculate tests and the `OverlayInspector` import (Step 4).
 
 **Interfaces:**
 - Consumes:
@@ -1285,7 +1416,7 @@ git commit -m "feat(studio): stage, timeline and stage actions; translate frame 
 - [ ] **Step 3: Implement** the panel. The draw-kind buttons use `aria-pressed`.
 - [ ] **Step 4: Run** `pnpm --filter desktop test regions-panel inspector-components`. Expected: PASS.
 
-  Delete the four overlay tests that moved out of `inspector-components.test.tsx`.
+  Then delete from `inspector-components.test.tsx` the five tests ported above (:104, :132, :155, :231, :251, i.e. the `overlay inspector` and `recalculate subtitle region` describes) and its `OverlayInspector` import (:5). After this the test file no longer imports `OverlayInspector`, which Task 15 deletes.
 - [ ] **Step 5: Commit**
 
   `git add` the touched paths, then:
@@ -1342,6 +1473,7 @@ git commit -m "feat(studio): text style panel"
 - Modify: `features/editor/SubtitleInspector.tsx`. Restyle and translate with `t()`; the props stay as they are (SubtitleInspector.tsx:20-34).
 - Modify: `apps/desktop/eslint.config.js`. Remove `src/features/editor/SubtitleInspector.tsx` from `LEGACY_UNTRANSLATED`.
 - Test: `tests/ui/features/studio/subtitles-panel.test.tsx`. Delete `tests/ui/features/sources/extraction-setup.test.tsx` once it is fully ported.
+- Modify: `tests/ui/features/editor/inspector-components.test.tsx`: remove the two ported subtitle tests (:76, :91) (Step 4).
 
 **Interfaces:**
 - Consumes:
@@ -1363,7 +1495,8 @@ git commit -m "feat(studio): text style panel"
      - "Sample FPS" and "OCR merge gap (ms)" share a `FieldPair`.
      - OCR and ASR model selects, shown according to the mode. A model that is not installed is a disabled option labelled "… — install in Settings" (:31-34, 140-144).
      - Field errors.
-     - "Draw OCR search area" sets `ui.draw = "ocrRegion"`, with the help text from :194.
+     - "Draw OCR search area" sets `ui.boxKind = "subtitle"` and `ui.draw = "boxes"`: the OCR area is the subtitle box (Task 4). Its help text (`studio.subtitles.ocrAreaHelp`) is :194's, with the sentences about a separate, unblurred area replaced by "OCR reads inside the subtitle box first, then checks the full frame for captions that move between scenes." / "OCR đọc trong khung phụ đề trước, rồi quét cả khung hình để bắt phụ đề đổi vị trí giữa các cảnh."
+     - For OCR modes the section shows the area it will use: `studio.subtitles.ocrAreaIsBox` "OCR search area: the subtitle box" / "Vùng quét OCR: khung phụ đề", or, without a box, the `studio.errors.regionRequired` error with a "Draw OCR search area" action.
      - Status lines: "Save before starting", "Waiting for download", and "An extraction is already running" (:187-189).
      - "Start extraction" calls `startExtraction(api, p, s, savedRevision, source.source_hash)` and keeps the error mapping of :118-129.
      - The extraction `JobProgress` (:190-191).
@@ -1380,10 +1513,14 @@ git commit -m "feat(studio): text style panel"
     - `queues retranslate and regenerate voice for one line`: the POST paths from features/editor/actions.ts:9-48;
     - `follow-playhead keeps the playing subtitle in view`: port the SubtitleTimeline follow case;
     - `keeps the newly merged subtitle selected instead of jumping to the first line`: port inspector-components.test.tsx:91;
-    - `plays the media artifact rather than requesting the voice database row as a file`: port inspector-components.test.tsx:76.
+    - `plays the media artifact rather than requesting the voice database row as a file`: port inspector-components.test.tsx:76;
+    - `drawing the OCR search area draws the subtitle box`: click "Draw OCR search area", draw on `region-surface` as video-setup.test.tsx:317 does, click the top bar's "Save", and assert the one `PUT /sources/s1/setup` carries the drawn rect as `render_spec.subtitle_box` and no `extraction_region`.
+    - Ported tests that drew a separate OCR region on the old Extraction tab now draw the subtitle box, and assert `region` equal to that box in the `PUT /sources/s1/extraction-config` body.
 - [ ] **Step 2: Run** `pnpm --filter desktop test subtitles-panel`. Expected: FAIL.
 - [ ] **Step 3: Implement** the panel.
 - [ ] **Step 4: Run** `pnpm --filter desktop test subtitles-panel inspector-components SubtitleTimeline`. Expected: PASS.
+
+  Then delete the two ported tests from `inspector-components.test.tsx` (:76 and :91), and any import only they used.
 
   Then run `git rm tests/ui/features/sources/extraction-setup.test.tsx`.
 - [ ] **Step 5: Commit**
@@ -1402,6 +1539,7 @@ git commit -m "feat(studio): subtitles panel"
 - Modify: `features/sources/VoiceEngineField.tsx`. Restyle and translate with `t()`.
 - Modify: `apps/desktop/eslint.config.js`. Remove `AudioInspector.tsx` and `VoiceEngineField.tsx` from `LEGACY_UNTRANSLATED`.
 - Test: `tests/ui/features/studio/audio-panel.test.tsx`
+- Delete: `tests/ui/features/editor/inspector-components.test.tsx`, once its last four tests (:18, :40, :187, :210) are ported here. It is the last test importer of `ApproximationNotice` and `AudioInspector` (Step 4).
 
 **Interfaces:**
 - Consumes:
@@ -1468,6 +1606,8 @@ it("retries a voice track that failed to load", async () => {
 - [ ] **Step 2: Run** `pnpm --filter desktop test audio-panel`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `pnpm --filter desktop test audio-panel inspector-components`. Expected: PASS.
+
+  Then delete the last four tests of `inspector-components.test.tsx`, all ported above: :18 and :40 (they render `ApproximationNotice`) and :187 and :210 (they render `AudioInspector`). Nothing is left in the file, so `git rm tests/ui/features/editor/inspector-components.test.tsx`. This removes the last test importers of `ApproximationNotice` (:13) and `AudioInspector` (:4) before Task 15 deletes them. Re-run `pnpm --filter desktop test audio-panel` and expect PASS.
 - [ ] **Step 5: Commit** with `git commit -m "feat(studio): audio and voice panel"`.
 
 ---
@@ -1480,7 +1620,9 @@ it("retries a voice track that failed to load", async () => {
   - `features/ai/{AIRunPanel,AIRunChanges,ReviewGuidance}.tsx`;
   - `features/sources/{WorkflowModePicker,AIChosenSettings}.tsx`.
 - Modify: `apps/desktop/eslint.config.js`. Remove those five files from `LEGACY_UNTRANSLATED`.
-- Test: `tests/ui/features/studio/ai-panel.test.tsx`. Keep `tests/ui/features/ai/ai-run-panel.test.tsx` for the direct `AIRunPanel` tests. Move its `EditorPage` test (:115) here.
+- Test: `tests/ui/features/studio/ai-panel.test.tsx`.
+- Modify: `tests/ui/features/ai/approval-page.test.tsx` (imports `ApprovalPage` and `EditorPage`): remove the eight tests ported here; :108 and :131 stay until Task 13.
+- Modify: `tests/ui/features/ai/ai-run-panel.test.tsx`. It keeps its direct `AIRunPanel` tests, but two of its tests render the `EditorPage` that Task 15 deletes: `recovers an existing run and retains a local subtitle edit when its server revision moves` (:72-94) and `can save pending subtitle approvals from AI Workflow before resuming with the saved revision` (:115-139). Both are migrated into `ai-panel.test.tsx` in this task (code below), then deleted from `ai-run-panel.test.tsx` together with its `EditorPage` import (:3) and its `VideoCanvas` mock (:12), which only those two tests needed (the remaining tests render `AIRunPanel` alone). Both are migrated rather than dropped because the behaviour they pin (AI resume gated on a saved, current draft) now lives in the AI panel.
 
 **Interfaces:**
 - Consumes:
@@ -1501,7 +1643,8 @@ it("retries a voice track that failed to load", async () => {
      - manual mode: `studio.ai.manualExplain`, "AI is off for this video. Pick an AI mode to let it translate, voice and check the result.";
      - `ai_auto`: `AIChosenSettings` with `onSwitch = () => changeMode("ai_review")` (VideoSetupPage.tsx:632).
   4. **AI run.** `AIRunPanel` mounts on the first visit and then stays mounted, hidden when another panel is open (as `visitedAI` does, EditorPage.tsx:79-84, 395-412). Its props:
-     - `draftBlocked` = `selectDirty || saving || selectConflict || serverAhead`, with the blocked reasons from EditorPage.tsx:402-405;
+     - `editorRevision` = `editor.history.present.expected_editor_revision`, `editorState` = `editor.derivedResources?.editor`, and `onSourceChange` = `editor.refreshResources` (EditorPage.tsx:398, 410-411). `onSourceChange` is what notices a revision moved by the run and sets `serverAhead`;
+     - `draftBlocked` = `selectDirty || saving || selectConflict || serverAhead`, and `draftBlockReason` from EditorPage.tsx:402-405, as `studio.ai.blockedSaving` "Saving editor changes…", `studio.ai.blockedConflict` "Your editor draft differs from the saved video. Resolve the editor conflict before resuming; your draft is kept." (conflict, layout conflict, server ahead or unsupported stash) and `studio.ai.blockedUnsaved` "Subtitle approvals and other editor changes have not been saved yet. Save them here to enable Resume run.";
      - `onSaveDraft` = `studio.saveAll` when `selectCanSave`;
      - `onReviewDraft` = `() => setPanel("subtitles")`;
      - `onListenAudio` = `() => setPanel("audio")`.
@@ -1515,6 +1658,7 @@ it("retries a voice track that failed to load", async () => {
   | `studio.approval.askAI` | "Ask AI to keep fixing" |
   | `studio.approval.note` | "Note for the AI" |
   | `studio.ai.start` | "Start" |
+  | `studio.ai.note` | "Note for the AI" (the `WorkflowModePicker` note label; Vietnamese keeps "Ghi chú cho AI", WorkflowModePicker.tsx:37) |
   | `studio.ai.pause` | "Pause AI to edit" |
   | `studio.approval.cuesChanged` | `{ one: "AI changed {count} line", other: "AI changed {count} lines" }` |
 
@@ -1525,18 +1669,71 @@ it("retries a voice track that failed to load", async () => {
 
     | Source file | Lines |
     |---|---|
-    | `approval-page.test.tsx` | all of 33-176 |
+    | `approval-page.test.tsx` | 33, 50, 73, 87, 98, 124, 142, 164 (the two lock tests, :108 and :131, need Task 13's AI-lock banner and `fieldset`, so Task 13 ports them) |
     | `video-setup-modes.test.tsx` | 174, 186, 196, 205, 213, 220, 235, 243 |
-    | `ai-run-panel.test.tsx` | 115 |
+    | `ai-run-panel.test.tsx` | 72 and 115 (code below) |
 
   - New tests:
     - `shows the mode picker and an explanation in manual mode`;
     - `shows the approval state only while the AI awaits approval`;
     - `a Vietnamese approval keeps today's copy`: with `locale: "vi"`, the heading reads "Duyệt kết quả AI".
+  - The two `EditorPage` tests of `ai-run-panel.test.tsx`, migrated onto the studio (`aiRun`, `connection` from `tests/ui/features/ai/fixtures.ts`; `AI_CONNECTIONS` from `@/features/ai/ai-api`):
+
+```ts
+const sourceRuns = "/sources/s1/ai-runs";
+const runPath = "/ai-runs/run-1";
+const paused = aiRun({ state: "waiting_review", step: "quality_gate", turn_count: 4, repair_count: 1,
+  issues: [{ code: "audio_review_unavailable", message: "Listen to the preview." }], changes: [{ tool: "apply_segment_changes", applied_revision: 5 }] });
+it("recovers an existing run and retains a local subtitle edit when its server revision moves", async () => {   // ai-run-panel.test.tsx:72
+  const older = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const newer = { ...older, editor_revision: 5 };
+  const api = studioApi({ preview: "playable" })
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [paused] });
+  const { user } = renderStudio({ api, panel: "subtitles" });
+  fireEvent.change(await screen.findByLabelText("Source text"), { target: { value: "Local subtitle edit" } });
+  api.on("GET", "/sources/s1/editor", newer).on("GET", "/sources/s1/preview", fixturePlayablePreview(newer));
+  await user.click(screen.getByRole("button", { name: "AI" }));                       // first visit mounts AIRunPanel
+  expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Start AI workflow" })).toBeNull();
+  expect(await screen.findByText(/Resolve the editor conflict before resuming; your draft is kept\./)).toBeVisible();   // serverAhead → studio.ai.blockedConflict
+  await user.click(screen.getByRole("button", { name: "Subtitles" }));
+  expect(screen.getByLabelText("Source text")).toHaveValue("Local subtitle edit");
+  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+it("can save pending subtitle approvals from AI Workflow before resuming with the saved revision", async () => {   // ai-run-panel.test.tsx:115
+  const before = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const saved = fixtureEditorState({ project_id: "p1", source_id: "s1", editor_revision: 15 });
+  const api = studioApi({ preview: "playable" })
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", sourceRuns, { runs: [paused] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("PUT", "/sources/s1/editor", () => {
+      api.on("GET", "/sources/s1/editor", saved).on("GET", "/sources/s1/preview", fixturePlayablePreview(saved));
+      return { state: saved, id_map: {} };
+    })
+    .on("POST", `${runPath}/resume`, aiRun({ state: "queued" }));
+  const { user } = renderStudio({ api, panel: "ai" });
+  await user.click(await screen.findByRole("button", { name: /Approve all/ }));       // the docked timeline
+  expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
+  expect(screen.getByText(/have not been saved yet/)).toBeVisible();                   // studio.ai.blockedUnsaved
+  await user.click(screen.getByRole("button", { name: "Save editor changes" }));       // onSaveDraft = studio.saveAll
+  const resume = await screen.findByRole("button", { name: "Resume run" });
+  await vi.waitFor(() => expect(resume).toBeEnabled());
+  await user.click(resume);
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)?.body).toMatchObject({ expected_editor_revision: 15 });
+  expect(before.editor_revision).not.toBe(15);                                       // the resume used the saved revision, not the loaded one
+});
+```
+
+  `ai-panel.test.tsx` starts with the same `vi.mock("@/features/editor/preview/VideoCanvas", () => ({ VideoCanvas: () => <div /> }))` that ai-run-panel.test.tsx:12 used for these two tests.
 - [ ] **Step 2: Run** `pnpm --filter desktop test ai-panel ai-run-panel`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS. Then run `git rm tests/ui/features/ai/approval-page.test.tsx`.
-- [ ] **Step 5: Commit** with `git commit -m "feat(studio): AI panel with approval state"`.
+- [ ] **Step 4: Run** the same command. Expected: PASS. Then:
+  - delete the two migrated tests (:72-94, :115-139), the `EditorPage` import (:3) and the `VideoCanvas` mock (:12) from `tests/ui/features/ai/ai-run-panel.test.tsx`, plus imports only they used (`fixturePreview`, `fx` if unused); re-run `pnpm --filter desktop test ai-run-panel` and expect PASS;
+  - `rg -n "EditorPage" tests/ui/features/ai/ai-run-panel.test.tsx` prints nothing;
+  - delete the eight ported tests and the `ApprovalPage` import (only they used it) from `tests/ui/features/ai/approval-page.test.tsx`. It keeps only :108 and :131 (and its `EditorPage` import) until Task 13 ports them and removes the file.
+- [ ] **Step 5: Commit** with `git commit -m "feat(studio): AI panel with approval state"`, after `git add` of the touched source files, `tests/ui/features/studio/ai-panel.test.tsx` and `tests/ui/features/ai/ai-run-panel.test.tsx`.
 
 ---
 
@@ -1574,6 +1771,7 @@ it("retries a voice track that failed to load", async () => {
 - Create: `features/studio/{PrimaryActionButton,MoreMenu,PresetDialog,StudioBanners}.tsx`
 - Modify: `features/studio/TopBar.tsx`, `features/studio/Studio.tsx`
 - Test: `tests/ui/features/studio/top-bar.test.tsx` and `tests/ui/features/studio/banners.test.tsx`. Port `tests/ui/features/editor/layout-conflict.test.tsx` into `banners.test.tsx`.
+- Delete (Step 4, after porting): `tests/ui/features/editor/layout-conflict.test.tsx` and `tests/ui/features/ai/approval-page.test.tsx` (its last two tests, :108 and :131). Both import `EditorPage`.
 
 **Interfaces:**
 - Consumes:
@@ -1645,11 +1843,42 @@ it("retries a voice track that failed to load", async () => {
   | `studio.save.parts.reference` | "reference voice" |
   | `studio.save.parts.extraction` | "extraction settings" |
   | `studio.save.parts.editor` | "subtitles and layout" |
+  | `studio.banners.serverAhead` | "This source changed in the background. Your edits are kept." (EditorPage.tsx:224-228) |
 
 - [ ] **Step 1: Write the failing tests.**
   - One rendered test per primary-action kind. Each sets `fx.sourceDetail` to the matching state and asserts the button name and the call it makes.
   - Port `starts the saved setup and reports a revision conflict without losing the page` (video-setup.test.tsx:337). The flow is now `Start processing` → the "Continue automatically" radio → the dialog's `Start processing`. The request body stays `{ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" }`.
   - Port `blocks save/start while busy or conflicted` (video-setup.test.tsx:158).
+  - A note-only edit is saveable from the top bar (Task 4's `selectUnsaved`), while Start keeps its own gate:
+
+```ts
+it("a note-only AI edit shows Unsaved, enables Save, keeps Start, and Save writes the note", async () => {
+  const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };   // a box, so Start has no setup error to report
+  const aiDetail = { setup_status: "ready_to_start", workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } as const;
+  const api = studioApi({ setupStatus: "ready_to_start", editor: { render_spec: { ...fixtureEditorState().render_spec, subtitle_box: BOX } },
+    detail: { ...aiDetail, workflow_note: null } });
+  api.on("PUT", "/sources/s1/workflow", (b) => {
+    api.on("GET", "/sources/s1", fx.sourceDetail({ ...aiDetail, workflow_note: "giữ tên riêng" }));
+    return { mode: "ai_review", effective_mode: "ai_review", note: (b as { note: string }).note };
+  });
+  const { user } = renderStudio({ api, panel: "ai" });
+  const save = await screen.findByRole("button", { name: "Save" });
+  const note = await screen.findByRole("textbox", { name: "Note for the AI" });   // studio.ai.note (Task 11)
+  expect(save).toBeDisabled();
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+  await user.type(note, "giữ tên riêng");
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+  expect(save).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start processing" })).toBeEnabled();   // the primary action ignores the note (selectDirty)
+  await user.click(save);
+  await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+  const writes = api.calls.filter((c) => c.method !== "GET");
+  expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow"]);
+  expect(writes[0].body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
+  expect(screen.getByRole("textbox", { name: "Note for the AI" })).toHaveValue("giữ tên riêng");
+  expect(save).toBeDisabled();
+});
+```
   - New tests:
     - `applies a preset over everything but the boxes and saves this setup as a preset`;
     - `opens the output folder`;
@@ -1657,11 +1886,29 @@ it("retries a voice track that failed to load", async () => {
     - `hides and shows the timeline`.
   - In `banners.test.tsx`:
     - port layout-conflict.test.tsx:36 and :51;
-    - port `editor read-only while AI runs and pause cancels` (approval-page.test.tsx:108);
-    - add `discarding an editor conflict asks through an AlertDialog`.
+    - port `editor read-only while AI runs and pause cancels` (approval-page.test.tsx:108) and `the AI Workflow tab stays usable while the editor is locked` (:131, now: the AI panel stays usable while the other panels' `fieldset` is disabled);
+    - add `discarding an editor conflict asks through an AlertDialog`;
+    - add the banner half of the old ai-run-panel.test.tsx:72 (its AI-panel half is in Task 11):
+
+```ts
+it("a revision moved in the background shows the server-ahead banner and keeps the draft", async () => {
+  const older = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+  const paused = aiRun({ state: "waiting_review", step: "quality_gate", changes: [{ tool: "apply_segment_changes", applied_revision: 5 }] });
+  const api = studioApi({ preview: "playable" })
+    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+    .on("GET", "/sources/s1/ai-runs", { runs: [paused] });
+  const { user } = renderStudio({ api, panel: "subtitles" });
+  fireEvent.change(await screen.findByLabelText("Source text"), { target: { value: "Local subtitle edit" } });
+  api.on("GET", "/sources/s1/editor", { ...older, editor_revision: 5 }).on("GET", "/sources/s1/preview", fixturePlayablePreview({ ...older, editor_revision: 5 }));
+  await user.click(screen.getByRole("button", { name: "AI" }));                      // AIRunPanel's onSourceChange → editor.refreshResources()
+  expect(await screen.findByText("This source changed in the background. Your edits are kept.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Subtitles" }));
+  expect(screen.getByLabelText("Source text")).toHaveValue("Local subtitle edit");
+});
+```
 - [ ] **Step 2: Run** `pnpm --filter desktop test top-bar banners`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS. Then run `git rm tests/ui/features/editor/layout-conflict.test.tsx`.
+- [ ] **Step 4: Run** the same command. Expected: PASS. Then run `git rm tests/ui/features/editor/layout-conflict.test.tsx tests/ui/features/ai/approval-page.test.tsx` (both are now fully ported; they were the last test importers of `EditorPage` besides `voice-progress.test.tsx` and `video-setup-modes.test.tsx`, which Task 15 removes).
 - [ ] **Step 5: Commit** with `git commit -m "feat(studio): primary action, more menu and conflict banners"`.
 
 ---
@@ -1670,7 +1917,10 @@ it("retries a voice track that failed to load", async () => {
 
 **Files:**
 - Modify: `features/studio/Studio.tsx`
+- Modify (P1 files, additive only; every existing caller and test keeps working): `app/useUnsavedChangesGuard.tsx` and `components/app/ConfirmLeaveDialog.tsx`. See "Spec and contract issues found" item 13.
+- Modify: `i18n/vi.ts` and `i18n/en.ts` (`studio.save.referenceTranscriptRequired`).
 - Test: `tests/ui/features/studio/guard.test.tsx`. Port `tests/ui/features/sources/workspace-navigation.test.tsx` into it, then delete that file. P1 has already moved it to `createMemoryRouter`.
+- Test: `tests/ui/app/unsaved-changes-guard.test.tsx` (two new cases for `LeaveBlockedError`).
 
 **Interfaces:**
 - Consumes `useUnsavedChangesGuard({ dirty, save, discard }): { dialog: ReactNode }` from `@/app/useUnsavedChangesGuard` (P1 file `app/useUnsavedChangesGuard.tsx`). P1 already gives it this behaviour:
@@ -1679,12 +1929,37 @@ it("retries a voice track that failed to load", async () => {
   - `discard()` runs before it proceeds;
   - a dirty window close is prevented and opens `ConfirmLeaveDialog intent="close"`, and the window is then destroyed with `native.destroyWindow()`.
 
-  For the test, `createFakeNative({ onCloseRequested, destroyWindow })` is P1's fake. The dialog buttons are "Save and leave", "Discard" and "Stay".
+  For the test, `createFakeNative({ onCloseRequested, destroyWindow })` is P1's fake. The dialog buttons are "Save and leave", "Discard" and "Stay"; for a window close they are "Save and close", "Discard and close" and "Stay".
+- **Why the guard needs one addition.** `saveAll()` resolves `{ ok: true, referenceWaiting: true }` when a reference clip has no transcript: everything else is saved, the clip is not (Task 4), and the studio stays dirty. The guard must not then navigate or close the window, or the clip is lost. Today any rejected `save()` closes the dialog (useUnsavedChangesGuard.tsx `onSaveAndLeave` → `stay()`), so the user would not learn why the leave stopped. P2 adds:
+  ```ts
+  // app/useUnsavedChangesGuard.tsx — added; the hook's signature is unchanged
+  /** Thrown by `save()` when leaving must wait for the user. The dialog stays open (same intent) and shows `message`. */
+  export class LeaveBlockedError extends Error { override name = "LeaveBlockedError"; }
+  // components/app/ConfirmLeaveDialog.tsx — added optional prop, rendered under the description:
+  //   {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+  error?: string | null;
+  ```
+  Behaviour in `onSaveAndLeave`'s `catch (e)`:
+  - `e instanceof LeaveBlockedError`: clear `savingRef`/`saving`, keep the blocker blocked and `closeAsked` as they are, and set the dialog's `error` to `e.message`. If a close was queued during the save (`closeQueuedRef`), switch the dialog to the close wording (`setCloseAsked(true)`, `setLastIntent("close")`) instead of closing. Clear `closeQueuedRef`. Do not navigate and do not call `destroyWindow`.
+  - any other error: unchanged (close the dialog and stay).
+  - The `error` is cleared when a new Save starts, and by Stay, Discard and `finish()`.
 - Produces:
-  - `dirty = selectGuardDirty(studio, editor)` (a typed AI note counts here, see Task 4).
-  - `save = async () => { const r = await studio.getState().saveAll(); if (!r.ok) throw new Error(r.part); }`.
+  - `dirty = selectUnsaved(studio, editor)` (a typed AI note counts here, see Task 4).
+  - `save`:
+    ```ts
+    const save = async () => {
+      const r = await studio.getState().saveAll();
+      if (!r.ok) throw new Error(r.part);                        // the banner names the part (studio.save.stopped)
+      if (r.referenceWaiting) throw new LeaveBlockedError(translate("studio.save.referenceTranscriptRequired"));
+    };
+    ```
   - `discard = () => studio.getState().discardAll()`. This calls `editor.discardDraft()`, which clears this source's stash. It also resets the setup draft, the extraction form, the engine edit, the note and the reference.
   - `{guard.dialog}` is rendered inside `Studio`.
+- English and Vietnamese copy:
+
+  | Key | English | Vietnamese |
+  |---|---|---|
+  | `studio.save.referenceTranscriptRequired` | "Your other changes are saved. The reference clip is not: add what it says (its transcript), or choose Discard to drop it." | "Các thay đổi khác đã được lưu. Đoạn giọng mẫu thì chưa: hãy nhập lời thoại của nó, hoặc chọn Bỏ thay đổi để bỏ nó." |
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -1802,12 +2077,84 @@ it("a typed AI note alone still asks before leaving", async () => {
   await user.click(screen.getByRole("link", { name: "Back to project" }));
   expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
 });
+const TRANSCRIPT_REQUIRED = "Your other changes are saved. The reference clip is not: add what it says (its transcript), or choose Discard to drop it.";
+async function pickReferenceClip(user: ReturnType<typeof renderStudio>["user"]) {
+  await user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), new File(["voice"], "voice.wav", { type: "audio/wav" }));   // Task 10's ReferenceVoice
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+}
+it("Save and leave keeps the dialog open while a reference clip has no transcript", async () => {
+  const api = studioApi({ preview: "playable" });
+  const { user, location } = renderStudio({ api, panel: "audio" });
+  await pickReferenceClip(user);
+  await user.click(screen.getByRole("link", { name: "Back to project" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await user.click(dialog.getByRole("button", { name: "Save and leave" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(TRANSCRIPT_REQUIRED);
+  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
+  expect(api.calls.some((c) => c.path === "/sources/s1/voice-reference")).toBe(false);
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();                       // the clip is still pending
+  await user.click(dialog.getByRole("button", { name: "Stay" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByLabelText("What the clip says")).toHaveValue("");                   // still there to fill in
+  expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
+});
+it("Save and close keeps the window and the dialog while a reference clip has no transcript; Discard and close then closes", async () => {
+  let close!: (e: { preventDefault(): void }) => void | Promise<void>;
+  const native = createFakeNative({ onCloseRequested: (h) => { close = h; return Promise.resolve(() => undefined); }, destroyWindow: vi.fn(() => Promise.resolve()) });
+  const { user } = renderStudio({ api: studioApi({ preview: "playable" }), panel: "audio", native });
+  await pickReferenceClip(user);
+  const preventDefault = vi.fn();
+  await act(async () => { await close({ preventDefault }); });
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await user.click(dialog.getByRole("button", { name: "Save and close" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(TRANSCRIPT_REQUIRED);
+  expect(native.destroyWindow).not.toHaveBeenCalled();
+  expect(dialog.getByRole("button", { name: "Discard and close" })).toBeEnabled();      // still the close wording
+  await user.click(dialog.getByRole("button", { name: "Discard and close" }));
+  await waitFor(() => expect(native.destroyWindow).toHaveBeenCalledTimes(1));
+});
 ```
 
-- [ ] **Step 2: Run** `pnpm --filter desktop test studio/guard`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS. Then run `git rm tests/ui/features/sources/workspace-navigation.test.tsx`.
-- [ ] **Step 5: Commit** with `git commit -m "feat(studio): unsaved-changes guard"`.
+  Add to `tests/ui/app/unsaved-changes-guard.test.tsx` (its `setup()` helper is at :13-24; import `LeaveBlockedError` from `@/app/useUnsavedChangesGuard`):
+
+```ts
+it("a save that throws LeaveBlockedError keeps the dialog open with its message and stays", async () => {
+  const s = setup({ save: vi.fn(() => Promise.reject(new LeaveBlockedError("Add the transcript first."))) });
+  await s.user.click(screen.getByRole("link", { name: "Leave" }));
+  await s.user.click(await screen.findByRole("button", { name: "Save and leave" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Add the transcript first.");
+  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  expect(s.router.state.location.pathname).toBe("/studio");
+  await s.user.click(screen.getByRole("button", { name: "Discard" }));
+  expect(await screen.findByText("Other page")).toBeVisible();
+  expect(s.discard).toHaveBeenCalledTimes(1);
+});
+it("a blocked Save and close keeps the window open and the close wording", async () => {
+  const s = setup({ save: vi.fn(() => Promise.reject(new LeaveBlockedError("Add the transcript first."))) });
+  const e = await s.close();
+  expect(e.preventDefault).toHaveBeenCalled();
+  await s.user.click(await screen.findByRole("button", { name: "Save and close" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Add the transcript first.");
+  expect(s.native.destroyWindow).not.toHaveBeenCalled();
+  await s.user.click(screen.getByRole("button", { name: "Stay" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();                                          // the message is cleared with the dialog
+});
+```
+
+  The existing case `a failed save keeps the user on the page with the dialog closed` (plain `Error`) must still pass unchanged.
+
+- [ ] **Step 2: Run** `pnpm --filter desktop test studio/guard unsaved-changes-guard`. Expected: FAIL (`LeaveBlockedError` is not exported, and the studio has no guard yet).
+- [ ] **Step 3: Implement** the guard addition first, then the studio wiring.
+- [ ] **Step 4: Run** the same command. Expected: PASS, including every existing case in `unsaved-changes-guard.test.tsx`. Then run `git rm tests/ui/features/sources/workspace-navigation.test.tsx`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add apps/desktop/src/features/studio apps/desktop/src/app/useUnsavedChangesGuard.tsx apps/desktop/src/components/app/ConfirmLeaveDialog.tsx apps/desktop/src/i18n tests/ui/features/studio tests/ui/app/unsaved-changes-guard.test.tsx tests/ui/features/sources/workspace-navigation.test.tsx
+git commit -m "feat(studio): unsaved-changes guard; a pending reference clip blocks the leave"
+```
 
 ---
 
@@ -1821,19 +2168,36 @@ it("a typed AI note alone still asks before leaving", async () => {
   - `editor` → `<LegacySourceRedirect panel="subtitles" />`;
   - `logs` → `<LegacySourceRedirect panel="logs" />`.
 
-  The pathless `SourceLayout` wrapper is removed.
+  The pathless `SourceLayout` wrapper is removed. `LegacySourceRedirect` covers every link P3's `SourceCard` still renders (`paths.setup`, `paths.extraction`, `paths.editor`, `paths.editor` + `?view=approve`); the card itself is not changed.
 - Create: `LegacySourceRedirect` in `features/studio/StudioRoute.tsx`.
 - Delete:
   - `features/sources/{SourceLayout,VideoSetupPage,ExtractionSetupPage,SourceLogsPage}.tsx`;
-  - `features/editor/{EditorPage,ApproximationNotice}.tsx`;
+  - `features/editor/{EditorPage,ApproximationNotice,OverlayInspector,AudioInspector}.tsx`;
   - `features/ai/ApprovalPage.tsx`;
-  - `features/editor/OverlayInspector.tsx` and `AudioInspector.tsx`, if `rg` shows no remaining importer;
   - the five stylesheets: `features/sources/{video-setup.css,workspace-repair.css,extraction-logs.css}`, `features/editor/editor-inspectors.css` and `features/ai/ai-run.css`. Also remove their five `@import … layer(legacy)` lines from `styles/index.css`.
-- Modify: `apps/desktop/eslint.config.js`. Remove every deleted file still listed in `LEGACY_UNTRANSLATED`.
+- **Every importer of a deleted file**, from `rg` over `apps/desktop/src` and `tests/ui` on the P1 branch (feat/ui-redesign @ 659b65b), and where it is migrated. Imports between files deleted together (e.g. `ExtractionSetupPage` → `SourceLayout`'s `WorkspaceActions`, `EditorPage` → `ApproximationNotice`/`ApprovalPage`/`OverlayInspector`/`AudioInspector`) go away with them.
+
+  | Deleted file | Importer | Migration, and the task that does it |
+  |---|---|---|
+  | `SourceLayout`, `VideoSetupPage` (`VideoSetupRoute`), `ExtractionSetupPage`, `SourceLogsPage`, `EditorPage` (`EditorRoute`) | `apps/desktop/src/app/router.tsx:21-28, 63-68` | Route children switch to `StudioRoute` + `LegacySourceRedirect` and the imports are removed (this task). |
+  | `VideoSetupPage` | `tests/ui/features/sources/video-setup.test.tsx:5` | Keep the model `describe` (:29-101); drop the page `describe`s (:103-185, :186-end, ported in Tasks 7, 10, 13) and the `VideoSetupPage` import, plus imports only they used (this task). |
+  | `VideoSetupPage` (`VideoSetupRoute`) | `tests/ui/features/sources/video-setup-modes.test.tsx:4` | Fully ported (Tasks 7, 10, 11); `git rm` (this task). |
+  | `EditorPage` | `tests/ui/features/editor/voice-progress.test.tsx:3` | Fully ported (:13 in Task 6, :52 and :68 in Task 10); `git rm` (this task). |
+  | `EditorPage` | `tests/ui/features/ai/ai-run-panel.test.tsx:3` (tests :72, :115) | Migrated to `ai-panel.test.tsx`; tests and import removed in Task 11. |
+  | `EditorPage` | `tests/ui/features/editor/layout-conflict.test.tsx:3` | Ported to `banners.test.tsx`; `git rm` in Task 13. |
+  | `EditorPage`, `ApprovalPage` | `tests/ui/features/ai/approval-page.test.tsx:3` | Eight tests ported in Task 11, the two lock tests in Task 13; `git rm` in Task 13. |
+  | `ApproximationNotice` | `tests/ui/features/editor/preview-components.test.tsx:13` (describe :203-224) | Migrated to `stage.test.tsx`; describe and import removed in Task 6. The file stays for its other tests. |
+  | `ApproximationNotice`, `AudioInspector`, `OverlayInspector` | `tests/ui/features/editor/inspector-components.test.tsx:4,5,13` | Ported tests removed in Tasks 7 (overlay, recalculate), 9 (:76, :91) and 10 (:18, :40, :187, :210); the emptied file is `git rm`'d in Task 10. |
+  | `SourceLayout`, `VideoSetupPage`, `ExtractionSetupPage`, `EditorPage`, `ApproximationNotice`, `ApprovalPage`, `OverlayInspector`, `AudioInspector` | `apps/desktop/eslint.config.js` `LEGACY_UNTRANSLATED` entries | Remove every entry for a deleted file that an earlier task has not already removed (this task). |
+  | the five stylesheets | `apps/desktop/src/styles/index.css` `@import … layer(legacy)` lines | Remove the five lines (this task). |
+  | the five stylesheets | `tests/ui/styles/stylesheet.test.ts:9-12` (`LEGACY_ORDER`, asserted at :38) | Remove the five paths from `LEGACY_ORDER`, keeping the others in order (this task; P1's test, changed only in that constant). |
+
+  Nothing in `apps/desktop/src/app/routes.tsx` or `components/app/*` imports these files; `workspace-navigation.test.tsx` imports none of them (it is removed in Task 14 anyway).
 - Modify these tests:
   - `tests/ui/features/sources/video-setup.test.tsx`: keep the model `describe` (:29-101) and drop the page `describe`s, which are now ported.
   - Delete `tests/ui/features/sources/video-setup-modes.test.tsx` and `tests/ui/features/editor/voice-progress.test.tsx`; both are fully ported.
-  - Update the location expectations at `tests/ui/features/sources/library.test.tsx:71,104` and `tests/ui/features/jobs/batch-review.test.tsx:98`.
+  - Update the location expectation at `tests/ui/features/jobs/batch-review.test.tsx:98`, which goes through `renderApp` and so follows the redirect.
+  - Leave `tests/ui/features/sources/library.test.tsx:71,81,104` alone: they use `renderWithApi`, whose router is a single `*` route (render-with-api.tsx:24), so no redirect runs and the old paths stay correct there. Card links landing in the studio are covered by the `renderApp`-based `old card links still land in the studio` test below.
   - Leave `tests/ui/app/sidecar-gate.test.tsx:217` alone: `/sources/s1/editor` there is an API path, not a route.
 - Test: `tests/ui/features/studio/redirects.test.tsx`, `tests/ui/features/studio/vi-locale.test.tsx`
 
@@ -1857,26 +2221,65 @@ it.each([
   const { location } = renderApp({ route: from, api: studioApi() });
   await waitFor(() => expect(location()).toBe(to));
 });
-it("old card links still land in the studio", async () => { /* SourceCard href stays …/setup (source-card-modes.test.tsx:52,116 unchanged); clicking ends at ?panel=regions */ });
-// vi-locale.test.tsx
-it("renders the studio in Vietnamese with no English UI copy", async () => {
-  /* renderStudio({ api: studioApi(), locale: "vi" }) → rail buttons "Vùng & che", "Kiểu chữ", "Phụ đề", "Âm thanh & giọng", "AI", "Nhật ký";
-     button "Lưu"; no visible text matching /\b(Save|Subtitles|Unsaved|Start processing)\b/ */
+// The links P3's SourceCard renders today (source-card-modes.test.tsx:52,116; library.test.tsx:230-231) and where each must land.
+const CARD_LANDS: Record<string, string> = {
+  "/projects/p1/sources/s1/setup": "/projects/p1/sources/s1?panel=regions",
+  "/projects/p1/sources/s1/editor": "/projects/p1/sources/s1?panel=subtitles",
+  "/projects/p1/sources/s1/extraction": "/projects/p1/sources/s1?panel=subtitles",
+  "/projects/p1/sources/s1/editor?view=approve": "/projects/p1/sources/s1?panel=ai",
+};
+it("old card links still land in the studio", async () => {
+  const summary = fx.sourceSummary({
+    effective_workflow_mode: "ai_auto", workflow_mode: "ai_auto", active_extraction_status: "complete", workflow_status: "awaiting_approval",
+    ai_run: { id: "r1", mode: "ai_auto", state: "completed", step: "tool", detail: "", turn_count: 1, max_turns: 40 },
+  });
+  const card = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+  const hrefs = [...new Set(Array.from(card.container.querySelectorAll("a[href]"), (a) => a.getAttribute("href")!))]
+    .filter((href) => href.startsWith("/projects/p1/sources/s1"));
+  card.unmount();
+  expect(hrefs).toEqual(expect.arrayContaining(["/projects/p1/sources/s1/setup", "/projects/p1/sources/s1/editor?view=approve"]));
+  for (const href of hrefs) {
+    expect(CARD_LANDS[href]).toBeDefined();                                                // a new card link needs a row above
+    useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset();   // as source-card-modes.test.tsx:13
+    const app = renderApp({ route: href, api: studioApi() });
+    await waitFor(() => expect(app.location()).toBe(CARD_LANDS[href]));
+    expect(await screen.findByRole("toolbar", { name: "Studio panels" })).toBeInTheDocument();   // the studio rail, not an old page
+    app.unmount();
+  }
 });
 ```
 
-  Update these existing expectations:
+```ts
+// vi-locale.test.tsx
+it("renders the studio in Vietnamese with no English UI copy", async () => {
+  renderStudio({ api: studioApi(), locale: "vi" });
+  for (const name of ["Vùng & che", "Kiểu chữ", "Phụ đề", "Âm thanh & giọng", "AI", "Nhật ký"])
+    expect(await screen.findByRole("button", { name })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Lưu" })).toBeInTheDocument();             // studio.topbar.save
+  for (const name of ["Save", "Undo", "Redo", "More actions", "Regions & masks", "Subtitles", "Audio & voice", "Logs"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(document.body).not.toHaveTextContent(/\b(Save|Saved|Subtitles|Unsaved changes|Start processing|Regions & masks|Text style)\b/);
+});
+```
+
+  Update this one existing expectation (library.test.tsx is not changed, see Files above):
 
   | Test | New expected location |
   |---|---|
-  | library.test.tsx:71 | `/projects/p1/sources/s1?panel=subtitles` |
-  | library.test.tsx:104 | `/projects/p1/sources/s1?panel=subtitles` |
   | batch-review.test.tsx:98 | `/projects/p1/sources/s2?panel=regions` |
 
-- [ ] **Step 2: Run** `pnpm --filter desktop test redirects vi-locale library batch-review`.
+- [ ] **Step 2: Run** `pnpm --filter desktop test redirects vi-locale library batch-review stylesheet`. `library` is run to confirm its unchanged expectations still pass.
 
   Expected: FAIL, because the old routes still render the old pages.
-- [ ] **Step 3: Implement.** Switch the route children, delete the files and remove the `@import` lines. Then check for leftovers:
+- [ ] **Step 3: Implement.** First, before deleting anything, list the importers again and compare them with the table in Files:
+
+```bash
+rg -ln "SourceLayout|VideoSetupPage|VideoSetupRoute|ExtractionSetupPage|SourceLogsPage|EditorPage|EditorRoute|ApproximationNotice|ApprovalPage|OverlayInspector|AudioInspector|WorkspaceActions|video-setup\.css|workspace-repair\.css|extraction-logs\.css|editor-inspectors\.css|ai-run\.css" apps/desktop/src tests/ui
+```
+
+  Expected at this point (Tasks 6-14 already removed the rest): the files being deleted in this task, `app/router.tsx`, `styles/index.css`, `eslint.config.js`, `tests/ui/styles/stylesheet.test.ts`, `tests/ui/features/sources/video-setup.test.tsx`, `video-setup-modes.test.tsx` and `tests/ui/features/editor/voice-progress.test.tsx`. Any other path is an importer the table missed: migrate it first, and add a row.
+
+  Then migrate those importers as the table says, switch the route children, delete the files and remove the `@import` lines. Then check for leftovers:
 
 ```bash
 cd apps/desktop/src
@@ -1929,7 +2332,7 @@ git commit -m "feat(studio): redirect old source routes, remove old pages and th
 3. **`localization_settings` has two owners.** Spec:300-305 gives a single owner only to `render_spec`. But `localization_settings` is also sent by both setup (video-setup-model.ts:138) and the editor (model.ts:576-577). The plan applies the same owner rule to it.
 4. **The rebase list misses the extraction config.** Spec:306-313 rebases only the editor and reference state. But the setup PUT also writes the extraction `mode` and `region = subtitle_box`, and bumps the config revision (engine `services/setup.py:105-123, 189-205`).
 
-   The plan also rebases the extraction form, and makes the Subtitles panel the only place to change the mode.
+   The plan also rebases the extraction form, and makes the Subtitles panel the only place to change the mode. The OCR region itself is derived from the subtitle box (item 14).
 5. **"Font" and "position" have no control today.** Spec:249 lists them, but neither Setup nor Editor has a font-family or position control (VideoSetupPage.tsx:241-255, SubtitleInspector.tsx:305-328). Font family is edited only in presets (preset-form.ts:9).
 
    The plan keeps the existing controls and adds none, per the non-goal "no new features".
@@ -1939,10 +2342,10 @@ git commit -m "feat(studio): redirect old source routes, remove old pages and th
 
    The plan excludes that case from `dirty`. Save can still create the config.
 9. **`PipelineStartDialog.tsx` has no owner.** It is shared by P2 and P3 (SourceCard.tsx:33, BatchReviewPage.tsx:18), but neither the contract's ownership table nor its amendment lists it. P2 uses it unchanged.
-10. **P2 has to edit tests that P3 owns.** These assert old locations that the redirects change:
-    - `tests/ui/features/sources/library.test.tsx:71,104`;
-    - `tests/ui/features/jobs/batch-review.test.tsx:98`.
+10. **P2 has to edit one test that P3 owns.** `tests/ui/features/jobs/batch-review.test.tsx:98` asserts an old location through `renderApp`, so the redirect changes it. P2 updates only that expectation.
 
-    P2 updates only those expectations.
+    `tests/ui/features/sources/library.test.tsx:71,104` are not affected: they use `renderWithApi`, whose router is one catch-all route, so no redirect runs. P2 does not change them. The contract's cross-owned-tests note is corrected to match.
 11. **Discard cannot clear the stash today.** Spec:331 says "Discard … clears the editor stash", but `dispose()` re-stashes a dirty draft (store.ts:83-88, 357-363). Task 2 adds `discardDraft()`.
 12. **P1 removes a variant the studio still relies on.** The P1 plan (Task 12 rule, line 1081) removes the shell's `.breadcrumb-parent` variant along with `SourceLayout`, but the studio needs it. See "Needed from P1" item 1.
+13. **The guard cannot keep its dialog open after a save.** The contract fixes `save(): Promise<void>`, and P1's hook closes the dialog on any rejection. "Save and leave" with a reference clip that has no transcript would then either drop the clip (resolve and leave) or close the dialog with no reason given. Task 14 adds `LeaveBlockedError` and an optional `ConfirmLeaveDialog` `error` line. The hook's signature, its other behaviour and P1's tests are unchanged, so the contract's "stay as specified" still holds for every existing caller.
+14. **The OCR region and the subtitle box are one value in the engine, two in today's UI.** The engine rewrites `config.region` to the subtitle box on every setup save and rejects a different `extraction_region` (services/setup.py:105-123, 156, 189-205), while ExtractionSetupPage lets the user draw a separate region that the next setup save silently overwrites. The studio derives the region from the subtitle box (`extractionValue`, Task 4), so the setup and editor owners can never send two different values. Consequence: the separately drawn "OCR search area" goes away; "Draw OCR search area" draws the subtitle box, and RapidOCR still scans the full frame for captions that move (ExtractionSetupPage.tsx:194). **Owner-approved on 2026-12-23** ("Dùng chung ô phụ đề"): the OCR region is derived from the subtitle box, and losing the separate OCR area is accepted.

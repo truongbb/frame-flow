@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Remove every legacy UI layer the redesign left behind (`lib/ui` components, legacy stylesheets, the `@layer legacy` cascade, `lib/format.ts` shims, the last hard-coded strings and inline visual styles), turn Tailwind preflight on, prove the result on the installed app with the `impeccable` audit and critique in light/dark × vi/en, and ship it through `make check`, a release CI run and updated docs.
+**Goal:** Remove every legacy UI layer the redesign left behind (`lib/ui` components, legacy stylesheets, the `@layer legacy` cascade, `lib/format.ts` shims, the last hard-coded strings and inline visual styles), turn Tailwind preflight on, prove the result on the installed app with the `impeccable` audit and critique in light/dark × vi/en, and ship it through the P4 gate (the named `make` targets in Global Constraints; not the whole `make check`), a release CI run and updated docs.
 
 **Architecture:** Phase 4 runs after phases 1–3 are merged on `feat/ui-redesign`. It adds no features. It adds permanent guard tests under `tests/ui/hygiene/` (pure source scanners plus repo-wide assertions) so that the clean state cannot regress. Each removal is a verification-plus-fix step: an exact command shows what P1–P3 left behind, then the step fixes only that.
 
@@ -23,14 +23,19 @@
 - Non-goals: no engine/API changes, no new product features, no new themes beyond light and dark, no mobile layouts, "Minimum window size stays as today" (Tauri `minWidth` 1120, `minHeight` 720), no version bump.
 - The unsaved-changes guard (P1 `useUnsavedChangesGuard` + `ConfirmLeaveDialog`, wired by P2) is in scope and must survive clean-up: P4 removes no part of it, and the final visual pass checks its dialog in vi/en × light/dark.
 - P4 adds **no new dependencies**. Every new message key goes into both `src/i18n/vi.ts` and `src/i18n/en.ts`, under the namespace of the feature that shows it.
-- `make check` stays green at the end of every task. Commit once per task. Do not push or open a PR without the owner's go-ahead (Task 9).
+- **P4 gate** — must exit 0 at the end of every task:
+  ```bash
+  make engine-lint packaging-test api-types-check ui-typecheck ui-lint ui-test rust-test
+  ```
+  This is `make check` (Makefile:33) minus `engine-typecheck` and `engine-test`. Those two fail on `main` itself, for reasons outside this redesign (mypy errors in `engine/frameflow/ai/*`; pytest stops on a plugin import, `No module named 'tests'`), and are fixed as separate work after the redesign. P4 changes no engine code, so it cannot change their result. Never report `make check` as green; report the gate targets by name. `api-types-check` passes since the branch regenerated the API types (`11da2f7`).
+- Commit once per task. Do not push or open a PR without the owner's go-ahead (Task 9).
 
 ## Review Focus
 
 1. **Raw controls after preflight**: a `<button>`, `<input>`, `<select>` or `<textarea>` with no classes renders as bare text once preflight resets it; a user expects every control to look like a control. Pinned by `findUnstyledControls` (Task 1) and the repo assertion in Task 4.
 2. **Dark mode after `theme.css` is deleted**: native selects, colour inputs, scrollbars, caret and the no-flash theme switch depend on `color-scheme`, `scrollbar-color`, `caret-color` and `.theme-switching` that live only in `theme.css` today (theme.css:7, 145-169). Pinned by the stylesheet assertions in Task 4.
 3. **Legacy CSS variable names in TSX**: `var(--accent)`, `var(--accent-solid)`, `var(--media-bg)` in inline styles (OverlayLayer.tsx:113,131; VideoCanvas.tsx:277) silently resolve to nothing once the legacy tokens go. Pinned by the "every `var(--…)` resolves" test in Task 4.
-4. **`<html lang>` stuck on `en`** (index.html:2) while the UI speaks Vietnamese: screen readers pronounce Vietnamese with English rules. Pinned by `tests/ui/i18n/html-lang.test.tsx` in Task 6.
+4. **`<html lang>` must keep following the locale.** P1 already ships `<html lang="vi">` (index.html:2), syncs it in `LocaleProvider` (`src/i18n/index.tsx:55-60`) and tests the switch (`tests/ui/i18n/i18n.test.tsx:18-25`). Clean-up must not lose it while Task 6 touches `i18n/` and the app shell; a lost `lang` makes screen readers pronounce Vietnamese with English rules. Pinned as a regression by `tests/ui/i18n/html-lang.test.tsx` in Task 6, which passes before and after the clean-up.
 5. **Empty and invalid values in formatters after the shim goes**: today `formatUtc(null)` gives "—", an invalid ISO string is returned unchanged, `formatDurationMs(null)` gives "—" and `formatBytes(512)` gives "512 B" (lib/format.ts:1-22). Callers expect the same after switching to `i18n/format.ts`. Pinned by `tests/ui/i18n/format.test.ts` in Task 2.
 
 ---
@@ -46,10 +51,12 @@ test -f apps/desktop/src/styles/index.css && test -d apps/desktop/src/components
   && test -f apps/desktop/src/i18n/vi.ts && test -f apps/desktop/src/i18n/format.ts \
   && test -f apps/desktop/src/components/app/icons.ts && echo P1-READY   # Expected: P1-READY
 test -d apps/desktop/src/features/studio && echo P2-READY                 # Expected: P2-READY
-make check                                         # Expected: exit 0
+make engine-lint packaging-test api-types-check ui-typecheck ui-lint ui-test rust-test   # P4 gate. Expected: exit 0
+make engine-typecheck; echo "engine-typecheck=$?"   # Record only: fails on main today (mypy, engine/frameflow/ai/*)
+make engine-test; echo "engine-test=$?"             # Record only: fails on main today (No module named 'tests')
 ```
 
-If any line fails, stop: P4 does not start on an unfinished P1–P3.
+If any line before the gate fails, or the gate fails, stop: P4 does not start on an unfinished P1–P3. The two "record only" results go into the Task 7 evidence record and the PR body; they do not block P4.
 
 ### Inventory at plan time (`1a49243`), for orientation only
 
@@ -89,10 +96,11 @@ The real state after P3 decides; each task re-checks it.
 | `tests/ui/hygiene/styling.test.ts` (create) | One stylesheet, preflight on, no legacy layer, theme globals kept, `var(--…)` resolves, no arbitrary values, inline styles only on allow-listed sites, no unstyled raw controls. |
 | `tests/ui/hygiene/i18n.test.ts` (create) | No hard-coded user-visible strings and no Vietnamese outside `i18n/vi.ts`. |
 | `tests/ui/i18n/format.test.ts` (create or extend) | Formatter behaviour formerly in `tests/ui/lib/format.test.ts`. |
-| `tests/ui/i18n/html-lang.test.tsx` (create) | `<html lang>` follows the active locale. |
+| `tests/ui/i18n/html-lang.test.tsx` (create) | Regression: `<html lang>` follows the active locale and `index.html` ships `vi` (P1 behaviour; passes from the start). |
+| `tests/ui/styles/stylesheet.test.ts` (modify) | Entry-stylesheet assertions move from P1's legacy cascade (`@layer legacy`, legacy imports, no preflight) to the P4 end state. |
 | `apps/desktop/src/styles/index.css` (modify) | The single stylesheet: Tailwind with preflight, tokens light/dark, base globals. |
-| `apps/desktop/src/i18n/index.tsx` (modify) | Sets `document.documentElement.lang`; non-hook `t` if P1 did not export one. |
-| `apps/desktop/index.html` (modify) | `lang="vi"`. |
+| `apps/desktop/src/components/ui/sonner.tsx` (modify) | `TONES` reads `--color-*`/`--radius-*` tokens instead of legacy variables (Task 4). |
+| `apps/desktop/eslint.config.js` (modify) | `LEGACY_UNTRANSLATED` emptied (its comment says "P4 empties the list"). |
 | `docs/<YYYY-MM-DD>-ui-redesign-final-pass.md` (create) | Evidence record of the visual/a11y pass (the date is the day Task 7 runs). |
 | `README.md`, `docs/phase-1-operations.md` (modify) | Studio, language switch, appearance, contributor rules. |
 
@@ -389,8 +397,8 @@ git commit -m "refactor(ui): remove superseded lib/ui components and the legacy 
 **Files:**
 - Modify: `apps/desktop/src/styles/index.css`, `apps/desktop/src/main.tsx` (only if it still imports a legacy file)
 - Delete: every `*.css` under `apps/desktop/src` except `styles/index.css` (at plan time: `theme.css`, `styles.css`, `app.css`, `app/ui.css`, `app/compact-shell.css`, `app/workspace-settings.css`, `features/sources/library-repair.css`, plus any of `features/ai/ai-run.css`, `features/sources/{video-setup,workspace-repair,extraction-logs}.css`, `features/editor/editor-inspectors.css` that P2 left)
-- Modify: `tests/ui/app/layout-css.test.ts`; components still carrying legacy class names (Step 4)
-- Test: `tests/ui/hygiene/styling.test.ts` (create)
+- Modify: `tests/ui/app/layout-css.test.ts`; `tests/ui/styles/stylesheet.test.ts` (P1's entry-stylesheet test); `apps/desktop/src/components/ui/sonner.tsx` (`TONES` values); components still carrying legacy class names (Step 4)
+- Test: `tests/ui/hygiene/styling.test.ts` (create), `tests/ui/styles/stylesheet.test.ts` (modify)
 
 **Interfaces:**
 - Consumes: `SRC`, `sourceFiles`, `findUnstyledControls` (Task 1); contract tokens `--color-*`, `--text-*`, `--radius-*`.
@@ -427,15 +435,52 @@ it("every var(--…) in TS/TSX resolves to a declared token", () => {
   expect(missing).toEqual([]);
 });
 
+it("every var(--…) in the stylesheet resolves to a variable it declares", () => {
+  const c = css();
+  const declared = new Set([...c.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  const missing = [...c.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]).filter((v) => !declared.has(v) && !/^--(radix|tw)-/.test(v));
+  expect([...new Set(missing)]).toEqual([]);
+});
+
 it("raw DOM controls outside components/ui carry classes", () => {
   expect(sourceFiles(SRC, { exclude: [/^components\/ui\//] }).flatMap(({ file, code }) => findUnstyledControls(file, code))).toEqual([]);
 });
 ```
 
+P1's `tests/ui/styles/stylesheet.test.ts` pins the opposite of the P4 end state (`@layer legacy` first, the twelve legacy imports in `LEGACY_ORDER`, no preflight, `.bg-surface` reading the legacy `var(--surface)`, `.app-shell` inside `@layer legacy`, no `.inline` utility). Rewrite those assertions in the same step so they pin the new end state; keep the "is the only stylesheet any module imports" test and the `build()` helper unchanged:
+
+  - Delete the `LEGACY_ORDER` constant.
+  - Replace the first test (`declares the layer order first …`) with:
+
+```ts
+  it("imports Tailwind whole (preflight on) and nothing into a legacy layer", () => {
+    const src = readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect([...src.matchAll(/@import "([^"]+)"/g)].map((m) => m[1])).toEqual(["tailwindcss", "tw-animate-css"]);
+    expect(src).not.toMatch(/layer\(legacy\)|@layer\s+legacy|tailwindcss\/(theme|utilities)\.css|@source not inline\("inline"\)/);
+  });
+```
+
+  - In `generates the direction-A scales …`, keep every scale, `z-*`, `h-8`, `scrollbar-gutter`, `[data-theme=dark]`, stock-palette (`bg-red-500`, `text-3xl`) and `inline-flex` assertion, and change only these:
+
+```ts
+    // Tokens intact: utilities read the --color-* token, which carries a literal light value and a dark override.
+    expect(css).toMatch(/\.bg-surface\s*\{\s*background-color:\s*var\(--color-surface\)/);
+    expect(css).toMatch(/--color-surface:\s*#[0-9a-f]{3,8}/i);
+    expect(css).toMatch(/\[data-theme="?dark"?\]\s*\{[^}]*--color-surface:\s*#[0-9a-f]{3,8}/i);
+    // Preflight present: its opening selector list.
+    expect(css).toMatch(/\*,\s*::after,\s*::before,\s*::backdrop,\s*::file-selector-button\s*\{/);
+    // No legacy layer and no legacy rules left.
+    expect(css).not.toMatch(/@layer legacy|\.app-shell/);
+    // The `inline` candidate is no longer excluded (the legacy `inline` modifier is gone, Step 4).
+    expect(css).toMatch(/(^|[\s{};,])\.inline\s*\{\s*display:\s*inline;?\s*\}/);
+```
+
+  These replace the old `var(--surface)`, `not.toMatch(…preflight list…)`, `@layer legacy … .app-shell` and `not.toMatch(…\.inline…)` lines one for one.
+
 - [ ] **Step 2: Run to verify it fails**
 
-Run: `pnpm --filter desktop exec vitest run hygiene/styling`
-Expected: FAIL on "is the only stylesheet" (legacy files listed) and "enables preflight".
+Run: `pnpm --filter desktop exec vitest run hygiene/styling styles/stylesheet`
+Expected: FAIL on "is the only stylesheet" (legacy files listed), "enables preflight", the new "imports Tailwind whole" test (legacy imports listed) and the changed `generates the direction-A scales` assertions (`var(--surface)`, no preflight, `@layer legacy`, no `.inline`). "is the only stylesheet any module imports" still passes.
 
 - [ ] **Step 3: Inventory imports and token wiring**
 
@@ -471,15 +516,18 @@ for tok in sorted(hits): print(tok, "->", ", ".join(sorted(hits[tok])))
 PY
 ```
 
-Expected: every printed token is also a Tailwind utility (`flex`, `hidden`, `sticky`, `truncate`, …). Any other token (`button`, `secondary`, `chip`, `muted`, `small`, `field-help`, …) is a dead legacy class: replace it with components/utilities in the listed source file, or with a role/name query in the listed test file. Re-run until only Tailwind utilities remain.
+Expected: every printed token is also a Tailwind utility (`flex`, `hidden`, `sticky`, `truncate`, …) used as one. Exception: `inline` is a Tailwind utility but the legacy markup uses it as a modifier styled `display:flex` (`form-label inline`, `source-workspace-actions inline`; today `SourceLayout.tsx:18`, `lib/ui/FramePicker.tsx:33`, plus any P2 left), which is why P1 added `@source not inline("inline")`. Replace each such use with the intended layout utilities (`flex items-center gap-2`) before Step 5 removes that line. Any other token (`button`, `secondary`, `chip`, `muted`, `small`, `field-help`, …) is a dead legacy class: replace it with components/utilities in the listed source file, or with a role/name query in the listed test file. Re-run until only Tailwind utilities remain.
 
 - [ ] **Step 5: Rewrite `src/styles/index.css`**
 
   - Replace the `@layer legacy, …` declaration, every `@import "…" layer(legacy);` and the two `tailwindcss/theme.css`/`utilities.css` imports with `@import "tailwindcss";` (theme + preflight + utilities).
   - Keep `@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));` and the `@theme` block. Ensure `@theme` has `--spacing: 4px` and `--font-sans` (values above).
-  - Token values: `--color-*` light values on `@theme`/`:root`, dark values under `:root[data-theme="dark"]` (plus `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { … } }` only if Step 3's last command printed a line). Values are copied verbatim from `theme.css` light (lines 6–50) and dark (lines 52–143). Add `--color-selection` and `--color-scrollbar` if missing. Drop legacy names (`--bg`, `--surface`, …, `--shadow-rgb`, `--sage`, `--canvas`) once the var test passes without them.
+  - Move every `--color-*` token out of P1's `@theme inline` block (index.css:73-112) into the ordinary `@theme` block with its literal light value. It must not stay `inline`: an inline theme token with a literal value is baked into each utility (`.bg-surface { background-color: #fff }`), emits no `--color-surface` variable, and so cannot be overridden for dark (the Step 1 stylesheet assertions fail on exactly this).
+  - Shadows: P1's `--shadow-sm/md/lg` (index.css:114-116) read the legacy `--shadow-rgb`, and dialogs and menus use them (`components/ui/dialog.tsx:63`). Rename the variable instead of dropping it: declare `--shadow-tint: 36 28 52` in `:root` and `--shadow-tint: 0 0 0` in the dark selector(s) (theme.css:47, 94, 140), and keep the three shadows in a remaining `@theme inline` block as `rgb(var(--shadow-tint) / 0.06|0.10|0.16)` (inline, because they read a runtime variable).
+  - Token values: `--color-*` light values on `@theme`, dark values under `:root[data-theme="dark"]` (plus `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { … } }` only if Step 3's last command printed a line). Values are copied verbatim from `theme.css` light (lines 6–50) and dark (lines 52–143). Add `--color-selection` and `--color-scrollbar` if missing. Drop legacy names (`--bg`, `--surface`, …, `--shadow-rgb`, `--sage`, `--canvas`) once both var tests (TS/TSX and CSS) pass without them.
   - `@layer base`: `:root { color-scheme: light }` and `color-scheme: dark` inside the dark selector(s); `body { background: var(--color-bg); color: var(--color-text); font-size: var(--text-base); line-height: var(--text-base--line-height); min-width: 760px; -webkit-font-smoothing: antialiased; font-synthesis: none; text-rendering: optimizeLegibility }`; `::selection { background: var(--color-selection); color: var(--color-text-strong) }`; `* { scrollbar-color: var(--color-scrollbar) transparent }`; `input, textarea { caret-color: var(--color-accent) }`; `.theme-switching, .theme-switching * { transition: none !important }`; `button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer }` (legacy styles.css behaviour; preflight v4 resets it); `:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--color-accent); outline-offset: 3px }` (legacy styles.css values; component `focus-visible:` utilities still win); `svg { flex-shrink: 0 }`.
-  - Replace remaining `var(--legacy-name)` in TSX with the `--color-*` token or, better, a class (Task 5 converts the inline styles).
+  - Delete the `@source not inline("inline");` line and its comment (Step 4 removed the legacy `inline` modifier).
+  - Replace remaining `var(--legacy-name)` in TSX with the `--color-*` token or, better, a class (Task 5 converts the inline styles). This includes `components/ui/sonner.tsx` `TONES` (lines 17–31: `var(--surface)` → `var(--color-surface)`, `var(--text)` → `var(--color-text)`, `var(--border)` → `var(--color-border)`, `var(--ok…)`/`var(--danger…)`/`var(--warn…)`/`var(--info…)` → the matching `var(--color-…)`; line 32 `"--border-radius": "8px"` → `"var(--radius-lg)"`). The "every `var(--…)` resolves" test fails until these are renamed.
 
 - [ ] **Step 6: Delete the legacy stylesheets and their imports**
 
@@ -494,8 +542,8 @@ Keep the `desktop CSP` describe. Delete the `layout CSS` describe (it reads dele
 
 - [ ] **Step 8: Run the tests**
 
-Run: `pnpm --filter desktop exec vitest run hygiene/styling app/layout-css && pnpm --filter desktop test && pnpm --filter desktop build`
-Expected: PASS; build exit 0.
+Run: `pnpm --filter desktop exec vitest run hygiene/styling styles/stylesheet app/layout-css && pnpm --filter desktop test && pnpm --filter desktop build`
+Expected: PASS (including every test in `tests/ui/styles/stylesheet.test.ts`); build exit 0.
 
 - [ ] **Step 9: Preflight regression sweep in the running app**
 
@@ -521,6 +569,7 @@ git commit -m "style(ui): single Tailwind stylesheet with preflight; fold theme.
 **Files:**
 - Modify: `tests/ui/hygiene/allowlist.ts` (`STYLE_ALLOWLIST`), `tests/ui/hygiene/styling.test.ts`
 - Modify: every file the new tests name (at plan time: `SubtitleTimeline.tsx:130,133,152,184`, `VideoCanvas.tsx:273,359`, `OverlayLayer.tsx:107-155,237-280`, `OverlayInspector.tsx:181`, `SubtitleLayer.tsx:145`; P2 may have moved them under `features/studio/`)
+- Allow-listed P1 code (Step 3): `src/components/ui/progress.tsx:22` (unchanged); `src/components/ui/sonner.tsx:35,58` (stops forwarding the caller's `style`; no caller passes one, the only `<Toaster />` is `lib/ui/notifications.tsx:13`)
 
 **Interfaces:**
 - Consumes: `findArbitraryValues`, `findInlineStyles`, `STYLE_ALLOWLIST` (Task 1).
@@ -546,18 +595,47 @@ describe("inline styles", () => {
     expect(Object.keys(STYLE_ALLOWLIST).filter((f) => !sites.some((s) => s.file === f))).toEqual([]);
   });
 });
+
+// The Toaster's inline style is the module constant (`style={TONES}`), which the scanner reports as opaque.
+// Pin what TONES may carry: Sonner's z-index and its own custom properties, read from tokens.
+// Also pin that no caller style is merged in, so nothing else can reach that inline style.
+it("sonner TONES sets only zIndex and Sonner's custom properties, from tokens", () => {
+  const src = readFileSync(resolve(SRC, "components/ui/sonner.tsx"), "utf8");
+  const body = src.match(/const TONES = \{([\s\S]*?)\}\s*as React\.CSSProperties/)?.[1] ?? "";
+  const keys = [...body.matchAll(/^\s*"?([\w-]+)"?\s*:/gm)].map((m) => m[1]);
+  expect(keys).toContain("zIndex");
+  expect(keys.filter((k) => k !== "zIndex" && !/^--((normal|success|error|warning|info)-(bg|text|border)|border-radius)$/.test(k))).toEqual([]);
+  expect(body).not.toMatch(/var\(--(?!color-|radius-)/);
+  expect(src).toMatch(/style=\{TONES\}/);
+  expect(src).not.toMatch(/\bstyle,|\.\.\.style\b/);
+});
 ```
 
 - [ ] **Step 2: Run to verify it fails**
 
 Run: `pnpm --filter desktop exec vitest run hygiene/styling`
-Expected: FAIL, listing each inline-style site (the allow-list is empty) and any arbitrary values.
+Expected: FAIL, listing each inline-style site (the allow-list is empty, so `components/ui/progress.tsx` and `components/ui/sonner.tsx` are listed too) and any arbitrary values. The TONES test fails on `style={TONES}` until Step 4 (its token checks already pass after Task 4's rename; if they fail, finish that rename here).
 
 - [ ] **Step 3: Fill `STYLE_ALLOWLIST`** with the sites whose values are computed at run time and cannot be a static class, and nothing else. Allowed keys per category:
   - **Stage geometry** (positions and sizes in video/frame pixels): `left`, `top`, `right`, `bottom`, `width`, `height`, `aspectRatio`, `transform`, custom properties `--*`. Candidates: `RegionEditor.tsx` (frame aspect ratio, region rects), `VideoCanvas.tsx` (measured container height, video rect), `OverlayLayer.tsx` (overlay boxes, clip rect), `SubtitleLayer.tsx` (subtitle host box; the `el.style.cssText` DOM write is `opaque` and listed with reason "JASSUB canvas host"), the studio stage frame wrappers that set `--frame-ratio`.
   - **Virtualised timeline rows**: `top`, `height` in `SubtitleTimeline.tsx` (row offset = index × `ROW_HEIGHT`).
   - **Previews of user-chosen values**: the subtitle text-style sample (`fontSize`, `color`, `background`, `WebkitTextStroke`), mask fill/blur in `OverlayLayer.tsx` (`background`, `backdropFilter`), watermark preview `opacity` (`PresetEditor.tsx` and the studio's regions panel).
   - **Data-driven bar widths**: `width` in the batch progress bar (`BatchReviewPage.tsx`), unless P3 replaced it with `Progress`.
+  - **P1 shadcn components** — these two entries go in exactly as written (P1 code; not refactored, because each style is either computed from a prop or forced by a third-party stylesheet):
+
+```ts
+  "components/ui/progress.tsx": {
+    keys: ["transform"],
+    reason: "shadcn Progress: the Radix indicator is shifted by translateX(-(100 - value)%), computed from the value prop on every render",
+  },
+  "components/ui/sonner.tsx": {
+    keys: [],
+    reason: "opaque style={TONES}: Sonner injects an unlayered stylesheet that beats every Tailwind layer, so the Toaster takes its stacking (zIndex 110, above the z-100 overlays) and its tone variables as inline style from the module constant TONES only; its keys, and that no caller style is merged in, are pinned by the 'sonner TONES' test",
+  },
+```
+
+  In `components/ui/sonner.tsx` change `function Toaster({ toastOptions, style, ...props }: ToasterProps)` to `function Toaster({ toastOptions, ...props }: Omit<ToasterProps, "style">)` and `style={{ ...TONES, ...style }}` to `style={TONES}` (no caller passes `style`).
+
   - Opaque `style={expr}` sites are allowed only in these files and must carry a reason naming what the expression holds.
 
 - [ ] **Step 4: Convert every static visual style to classes** (via `cn()` for state): at plan time `display: "none"` → `hidden`; `overflowY: "auto", height: 224` → `overflow-y-auto h-56`; `marginLeft: 6` → `ml-1.5`; row `padding: "8px 12px"`, `cursor: "pointer"`, `position: "absolute"`, `left: 0, right: 0` → `px-3 py-2 cursor-pointer absolute inset-x-0`; `position: "absolute", bottom: 4` → `absolute bottom-1`; `background: "var(--media-bg)"` → `bg-media`; overlay `border: selected ? "2px solid var(--accent)" : "1px dashed var(--accent)"` → `selected ? "border-2 border-accent" : "border border-dashed border-accent"`; `opacity: enabled ? 1 : 0.3` → `!enabled && "opacity-30"`; `pointerEvents`/`touchAction`/`overflow` → `pointer-events-auto|none`, `touch-none`, `overflow-hidden`; resize handles `width: 8, height: 8, background: "var(--accent-solid)", left: -4 …` → `absolute size-2 bg-accent-solid -left-1|-right-1|-top-1|-bottom-1`. Replace each arbitrary value with the nearest scale token (type, spacing, radius); where no token fits, raise it with the owner instead of adding an exception.
@@ -579,23 +657,34 @@ git commit -m "style(ui): replace static inline styles and arbitrary values with
 ### Task 6: Final i18n sweep
 
 **Files:**
-- Modify: `apps/desktop/eslint.config.js` (only if Step 1 fails), `apps/desktop/src/i18n/index.tsx`, `apps/desktop/index.html`, `apps/desktop/src/i18n/{vi,en}.ts`, every file the tests name
+- Modify: `apps/desktop/eslint.config.js` (empty `LEGACY_UNTRANSLATED`; tighten the rule only if Step 1 fails), `apps/desktop/src/i18n/{vi,en}.ts`, every file the tests name
+- Modify only if the html-lang regression test fails: `apps/desktop/src/i18n/index.tsx`, `apps/desktop/index.html` (P1 already does both: `index.tsx:55-60`, `index.html:2`)
 - Modify: `tests/ui/hygiene/allowlist.ts` (`PROPER_NOUNS`, `ALLOWED_VIETNAMESE` only with reasons)
-- Test: `tests/ui/hygiene/i18n.test.ts` (create), `tests/ui/i18n/html-lang.test.tsx` (create)
+- Test: `tests/ui/hygiene/i18n.test.ts` (create, failing first), `tests/ui/i18n/html-lang.test.tsx` (create, regression: passes from the start)
 
 **Interfaces:**
 - Consumes: `findHardcodedUiStrings`, `findVietnamese`, `messageKeys`, `PROPER_NOUNS`, `ALLOWED_VIETNAMESE` (Task 1); `vi` from `@/i18n/vi`; `LocaleProvider`, `useLocale`, `useT`, `T`, `MessageKey` from `@/i18n`; `renderWithLocale` from `tests/ui/support/render-with-locale.tsx`.
-- Produces: `LocaleProvider` keeps `document.documentElement.lang` equal to the active locale. A non-hook translator `t: T` exported from `@/i18n` (the spec's `t(key, params?)`), reading the locale `LocaleProvider` stores — only if P1 did not already export one; non-React modules (`lib/native.ts`, `lib/session.ts`, `features/editor/project-persistence.ts`, toast helpers) use it.
+- Consumes from P1 (already present, not re-implemented): `LocaleProvider` keeps `document.documentElement.lang` equal to the active locale (`src/i18n/index.tsx:59`); the non-hook translator `translate(key: MessageKey, params?: Params): string` from `@/i18n` (`index.tsx:37`), reading the active locale at call time. Non-React modules (`lib/native.ts`, `lib/session.ts`, `features/editor/project-persistence.ts`, toast helpers) use `translate`.
+- Produces: an empty `LEGACY_UNTRANSLATED` in `eslint.config.js`, so `frameflow/no-jsx-literals` covers every `src/**/*.tsx`.
 
 - [ ] **Step 1: Probe the JSX-literal lint rule**
 
+Run from the repo root (zsh or bash; the variable is `rc` because `status` is read-only in zsh). The subshell keeps the `cd` local, removes the probe whatever ESLint returns, and exits with ESLint's own status, so a probe that is not flagged cannot be masked by the clean-up:
+
 ```bash
-cd apps/desktop
-printf 'export const P = () => <p>Hello world</p>;\nexport const Q = () => <p>{"Hello"}</p>;\n' > src/__i18n_probe.tsx
-pnpm exec eslint src/__i18n_probe.tsx; echo "exit=$?"; rm src/__i18n_probe.tsx
+(
+  cd apps/desktop || exit 2
+  printf 'export const P = () => <p>Hello world</p>;\nexport const Q = () => <p>{"Hello"}</p>;\n' > src/__i18n_probe.tsx
+  pnpm exec eslint src/__i18n_probe.tsx; rc=$?
+  rm -f src/__i18n_probe.tsx
+  exit "$rc"
+); echo "eslint exit=$?"
+test ! -e apps/desktop/src/__i18n_probe.tsx && echo PROBE-REMOVED
 ```
 
-Expected: two errors (one per line) and `exit=1`. If either line passes, tighten the P1 rule in `eslint.config.js` so both fail (for `react/jsx-no-literals`: `["error", { noStrings: true, ignoreProps: true, allowedStrings: [<the existing allow-list>] }]`). Check that `src/components/ui/**` is **not** excluded from it, so shadcn's built-in `<span className="sr-only">Close</span>` texts are translated too.
+Expected: two `frameflow/no-jsx-literals` errors (one per line), `eslint exit=1`, `PROBE-REMOVED`. `eslint exit=0` means a line passed: tighten the P1 rule in `apps/desktop/eslint/frameflow-ui.js` so both lines fail, then re-run. `eslint exit=2` is an ESLint configuration error: fix it before going on. Check that `src/components/ui/**` is **not** excluded from the rule (eslint.config.js:74 has `files: ["src/**/*.tsx"]`), so shadcn's built-in `<span className="sr-only">Close</span>` texts are translated too.
+
+Then empty the P1 exception list (its comment says "P4 empties the list"): set `export const LEGACY_UNTRANSLATED = [];` in `apps/desktop/eslint.config.js`. Step 5's `pnpm --filter desktop lint` then names every file that still holds a JSX literal; fix them in Step 4.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -617,14 +706,23 @@ it("has no Vietnamese outside i18n/vi.ts", () => {
 });
 ```
 
-`tests/ui/i18n/html-lang.test.tsx`:
+Also in `tests/ui/hygiene/i18n.test.ts`, pin the emptied lint exception list (`process.cwd()` is `apps/desktop`):
+
+```ts
+it("no file is exempt from the JSX-literal lint rule", () => {
+  expect(readFileSync(resolve(process.cwd(), "eslint.config.js"), "utf8")).toMatch(/export const LEGACY_UNTRANSLATED = \[\s*\];/);
+});
+```
+
+`tests/ui/i18n/html-lang.test.tsx` is a **regression** test, not a failing one: P1 already ships `<html lang="vi">` (index.html:2) and syncs it in `LocaleProvider` (`src/i18n/index.tsx:55-60`); `tests/ui/i18n/i18n.test.tsx:18-25` covers the en → vi switch. This file adds the vi → en direction and the `index.html` default, so the clean-up cannot lose either:
 
 ```tsx
-function Switch() { const { setLocale } = useLocale(); return <button type="button" className="x" onClick={() => setLocale("en")}>en</button>; }
+beforeEach(() => localStorage.clear());
+function Switch() { const { setLocale } = useLocale(); return <button type="button" className="x" onClick={() => setLocale("en")}>{"en"}</button>; }
 it("keeps <html lang> equal to the active locale", async () => {
-  renderWithLocale(<Switch />, { locale: "vi" });
+  const { user } = renderWithLocale(<Switch />, { locale: "vi" });
   expect(document.documentElement.lang).toBe("vi");
-  await userEvent.click(screen.getByRole("button"));
+  await user.click(screen.getByRole("button"));
   expect(document.documentElement.lang).toBe("en");
 });
 it("index.html defaults to the default locale", () => {
@@ -632,12 +730,12 @@ it("index.html defaults to the default locale", () => {
 });
 ```
 
-(The test file may need an `// eslint-disable-next-line` for the `en` literal if the lint rule covers `tests/ui`; prefer `{"en"}` in an allow-listed form if the rule allows it.)
+(`frameflow/no-jsx-literals` applies to `src/**/*.tsx` only, so the `en` literal in this test is not linted.)
 
-- [ ] **Step 3: Run to verify they fail**
+- [ ] **Step 3: Run the new tests**
 
 Run: `pnpm --filter desktop exec vitest run hygiene/i18n i18n/html-lang`
-Expected: FAIL; the first test lists the remaining literals (at minimum the native dialog titles in `lib/native.ts:9` and `lib/session.ts:19` unless P1–P3 fixed them), `html-lang` fails on `lang`.
+Expected: `hygiene/i18n` FAILS — "has no hard-coded user-visible strings" lists the remaining literals (at minimum the native dialog titles in `lib/native.ts:9` and `lib/session.ts:19` unless P1–P3 fixed them), "has no Vietnamese" lists any stray Vietnamese, and "no file is exempt" fails until Step 1's edit is in. `i18n/html-lang` PASSES (both tests). If an html-lang test fails, P2/P3 regressed P1's behaviour: restore it in Step 4 (that is the only reason to touch `LocaleProvider` or `index.html` in this task).
 
 - [ ] **Step 4: Fix each finding**
 
@@ -647,18 +745,19 @@ Expected: FAIL; the first test lists the remaining literals (at minimum the nati
   - Third-party defaults that surface English: sonner `<Toaster containerAriaLabel={t("common.notifications")} />` and any default `aria-label`/sr-only text inside `components/ui/*`.
   - Engine text stays as received inside the details affordance (spec §2); it is data, not a literal in `src/`.
   - Add to `PROPER_NOUNS`/`ALLOWED_VIETNAMESE` only true proper nouns / output content, each with a reason. Never add UI copy there.
-  - `LocaleProvider`: set `document.documentElement.lang = locale` on mount and on change. `index.html`: `<html lang="vi">`.
+  - Every file that `pnpm --filter desktop lint` names under `frameflow/no-jsx-literals` (the former `LEGACY_UNTRANSLATED` files, at plan time 25 of them) gets its JSX text through `t()`; do not re-add any file to the list.
+  - `<html lang>`: no change unless Step 3's html-lang run failed; then restore `useEffect(() => { document.documentElement.lang = locale; }, [locale])` in `LocaleProvider` and `<html lang="vi">` in `index.html`.
 
 - [ ] **Step 5: Run the tests and the parity guards**
 
 Run: `pnpm --filter desktop exec vitest run hygiene/i18n i18n && pnpm --filter desktop lint && pnpm --filter desktop typecheck && pnpm --filter desktop test`
-Expected: PASS / exit 0, including P1's `tests/ui/i18n/parity.test.ts` and `engine-codes.test.ts`.
+Expected: PASS / exit 0, including P1's `tests/ui/i18n/parity.test.ts`, `engine-codes.test.ts`, `i18n.test.tsx` and the `html-lang` regression test.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add -A apps/desktop tests/ui
-git commit -m "fix(i18n): translate remaining strings; html lang follows the locale"
+git commit -m "fix(i18n): translate remaining strings; no file exempt from the JSX-literal rule"
 ```
 
 ---
@@ -713,34 +812,58 @@ codesign --verify --deep --strict /Applications/FrameFlow.app && open -a /Applic
 
 Expected: the app starts and reaches the Projects screen (engine ready). The previous app stays in `/tmp` for rollback.
 
+**How the impeccable tooling is used here** (checked against impeccable skill 4.13.2, CLI 0.1.36):
+
+- The CLI (`/Users/buibatruong/.claude/skills/impeccable/scripts/impeccable`, `$IMP` below) is used for two commands only: `context` and `detect`. `impeccable audit` and `impeccable critique` are **not** CLI commands (the CLI answers `Unknown command`); `audit` and `critique` are sub-commands of the `impeccable` **skill**, run by invoking the skill (Skill tool, skill `impeccable`, args `audit <target>` / `critique <target>`), which loads `reference/audit.md` / `reference/critique.md`.
+- Rendered checks do not run: Tauri on macOS uses WKWebView, which exposes no DevTools port, so `detect --cdp` (Chromium/WebView2 only) cannot attach, and `impeccable shot` cannot capture the app (the UI needs the Tauri IPC bridge and the engine sidecar, which a plain browser page does not have). Both references say what to do instead: scan the source and say the rendered check did not run.
+- Screenshots come from macOS `screencapture` (Step 5). Findings come from three places: the Step 6 checklist, `detect --json` (Step 7), and the skill's audit and critique reports (Steps 8–9). The only stored record is the evidence record in `docs/` (Step 11). P4 does not use the skill's own save steps (`audit-storage`, `critique-storage`): they are hidden helpers outside `impeccable --help`, `audit-storage` takes a different argument list than `reference/audit.md` shows (`write <slug-or-target> <body-file>`, no `--meta`), and the critique snapshot would write `.impeccable/critique/` into the repo.
+
 - [ ] **Step 4: Load impeccable context once** (repo root as cwd)
 
-Run: `/Users/buibatruong/.claude/skills/impeccable/scripts/impeccable context --target apps/desktop/src`
-Expected: context printed (no PRODUCT.md/DESIGN.md exists; the pass is a refinement of the shipped direction A, so do not run `init` or redesign — "Refinement preserves").
-
-- [ ] **Step 5: Capture each screen in four combinations**
-
-Combinations: **vi + light**, **vi + dark**, **en + light**, **en + dark**. Switch language in Settings → General → Language and theme in Settings (or the sidebar footer) inside the app. Size the window to the minimum for one pass and to 1440×960 for the other:
-
 ```bash
-osascript -e 'tell application "System Events" to tell process "FrameFlow" to set size of front window to {1120, 720}'
+IMP=/Users/buibatruong/.claude/skills/impeccable/scripts/impeccable
 EV=/tmp/frameflow-p4-visual; mkdir -p "$EV"
-osascript -e 'tell application "FrameFlow" to activate'; sleep 1
-screencapture -x "$EV/<screen>-<locale>-<theme>-<size>.png"
+"$IMP" context --target apps/desktop/src | tee "$EV/context.txt"
 ```
 
-(Or the harness's computer-use screenshot with FrameFlow frontmost.) Navigate with the app's own UI; the installed build has no address bar. Screens:
+Expected: context printed and saved. No PRODUCT.md/DESIGN.md exists; the pass refines the shipped direction A, so do not run `init`, `document` or any redesign ("Refinement preserves"). If the launcher fails, follow SKILL.md "Launcher unavailable" (say so once, read existing context files directly, continue).
+
+- [ ] **Step 5: Capture each screen**
+
+Combinations: **vi + light**, **vi + dark**, **en + light**, **en + dark**. Switch language in Settings → General → Language and theme in Settings (or the sidebar footer) inside the app; navigate with the app's own UI (the installed build has no address bar). Sizes: all four combinations at the minimum window, 1120×720 (where clipping shows); **vi + light** and **en + dark** again at 1440×960.
+
+```bash
+size() { osascript -e "tell application \"System Events\" to tell process \"FrameFlow\" to set size of front window to {$1, $2}"; }
+shot() {  # usage: shot <NN-screen> <vi|en> <light|dark>
+  osascript -e 'tell application "FrameFlow" to activate'; sleep 1
+  b=$(osascript -e 'tell application "System Events" to tell process "FrameFlow" to get {position, size} of front window' | tr -d ' ')
+  IFS=, read -r x y w h <<<"$b"
+  screencapture -x -R"$x,$y,$w,$h" "$EV/$1-$2-$3-${w}x${h}.png" && echo "$EV/$1-$2-$3-${w}x${h}.png"
+}
+size 1120 720
+shot 06-studio-regions vi light        # one call per screen × combination
+```
+
+Expected: each call prints the PNG path; the image shows the FrameFlow window. If it shows only the desktop, grant Screen Recording to the terminal (System Settings → Privacy & Security) and re-run. Screens (`NN-name` prefix in this order):
 
 1. App start (engine starting / ready) and the model-onboarding dialog if it appears.
 2. Projects: list, empty state, Create project dialog, delete-workspace confirmation.
 3. Project library: table, pagination, source cards in each status.
 4. Batch intake (new batch).
 5. Batch review (progress bar, bulk actions).
-6. Studio: top bar (breadcrumb, save state, undo/redo, ⋯ menu, primary action); each rail panel `regions`, `text`, `subtitles`, `audio`, `ai`, `logs`; stage before a preview (FramePicker + RegionEditor) and with a preview (VideoCanvas, source ↔ edited); timeline empty and with segments; AI approval state; conflict/warning banner if reproducible; PipelineStartDialog; Retry dialog.
+6. Studio: top bar (breadcrumb, save state, undo/redo, ⋯ menu, primary action); each rail panel `regions`, `text`, `subtitles`, `audio`, `ai`, `logs`; stage before a preview (FramePicker + RegionEditor) and with a preview (VideoCanvas, source ↔ edited); timeline empty and with segments; AI approval state; conflict/warning banner if reproducible; PipelineStartDialog; Retry dialog; the unsaved-changes guard dialog (`ConfirmLeaveDialog`: edit, then navigate away).
 7. Presets list and preset editor.
 8. Settings: every section, including General (language, theme).
 9. Diagnostics.
 10. Toasts and alert dialogs met on the way.
+
+When all are taken, fix the set for the record:
+
+```bash
+(cd "$EV" && shasum -a 256 *.png > MANIFEST.sha256 && wc -l < MANIFEST.sha256)
+```
+
+Expected: one line per PNG. Screenshots stay in `$EV`, outside the repo (per `docs/phase-1-operations.md`); the manifest's names and hashes go into the evidence record.
 
 - [ ] **Step 6: Per-screen checklist** (every combination; record ✔ or the finding in the evidence record)
 
@@ -751,31 +874,54 @@ screencapture -x "$EV/<screen>-<locale>-<theme>-<size>.png"
 - Contrast: body text ≥ 4.5:1, large text and icons ≥ 3:1; check `muted`/`faint` text and disabled states in dark.
 - Dark: no light flashes on theme switch or navigation; native selects, colour inputs and scrollbars are dark.
 - States: empty, loading and error states exist and use `EmptyState`/banners.
+- Unsaved-changes guard: the leave dialog appears on a dirty studio (navigation and window close), its three actions (stay, discard, save and leave) work, and it is translated and readable in all four combinations.
 - Preflight: nothing in the Task 4 Step 9 list regressed.
 
-- [ ] **Step 7: Run the impeccable audit per screen**
-
-For each screen in Step 5 invoke the `impeccable` skill with `audit <screen route or feature folder>` (for example `audit apps/desktop/src/features/studio`), giving it the four screenshots. Tauri on macOS uses WKWebView, which exposes no DevTools port, so per `reference/audit.md` the rendered detector cannot run: the audit scans source with
+- [ ] **Step 7: Deterministic source scan** (`detect`)
 
 ```bash
-/Users/buibatruong/.claude/skills/impeccable/scripts/impeccable detect --json apps/desktop/src/features/<feature>
+"$IMP" detect --json apps/desktop/src > "$EV/detect-src.json"; echo "detect exit=$?"
+python3 - "$EV/detect-src.json" <<'PY'
+import collections, json, sys
+found = json.load(open(sys.argv[1]))
+print(len(found), "findings")
+for (rule, f), n in sorted(collections.Counter((x["antipattern"], x["file"].split("apps/desktop/src/")[-1]) for x in found).items()):
+    print(f"{n:3}  {rule:28}  {f}")
+PY
 ```
 
-(exit 0 = no findings, 2 = findings; verify each finding in context) and states "rendered check did not run (WKWebView, no CDP)". Let the skill save the report (`impeccable audit-storage write …`). Record each screen's score out of 20 and P0–P3 counts.
+Expected: `detect exit=0` (no primary findings; advisories may still be listed) or `detect exit=2` (findings). `exit=1` means a target could not be scanned: fix the invocation and re-run. Each JSON item has `antipattern`, `name`, `severity`, `category`, `file`, `line`, `snippet`. Open every finding at its `file:line` and mark it **real** (goes to Step 10 with a priority) or **false positive** (one-line reason). An empty result is reported with what was scanned, never as "clean": the detector does not judge layout.
 
-- [ ] **Step 8: Run the impeccable critique per screen**
+- [ ] **Step 8: Audit per screen** (skill sub-command)
 
-Invoke the `impeccable` skill with `critique <screen>`. On Tauri/macOS it runs Assessment A (design review on the screenshots) and the source scan only, and says so in Run Notes (`reference/critique.md`). Give Assessment A the vi + light screenshots as primary and the other three combinations as evidence. Record the score and findings.
+Targets, relative to `apps/desktop/src/` (confirm the folders with `ls apps/desktop/src/features` first; P2/P3 may have moved them): screen 1 → `app`; 2 → `features/projects`; 3 → `features/sources`; 4–5 → `features/jobs`; 6 → `features/studio`; 7 → `features/presets`; 8 → `features/settings`; 9 → `features/diagnostics`; 10 → `components/ui` and `components/app`.
 
-- [ ] **Step 9: Fix P0 and P1 findings; record P2/P3**
+For each target, invoke the `impeccable` skill with args `audit apps/desktop/src/<target>` and give it, in the same message: the Step 5 PNG paths for that screen, the Step 7 findings in that folder, and these run rules — "Tauri on macOS (WKWebView): rendered check did not run; scan the source only. Do not run the Save the Report step (`audit-storage`); the report is archived in the evidence record." Expected: a report with the five dimension scores (0–4 each, total /20) and P0–P3 findings with locations. Copy the score table, the P0–P3 counts and every P0/P1 (with `file:line`) into the evidence record.
 
-Fix every P0/P1 from Steps 6–8 within this phase's scope (no redesign; direction A tokens only; no new features), using the command the audit recommends for it (`harden`, `layout`, `typeset`, `clarify`, `adapt`, `polish`), scoped to the screen. A behaviour fix gets a test in the owning feature's test file; a visual fix is re-captured. Re-run `audit` on each changed screen. Expected: zero open P0/P1 on every screen. P2/P3 go to the evidence record for the owner.
+- [ ] **Step 9: Critique per screen** (skill sub-command)
 
-- [ ] **Step 10: Write the evidence record** `docs/<YYYY-MM-DD>-ui-redesign-final-pass.md`: commit hash; app build command; bundle sizes vs baseline; the screen × combination matrix; audit and critique scores per screen; fixed findings (with commit); open P2/P3; the statement that the rendered detector did not run on WKWebView; WebView2 status (filled in by Task 9).
+For each Step 8 target, invoke the `impeccable` skill with args `critique apps/desktop/src/<target>`. Per `reference/critique.md` on Tauri/macOS it runs Assessment A (design review on the screenshots, `critique-rubric.md`) and Assessment B as the source scan only, as two isolated sub-agents, A finished before B starts; Run Notes say the rendered check did not run. Give Assessment A the vi + light screenshots as primary and the other three combinations as evidence. Run rules for the skill: "Do not persist the snapshot (`critique-storage`, `.impeccable/critique/`); say `not persisted: evidence record is the archive` in Run Notes. When asked what to improve next, answer: P0/P1 are fixed in this phase, the rest is recorded." Expected: the critique report with its score (total / max as the report states it), findings table and Run Notes. Copy the score and every P0/P1 into the evidence record.
 
-- [ ] **Step 11: Verify and commit**
+- [ ] **Step 10: Fix P0 and P1 findings; record P2/P3**
 
-Run: `make check`
+Fix every P0/P1 from Steps 6–9 within this phase's scope (no redesign; direction A tokens only; no new features; never remove or weaken the unsaved-changes guard), using the skill sub-command the audit recommends for it (`harden`, `layout`, `typeset`, `clarify`, `adapt`, `polish`), scoped to the screen's folder. A behaviour fix gets a test in the owning feature's test file. For each changed screen: re-capture its screenshots with `shot` (same names; re-run the manifest command), re-run `"$IMP" detect --json apps/desktop/src/<target>` and the skill's `audit apps/desktop/src/<target>`. Expected: zero open P0/P1 on every screen. P2/P3 go to the evidence record for the owner.
+
+- [ ] **Step 11: Write the evidence record** `docs/<YYYY-MM-DD>-ui-redesign-final-pass.md`, with these sections:
+
+  1. **Run**: date; `git rev-parse --short HEAD`; app build command (Step 2); impeccable skill version (SKILL.md frontmatter) and CLI version (`scripts/VERSION`).
+  2. **Gate**: P4 gate command and result; `engine-typecheck` and `engine-test` status (record-only, fail on `main`, separate work).
+  3. **Bundle**: CSS/JS sizes raw and gzip vs the spec baseline; the `.wasm` and `NO-JASSUB-COPY` results (Step 1).
+  4. **Screenshots**: directory `/tmp/frameflow-p4-visual/` (not committed) and the full `MANIFEST.sha256` contents.
+  5. **Matrix**: screen × combination × size, ✔ or finding per Step 6 item.
+  6. **Deterministic scan**: `detect` exit code, counts by rule and file, real/false-positive verdict per finding.
+  7. **Audit** and **Critique**: per target, score, P0–P3 counts, P0/P1 list.
+  8. **Fixed**: finding → commit hash. **Open**: P2/P3 for the owner.
+  9. **Limits**: "Rendered detector did not run: Tauri on macOS uses WKWebView, which exposes no DevTools port; `impeccable shot` not used; reports archived here, not via `audit-storage`/`critique-storage`."
+  10. **WebView2**: filled in by Task 9.
+
+- [ ] **Step 12: Verify and commit**
+
+Run: `make engine-lint packaging-test api-types-check ui-typecheck ui-lint ui-test rust-test` (the P4 gate; not `make check`)
 Expected: exit 0.
 
 ```bash
@@ -823,7 +969,7 @@ git commit -m "docs: video studio, language switch and UI conventions"
 
 ---
 
-### Task 9: `make check` and the release CI run
+### Task 9: P4 gate and the release CI run
 
 **Files:** none changed unless CI fails (then the failing file, with a test).
 
@@ -831,8 +977,8 @@ git commit -m "docs: video studio, language switch and UI conventions"
 
 - [ ] **Step 1: Full local check**
 
-Run: `make check && pnpm --filter desktop build`
-Expected: both exit 0 (`make check` does not run the UI build; release CI does).
+Run: `make engine-lint packaging-test api-types-check ui-typecheck ui-lint ui-test rust-test && pnpm --filter desktop build`
+Expected: both exit 0 (the gate does not run the UI build; release CI does). Then record, without gating on them: `make engine-typecheck; echo "engine-typecheck=$?"` and `make engine-test; echo "engine-test=$?"` (fail on `main` today; separate work after the redesign). The PR body names the gate targets that passed and these two as pre-existing `main` failures; it never says `make check` is green.
 
 - [ ] **Step 2: Final hygiene greps** (belt-and-braces over the tests)
 
@@ -850,7 +996,7 @@ git push -u origin feat/ui-redesign
 gh pr create --base main --head feat/ui-redesign --title "UI redesign: design system, i18n and video studio" --body-file <body>
 ```
 
-The body lists the four phases, the evidence record path, and ends with the attribution line the session requires.
+The body lists the four phases, the evidence record path, the P4 gate result and the two pre-existing `main` failures (`engine-typecheck`, `engine-test`), and ends with the attribution line the session requires.
 
 - [ ] **Step 4: Watch the release workflow**
 

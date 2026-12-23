@@ -94,11 +94,11 @@ Paths are relative to `apps/desktop/src`, unless they start with `tests/`, `docs
 
 ```
 Task 1 (ErrorBanner, Pagination, P3 primitives, catalogue scaffold, icons) ── sequential, blocks everything
- ├─ Task 2  Jobs UI pieces ─────────────┬─ Task 6  Settings: cookies, tools, models, pending, about, onboarding
- │                                      ├─ Task 8  Project library page
- │                                      ├─ Task 9  SourceCard and pipeline stages
- │                                      └─ Task 10 Batch intake, batch review, BatchSources
- ├─ Task 3  Projects                                    (independent)
+ ├─ Task 2  Jobs UI pieces ─────────────┬─ Task 6  Settings: cookies, tools, models, pending, about, onboarding   (after 2)
+ │                                      ├─ Task 9  SourceCard and pipeline stages                                (after 2)
+ │                                      ├─ Task 8  Project library page                                          (after 2 AND 3)
+ │                                      └─ Task 10 Batch intake, batch review, BatchSources                      (after 2 AND 3)
+ ├─ Task 3  Projects ───────────────────── also blocks Tasks 8 and 10 (DeleteWorkspaceButton)
  ├─ Task 4  Presets                                     (independent)
  ├─ Task 5  Settings shell, providers, AI connections, workflow (independent)
  └─ Task 7  Diagnostics, models folder, SidecarGate     (independent)
@@ -106,12 +106,18 @@ Task 11 Legacy CSS deletion, guard test, full check, visual pass ── after al
 ```
 
 - **Independent after Task 1:** Tasks 2, 3, 4, 5 and 7 touch disjoint source files.
-- **Independent after Task 2:** Tasks 6, 8, 9 and 10. `SourceCard` props do not change, so Task 10 does not wait for Task 9.
+- **Independent after Task 2:** Tasks 6 and 9.
+- **After Tasks 2 and 3:** Tasks 8 and 10. Both render Task 3's restyled `DeleteWorkspaceButton` (header and row actions) and assert its `IconButton` tooltip and `alertdialog` confirmation, so they start only once Task 3 has merged. Tasks 8 and 10 are then independent of each other and of Tasks 6 and 9.
+- `SourceCard` props do not change, so Task 10 does not wait for Task 9.
   - One soft link: Task 9's Vietnamese mode-help assertion needs Task 5's `WORKFLOW_MODES` getters. Run that single test after Task 5 merges.
 - **Shared files** between parallel tasks:
   - `i18n/vi.ts` and `i18n/en.ts`. Task 1 creates every P3 sub-object, so each later task edits only inside its own sub-object.
   - `apps/desktop/eslint.config.js`. Each task removes only its own lines from `LEGACY_UNTRANSLATED`.
   - On a merge conflict in either file, keep both sides (the union of added keys and of removed lines).
+- **Shared with P2 (implemented in parallel):**
+  - P2 edits exactly one line of P3's tests: the location expectation at `tests/ui/features/jobs/batch-review.test.tsx:98`, which renders through `renderApp`, so P2's redirects change it (contract, "Cross-owned tests"). Task 10 edits other lines of that file. Before Task 10 starts, rebase onto P2's latest commit. P3 never edits line :98, and on a conflict there keeps P2's version.
+  - `tests/ui/features/sources/library.test.tsx:71,104` are **not** touched by P2. They render through `renderWithApi`, whose router is a single catch-all route (`tests/ui/support/render-with-api.tsx:24`), so no redirect runs and those expectations stay valid. Tasks 8 and 9 own `library.test.tsx` outright and need no P2 rebase.
+  - `features/sources/PipelineStartDialog.tsx` is **P3-owned** (Task 2), although it sits next to P2's source files. P2 consumes it with unchanged props and does not edit it.
 
 ## File Structure
 
@@ -392,7 +398,7 @@ git commit -m "feat(ui): translate and restyle job labels, actions, retry and pi
 
 ---
 
-### Task 3: Projects (list, create dialog, delete workspace, project route) — independent
+### Task 3: Projects (list, create dialog, delete workspace, project route) — after Task 1; blocks Tasks 8 and 10
 
 **Files:**
 - Modify: `features/projects/ProjectsPage.tsx:18-93`, `features/projects/CreateProjectDialog.tsx:50-71`, `features/projects/DeleteWorkspaceButton.tsx:36-49`, `features/projects/ProjectRoute.tsx:27-30`, `lib/ui/WorkspaceIllustration.tsx` (translate the sketch label; `fill="#FFF"` → `fill="var(--color-surface)"`), `apps/desktop/eslint.config.js` (remove the four project files and `WorkspaceIllustration` from `LEGACY_UNTRANSLATED`)
@@ -487,26 +493,46 @@ git commit -m "feat(ui): rebuild projects screens on the design system"
   - `preset-editor.test.tsx`:
     - the delete confirmation becomes `"alertdialog"`;
     - the glossary removal at :96 becomes `getAllByRole("button", { name: /Remove term/ })[1]`;
-    - the volume test at :137-146 drives the sliders by keyboard:
+    - the volume test at :137-146 drives the sliders by keyboard. The `getByRole("slider", { name })` queries work because Radix puts `role="slider"` on each thumb, not on the root, and P1's `Slider` forwards `aria-label`/`aria-labelledby` from the root to every thumb (`components/ui/slider.tsx:11-12,55-57`). So `PresetEditor` passes `aria-label={t("presets.fields.originalVolume")}` (and `voiceVolume`) on `Slider`, and the thumb carries that name:
 
 ```tsx
 const original = await screen.findByRole("slider", { name: "Original audio volume" });
 original.focus(); await user.keyboard("{Home}" + "{ArrowRight}".repeat(6));
 const voice = screen.getByRole("slider", { name: "Vietnamese voice volume" });
 voice.focus(); await user.keyboard("{End}" + "{ArrowLeft}".repeat(10));
+expect(original).toHaveAttribute("aria-valuenow", "0.3");
+expect(voice).toHaveAttribute("aria-valuenow", "1.5");
 expect(screen.getByText("30%")).toBeVisible();
+expect(screen.getByText("150%")).toBeVisible();
 ```
+
+  (`min 0`, `max 2`, `step 0.05`: Home + 6 steps = 0.3, End − 10 steps = 1.5.) The two `fireEvent.change(...)` lines (:140-141) are replaced by the block above. The rest of the test stays: click "Save", then `expect(lastPut(api).value.render_spec_defaults!.audio).toMatchObject({ original_volume: 0.3, voice_volume: 1.5 })`.
 
     - the test at :183 asserts the `en` tag "… — needs replacement" and the `en` alert sentence from Step 3;
     - the layout test at :285 adds `expect(screen.getByTestId("preset-editor-bar")).toHaveClass("sticky")`;
-    - add:
+    - move the mock API of the :183 test into a helper next to `presetApi` (:16-19), use it in that test, and add the Vietnamese test. Add `translateIn` (`@/i18n`) to the imports:
 
 ```tsx
+const f5Provider = () => fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } });
+/** A preset whose library reference voice is outside 3–15 s (`needs_replacement: true`), as in the :183 test. */
+function needsReplacementApi(): MockApi {
+  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "old1" } });
+  return presetApi(preset)
+    .on("GET", "/settings/providers", { providers: [f5Provider()] })
+    .on("GET", "/presets/pr1/assets", [{ id: "old1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/old1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào", created_at: "2026-01-01T00:00:00Z", needs_replacement: true }])
+    .on("GET", "/presets/pr1/assets/old1/content", new Blob(["wav"], { type: "audio/wav" }));
+}
+
 it("marks a reference voice outside 3–15 s in Vietnamese", async () => {
-  renderApp({ route: "/presets/pr1", api: /* the same api as the :183 test */, locale: "vi" });
-  expect(await screen.findByRole("alert")).toHaveTextContent(translateIn("vi", "presets.reference.needsReplacement"));
+  renderApp({ route: "/presets/pr1", api: needsReplacementApi(), locale: "vi" });
+  expect(await screen.findByRole("option", { name: new RegExp(translateIn("vi", "presets.reference.needsReplacementTag")) })).toHaveValue("old1");
+  expect(screen.getByRole("alert")).toHaveTextContent(translateIn("vi", "presets.reference.needsReplacement"));
+  // Still fails after Step 3 adds the keys: the section titles are English literals until Step 4 (PresetEditor.tsx:332 "Voice").
+  expect(screen.getByRole("region", { name: translateIn("vi", "presets.sections.voice") })).toBeVisible();
 });
 ```
+
+  The :183 test becomes `renderApp({ route: "/presets/pr1", api: needsReplacementApi() })` with the `en` assertions above. In Step 2 the new test fails first because the `presets.*` keys do not exist yet (`translateIn` returns no catalogue text for them). Once Step 3 adds them, the alert and tag assertions pass on today's code, because their `vi` values are today's literals verbatim. The section-title assertion keeps the test failing until Step 4 translates the titles. Step 3 adds `sections.voice` "Voice" (and one `sections.*` key per `Section` title at `PresetEditor.tsx:256-372`).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -570,24 +596,34 @@ git commit -m "feat(ui): rebuild presets list and editor on the design system"
 
 - [ ] **Step 1: Write the failing tests and update the existing ones.**
 
+These go in `providers.test.tsx`, which already runs `beforeEach(resetStores)` and imports `card`/`settingsApi` from `./settings-support`. Add the imports `renderWithApi` (`../../support/render-with-api`), `LanguageSwitch` (`@/components/app/LanguageSwitch`), `SettingsPage` (`@/features/settings/SettingsPage`), `WORKFLOW_MODES` (`@/features/settings/workflow-modes`) and `setActiveLocale`/`translateIn` (`@/i18n`). `renderWithApi` provides the memory router `SettingsPage`'s `useSearchParams` needs, and its fourth argument is `{ locale }` (`tests/ui/support/render-with-api.tsx:15`). `llm-test` is the first provider in `fx.providers()` (`tests/ui/support/fixtures.ts:98-105`: translation role, `fake_llm`, model `m1`, `usage_today: 0`, not local).
+
 ```tsx
 it("keeps the provider draft when the language changes", async () => {
   const { user } = renderWithApi(<><LanguageSwitch /><SettingsPage /></>, settingsApi());
-  const model = within(await card("<first provider id in fx.providers()>")).getByLabelText("Model");
+  const model = within(await card("llm-test")).getByLabelText("Model");
+  expect(model).toHaveValue("m1");
   await user.clear(model); await user.type(model, "gpt-x");
   await user.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
   expect(await screen.findByRole("heading", { name: translateIn("vi", "settings.providers.title") })).toBeVisible();
-  expect(screen.getByDisplayValue("gpt-x")).toBeVisible();
+  // The same input element survives the switch, now labelled in Vietnamese (getAll: other provider cards may have a Model field too).
+  expect(screen.getAllByLabelText(translateIn("vi", "settings.providers.fields.model"))).toContain(model);
+  expect(model).toHaveValue("gpt-x");
+  expect(screen.getByText(translateIn("vi", "common.screens.unsavedChanges"))).toBeVisible(); // `dirty`, ProvidersSection.tsx:108,154
 });
 it("formats provider amounts in the active locale", async () => {
-  // settingsApi() with the first provider's usage_today = 1.5; render with locale "vi" via renderWithApi's locale option
-  expect(await screen.findByText(/1,5/)).toBeVisible();
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ usage_today: 1.5 })] });
+  renderWithApi(<SettingsPage />, api, undefined, { locale: "vi" });
+  const unit = translateIn("vi", "settings.providers.money");
+  expect(await screen.findByText(translateIn("vi", "settings.providers.usageToday", { amount: "1,5", unit }))).toBeVisible();
+  expect(screen.queryByText(/1\.5/)).toBeNull();
 });
 it("reads the workflow mode copy in the active language", () => {
   setActiveLocale("en");
   expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");
   setActiveLocale("vi");
   expect(WORKFLOW_MODES[0].help).toBe("Code chạy OCR → dịch → voice. Bạn tự duyệt.");
+  setActiveLocale("en");
 });
 ```
 
@@ -606,6 +642,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Add the `settings.{page,providers,aiConnections,workflow}` keys.**
   - English literals give `en` verbatim, including `optionHelp` (`ProvidersSection.tsx:18-24`), `MONEY`, `ROLE_LABEL`, `PROBE_LABEL`/`CAPABILITY_LABEL` (`AIConnectionsSection.tsx:20-26`), `VOICE_ENGINE_OPTIONS` labels (brand names; keep them as data) and the page heading/description (`SettingsPage.tsx:26-27`).
+  - Key names the Step 1 tests use: `providers.title` "Providers"; `providers.fields.model` "Model" (`ProvidersSection.tsx:190`); `providers.money` "configured monetary unit" (`MONEY`, :14); `providers.usageToday` "Reserved/used today: {amount} ({unit})" (:211, one sentence with `{amount}` = `formatAmount(usage_today, locale)`). The unsaved badge reuses `common.screens.unsavedChanges` (:154).
   - Vietnamese literals give `vi` verbatim, with these `en` values:
 
 | vi (today) | key | en |
@@ -679,19 +716,39 @@ git commit -m "feat(ui): rebuild settings shell, providers, AI connections and w
   - The cookie removal confirmation becomes `alertdialog`.
   - Add:
 
+The first test goes in `credentials-tools-models.test.tsx` (its `ROUTE` is `/settings?section=models`, :9), the second in `onboarding-navigation.test.tsx`. Both files already run `beforeEach(resetStores)` and import `renderApp`, `fx`, `settingsApi`, `screen` and `within`. Add `translateIn` (`@/i18n`) and `formatBytes`/`formatUtc` (`@/i18n/format`) to the first.
+
 ```tsx
-it("shows model sizes and install dates in the active locale", async () => {
-  // settingsApi() with one installed model (installed_at "2026-12-01T08:00:00Z", size_bytes 1_610_612_736), rendered with locale "vi"
-  await user.click(screen.getByRole("button", { name: translateIn("vi", "nav.settingsSections.models") }));
-  expect(await screen.findByText(formatBytes(1_610_612_736, "vi"), { exact: false })).toBeVisible();
-  expect(screen.getByText(formatUtc("2026-12-01T08:00:00Z", "vi"))).toBeVisible();
-});
-it("says how many models are already installed, with plural forms", async () => {
-  // onboarding with one installed default and one missing: "1 model already installed — ready to use."
+it("shows model status, size and install date in Vietnamese", async () => {
+  const model = fx.model({ model_id: "asr-large", area: "asr", status: "installed", installed_at: "2026-12-01T08:00:00Z", size_bytes: 1_610_612_736 });
+  renderApp({ route: ROUTE, api: settingsApi().on("GET", "/models", { models: [model] }), locale: "vi" });
+  expect(await screen.findByRole("heading", { name: translateIn("vi", "settings.models.title") })).toBeVisible();
+  // Still fails after Step 3 adds the keys: the status chip is the English literal "Installed" until Step 4 (ModelsSection.tsx:39).
+  expect(screen.getByText(translateIn("vi", "settings.models.status.installed"))).toBeVisible();
+  expect(screen.queryByText("Installed")).toBeNull();
+  // Sizes and dates already follow the active locale through P1's lib/format delegates; these lock that in.
+  expect(screen.getByText(formatBytes(1_610_612_736, "vi"), { exact: false })).toBeVisible(); // "1,5 GB"
+  expect(screen.getByText(formatUtc("2026-12-01T08:00:00Z", "vi"), { exact: false })).toBeVisible();
 });
 ```
 
-Build the `ModelState` literal inline, as the existing models tests do.
+```tsx
+it.each([
+  { installed: 1, text: "1 model already installed — ready to use." },
+  { installed: 2, text: "2 models already installed — ready to use." },
+])("says how many models are already installed, with plural forms ($installed)", async ({ installed, text }) => {
+  localStorage.removeItem("frameflow.model-onboarding.v1");
+  const done = Array.from({ length: installed }, (_, i) => fx.model({ model_id: `asr-${i}`, area: "asr", default: true, status: "installed" }));
+  const missing = fx.model({ model_id: "ocr-default", license: "MIT", default: true, status: "not_installed", installed_at: null });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [...done, missing] });
+  renderApp({ route: "/", api, onboarding: true });
+  const dialog = await screen.findByRole("dialog", { name: "Prepare local processing" });
+  // getByText matches the element's whole text. Today's code renders "1 models already installed — ready to use."
+  expect(within(dialog).getByText(text)).toBeVisible();
+});
+```
+
+The dialog opens because `settingsApi()`'s health has `probes_complete: true` and `ocr-default` is a missing default model (`ModelOnboarding.tsx:24,78`). The one-model case fails before Step 4 (`ModelOnboarding.tsx:80` always writes "models"). It uses no catalogue key, so it fails for that reason alone. The two-model case guards the `other` form.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -700,6 +757,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Add the keys** `settings.{cookies,tools,models,pending,about,onboarding}`.
   - `en` is verbatim: `STATUS_LABEL`, `ROLLBACK_COPY`, `AREAS`, `AVAILABILITY`, `NA` and every literal in these files. Platform names stay as data.
+  - Key names the Step 1 tests use: `models.title` "Models" (`ModelsSection.tsx:109`); `models.status.{installed "Installed", corrupt "Damaged", not_installed "Not installed"}` (:39-41); `onboarding.title` "Prepare local processing" (`ModelOnboarding.tsx:79`). The `vi` value of `models.status.installed` must not be "Installed" (for example "Đã cài").
   - Plurals:
     - `onboarding.installing` `{ one: "Installing models ({count})", other: "Installing models ({count})" }`;
     - `onboarding.alreadyInstalled` `{ one: "{count} model already installed — ready to use.", other: "{count} models already installed — ready to use." }`.
@@ -735,14 +793,18 @@ git commit -m "feat(ui): rebuild remaining settings sections and model onboardin
 ### Task 7: Diagnostics, models folder and SidecarGate — independent
 
 **Files:**
-- Modify: `features/diagnostics/DiagnosticsPage.tsx:27-150`, `features/diagnostics/ModelsDirSetting.tsx:22-89`, `features/diagnostics/issues.ts` (add `issueAction`), `app/SidecarGate.tsx:80,103-115`, `apps/desktop/eslint.config.js` (remove `DiagnosticsPage`, `ModelsDirSetting` and `app/SidecarGate.tsx`)
-- Create: `tests/ui/features/diagnostics/diagnostics-page.test.tsx`, `tests/ui/features/diagnostics/fixtures.ts` (the `health`/`capabilities` objects moved from `diagnostics.test.tsx:1-63`, imported by both tests)
+- Modify: `features/diagnostics/DiagnosticsPage.tsx:27-150`, `features/diagnostics/ModelsDirSetting.tsx:22-89`, `features/diagnostics/issues.ts` (add `ISSUE_ACTION_KEYS`, `isDiagnosticCode`, `issueAction` and `issueDetail`), `app/SidecarGate.tsx:80,103-115`, `apps/desktop/eslint.config.js` (remove `DiagnosticsPage`, `ModelsDirSetting` and `app/SidecarGate.tsx`)
+- Create: `tests/ui/features/diagnostics/diagnostics-page.test.tsx`, `tests/ui/features/diagnostics/issue-action.test.ts`, `tests/ui/features/diagnostics/fixtures.ts` (the `health`/`capabilities` objects moved from `diagnostics.test.tsx:11-63` and exported, imported by `diagnostics.test.tsx` and `diagnostics-page.test.tsx`)
 - Test: `tests/ui/app/sidecar-gate.test.tsx` (must stay green)
 
 **Interfaces:**
-- Consumes: Task 1 (`ErrorBanner`, `ConfirmDialog`); P1 `PageHeader`, `Section`, `StatusBadge`, `Button`, `diagnosticText`, `formatBytes`, `translate`, `Icons`.
+- Consumes: Task 1 (`ErrorBanner`, `ConfirmDialog`); P1 `PageHeader`, `Section`, `StatusBadge`, `Button`, `diagnosticText`, `formatBytes`, `translate`, `Icons`; `notify` from `lib/ui/notifications`.
 - Produces:
-  - **`issueAction(t: T, code: string, fallback: string): string`** reads `diagnostics.issueAction.<CODE>` through a typed `Record<string, MessageKey>` covering the 14 `DiagnosticCode`s: `BACKEND_UNAVAILABLE`, `CPU_ENCODER_FALLBACK`, `CREDENTIALS_DIR_NOT_PRIVATE`, `CUDA_UNAVAILABLE`, `DISK_SPACE_LOW`, `ENCODER_UNAVAILABLE`, `FFMPEG_INTEGRITY_FAILED`, `FFMPEG_MISSING`, `FFPROBE_MISSING`, `LOCAL_MODEL_MISSING`, `LOCAL_PROVIDER_UNAVAILABLE`, `MODELS_DIR_UNWRITABLE`, `NO_MODELS_INSTALLED`, `YTDLP_MISSING`. Unknown codes return `fallback`. The summary uses P1's `diagnosticText`.
+  - **`ISSUE_ACTION_KEYS: Record<DiagnosticCode, MessageKey>`** (exported from `features/diagnostics/issues.ts`, with `type DiagnosticCode = components["schemas"]["DiagnosticCode"]`). It has one entry per member of the generated union (`lib/api/schema.d.ts:1882-1885`), `DIAGNOSTIC_CODE: "diagnostics.issueAction.DIAGNOSTIC_CODE"`. Because the type is a `Record` over the union, `pnpm typecheck` fails when a code is missing, and the object-literal excess-property check fails on a code that is not in the union. The runtime test in Step 1 also fails then, by reading the union from `schema.d.ts`. Today's 14 codes: `FFMPEG_MISSING`, `FFPROBE_MISSING`, `FFMPEG_INTEGRITY_FAILED`, `YTDLP_MISSING`, `BACKEND_UNAVAILABLE`, `NO_MODELS_INSTALLED`, `MODELS_DIR_UNWRITABLE`, `DISK_SPACE_LOW`, `ENCODER_UNAVAILABLE`, `CPU_ENCODER_FALLBACK`, `CUDA_UNAVAILABLE`, `CREDENTIALS_DIR_NOT_PRIVATE`, `RUNTIME_NOT_UTF8`, `LOCAL_PROVIDER_UNAVAILABLE`.
+    - `LOCAL_MODEL_MISSING` is **not** a `DiagnosticCode`. It is an `ErrorCode` and a provider availability reason (`engine/frameflow/errors.py:85`), which the engine folds into a `LOCAL_PROVIDER_UNAVAILABLE` issue: summary "… for provider {id}: its model is missing.", and action = the adapter's setup hint (`engine/frameflow/diagnostics.py:254-266`). Local-model wording is therefore provider issue detail (see `issueDetail`), not an `issueAction` key.
+  - **`isDiagnosticCode(code: string): code is DiagnosticCode`** is `Object.hasOwn(ISSUE_ACTION_KEYS, code)`. `Object.hasOwn` alone does not narrow `string`, and indexing the `Record<DiagnosticCode, …>` with a `string` is TS7053 under `strict`, so the guard is required.
+  - **`issueAction(t: T, code: string, fallback: string): string`** is `isDiagnosticCode(code) ? t(ISSUE_ACTION_KEYS[code]) : fallback` (the engine's `action`, as received). The summary uses P1's `diagnosticText`.
+  - **`issueDetail(issue: DiagnosticIssue): string | null`** returns `` `${issue.summary} ${issue.action}` `` for `LOCAL_PROVIDER_UNAVAILABLE` (which provider, whether its model is missing, and the adapter's hint, all engine text shown verbatim). For an unknown code it returns `null`, because the summary and action fallbacks already show the raw text. For every other known code it also returns `null`: their engine `action` is a fixed string, and the `en` `issueAction` value is copied from it (Step 3).
   - **Unchanged:** `loadDiagnostics`, `diagnosticsReportText` and `sortIssues`.
   - **`app/SidecarGate.tsx`:**
     - `RestartEngineButton({ className? })` keeps its signature. It renders `Button` (default primary) with `cn(className)` merged and the text `diagnostics.engine.restart` "Restart engine". P1's `AppShell` keeps passing whatever it passes.
@@ -753,25 +815,126 @@ git commit -m "feat(ui): rebuild remaining settings sections and model onboardin
 - [ ] **Step 1: Write the failing test**
 
 ```tsx
-vi.mock("@/lib/desktop", () => ({ getModelsDir: async () => ({ path: "/models", is_default: true }), setModelsDir: vi.fn(async () => undefined) }));
+import { beforeEach, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { translateIn } from "@/i18n";
+import { useConnectionStore } from "@/lib/connection-store";
+import { renderApp } from "../../support/render-app";
+import { createMockApi } from "../../support/mock-api";
+import { capabilities, health } from "./fixtures";
+
+// Tauri commands and the native folder picker are mocked; `vi.hoisted` lets the factories and the tests share the spies.
+const desktop = vi.hoisted(() => ({
+  getModelsDir: vi.fn(async () => ({ path: "/models", is_default: true })),
+  setModelsDir: vi.fn(async () => ({ state: "ready" as const, port: 5000 })),
+}));
+vi.mock("@/lib/desktop", () => desktop);
+const dialog = vi.hoisted(() => ({ open: vi.fn(async () => "/Volumes/Big/models") }));
+vi.mock("@tauri-apps/plugin-dialog", async (importOriginal) => ({ ...(await importOriginal<object>()), open: dialog.open }));
+
+beforeEach(() => {
+  vi.clearAllMocks(); // clears calls, keeps the implementations above
+  // refreshSidecarConnection reuses the stored API for the same URL/token (app/SidecarGate.tsx:16), so without this
+  // a later test would keep the first test's mock API and its issues.
+  useConnectionStore.getState().reset();
+});
+const diagnosticsApi = () => createMockApi().on("GET", "/health", health).on("GET", "/capabilities", capabilities);
+
 it("shows engine state, sorted translated issues and the models folder", async () => {
-  const api = createMockApi().on("GET", "/health", health).on("GET", "/capabilities", capabilities);
-  renderApp({ route: "/diagnostics", api });
+  renderApp({ route: "/diagnostics", api: diagnosticsApi() });
   expect(await screen.findByRole("heading", { level: 1, name: "Diagnostics" })).toBeVisible();
   const issues = await screen.findByRole("list", { name: "Issues" });
   expect(within(issues).getAllByRole("listitem").map((li) => li.dataset.code)).toEqual(["FFMPEG_MISSING", "DISK_SPACE_LOW", "CPU_ENCODER_FALLBACK"]);
   expect(within(issues).getByText(translateIn("en", "diagnostics.codes.FFMPEG_MISSING"))).toBeVisible();
-  expect(screen.getByText(/\/models/)).toBeVisible();
+  expect(within(issues).getByText(translateIn("en", "diagnostics.issueAction.FFMPEG_MISSING"))).toBeVisible();
+  expect(await screen.findByText("/models (default)")).toBeVisible(); // exact: capabilities.models_dir "/tmp/models" may also show
+});
+it("shows a local provider's model problem as provider detail", async () => {
+  const issue = { code: "LOCAL_PROVIDER_UNAVAILABLE", severity: "warning", area: "tts", summary: "Local voice (F5-TTS) for provider f5: its model is missing.", action: "Download the F5-TTS model, then restart the engine." };
+  renderApp({ route: "/diagnostics", api: createMockApi().on("GET", "/health", health).on("GET", "/capabilities", { ...capabilities, issues: [issue] }) });
+  const row = within(await screen.findByRole("list", { name: "Issues" })).getByRole("listitem");
+  expect(within(row).getByText(translateIn("en", "diagnostics.codes.LOCAL_PROVIDER_UNAVAILABLE"))).toBeVisible();
+  expect(within(row).getByText(translateIn("en", "diagnostics.issueAction.LOCAL_PROVIDER_UNAVAILABLE"))).toBeVisible();
+  expect(row.querySelector('[data-slot="issue-detail"]')).toHaveTextContent(`${issue.summary} ${issue.action}`);
 });
 it("asks before changing the models folder because the engine restarts", async () => {
-  // click "Use default" → alertdialog "Change models folder" → click "Change folder" → setModelsDir called with null
+  const { user } = renderApp({ route: "/diagnostics", api: diagnosticsApi() });
+  expect(await screen.findByText("/models (default)")).toBeVisible();
+
+  // "Use default": confirm first; Cancel changes nothing.
+  await user.click(screen.getByRole("button", { name: "Use default" }));
+  let confirm = await screen.findByRole("alertdialog", { name: "Change models folder" });
+  expect(confirm).toHaveTextContent("Changing the models folder restarts the engine.");
+  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(desktop.setModelsDir).not.toHaveBeenCalled();
+
+  // "Choose folder…": the native picker, then the same confirmation, then the change.
+  await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+  expect(dialog.open).toHaveBeenCalledWith(expect.objectContaining({ directory: true, multiple: false, title: "Choose models folder" }));
+  confirm = await screen.findByRole("alertdialog", { name: "Change models folder" });
+  await user.click(within(confirm).getByRole("button", { name: "Change folder" }));
+  await waitFor(() => expect(desktop.setModelsDir).toHaveBeenCalledWith("/Volumes/Big/models"));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  // The folder is read again after the change (call order, not a count, so StrictMode double effects do not matter).
+  expect(desktop.getModelsDir.mock.invocationCallOrder.at(-1)).toBeGreaterThan(desktop.setModelsDir.mock.invocationCallOrder[0]);
+
+  await user.click(screen.getByRole("button", { name: "Use default" }));
+  await user.click(within(await screen.findByRole("alertdialog", { name: "Change models folder" })).getByRole("button", { name: "Change folder" }));
+  await waitFor(() => expect(desktop.setModelsDir).toHaveBeenLastCalledWith(null));
 });
 it("copies a report without the token", async () => {
-  // stub navigator.clipboard.writeText; click "Copy report"; the argument does not contain "tok"; a success toast is shown
+  const { user } = renderApp({ route: "/diagnostics", api: diagnosticsApi() });
+  await screen.findByRole("list", { name: "Issues" }); // the button is disabled until the snapshot loads
+  // userEvent.setup() (inside renderApp) installs its clipboard stub on navigator, so spy after rendering.
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await user.click(screen.getByRole("button", { name: "Copy report" }));
+  expect(writeText).toHaveBeenCalledOnce();
+  const report = writeText.mock.calls[0][0];
+  expect(JSON.parse(report)).toMatchObject({ sidecar: { state: "ready", port: 5000 }, health: { ok: true }, capabilities: { ok: true } });
+  expect(report).not.toContain('"token"');
+  expect(report).not.toContain("ws://"); // no connection details either
+  expect(await screen.findByText("Report copied")).toBeVisible(); // the success toast (AppShell's ToastViewport)
 });
 it("shows diagnostics in Vietnamese", async () => {
-  renderApp({ route: "/diagnostics", api, locale: "vi" });
+  renderApp({ route: "/diagnostics", api: diagnosticsApi(), locale: "vi" });
   expect(await screen.findByRole("heading", { level: 1, name: translateIn("vi", "diagnostics.page.title") })).toBeVisible();
+  const issues = await screen.findByRole("list", { name: translateIn("vi", "diagnostics.sections.issues") });
+  expect(within(issues).getByText(translateIn("vi", "diagnostics.issueAction.FFMPEG_MISSING"))).toBeVisible();
+});
+```
+
+And `tests/ui/features/diagnostics/issue-action.test.ts`, which fails when a generated `DiagnosticCode` has no entry (it reads the union the same way as `tests/ui/i18n/engine-codes.test.ts:7-8`):
+
+```ts
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { hasMessage, translateIn, type T } from "@/i18n";
+import { ISSUE_ACTION_KEYS, issueAction, issueDetail } from "@/features/diagnostics/issues";
+
+const schema = readFileSync(resolve(process.cwd(), "src/lib/api/schema.d.ts"), "utf8");
+const codes = [...(/\bDiagnosticCode: ((?:"[^"]+"\s*\|?\s*)+);/.exec(schema)![1].matchAll(/"([^"]+)"/g))].map((m) => m[1]);
+const tIn = (locale: "en" | "vi") => Object.assign((k: string, p?: Record<string, string | number>) => translateIn(locale, k as never, p), { plural: () => "" }) as unknown as T;
+
+describe("issueAction", () => {
+  it("has exactly one action key per generated DiagnosticCode", () => {
+    expect(codes.length).toBeGreaterThan(0);
+    expect(codes.filter((c) => !Object.hasOwn(ISSUE_ACTION_KEYS, c))).toEqual([]); // a new engine code with no entry
+    expect(Object.keys(ISSUE_ACTION_KEYS).filter((c) => !codes.includes(c))).toEqual([]); // e.g. LOCAL_MODEL_MISSING
+    for (const c of codes) expect(hasMessage(ISSUE_ACTION_KEYS[c as keyof typeof ISSUE_ACTION_KEYS])).toBe(true);
+  });
+  it("translates known codes and keeps unknown engine text", () => {
+    expect(issueAction(tIn("en"), "RUNTIME_NOT_UTF8", "raw")).toBe("Reinstall FrameFlow.");
+    expect(issueAction(tIn("vi"), "RUNTIME_NOT_UTF8", "raw")).toBe(translateIn("vi", "diagnostics.issueAction.RUNTIME_NOT_UTF8"));
+    expect(issueAction(tIn("en"), "LOCAL_MODEL_MISSING", "As received")).toBe("As received");
+    expect(issueAction(tIn("en"), "toString", "As received")).toBe("As received");
+  });
+  it("keeps local provider wording as provider detail", () => {
+    const base = { severity: "warning", area: "translation", summary: "Local translation (Ollama) for provider ol: its model is missing.", action: "Run: ollama pull qwen2.5" } as const;
+    expect(issueDetail({ ...base, code: "LOCAL_PROVIDER_UNAVAILABLE" })).toBe(`${base.summary} ${base.action}`);
+    expect(issueDetail({ ...base, code: "DISK_SPACE_LOW" })).toBeNull();
+  });
 });
 ```
 
@@ -786,13 +949,27 @@ Expected: FAIL.
   - `diagnostics.engineState.{ready,starting,unavailable,incompatible,shutting_down}`;
   - `diagnostics.sections.{engine,issues,runtime,tools,backends,hardware,logs}` (titles from `DiagnosticsPage.tsx`), plus `fields.*` for the runtime, backend and hardware rows;
   - the two log paths;
-  - `issueAction.*`, with `en` from the engine's action text in `engine/frameflow/diagnostics.py`;
-  - `modelsDir.*` (`ModelsDirSetting.tsx:26-84`, including the dialog title "Choose models folder").
+  - `issueAction.*`: one key per generated `DiagnosticCode` (no `LOCAL_MODEL_MISSING`), `en` copied from the engine's action text in `engine/frameflow/diagnostics.py`:
+    - `FFMPEG_MISSING`, `FFPROBE_MISSING`: "Reinstall FrameFlow. In development, set FRAMEFLOW_FFMPEG_DIR or put FFmpeg on PATH." (`_FFMPEG_ACTION`, :101-103);
+    - `FFMPEG_INTEGRITY_FAILED`: "Reinstall FrameFlow; do not replace files inside the app.";
+    - `YTDLP_MISSING`: "Restart FrameFlow to restore the bundled yt-dlp, or roll back in Settings → Tools.";
+    - `BACKEND_UNAVAILABLE`: "Install a model in Settings → Models, then restart the engine from Diagnostics." (`_BACKEND_ACTION`, :104);
+    - `NO_MODELS_INSTALLED`: "Open Settings → Models and install the model selected for your preset.";
+    - `MODELS_DIR_UNWRITABLE`: "Choose another models folder in Diagnostics.";
+    - `DISK_SPACE_LOW`: "Free disk space or move the models folder to a larger drive.";
+    - `ENCODER_UNAVAILABLE`: "Reinstall FrameFlow; then open Diagnostics and copy the report.";
+    - `CPU_ENCODER_FALLBACK`: "Renders will be slower; this is expected without a supported GPU.";
+    - `CUDA_UNAVAILABLE`: "Install or update the NVIDIA driver to use GPU acceleration.";
+    - `CREDENTIALS_DIR_NOT_PRIVATE`: "Quit FrameFlow; it recreates the folder with owner-only access on next start.";
+    - `RUNTIME_NOT_UTF8`: "Reinstall FrameFlow.";
+    - `LOCAL_PROVIDER_UNAVAILABLE`: "Open Settings → Providers for setup steps." (the engine's default; a provider-specific hint shows through `issueDetail`);
+  - `diagnostics.issueDetail` "Provider detail" (the visually hidden label of the `issue-detail` line);
+  - `modelsDir.*` (`ModelsDirSetting.tsx:26-84`): `title` "Models folder", `current` "{path}", `currentDefault` "{path} (default)", `loading`, `choose` "Choose folder…", `useDefault` "Use default", `pickerTitle` "Choose models folder", `confirmTitle` "Change models folder", `confirmMessage` (:70-74 verbatim), `confirm` "Change folder".
 
 - [ ] **Step 4: Implement.**
-  - **Header:** `PageHeader` with the title and a "Copy report" outline button (`Icons.copy`) in `actions`. It toasts `copied` on success.
+  - **Header:** `PageHeader` with the title and a "Copy report" outline button (`Icons.copy`) in `actions`, disabled until the snapshot loads (as today, :143). It awaits `navigator.clipboard.writeText(diagnosticsReportText(snapshot))`, then calls `notify(t("diagnostics.page.copied"), "success")`; a rejected write calls `notify(String(error), "error")` instead (the browser's text, shown as received).
   - **Local engine `Section`:** a state `StatusBadge`, the reason, the exit code, the stderr tail in a scrollable `pre` (`font-mono text-xs`), and `RestartEngineButton` (it replaces the inline button at :45-51).
-  - **Issues `Section`:** `ul aria-label="Issues"`. Each `li` keeps `data-code` and holds a severity `StatusBadge` (error `danger`, warning `warn`, info `info`), the `diagnosticText(t, code, summary)` line and the muted `issueAction(t, code, action)` line.
+  - **Issues `Section`:** `ul aria-label={t("diagnostics.sections.issues")}` ("Issues" in `en`). Each `li` keeps `data-code` and holds a severity `StatusBadge` (error `danger`, warning `warn`, info `info`), the `diagnosticText(t, code, summary)` line, the muted `issueAction(t, code, action)` line and, when `issueDetail(issue)` is not `null`, a muted `text-sm` line `data-slot="issue-detail"` with that engine text (preceded by a visually hidden `diagnostics.issueDetail` label).
   - **Runtime, Tools, Backends, Hardware:** `dl` key/value lists of the same fields instead of raw JSON (RAM via `formatBytes`).
   - **Failures:** health and capability failures use `ErrorBanner`.
   - **`ModelsDirSetting`:** a `Section` (`Icons.folder`) showing the path with "(default)", plus the outline buttons "Choose folder…" and "Use default". The confirmation is `ConfirmDialog destructive={false}` with the restart message. Errors show as `role="alert"` text.
@@ -812,11 +989,11 @@ git commit -m "feat(ui): rebuild diagnostics, models folder and engine restart c
 
 ---
 
-### Task 8: Project library page (after Task 2)
+### Task 8: Project library page (after Tasks 2 and 3)
 
 **Files:**
 - Modify: `features/sources/LibraryPage.tsx:53-95`, `apps/desktop/eslint.config.js` (remove `LibraryPage`)
-- Test: `tests/ui/features/sources/library.test.tsx` (the "project batch library" describe, :19-63)
+- Test: `tests/ui/features/sources/library.test.tsx` (the "project batch library" describe, :19-63). P2 does not edit this file (see "Shared with P2").
 
 **Interfaces:**
 - Consumes: Task 1 (`ErrorBanner`, `Pagination`, `NativeSelect`, `LoadingState`); Task 2 (`batchStatusLabel`, `batchStatusTone`, `BATCH_STATUSES`); Task 3 (`DeleteWorkspaceButton`); P1 `PageHeader`, `StatusBadge`, `EmptyState`, `Input`, `Button`, `formatUtc`, `Icons`.
@@ -871,7 +1048,7 @@ git commit -m "feat(ui): rebuild the project batch library"
 
 **Files:**
 - Modify: `features/sources/SourceCard.tsx` (constants :35-46; copy :81-102, :119, :140, :176; view :188-240), `features/sources/pipeline-stages.ts` (`STAGES` :9-15, `AI_LABEL` :23, `STATE_TEXT` :36-38; `IconName` from `@/components/app/icons`), `features/sources/labels.ts`, `apps/desktop/eslint.config.js` (remove `SourceCard`)
-- Test: `tests/ui/features/sources/source-card-modes.test.tsx`, `tests/ui/features/sources/library.test.tsx` (the "source card" describe, :65-268)
+- Test: `tests/ui/features/sources/source-card-modes.test.tsx`, `tests/ui/features/sources/library.test.tsx` (the "source card" describe, :65-268). P2 does not edit this file; its location expectations at :71 and :104 stay as they are (`renderWithApi` has a catch-all route, see "Shared with P2").
 
 **Interfaces:**
 - Consumes:
@@ -904,13 +1081,40 @@ git commit -m "feat(ui): rebuild the project batch library"
     - the regenerate flow uses `alertdialog`.
   - Add:
 
+These go in `source-card-modes.test.tsx`, reusing its `aiSummary` and `run` helpers (:15-18). Add the imports `translateIn` (`@/i18n`) and `attentionLabel` (`@/features/jobs/states`). `renderWithApi`'s fourth argument is `{ locale }` (`tests/ui/support/render-with-api.tsx:15`).
+
 ```tsx
 it("labels the card in Vietnamese", () => {
-  renderWithApi(<SourceCard projectId="p1" summary={aiSummary("ai_auto", { workflow_status: "awaiting_approval" })} />, createMockApi() /* + locale "vi" */);
-  expect(screen.getByRole("link", { name: "Chờ duyệt" })).toBeVisible();
+  const summary = aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) });
+  renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi(), undefined, { locale: "vi" });
+  expect(screen.getByRole("link", { name: translateIn("vi", "batch.card.workflowStatus.awaiting_approval") }))
+    .toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
   expect(screen.getByRole("list", { name: translateIn("vi", "batch.stages.label") })).toBeVisible();
+  expect(document.querySelector('[data-slot="card-status"]')).toHaveTextContent(translateIn("vi", "batch.card.setupStatus.needs_setup"));
+});
+it("puts the review hint in the review action's tooltip and keeps its name", async () => {
+  // The same summary as library.test.tsx "opens pending subtitle approval…" (:98), where the button is enabled and clicked.
+  const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });
+  const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+  const action = screen.getByRole("button", { name: "Review new subtitles" }); // accessible name = IconButton `label`
+  expect(action).toBeEnabled();
+  await user.hover(action);
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent("Review new subtitles");
+  expect(tip).toHaveTextContent("New subtitles are ready. Click to review and approve them.");
+});
+it("lists every issue in the issue button's tooltip", async () => {
+  const summary = fx.sourceSummary({ review: { state: "needs_attention", reasons: ["TTS_OVERFLOW", "PROVIDER_OUTCOME_UNKNOWN"], job_kind: "tts", job_state: "waiting_review" } });
+  const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+  const labels = [attentionLabel("TTS_OVERFLOW"), attentionLabel("PROVIDER_OUTCOME_UNKNOWN")];
+  const trigger = screen.getByRole("button", { name: `2 problems: ${labels.join(" ")}` }); // today's name, unchanged
+  await user.hover(trigger);
+  const tip = await screen.findByRole("tooltip");
+  expect(within(tip).getAllByRole("listitem").map((li) => li.textContent)).toEqual(labels);
 });
 ```
+
+`fx.sourceSummary()` defaults to `effective_workflow_mode: "manual"` and `setup_status: "needs_setup"` (`tests/ui/support/fixtures.ts:62-71`). So the review-hint fixture shows the review action (`pending_extraction_id` set, `SourceCard.tsx:97`). The issue fixture has no pending extraction, no `DEPENDENCIES_STALE` and no `VIETSUB_REVIEW_REQUIRED`, so `reviewAction` is `null` and the issue trigger shows (`SourceCard.tsx:198`, `issues.length > 0 && !reviewAction`).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -941,12 +1145,12 @@ Expected: FAIL.
   - **Card frame:** an `article` with `rounded-lg border-border bg-surface`.
   - **Thumbnail:** the link behaviour is unchanged, with the `Icons.video` placeholder (`data-testid="thumb-placeholder"`) and a duration chip from `formatDurationMs(ms, locale)`.
   - **Platform badge:** a `Tooltip` around a focusable span (`role="img"`, `aria-label` = `platformLabel`).
-  - **Issues trigger:** an `IconButton` (`Icons.warning`) whose tooltip lists the issues.
+  - **Issues trigger:** an `IconButton` with `icon={Icons.warning}`, `label={t.plural("batch.card.problems", issues.length, { count: issues.length, list: issues.join(" ") })}` (the accessible name stays today's "Problem: …" / "2 problems: …", which `library.test.tsx:203-222` and `batch-sources-live.test.tsx:30` query) and `tooltip={<ul>{issues.map((i) => <li key={i}>{i}</li>)}</ul>}`. P1's `IconButton` renders `tooltip` under the label in its tooltip and does not change `aria-label` (`components/app/IconButton.tsx:16-17,32,45`). Danger text tokens when `failed`.
   - **Status row** (`data-slot="card-status"`):
     - the setup-status `StatusBadge`;
     - the mode badge (wrapper per Interfaces) inside a `Tooltip` showing `modeInfo.help`;
     - the workflow-status badge, a link when `statusTo` is set;
-    - the review-action `IconButton` (`Icons.review`; label = review action; tooltip = review hint).
+    - the review-action `IconButton` with `icon={Icons.review}`, `label={reviewAction}` (accessible name unchanged: "Review new subtitles", "Restart Translation and Voice", "Review Vietsub") and `tooltip={reviewHint}`; `disabled` and `onClick` as today (`SourceCard.tsx:211-212`).
   - **Title link:** `truncate` with `title`.
   - **Stage strip:** an `ol aria-label`. Each `li` holds:
     - a round stage button with its `Icons` icon, the tone from `STAGE_TONE` via token classes, the `aria-label`/`aria-current` logic unchanged and a `Tooltip` showing the detail;
@@ -968,11 +1172,11 @@ git commit -m "feat(ui): rebuild the video card and pipeline stage strip"
 
 ---
 
-### Task 10: Batch intake, batch review and BatchSources (after Task 2)
+### Task 10: Batch intake, batch review and BatchSources (after Tasks 2 and 3)
 
 **Files:**
 - Modify: `features/sources/BatchIntakePage.tsx:65-96`, `features/sources/BatchSources.tsx:42-50`, `features/sources/intake-rows.ts:9,33,42,44,48-51` (messages through `translate`; signatures unchanged), `features/jobs/BatchReviewPage.tsx:22-33,100-138`, `apps/desktop/eslint.config.js` (remove `BatchIntakePage`, `BatchSources`, `BatchReviewPage`)
-- Test: `tests/ui/features/sources/{intake,intake-rows}.test.*`, `tests/ui/features/jobs/batch-review.test.tsx`, `tests/ui/features/sources/batch-sources-live.test.tsx`
+- Test: `tests/ui/features/sources/{intake,intake-rows}.test.*`, `tests/ui/features/jobs/batch-review.test.tsx`, `tests/ui/features/sources/batch-sources-live.test.tsx`. In `batch-review.test.tsx`, line :98 is P2's only edit to P3's tests (its location expectation). Rebase onto P2 first, leave that line as P2 wrote it, and keep P2's version on a conflict.
 
 **Interfaces:**
 - Consumes: Task 1 (`ErrorBanner`, `LoadingState`, `Pagination`, `NativeSelect`); Task 2 (`batchStatusLabel`, `batchStatusTone`, `attentionLabel`, `PipelineStartDialog`); Task 3 (`DeleteWorkspaceButton`); P1 `PageHeader`, `Section`, `Field`, `StatusBadge`, `EmptyState`, `IconButton`, `Textarea`, `Input`, `Icons`, `t.plural`.
@@ -983,19 +1187,42 @@ git commit -m "feat(ui): rebuild the video card and pipeline stage strip"
   - `batch-review.test.tsx:48`: `querySelectorAll(".stat-tile")` becomes `within(region).getAllByRole("group")` with length 4.
   - Add:
 
+These go in `batch-review.test.tsx`, on its existing `ROUTE`, `baseApi(view)` and `fx` helpers (:14-26). The start flow is `BatchReviewPage.tsx:57-71`: "Start all ready (n)" counts the sources with `setup_status === "ready_to_start"`, opens `PipelineStartDialog` (default choice `translated`), and "Start processing" posts `startReady` to `/batches/b1/start-ready` (`features/sources/api.ts:77-78`). `StartReadyResponse` is `{ batch_id, results: StartReadyItem[] }` with `StartReadyItem = { source_id, started, job_ids, error_code?, ai_run_id? }`.
+
 ```tsx
-it("reports started counts with plural forms", async () => {
-  // baseApi with two ready_to_start sources; POST start-ready returns one started result.
-  expect(await screen.findByRole("status")).toHaveTextContent("Started 1 video.");
-  // A second scenario returns two started results: "Started 2 videos."
+const readyToStart = (): BatchView => fx.batchView({ batch: { revision: 1, status: "needs_review" }, sources: [
+  fx.batchItem({ source: { id: "s1", title: "s1" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
+  fx.batchItem({ source: { id: "s2", title: "s2" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
+] });
+const started = (...ids: string[]) => ({ batch_id: "b1", results: ids.map((id) => ({ source_id: id, started: true, job_ids: [`j-${id}`], error_code: null, ai_run_id: null })) });
+
+it.each([
+  { name: "one result", response: started("s1"), notice: "Started 1 video." },
+  { name: "two results", response: started("s1", "s2"), notice: "Started 2 videos." },
+  {
+    name: "one started, one failed",
+    response: { batch_id: "b1", results: [...started("s1").results, { source_id: "s2", started: false, job_ids: [], error_code: "SETUP_INCOMPLETE", ai_run_id: null }] },
+    notice: "Started 1 video; 1 could not start (open Set up).",
+  },
+])("reports started counts with plural forms ($name)", async ({ response, notice }) => {
+  const api = baseApi(readyToStart()).on("POST", "/batches/b1/start-ready", response);
+  const { user } = renderApp({ route: ROUTE, api });
+  await user.click(await screen.findByRole("button", { name: "Start all ready (2)" }));
+  const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
+  await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
+  await waitFor(() => expect(api.calls).toContainEqual(expect.objectContaining({ method: "POST", path: "/batches/b1/start-ready", body: { until: "translated" } })));
+  // findByText matches the element's whole text, so this is exact: no "1 videos", and the failure clause only in the third case.
+  expect(await screen.findByText(notice)).toHaveAttribute("role", "status");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 it("shows batch review in Vietnamese", async () => {
   renderApp({ route: ROUTE, api: baseApi(), locale: "vi" });
   expect(await screen.findByRole("region", { name: translateIn("vi", "batch.review.summary") })).toBeVisible();
+  expect(screen.getByRole("button", { name: translateIn("vi", "batch.review.renderAll", { count: 1 }) })).toBeVisible();
 });
 ```
 
-Build the scenarios on the existing `baseApi` helper and the `startReady` response shape in `features/sources/api.ts`.
+Add `translateIn` (`@/i18n`) to the imports. The `en` notices above are `t.plural("batch.review.started", n, { count: n })`, or the whole sentence `t.plural("batch.review.startedWithFailures", n, { count: n, failed })` when any result has an `error_code` (today's rule, `BatchReviewPage.tsx:66-68`; Step 3). Today's hand-built string already produces these notices, so the plural test passes before and after the change: it guards the move to `t.plural`. In Step 2 the Vietnamese test is the one that fails (first on the missing `batch.review.*` keys, then, after Step 3, on today's English literals until Step 4).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -1006,7 +1233,7 @@ Expected: FAIL.
   - **`batch.intake.*`** (`en` verbatim from `BatchIntakePage.tsx:66-94` and `intake-rows.ts`), with `duplicateOf` "Duplicate of row {row}", `tooMany` "At most {max} inputs per batch", `rowLabel` "Row {n}", `removeRow` "Remove row {n}".
   - **`batch.review.*`** (`en` verbatim from `BatchReviewPage.tsx`), with these plurals:
     - `started` `{ one: "Started {count} video.", other: "Started {count} videos." }`;
-    - `couldNotStart` `{ one: " {count} could not start (open Set up).", other: " {count} could not start (open Set up)." }`;
+    - `startedWithFailures` `{ one: "Started {count} video; {failed} could not start (open Set up).", other: "Started {count} videos; {failed} could not start (open Set up)." }`. This is one whole sentence chosen instead of `started` when any result has an `error_code`; nothing is appended to `started`. The plural form follows `{count}` (started); "{failed} could not start" reads correctly for every `failed` count in English, and `vi` has no plural forms. `BatchReviewPage` computes `const notice = failed ? t.plural("batch.review.startedWithFailures", started, { count: started, failed }) : t.plural("batch.review.started", started, { count: started })`;
     - `staleItems` `{ one: "Not rendered: dependencies changed — open in editor ({count} item)", other: "Not rendered: dependencies changed — open in editor ({count} items)" }`.
   - **Review sentence keys:** `startAll` "Start all ready ({count})", `renderAll` "Render all ready ({count})", `notRendered` "Not rendered: {reason}", `outcomes` "{completed} completed · {failed} failed · {total} total", the skipped-reason labels, `summary` "Batch summary".
   - **`batch.sources.*`** (title "Videos", search, loading, empty states, `noun` "videos").
@@ -1122,7 +1349,7 @@ git commit -m "chore(ui): delete workspace-settings.css and guard P3 screens aga
 ## Assumptions about P1 beyond the contract
 
 1. **`StatusBadge` and data attributes.** `StatusBadge` does not promise `data-tone`. P3 therefore puts `data-tone` on its own wrapper `span`s where tests need a tone (Task 9) and asserts tone nowhere else. If P1 forwards extra props, the wrappers can go in P4.
-2. **`renderWithApi`'s locale option.** Its exact call shape is not fixed in the P1 plan (it says only that `opts?.locale` feeds `LocaleProvider`). Where this plan writes "render with locale vi" through `renderWithApi`, use P1's actual option shape.
+2. **`renderWithApi`'s locale option.** Verified on `feat/ui-redesign`: `renderWithApi(ui, api, native = createFakeNative(), opts: { locale?: Locale } = {})` (`tests/ui/support/render-with-api.tsx:15`). Every Vietnamese `renderWithApi` call in this plan is `renderWithApi(ui, api, undefined, { locale: "vi" })`.
 3. **Tooltip provider.** The new-york-v4 `Tooltip` wraps itself in a `TooltipProvider`, so `IconButton` and `Tooltip` need no test wrapper. If P1 changed that, its test helpers must provide one.
 4. **Engine helper name clash.** P1's `jobKindLabel(t, kind)` and `jobStateLabel(t, state)` in `@/i18n/engine` share names with `features/jobs/states.ts`'s one-argument versions. P3 keeps the one-argument exports, because P2 imports them, and implements them over P1's keys. Import whichever fits, but never both under the same name in one file.
 
