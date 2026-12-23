@@ -95,10 +95,10 @@ describe("source card", () => {
     const { user } = renderWithApi(<><SourceCard projectId="p1" summary={fx.sourceSummary({ active_extraction_status: "complete" })} /><CurrentPath /></>, api);
     await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Regenerate subtitles" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Regenerate subtitles" }));
     expect(api.calls.filter((c) => c.method === "POST")).toEqual([expect.objectContaining({ path: "/sources/s1/extract", body: { config_revision: 2, source_hash: "h" } })]);
     await waitFor(() => expect(screen.getByTestId("current-path")).toHaveTextContent("/extraction"));
   });
@@ -106,8 +106,8 @@ describe("source card", () => {
     const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });
     const { user } = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, createMockApi());
     const reviewButton = screen.getByRole("button", { name: "Review new subtitles" });
-    expect(reviewButton.closest(".source-meta")).not.toBeNull();
-    expect(screen.getByRole("article").querySelector(".warn-banner")).toBeNull();
+    expect(reviewButton.closest('[data-slot="card-status"]')).not.toBeNull();
+    expect(within(screen.getByRole("article")).queryByRole("alert")).toBeNull();
     await user.click(reviewButton);
     expect(screen.getByTestId("current-path")).toHaveTextContent("/projects/p1/sources/s1/extraction");
     expect(screen.getByRole("button", { name: /^(Start|Retry) Translation$/ })).toBeDisabled();
@@ -118,9 +118,10 @@ describe("source card", () => {
     const summary = fx.sourceSummary({ review: { state: "needs_attention", reasons: ["DEPENDENCIES_STALE"], job_kind: "tts", job_state: "waiting_review" } });
     const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
     const restartButton = screen.getByRole("button", { name: "Restart Translation and Voice" });
-    expect(restartButton.closest(".source-meta")).not.toBeNull();
-    expect(restartButton).toHaveAccessibleDescription(/Click to restart Translation and Voice/);
-    expect(screen.getByRole("article").querySelector(".warn-banner")).toBeNull();
+    expect(restartButton.closest('[data-slot="card-status"]')).not.toBeNull();
+    await user.hover(restartButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/Click to restart Translation and Voice/);
+    expect(within(screen.getByRole("article")).queryByRole("alert")).toBeNull();
     await user.click(restartButton);
     await user.click(screen.getByRole("radio", { name: /Continue automatically/ }));
     await user.click(screen.getByRole("button", { name: "Start processing" }));
@@ -180,7 +181,7 @@ describe("source card", () => {
     const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ effective_workflow_mode: mode, setup_status: "failed", source: { source_status: "failed" }, current_job: job, review: { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: job.id, job_kind: "download", job_state: "failed" } })} />, api);
     const download = screen.getByRole("button", { name: /Download.*[Ff]ailed/ });
     const retry = screen.getByRole("button", { name: "Retry Download" });
-    expect(retry.closest(".stage-control")).toBe(download.closest(".stage-control"));
+    expect(retry.closest('[data-slot="stage"]')).toBe(download.closest('[data-slot="stage"]'));
     expect(retry).toBeEnabled();
     await user.dblClick(retry);
     expect(retry).toBeDisabled();
@@ -244,7 +245,7 @@ describe("source card", () => {
     const native = createFakeNative({ requestMediaUrl: () => Promise.reject(new Error("denied")) });
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ thumbnail_artifact_id: "a1" })} />, createMockApi(), native);
     await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeVisible());
-    expect(screen.getByRole("article").querySelector(".source-thumb img")).toBeNull();
+    expect(screen.getByTestId("thumb-placeholder").closest("a")!.querySelector("img")).toBeNull();
   });
   it("shows indeterminate queued progress and updates to real transfer progress", async () => {
     const job = fx.job({ id: "j1", revision: 2, kind: "download", state: "queued", step: "queued" });
@@ -255,13 +256,13 @@ describe("source card", () => {
     act(() => useSyncStore.getState().applyJobSnapshot({ ...job, state: "running", step: "Downloading · 1 MiB / 4 MiB · 512 KiB/s", revision: 3 }));
     expect(screen.getByRole("progressbar")).toHaveAccessibleName(/Downloading · 1 MiB/);
     expect(screen.queryByText(/Downloading · 1 MiB/)).toBeNull();
-    expect(screen.getByText("1 MiB / 4 MiB · 512 KiB/s", { exact: false })).toHaveClass("job-progress-detail");
+    expect(screen.getByText("1 MiB / 4 MiB · 512 KiB/s", { exact: false })).toBeVisible();
   });
   it("shows initialization without a stale percentage and resumes measured progress", () => {
     const job = fx.job({ id: "j1", kind: "tts", state: "running", step: "Initializing · Waiting for system resources", revision: 2 });
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing" } })} />, createMockApi());
     expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
-    expect(screen.getByText(job.step!, { exact: false })).toHaveClass("job-progress-detail");
+    expect(screen.getByText(job.step!, { exact: false })).toBeVisible();
     expect(screen.queryByText(/40%/)).toBeNull();
     act(() => useSyncStore.getState().applyJobEvent(fx.event({ job_id: job.id, job_revision: 3, project_id: "p1", batch_id: null, state: "running", step: "Generating voice · 2 / 5 chunks", progress: 0.4 })));
     expect(screen.getByRole("progressbar")).toHaveAttribute("value", "0.4");
@@ -269,7 +270,8 @@ describe("source card", () => {
   it("identifies the failed stage and hides unstarted downstream progress", () => {
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "failed", review: { state: "failed", reasons: ["TTS_LOCAL_FAILED"], job_id: "j1", job_kind: "tts", job_state: "failed" }, current_job: fx.job({ id: "proxy1", kind: "preview_render", state: "created" }) })} />, createMockApi());
     expect(screen.getByText("Voice failed")).toBeVisible();
-    expect(screen.getByText(/Open this video's Logs for details/)).toBeVisible();
+    // The issue list lives in the problem button's name and tooltip (Radix renders tooltips only while open).
+    expect(screen.getByRole("button", { name: /^Problem: .*Open this video's Logs for details/ })).toBeVisible();
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("button", { name: "Retry Voice" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Retry failed step" })).toBeNull();

@@ -46,8 +46,9 @@ describe("batch review", () => {
     renderApp({ route: ROUTE, api: baseApi() });
     const sources = await screen.findByRole("region", { name: "Videos" });
     expect(await within(sources).findAllByRole("article")).toHaveLength(5);
-    expect(within(sources).getByText(/Voice is too long.*regenerate subtitles if needed/)).toBeVisible();
-    expect(within(sources).getByText(/The video host denied access/)).toBeVisible();
+    // A card's issue list is its problem button's name (and its tooltip, which Radix renders only while open).
+    expect(within(sources).getByRole("button", { name: /Voice is too long.*regenerate subtitles if needed/ })).toBeVisible();
+    expect(within(sources).getByRole("button", { name: /The video host denied access/ })).toBeVisible();
     expect(screen.getByRole("region", { name: "Batch progress" })).toBeVisible();
     expect(screen.getByText("Preset: Douyin 9:16")).toBeVisible();
     expect(screen.getByRole("region", { name: "Batch progress" })).toHaveTextContent("1 completed · 1 failed · 5 total");

@@ -22,7 +22,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/editor/preview/VideoCanvas.tsx",
   "src/features/sources/AIChosenSettings.tsx",
   "src/features/sources/ExtractionSetupPage.tsx",
-  "src/features/sources/SourceCard.tsx",
   "src/features/sources/SourceLayout.tsx",
   "src/features/sources/SourceLogsPage.tsx",
   "src/features/sources/VideoSetupPage.tsx",
