@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { EmptyState } from "@/components/app/EmptyState";
+import { Icons } from "@/components/app/icons";
+import { LoadingState } from "@/components/app/LoadingState";
+import { Input } from "@/components/ui/input";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { Icon } from "@/lib/ui/Icon";
 import { Pagination } from "@/lib/ui/Pagination";
 import { usePageSize } from "@/lib/use-page-size";
 import { useSyncOptional } from "@/features/jobs/sync-context";
@@ -10,6 +14,8 @@ import { SourceCard } from "./SourceCard";
 import { listSources } from "./api";
 
 export function BatchSources({ projectId, batchId }: { projectId: string; batchId: string }) {
+  const t = useT();
+  const titleId = useId();
   const api = useApi(); const generation = useGeneration(); const engine = useSyncOptional();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -39,13 +45,22 @@ export function BatchSources({ projectId, batchId }: { projectId: string; batchI
   }, [engine, batchId, reload]);
   const total = res.data?.total ?? 0;
   const items = res.data?.items ?? [];
-  return <section className="sources-section" aria-labelledby="sources-title">
-    <div className="section-toolbar"><h2 id="sources-title" className="section-title">Videos</h2>
-      <label className="search-input compact"><Icon name="search" size={16} /><input aria-label="Search videos in this batch" placeholder="Search videos" value={search} onChange={(e) => setSearch(e.target.value)} /></label></div>
+  return <section className="flex flex-col gap-4" aria-labelledby={titleId}>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 id={titleId} className="text-lg font-semibold text-text-strong">{t("batch.sources.title")}</h2>
+      <div className="relative w-full max-w-xs">
+        <Icons.search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
+        <Input className="pl-8" type="search" aria-label={t("batch.sources.search")} placeholder={t("batch.sources.searchPlaceholder")} value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+    </div>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    {res.loading && !res.data && <p className="muted" role="status">Loading videos…</p>}
-    <div className="source-grid">{items.map((s) => <SourceCard key={s.source.id} projectId={projectId} summary={s} onChanged={res.reloadAndGet} />)}</div>
-    {!res.loading && !res.error && items.length === 0 && <div className="empty-state"><h3>{query ? "No matching videos" : "No videos in this batch"}</h3>{query && <p>Try another title.</p>}</div>}
-    {total > 0 && <Pagination noun="videos" page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1); }} />}
+    {res.loading && !res.data && <LoadingState label={t("batch.sources.loading")} />}
+    {items.length > 0 && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {items.map((s) => <SourceCard key={s.source.id} projectId={projectId} summary={s} onChanged={res.reloadAndGet} />)}
+    </div>}
+    {!res.loading && !res.error && items.length === 0 && (query
+      ? <EmptyState icon={Icons.video} title={t("batch.sources.emptyMatching")} description={t("batch.sources.emptyMatchingHelp")} />
+      : <EmptyState icon={Icons.video} title={t("batch.sources.empty")} />)}
+    {total > 0 && <Pagination noun={t("batch.sources.noun")} page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1); }} />}
   </section>;
 }
