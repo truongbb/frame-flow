@@ -1,12 +1,19 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { LoadingState } from "@/components/app/LoadingState";
-import { translateIn } from "@/i18n";
+import { setActiveLocale, translateIn } from "@/i18n";
 import { ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { Pagination } from "@/lib/ui/Pagination";
 import { renderWithLocale } from "../support/render-with-locale";
+
+// Pass-through spy on notify, so a test can count the toasts ErrorBanner asks for.
+const notifySpy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ui/notifications", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ui/notifications")>();
+  return { ...actual, notify: (...args: Parameters<typeof actual.notify>) => { notifySpy(...args); actual.notify(...args); } };
+});
 
 describe("ErrorBanner", () => {
   it("shows the translated headline for a known code and keeps the engine text visible", () => {
@@ -27,6 +34,21 @@ describe("ErrorBanner", () => {
     await user.click(screen.getByRole("button", { name: translateIn("vi", "common.retry") }));
     await user.click(screen.getByRole("button", { name: translateIn("vi", "common.screens.dismiss") }));
     expect(onRetry).toHaveBeenCalledOnce(); expect(onDismiss).toHaveBeenCalledOnce();
+  });
+  it("hides the engine-detail line when the engine text is just the code", () => {
+    renderWithLocale(<ErrorBanner error={new ApiError("INVALID_STATE_TRANSITION", { status: 409, code: "INVALID_STATE_TRANSITION" })} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(translateIn("en", "errors.INVALID_STATE_TRANSITION"));
+    expect(alert.querySelector('[data-slot="engine-detail"]')).toBeNull();
+    expect(alert).not.toHaveTextContent("INVALID_STATE_TRANSITION");
+  });
+  it("toasts once per error, not again when the locale changes", () => {
+    notifySpy.mockClear();
+    renderWithLocale(<ErrorBanner error={new ApiError("x", { status: 500, code: "INTERNAL_ERROR" })} />);
+    expect(notifySpy).toHaveBeenCalledOnce();
+    act(() => setActiveLocale("vi"));
+    expect(screen.getByRole("alert")).toHaveTextContent(translateIn("vi", "errors.INTERNAL_ERROR"));
+    expect(notifySpy).toHaveBeenCalledOnce();
   });
 });
 describe("ConfirmDialog", () => {

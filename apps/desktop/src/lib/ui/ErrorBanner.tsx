@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { hasMessage, useT, type T } from "@/i18n";
@@ -22,8 +22,13 @@ export function ErrorBanner({ error, onRetry, onDismiss, children }: { error: Ap
   const t = useT();
   const known = error ? hasMessage(`errors.${error.code}`) : false;
   const headline = error ? headlineFor(t, error, known) : null;
-  const detail = error && known && error.message && error.message !== headline ? error.message : null;
-  useEffect(() => { if (headline) notify(headline, "error"); }, [headline]);
+  // Engine text that is only the code adds nothing to the translated headline.
+  const detail = error && known && error.message && error.message !== headline && error.message !== error.code ? error.message : null;
+  // One toast per error (code + engine text): a locale switch re-translates the headline but must not toast again.
+  const announce = useEffectEvent(() => { if (headline) notify(headline, "error"); });
+  const code = error?.code;
+  const message = error?.message;
+  useEffect(() => { if (code !== undefined) announce(); }, [code, message]);
   if (!error) return null;
   return (
     <div role="alert" data-slot="error-banner" className="flex flex-wrap items-start gap-3 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-base text-text">
