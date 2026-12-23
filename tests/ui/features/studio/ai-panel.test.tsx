@@ -419,7 +419,7 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
     await user.click(screen.getByRole("button", { name: "AI" }));                       // first visit mounts AIRunPanel
     expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Start AI workflow" })).toBeNull();
-    expect(await screen.findByText(/Resolve the editor conflict before resuming; your draft is kept\./)).toBeVisible();   // serverAhead → studio.ai.blockedConflict
+    expect(await screen.findByText(/Resolve the conflict before resuming; your draft is kept\./)).toBeVisible();   // serverAhead → studio.ai.blockedConflict
     await user.click(screen.getByRole("button", { name: "Subtitles" }));
     expect(screen.getByLabelText("Source text")).toHaveValue("Local subtitle edit");
     // No run action and no write. The stage's debounced draft-subtitle preview (POST …/preview/ass, read-only) may run.
@@ -442,7 +442,7 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
     await user.click(await screen.findByRole("button", { name: /Approve all/ }));       // the docked timeline
     expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
     expect(screen.getByText(/have not been saved yet/)).toBeVisible();                   // studio.ai.blockedUnsaved
-    await user.click(screen.getByRole("button", { name: "Save editor changes" }));       // onSaveDraft = studio.saveAll
+    await user.click(screen.getByRole("button", { name: "Save changes" }));       // onSaveDraft = studio.saveAll
     const resume = await screen.findByRole("button", { name: "Resume run" });
     await vi.waitFor(() => expect(resume).toBeEnabled());
     await user.click(resume);
