@@ -109,4 +109,17 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
   });
+  it("keeps an engine start failure labelled as an engine error after navigating to review", async () => {
+    const api = intakeApi().on("POST", "/projects/p1/batches", { batch: fx.batchView().batch, items: [fx.intakeItem()] })
+      .fail("POST", "/batches/b1/start", { status: 500, code: "INTERNAL_ERROR", message: "worker crashed" });
+    const { user, location } = renderApp({ route: "/projects/p1/batches/new", api });
+    await user.type(await screen.findByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent?.includes("worker crashed"))).toBe(true));
+    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("worker crashed"))!;
+    expect(alert.querySelector("p")).toHaveTextContent(translateIn("en", "errors.INTERNAL_ERROR"));
+    expect(alert.querySelector('[data-slot="engine-detail"]')).toHaveTextContent("worker crashed");
+  });
 });

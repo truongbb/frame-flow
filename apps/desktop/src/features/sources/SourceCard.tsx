@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { hasMessage, useLocale, useT, type T } from "@/i18n";
 import { formatDurationMs } from "@/i18n/format";
+import { jobStepLabel } from "@/i18n/engine";
 import { toApiError } from "@/lib/use-resource";
 import type { ApiError } from "@/lib/api/errors";
 import { isApiError } from "@/lib/api/errors";
@@ -117,6 +118,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       ? frontierDetail : attentionLabel(reason));
   const active = [frontier, live, renderEntry].find((j) => j && ["queued", "running"].includes(j.state));
   const running = !!active;
+  // JobProgress drops the percentage only for an English "Initializing" step; its label is translated here, so decide on the raw step.
+  const activeProgress = active?.state === "running" && !/^Initializing\b/i.test(active.step ?? "") ? active.progress : null;
   const retryable = ["failed", "cancelled"].includes(frontierState ?? "") || outcomeUnknown;
   const downloadRetryable = review.job_kind === "download" && !!review.job_id && retryable;
   const nextStage = stages.find((s) => !["done", "skipped"].includes(s.state));
@@ -168,8 +171,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       setSubmittedKey(summaryKey);
       setStartDialog(null);
       await onChanged?.();
-    } catch (error) { setActionError(toApiError(error)); }
-    finally { inFlight.current = false; setPending(false); }
+    } catch (error) {
+      // Close the start dialog so the error banner under it is visible.
+      setStartDialog(null); setActionError(toApiError(error));
+    } finally { inFlight.current = false; setPending(false); }
   }
   function requestStage(key: StageKey) {
     if (!retryable && ["extract", "translate"].includes(key) && !extractionNeedsReview && !staleInputs) setStartDialog(key);
@@ -207,6 +212,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       setRetryDialog(false);
       await onChanged?.();
     } catch (error) {
+      setStartDialog(null);
       const converted = toApiError(error);
       if (isApiError(converted, "ACKNOWLEDGEMENT_REQUIRED")) setRetryDialog(true);
       else setActionError(converted);
@@ -307,7 +313,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="text-sm text-muted">
         {t("batch.card.vietsubReady")} <Link className="text-accent-strong underline-offset-4 hover:underline" to={paths.editor(projectId, source.id)}>{t("batch.card.reviewInEditor")}</Link>
       </p>}
-      {running && active && <JobProgress label={active.state === "queued" ? t("batch.card.queued") : active.step || t("batch.card.processing")} progress={active.state === "running" ? active.progress : null} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
+      {running && active && <JobProgress label={active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing")} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       {startDialog && <PipelineStartDialog pending={pending} onClose={() => setStartDialog(null)} onStart={(until) => void (startDialog === "restart" ? restartTranslation(until) : runStage(startDialog, false, until))} />}
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />

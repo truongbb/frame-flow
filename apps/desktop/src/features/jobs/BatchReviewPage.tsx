@@ -95,7 +95,10 @@ function BatchReviewContent() {
       const failed = response.results.filter((r) => r.error_code).length;
       setStartNotice({ started, failed });
       await engine.refetchBatch(batchId).catch(() => undefined);
-    } catch (e) { setError(toApiError(e)); }
+    } catch (e) {
+      // Close the dialog so the error banner under it is visible.
+      setStartDialog(false); setError(toApiError(e));
+    }
     finally { inFlight.current = false; setBusy(false); }
   }
 

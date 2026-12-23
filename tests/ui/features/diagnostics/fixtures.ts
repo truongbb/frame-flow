@@ -1,4 +1,6 @@
-/** Engine responses shared by the diagnostics data and page tests. */
+import type { CapabilitiesResponse, HealthResponse } from "@/lib/api/types";
+
+/** Engine responses shared by the diagnostics data and page tests, checked against the API types. */
 export const health = {
   api_version: 1,
   app_version: "0.1",
@@ -19,7 +21,7 @@ export const health = {
   schema_version: 1,
   selected_encoder: "h264_videotoolbox",
   ytdlp_version: "2026.01.01",
-};
+} satisfies HealthResponse;
 export const capabilities = {
   platform: "darwin",
   architecture: "arm64",
@@ -34,21 +36,24 @@ export const capabilities = {
   issues: [
     {
       code: "CPU_ENCODER_FALLBACK",
+      area: "encoder",
       severity: "info",
       summary: "fallback",
       action: "Install encoder",
     },
     {
       code: "FFMPEG_MISSING",
+      area: "ffmpeg",
       severity: "error",
       summary: "missing",
       action: "Reinstall FrameFlow",
     },
     {
       code: "DISK_SPACE_LOW",
+      area: "storage",
       severity: "warning",
       summary: "low",
       action: "Free disk",
     },
   ],
-};
+} satisfies CapabilitiesResponse;

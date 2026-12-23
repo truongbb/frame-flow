@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
-import { createMockApi, type MockApi } from "../../support/mock-api";
+import { apiError, createMockApi, type MockApi } from "../../support/mock-api";
 import { createFakeEvents } from "../../support/fake-events";
 import { createFakeSidecar } from "../../support/fake-sidecar";
 import { fx } from "../../support/fixtures";
@@ -152,6 +152,18 @@ describe("batch review", () => {
     // findByText matches the element's whole text, so this is exact: no "1 videos", and the failure clause only in the third case.
     expect(await screen.findByText(notice)).toHaveAttribute("role", "status");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  it("keeps the start dialog pending while starting and closes it on failure so the error is visible", async () => {
+    const api = baseApi(readyToStart());
+    const pending = api.defer("POST", "/batches/b1/start-ready");
+    const { user } = renderApp({ route: ROUTE, api });
+    await user.click(await screen.findByRole("button", { name: "Start all ready (2)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
+    await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
+    expect(screen.getByRole("dialog", { name: "Choose how to run" })).toBeVisible();
+    pending.reject(apiError({ status: 409, code: "INVALID_STATE_TRANSITION", message: "Batch changed while starting" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Batch changed while starting");
   });
   it("shows batch review in Vietnamese", async () => {
     renderApp({ route: ROUTE, api: baseApi(), locale: "vi" });

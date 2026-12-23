@@ -2,9 +2,13 @@ import type { MessageKey, T } from "@/i18n";
 import type { components } from "@/lib/api/schema";
 type Issue = components["schemas"]["DiagnosticIssue"];
 export type DiagnosticCode = components["schemas"]["DiagnosticCode"];
+const SEVERITY_RANK: Record<Issue["severity"], number> = { error: 0, warning: 1, info: 2 };
+/** An unknown engine severity ranks after info. */
+const severityRank = (severity: string): number =>
+  Object.hasOwn(SEVERITY_RANK, severity) ? SEVERITY_RANK[severity as Issue["severity"]] : Object.keys(SEVERITY_RANK).length;
+/** Errors first, then warnings, info and any severity the app does not know; ties keep the engine's order. */
 export function sortIssues(issues: Issue[]): Issue[] {
-  const order = { error: 0, warning: 1, info: 2 };
-  return [...issues].sort((a, b) => order[a.severity] - order[b.severity]);
+  return [...issues].sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
 }
 
 /**

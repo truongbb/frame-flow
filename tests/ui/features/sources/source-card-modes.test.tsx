@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, within } from "@testing-library/react";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { pipelineStages } from "@/features/sources/pipeline-stages";
+import { platformLabel } from "@/features/sources/labels";
 import { attentionLabel } from "@/features/jobs/states";
 import { setActiveLocale, translateIn } from "@/i18n";
 import type { SourceSummaryModel, WorkflowMode } from "@/lib/api/types";
@@ -199,5 +200,13 @@ describe("card copy and tooltips", () => {
     await user.hover(trigger);
     const tip = await screen.findByRole("tooltip");
     expect(within(tip).getAllByRole("listitem").map((li) => li.textContent)).toEqual(labels);
+  });
+});
+
+describe("platform label", () => {
+  it("shows an unknown platform as received", () => {
+    expect(platformLabel("youtube" as never)).toBe("youtube");
+    expect(platformLabel("toString" as never)).toBe("toString");
+    expect(platformLabel("douyin")).toBe("Douyin");
   });
 });

@@ -10,7 +10,7 @@ import { Section } from "@/components/app/Section";
 import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useT, type MessageKey } from "@/i18n";
+import { useT, type MessageKey, type T } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
@@ -30,6 +30,10 @@ const PROBE_LABEL: Record<AIConnection["probe_status"], MessageKey> = {
   untested: "settings.aiConnections.probe.untested", ok: "settings.aiConnections.probe.ok", auth_failed: "settings.aiConnections.probe.auth_failed",
   rate_limited: "settings.aiConnections.probe.rate_limited", unreachable: "settings.aiConnections.probe.unreachable", failed: "settings.aiConnections.probe.failed",
 };
+/** An unknown engine probe status is shown as received. */
+function probeLabel(t: T, status: AIConnection["probe_status"]): string {
+  return Object.prototype.hasOwnProperty.call(PROBE_LABEL, status) ? t(PROBE_LABEL[status]) : status;
+}
 const PROBE_TONE: Record<AIConnection["probe_status"], "neutral" | "ok" | "warn" | "danger"> = {
   untested: "neutral", ok: "ok", auth_failed: "danger", rate_limited: "warn", unreachable: "danger", failed: "danger",
 };
@@ -109,7 +113,7 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
     <div className="flex flex-wrap items-center gap-2">
       <strong className="text-md font-semibold text-text-strong">{name}</strong>
       {connection && <>
-        <StatusBadge tone={PROBE_TONE[connection.probe_status]}>{t(PROBE_LABEL[connection.probe_status])}</StatusBadge>
+        <StatusBadge tone={PROBE_TONE[connection.probe_status] ?? "neutral"}>{probeLabel(t, connection.probe_status)}</StatusBadge>
         <StatusBadge tone={connection.key_present ? "ok" : "warn"}>{t(connection.key_present ? "settings.aiConnections.keySaved" : "settings.aiConnections.noKey")}</StatusBadge>
       </>}
       <div className="ml-auto">

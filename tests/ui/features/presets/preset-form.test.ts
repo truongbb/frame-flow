@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { setActiveLocale } from "@/i18n";
+import { autoRunLabel } from "@/features/presets/labels";
 import { newPresetValue, serverFieldErrors, setIn, validateAssetFile, validatePresetValue } from "@/features/presets/preset-form";
 import { fx } from "../../support/fixtures";
 import type { PresetValue } from "@/lib/api/types";
@@ -58,5 +59,12 @@ describe("preset form", () => {
     expect(v.fitting!.max_speed).toBe(1.2);
     expect(v.auto_run_until).toBe("preview_rendered");
     expect(v.render_spec_defaults).toEqual(fx.defaultRenderSpec());
+  });
+});
+
+describe("auto-run labels", () => {
+  it("shows an unknown auto-run stop as received, not a raw message key", () => {
+    expect(autoRunLabel("translated" as never)).toBe("translated");
+    expect(autoRunLabel("voiced")).not.toMatch(/^presets\./);
   });
 });

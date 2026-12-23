@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { hasMessage, translateIn, type T } from "@/i18n";
-import { ISSUE_ACTION_KEYS, issueAction, issueDetail } from "@/features/diagnostics/issues";
+import { ISSUE_ACTION_KEYS, issueAction, issueDetail, sortIssues } from "@/features/diagnostics/issues";
 
 const schema = readFileSync(resolve(process.cwd(), "src/lib/api/schema.d.ts"), "utf8");
 const codes = [...(/\bDiagnosticCode: ((?:"[^"]+"\s*\|?\s*)+);/.exec(schema)![1].matchAll(/"([^"]+)"/g))].map((m) => m[1]);
@@ -25,5 +25,13 @@ describe("issueAction", () => {
     const base = { severity: "warning", area: "translation", summary: "Local translation (Ollama) for provider ol: its model is missing.", action: "Run: ollama pull qwen2.5" } as const;
     expect(issueDetail({ ...base, code: "LOCAL_PROVIDER_UNAVAILABLE" })).toBe(`${base.summary} ${base.action}`);
     expect(issueDetail({ ...base, code: "DISK_SPACE_LOW" })).toBeNull();
+  });
+});
+
+describe("sortIssues", () => {
+  it("ranks an unknown severity after info and keeps the known order", () => {
+    const issue = (code: string, severity: string) => ({ code, severity, area: "runtime", summary: code, action: "" }) as unknown as Parameters<typeof sortIssues>[0][number];
+    const sorted = sortIssues([issue("A", "critical"), issue("B", "info"), issue("C", "error"), issue("D", "warning"), issue("E", "toString")]);
+    expect(sorted.map((i) => i.code)).toEqual(["C", "D", "B", "A", "E"]);
   });
 });

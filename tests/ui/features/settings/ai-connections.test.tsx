@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { translateIn } from "@/i18n";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { connection } from "../ai/fixtures";
@@ -80,14 +81,28 @@ it("keeps the delete-key copy while the confirmation closes after a failed delet
   const saved = connection({ key_present: true });
   const api = settingsApi()
     .on("GET", AI_CONNECTIONS, { connections: [saved] })
-    .fail("PUT", `${AI_CONNECTIONS}/${saved.id}/credential`, { status: 500, code: "INTERNAL", message: "keychain locked" });
+    .fail("DELETE", `${AI_CONNECTIONS}/${saved.id}/credential?expected_revision=${saved.revision}`, { status: 500, code: "INTERNAL_ERROR", message: "keychain locked" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
   await user.click(await screen.findByRole("button", { name: "Delete key" }));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete key" }));
   await waitFor(() => expect(alertDialogNode()).toHaveAttribute("data-state", "closed"));
+  // The intended engine failure on the real DELETE route, not an unmocked one (the held dialog hides the page from a11y queries).
+  expect(api.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([`${AI_CONNECTIONS}/${saved.id}/credential?expected_revision=${saved.revision}`]);
+  const failure = await screen.findByRole("alert", { hidden: true });
+  expect(failure).toHaveTextContent(translateIn("en", "errors.INTERNAL_ERROR"));
+  expect(failure).toHaveTextContent(translateIn("en", "settings.aiConnections.key.failed"));
   const closing = alertDialogNode();
   expect(closing).toHaveTextContent("Delete API key");
   expect(closing).toHaveTextContent(`Delete the stored API key for ${saved.label}?`);
   expect(closing).not.toHaveTextContent("Remove");
+});
+
+it("shows an unknown probe status as received instead of crashing", async () => {
+  const saved = connection({ probe_status: "quota_exceeded" as never });
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [saved] });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  const card = within(await screen.findByRole("group", { name: saved.label }));
+  expect(card.getByText("quota_exceeded")).toBeVisible();
 });

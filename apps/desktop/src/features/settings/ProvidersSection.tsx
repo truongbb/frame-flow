@@ -189,7 +189,7 @@ export function ProvidersSection() {
         <div className="flex flex-wrap items-center gap-2">
           <strong className="text-md font-semibold text-text-strong">{view ? view.provider_id : t("settings.providers.newProvider")}</strong>
           {view && <>
-            <StatusBadge tone="neutral">{t(ROLE_LABEL[view.role])}</StatusBadge>
+            <StatusBadge tone="neutral">{Object.prototype.hasOwnProperty.call(ROLE_LABEL, view.role) ? t(ROLE_LABEL[view.role]) : view.role}</StatusBadge>
             <StatusBadge tone="neutral"><span className="font-mono">{view.adapter}</span></StatusBadge>
             {needsKey && <StatusBadge tone={view.key_present ? "ok" : "warn"}>{t(view.key_present ? "settings.providers.keySaved" : "settings.providers.noKey")}</StatusBadge>}
           </>}

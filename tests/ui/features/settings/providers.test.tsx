@@ -215,6 +215,13 @@ it("shows local readiness without billing or key controls", async () => {
   expect(within(group).getByText("Start Ollama")).toBeVisible();
 });
 
+it("shows an unknown provider role as received instead of crashing", async () => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "future", role: "image_gen" as never })] });
+  renderApp({ route: ROUTE, api });
+  const group = await card("future");
+  expect(within(group).getByText("image_gen")).toBeVisible();
+});
+
 it.each([
   ["vizip_local", "Install the ViZipVoice model in Models"],
   ["vieneu_local", "Install the VieNeu-TTS model in Models"],

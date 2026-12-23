@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { renderWithApi } from "../../support/render-with-api";
-import { createMockApi } from "../../support/mock-api";
+import { apiError, createMockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -102,6 +102,19 @@ describe("source card", () => {
     expect(api.calls.filter((c) => c.method === "POST")).toEqual([expect.objectContaining({ path: "/sources/s1/extract", body: { config_revision: 2, source_hash: "h" } })]);
     await waitFor(() => expect(screen.getByTestId("current-path")).toHaveTextContent("/extraction"));
   });
+  it("headlines a regenerate precondition with its own message, not the engine failure copy", async () => {
+    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { source_hash: null }, extraction_config: { revision: 2 } }));
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ active_extraction_status: "complete" })} />, api);
+    await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Regenerate subtitles" }));
+    await waitFor(() => expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" })).toBeEnabled());
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.querySelector("p")).toHaveTextContent(translateIn("en", "batch.card.needsSaveFirst"));
+    expect(alert).not.toHaveTextContent(translateIn("en", "errors.INTERNAL_ERROR"));
+    expect(alert.querySelector('[data-slot="engine-detail"]')).toBeNull();
+    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
   it("opens pending subtitle approval from its compact Review icon and blocks downstream processing", async () => {
     const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });
     const { user } = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, createMockApi());
@@ -153,6 +166,21 @@ describe("source card", () => {
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel processing" }));
     expect(api.calls.filter((c) => c.method === "POST")[0].path).toBe("/jobs/extract1/cancel");
+  });
+  it.each([
+    ["the next stage", "Start Subtitles", fx.sourceSummary({ setup_status: "ready_to_start", source: { source_status: "downloaded" }, review: { state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null } })],
+    ["a stale-input restart", "Restart Translation and Voice", fx.sourceSummary({ review: { state: "needs_attention", reasons: ["DEPENDENCIES_STALE"], job_kind: "tts", job_state: "waiting_review" } })],
+  ])("keeps the start dialog pending while starting %s and closes it on failure so the error is visible", async (_name, button, summary) => {
+    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: { revision: 2 } }));
+    const pending = api.defer("POST", "/sources/s1/start");
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
+    await user.click(screen.getByRole("button", { name: button }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start processing" }));
+    await waitFor(() => expect(api.calls.some((c) => c.method === "POST")).toBe(true));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    pending.reject(apiError({ status: 409, code: "INVALID_STATE_TRANSITION", message: "Source changed while starting" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Source changed while starting");
   });
   it("can stop at translated Vietsub and then open the Editor for review", async () => {
     const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: { revision: 2 } }))
@@ -257,6 +285,22 @@ describe("source card", () => {
     expect(screen.getByRole("progressbar")).toHaveAccessibleName(/Downloading · 1 MiB/);
     expect(screen.queryByText(/Downloading · 1 MiB/)).toBeNull();
     expect(screen.getByText("1 MiB / 4 MiB · 512 KiB/s", { exact: false })).toBeVisible();
+  });
+  it("translates the running job step for Vietnamese users", () => {
+    const job = fx.job({ id: "j1", revision: 2, kind: "download", state: "running", step: "Downloading video" });
+    renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing" } })} />, createMockApi(), undefined, { locale: "vi" });
+    expect(screen.getByRole("progressbar")).toHaveAccessibleName(new RegExp(translateIn("vi", "steps.downloadingVideo")));
+    expect(screen.queryByText("Downloading video", { exact: false })).toBeNull();
+  });
+  it("shows no stale percentage while initializing for Vietnamese users either", () => {
+    const job = fx.job({ id: "j1", kind: "tts", state: "running", step: "Generating voice · 2 / 5 chunks", revision: 2 });
+    renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing" } })} />, createMockApi(), undefined, { locale: "vi" });
+    // The engine keeps the last measured progress while a step re-initializes.
+    act(() => useSyncStore.getState().applyJobEvent(fx.event({ job_id: job.id, job_revision: 3, project_id: "p1", batch_id: null, state: "running", step: "Initializing · Waiting for system resources", progress: 0.4 })));
+    const bar = screen.getByRole("progressbar");
+    expect(bar).not.toHaveAttribute("value");
+    expect(bar).toHaveAccessibleName(new RegExp(translateIn("vi", "steps.initializing")));
+    expect(screen.queryByText(/40%/)).toBeNull();
   });
   it("shows initialization without a stale percentage and resumes measured progress", () => {
     const job = fx.job({ id: "j1", kind: "tts", state: "running", step: "Initializing · Waiting for system resources", revision: 2 });

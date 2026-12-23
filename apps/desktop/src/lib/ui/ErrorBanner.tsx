@@ -14,13 +14,18 @@ function headlineFor(t: T, error: ApiError, known: boolean): string {
   return error.message || t("common.screens.errorUnknown");
 }
 
+/** `toApiError` wraps client-side failures (preconditions, Tauri, network) as status 0 INTERNAL_ERROR; they are not engine errors. */
+function isClientError(error: ApiError): boolean {
+  return error.code === "INTERNAL_ERROR" && error.status === 0;
+}
+
 /**
  * Shows a translated headline for the error code and keeps the engine's own text visible under it
  * (never raw diagnostics). The diagnostic id is copyable text.
  */
 export function ErrorBanner({ error, onRetry, onDismiss, children }: { error: ApiError | null | undefined; onRetry?(): void; onDismiss?(): void; children?: ReactNode }) {
   const t = useT();
-  const known = error ? hasMessage(`errors.${error.code}`) : false;
+  const known = error ? !isClientError(error) && hasMessage(`errors.${error.code}`) : false;
   const headline = error ? headlineFor(t, error, known) : null;
   // Engine text that is only the code adds nothing to the translated headline.
   const detail = error && known && error.message && error.message !== headline && error.message !== error.code ? error.message : null;

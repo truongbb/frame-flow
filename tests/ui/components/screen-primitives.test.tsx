@@ -43,6 +43,15 @@ describe("ErrorBanner", () => {
     expect(alert.querySelector('[data-slot="engine-detail"]')).toBeNull();
     expect(alert).not.toHaveTextContent("INVALID_STATE_TRANSITION");
   });
+  it("headlines a client-side error (status 0) with its own message, not the engine failure copy", () => {
+    notifySpy.mockClear();
+    renderWithLocale(<ErrorBanner error={new ApiError("Save the source first.", { status: 0, code: "INTERNAL_ERROR" })} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector("p")).toHaveTextContent("Save the source first.");
+    expect(alert).not.toHaveTextContent(translateIn("en", "errors.INTERNAL_ERROR"));
+    expect(alert.querySelector('[data-slot="engine-detail"]')).toBeNull();
+    expect(notifySpy).toHaveBeenCalledWith("Save the source first.", "error");
+  });
   it("toasts once per error, not again when the locale changes", () => {
     notifySpy.mockClear();
     renderWithLocale(<ErrorBanner error={new ApiError("x", { status: 500, code: "INTERNAL_ERROR" })} />);
