@@ -8,6 +8,7 @@ import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import type { BatchCreate } from "@/lib/api/types";
+import { translateIn } from "@/i18n";
 
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
 const URL1 = "https://www.bilibili.com/video/BV1x";
@@ -75,9 +76,21 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Add links" }));
     await user.click(screen.getByRole("button", { name: "Download all" }));
     expect(await within(row(1)).findByText("Already in this project")).toBeVisible();
-    expect(row(2)).toHaveTextContent("Not a video link");
+    expect(row(2)).toHaveTextContent("That link or file is not a valid video source.");
     expect(api.calls.some((c) => c.path.endsWith("/start"))).toBe(false);
     expect(location()).toBe("/projects/p1/batches/new");
+  });
+  it("shows a rejected row's reason in Vietnamese from its error code", async () => {
+    const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", details: { items: [
+      fx.intakeItem({ index: 0, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "Not a video link" }),
+    ] } });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api, locale: "vi" });
+    await user.type(await screen.findByLabelText(translateIn("vi", "batch.intake.paste")), URL1);
+    await user.click(screen.getByRole("button", { name: translateIn("vi", "batch.intake.addLinks") }));
+    await user.click(screen.getByRole("button", { name: translateIn("vi", "batch.intake.downloadAll") }));
+    const rejected = screen.getByRole("row", { name: translateIn("vi", "batch.intake.rowLabel", { n: 1 }) });
+    expect(await within(rejected).findByText(translateIn("vi", "errors.SOURCE_REFERENCE_INVALID"))).toBeVisible();
+    expect(rejected).not.toHaveTextContent("Not a video link");
   });
   it("marks the row named by a body.inputs field error", async () => {
     const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", field_errors: { "body.inputs.1.value": ["Too long"] } });

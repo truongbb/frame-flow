@@ -95,7 +95,7 @@ export function BatchIntakePage() {
         </Button>
       </div>
       {validated.length > 0 && <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full table-fixed border-collapse text-base" aria-label={t("batch.intake.inputs")}>
+        <table className="w-full min-w-xl table-fixed border-collapse text-base" aria-label={t("batch.intake.inputs")}>
           <thead className="bg-surface-2 text-left text-sm text-muted">
             <tr>
               <th scope="col" className="w-12 px-3 py-2 font-medium">#</th>

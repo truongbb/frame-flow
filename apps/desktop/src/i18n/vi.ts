@@ -269,7 +269,7 @@ export const vi = {
       description: "Dán liên kết Bilibili hoặc Douyin, hoặc thêm tệp video từ máy tính này.",
       section: "Lô mới",
       name: "Tên lô (không bắt buộc)",
-      namePlaceholder: "Để trống sẽ tự đặt Lô 1, Lô 2…",
+      namePlaceholder: "Để trống để tự đặt tên (Batch 1, Batch 2…)",
       paste: "Dán liên kết",
       pastePlaceholder: "Mỗi dòng một liên kết",
       addLinks: "Thêm liên kết",

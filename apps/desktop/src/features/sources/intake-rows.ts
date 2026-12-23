@@ -49,9 +49,8 @@ export function validateRows(rows: IntakeRow[]): IntakeRow[] {
 export function intakeOutcomeLabel(item: IntakeItem): string {
   if (item.outcome === "created") return translate("batch.intake.outcomeAdded");
   if (item.outcome === "duplicate") return translate(item.existing_source_id ? "batch.intake.outcomeExisting" : "batch.intake.outcomeDuplicate");
-  // The engine's own text is shown as received; a bare code maps through errors.<CODE> when known.
-  if (item.message) return item.message;
-  if (!item.error_code) return translate("batch.intake.outcomeRejected");
-  const key = `errors.${item.error_code}`;
-  return hasMessage(key) ? translate(key) : item.error_code;
+  // Code first, like errorMessage: a known errors.<CODE> is translated; otherwise the engine's text is shown as received.
+  const key = `errors.${item.error_code ?? ""}`;
+  if (item.error_code && hasMessage(key)) return translate(key);
+  return item.message || item.error_code || translate("batch.intake.outcomeRejected");
 }
