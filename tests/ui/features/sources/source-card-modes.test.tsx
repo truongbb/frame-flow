@@ -168,6 +168,18 @@ describe("card copy and tooltips", () => {
     expect(screen.getByRole("list", { name: translateIn("vi", "batch.stages.label") })).toBeVisible();
     expect(document.querySelector('[data-slot="card-status"]')).toHaveTextContent(translateIn("vi", "batch.card.setupStatus.needs_setup"));
   });
+  it("shows an unknown setup or workflow status as received", () => {
+    draw(aiSummary("ai_auto", {
+      setup_status: "archived" as SourceSummaryModel["setup_status"],
+      workflow_status: "ai_paused" as SourceSummaryModel["workflow_status"],
+    }));
+    const card = screen.getByRole("article");
+    expect(card.textContent).not.toContain("batch.card.");
+    expect(document.querySelector('[data-slot="card-status"]')).toHaveTextContent("archived");
+    const workflow = document.querySelector('[data-slot="workflow-status"]');
+    expect(workflow).toHaveTextContent("ai_paused");
+    expect(workflow).toHaveAttribute("data-tone", "neutral");
+  });
   it("puts the review hint in the review action's tooltip and keeps its name", async () => {
     // The same summary as library.test.tsx "opens pending subtitle approval…", where the button is enabled and clicked.
     const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });

@@ -496,7 +496,7 @@ export const en = {
       regenerate: "Regenerate subtitles",
       regenerateTitle: "Regenerate subtitles?",
       regenerateMessage: "Generate new subtitles from this video? If you edited the current subtitles, you will be asked before replacing them. Translation and Voice must be run again after replacement.",
-      vietsubReady: "Vietsub is ready. Review it in the Editor before starting Voice.",
+      vietsubReady: "Vietsub is ready.",
       reviewInEditor: "Review Vietsub in Editor",
       queued: "Queued — waiting for a worker",
       processing: "Processing video",

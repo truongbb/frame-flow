@@ -16,7 +16,7 @@ import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useLocale, useT } from "@/i18n";
+import { hasMessage, useLocale, useT, type T } from "@/i18n";
 import { formatDurationMs } from "@/i18n/format";
 import { toApiError } from "@/lib/use-resource";
 import type { ApiError } from "@/lib/api/errors";
@@ -44,6 +44,11 @@ type WorkflowStatusKey = Exclude<SourceSummaryModel["workflow_status"], "none">;
 const WORKFLOW_STATUS_TONE: Record<WorkflowStatusKey, Tone> = {
   ai_running: "info", awaiting_approval: "warn", ai_needs_you: "warn", ai_config_missing: "danger",
 };
+/** A translated `<prefix>.<value>` label; a value the catalogue does not know is shown as received. */
+function statusLabel(t: T, prefix: "batch.card.setupStatus" | "batch.card.workflowStatus", value: string): string {
+  const key = `${prefix}.${value}`;
+  return hasMessage(key) ? t(key) : value;
+}
 const PLATFORM_LOGO = { rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo };
 /** Token classes for a stage button, by tone. */
 const STAGE_TONE_CLASS: Record<Tone, string> = {
@@ -96,14 +101,14 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const aiActive = aiRunActive(summary);
   const modeInfo = WORKFLOW_MODES.find((m) => m.value === summary.effective_workflow_mode);
   const workflowStatus = summary.workflow_status === "none" ? null
-    : { label: t(`batch.card.workflowStatus.${summary.workflow_status}`), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] };
+    : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
   // The Duyệt (approval) screen is the Editor route with an approve view marker.
   const approveTo = `${paths.editor(projectId, source.id)}?view=approve`;
   const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow`
     : summary.workflow_status === "awaiting_approval" || summary.workflow_status === "ai_needs_you" ? approveTo : null;
   const title = source.title ?? t("batch.card.waitingTitle");
   const failed = review.state === "failed";
-  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : t(`batch.card.setupStatus.${summary.setup_status}`);
+  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
   // The review frontier points at the failed job even after a later job (for example a
   // preview render) becomes current. Preserve the server's actionable admission detail.
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
