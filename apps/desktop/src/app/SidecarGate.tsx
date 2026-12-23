@@ -2,6 +2,9 @@ import { useEffect, type ReactNode } from "react";
 import { useBridges, type ApiFactory, type SidecarBridge } from "./providers";
 import { sameConnection, useConnectionStore } from "@/lib/connection-store";
 import type { SidecarState } from "@/lib/sidecar";
+import { Button } from "@/components/ui/button";
+import { translate, useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 
 /**
  * Re-reads the sidecar connection. When base_url or token changed, builds a new API client and bumps the generation;
@@ -77,7 +80,7 @@ export function SidecarGate({ children }: { children: ReactNode }) {
       ++seq;
       useConnectionStore.setState({ restarting: true, recoveryAttempts: attempts, sidecar: { state: "starting" } });
       void sidecar.restart().then(receive).catch(() => {
-        receive({ state: "unavailable", reason: "The local engine could not be restarted.", exit_code: null, stderr_tail: [] });
+        receive({ state: "unavailable", reason: translate("diagnostics.engine.restartFailed"), exit_code: null, stderr_tail: [] });
       }).finally(() => {
         if (disposed) return;
         restarting = false;
@@ -100,10 +103,11 @@ export function SidecarGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-export function RestartEngineButton({ className = "button primary" }: { className?: string }) {
+export function RestartEngineButton({ className }: { className?: string }) {
+  const t = useT();
   const restart = useConnectionStore((s) => s.restartEngine);
   const restarting = useConnectionStore((s) => s.restarting);
-  return <button type="button" className={className} disabled={restarting || !restart} onClick={() => restart?.()}>Restart engine</button>;
+  return <Button type="button" className={cn(className)} disabled={restarting || !restart} onClick={() => restart?.()}>{t("diagnostics.engine.restart")}</Button>;
 }
 
 /** Engine failures keep the screen and draft mounted, with data-changing controls disabled. */
@@ -111,5 +115,5 @@ export function EngineGate({ children }: { children: ReactNode }) {
   const sidecar = useConnectionStore((s) => s.sidecar);
   const hasApi = useConnectionStore((s) => s.api !== null);
   const ready = sidecar.state === "ready" && hasApi;
-  return <fieldset className="engine-root" disabled={!ready} aria-busy={!ready}>{children}</fieldset>;
+  return <fieldset className="m-0 min-h-full min-w-0 border-0 p-0" disabled={!ready} aria-busy={!ready}>{children}</fieldset>;
 }
