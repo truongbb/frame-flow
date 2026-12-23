@@ -36,7 +36,7 @@ it("refetches engine status when retrying a failed workflow load", async () => {
     .fail("GET", "/voice-engines", { status: 500, code: "INTERNAL", message: "probe failed" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const retry = await screen.findByRole("button", { name: "Try again" });
+  const retry = await screen.findByRole("button", { name: "Retry" });
   api.on("GET", "/settings/workflow", manual).on("GET", "/voice-engines", ENGINES);
   await user.click(retry);
   expect(await screen.findByText("Sẵn sàng")).toBeVisible();

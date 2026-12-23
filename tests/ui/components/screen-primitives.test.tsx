@@ -1,0 +1,72 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { LoadingState } from "@/components/app/LoadingState";
+import { translateIn } from "@/i18n";
+import { ApiError } from "@/lib/api/errors";
+import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { Pagination } from "@/lib/ui/Pagination";
+import { renderWithLocale } from "../support/render-with-locale";
+
+describe("ErrorBanner", () => {
+  it("shows the translated headline for a known code and keeps the engine text visible", () => {
+    const err = new ApiError("Folder /x is not writable", { status: 422, code: "PROJECT_ROOT_INVALID", diagnosticId: "d-1" });
+    renderWithLocale(<ErrorBanner error={err} />);
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText(translateIn("en", "errors.PROJECT_ROOT_INVALID"))).toBeVisible();
+    expect(within(alert).getByText("Folder /x is not writable")).toBeVisible();
+    expect(within(alert).getByText("d-1")).toBeVisible();
+  });
+  it("shows the raw text for an unknown code", () => {
+    renderWithLocale(<ErrorBanner error={new ApiError("Quantum flux", { status: 500, code: "BRAND_NEW_CODE" as never })} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Quantum flux");
+  });
+  it("offers Try again and Dismiss, in Vietnamese too", async () => {
+    const onRetry = vi.fn(), onDismiss = vi.fn();
+    const { user } = renderWithLocale(<ErrorBanner error={new ApiError("x", { status: 500, code: "INTERNAL_ERROR" })} onRetry={onRetry} onDismiss={onDismiss} />, { locale: "vi" });
+    await user.click(screen.getByRole("button", { name: translateIn("vi", "common.retry") }));
+    await user.click(screen.getByRole("button", { name: translateIn("vi", "common.screens.dismiss") }));
+    expect(onRetry).toHaveBeenCalledOnce(); expect(onDismiss).toHaveBeenCalledOnce();
+  });
+});
+describe("ConfirmDialog", () => {
+  it("ignores Escape while pending", async () => {
+    const onCancel = vi.fn();
+    const { user } = renderWithLocale(<ConfirmDialog open pending title="Delete preset" message="Delete this preset?" confirmLabel="Delete preset" onConfirm={vi.fn()} onCancel={onCancel} />);
+    expect(screen.getByRole("alertdialog", { name: "Delete preset" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Delete preset" })).toBeDisabled();
+  });
+  it("confirms on its button and cancels on Escape when idle", async () => {
+    const onCancel = vi.fn(), onConfirm = vi.fn();
+    const { user } = renderWithLocale(<ConfirmDialog open title="Delete preset" message="Delete this preset?" confirmLabel="Delete preset" onConfirm={onConfirm} onCancel={onCancel} />);
+    await user.click(screen.getByRole("button", { name: "Delete preset" }));
+    expect(onConfirm).toHaveBeenCalledOnce();
+    await user.keyboard("{Escape}");
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+});
+describe("Pagination", () => {
+  it("summarises the range and pages, and clamps the page size", async () => {
+    const onPage = vi.fn(), onPageSize = vi.fn();
+    const { user } = renderWithLocale(<Pagination noun="batches" page={1} pageSize={20} total={41} onPage={onPage} onPageSize={onPageSize} />);
+    expect(screen.getByRole("navigation", { name: "batches pages" })).toBeVisible();
+    expect(screen.getByText("1–20 of 41 batches")).toBeVisible();
+    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    expect(screen.getByRole("button", { name: "First page" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(onPage).toHaveBeenCalledWith(2);
+    const size = screen.getByRole("textbox", { name: "Rows per page" });
+    await user.clear(size); await user.type(size, "500{Enter}");
+    expect(onPageSize).toHaveBeenCalledWith(200);
+  });
+  it("speaks Vietnamese in vi", () => {
+    renderWithLocale(<Pagination noun="lô" page={1} pageSize={20} total={41} onPage={vi.fn()} onPageSize={vi.fn()} />, { locale: "vi" });
+    expect(screen.getByText(translateIn("vi", "common.screens.pagination.page", { page: 1, pages: 3 }))).toBeVisible();
+  });
+});
+it("LoadingState announces its label", () => {
+  renderWithLocale(<LoadingState label="Opening project…" />);
+  expect(screen.getByRole("status")).toHaveTextContent("Opening project…");
+});

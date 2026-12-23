@@ -5,6 +5,8 @@ import {
   Library, ListChecks, Merge, Mic, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, Plug, Plus, Redo2,
   RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stethoscope, Sun,
   Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, WandSparkles, Wrench, X,
+  ArrowRight, AudioWaveform, BookA, CircleQuestionMark, Copy, Eye, FastForward, Gauge, HardDrive, MemoryStick, ScanText,
+  Stamp, Tag, Terminal, Workflow,
 } from "lucide-react";
 
 export type { LucideIcon } from "lucide-react";
@@ -79,6 +81,21 @@ export const Icons = {
   warning: TriangleExclamationPoint,
   error: CircleExclamationPoint,
   info: Info,
+  open: ArrowRight,
+  copy: Copy,
+  workflow: Workflow,
+  pendingCharge: CircleQuestionMark,
+  watermark: Stamp,
+  glossary: BookA,
+  fitting: Gauge,
+  separation: AudioWaveform,
+  name: Tag,
+  autoRun: FastForward,
+  localMachine: HardDrive,
+  extract: ScanText,
+  review: Eye,
+  hardware: MemoryStick,
+  runtime: Terminal,
 } as const;
 
 export type IconName = keyof typeof Icons;

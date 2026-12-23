@@ -107,7 +107,7 @@ describe("batch review", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     const results = await screen.findByRole("region", { name: "Import results" });
     expect(results).toHaveTextContent("Row 2: Duplicate in this batch");
-    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("Invalid state transition"))!;
+    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("That action is not available in the current state."))!;
     const fetchesBefore = api.calls.filter((c) => c.path === "/batches/b1").length;
     await user.click(within(alert).getByRole("button", { name: "Retry start" }));
     expect(api.calls.filter((c) => c.path === "/batches/b1/start")).toHaveLength(2);

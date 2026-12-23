@@ -28,6 +28,35 @@ export const vi = {
       stay: "Ở lại",
       saving: "Đang lưu…",
     },
+    screens: {
+      dismiss: "Bỏ qua",
+      diagnosticId: "Mã chẩn đoán",
+      errorUnknown: "Engine báo có sự cố",
+      engineDetail: "Chi tiết từ engine",
+      saving: "Đang lưu…",
+      saved: "Đã lưu",
+      delete: "Xóa",
+      deleting: "Đang xóa…",
+      remove: "Gỡ bỏ",
+      unsavedChanges: "Có thay đổi chưa lưu",
+      checkAgain: "Kiểm tra lại",
+      openFolder: "Mở thư mục",
+      chooseFolder: "Chọn thư mục…",
+      none: "Không có",
+      default: "Mặc định",
+      pagination: {
+        nav: "Các trang {list}",
+        range: "{first}–{last} trên {total} {list}",
+        empty: "Không có {list}",
+        rowsPerPage: "Số dòng mỗi trang",
+        first: "Trang đầu",
+        previous: "Trang trước",
+        next: "Trang sau",
+        last: "Trang cuối",
+        page: "Trang {page}/{pages}",
+        records: "bản ghi",
+      },
+    },
   },
   nav: {
     main: "Điều hướng chính",
@@ -112,12 +141,153 @@ export const vi = {
       vi: "Tiếng Việt",
       en: "English",
     },
+    page: {
+      title: "Cài đặt",
+    },
+    providers: {
+      title: "Nhà cung cấp",
+    },
+    aiConnections: {
+      title: "Kết nối AI",
+    },
+    workflow: {
+      title: "Quy trình",
+    },
+    cookies: {
+      title: "Cookie nguồn",
+    },
+    tools: {
+      title: "Công cụ tải xuống",
+    },
+    models: {
+      title: "Mô hình",
+    },
+    pending: {
+      title: "Kết quả chưa rõ",
+    },
+    about: {
+      title: "Giới thiệu",
+    },
+    onboarding: {
+      title: "Chuẩn bị xử lý cục bộ",
+    },
   },
-  projects: {},
-  library: {},
-  batch: {},
-  presets: {},
+  projects: {
+    list: {
+      title: "Dự án",
+    },
+    create: {
+      title: "Dự án mới",
+    },
+    delete: {
+      title: "Xóa",
+    },
+    route: {
+      title: "Dự án",
+    },
+    welcome: {
+      title: "Chào mừng đến với FrameFlow",
+    },
+  },
+  library: {
+    header: {
+      title: "Thư viện dự án",
+    },
+    filters: {
+      title: "Bộ lọc",
+    },
+    table: {
+      title: "Lô",
+    },
+    batchStatus: {
+      title: "Trạng thái lô",
+    },
+    pager: {
+      title: "Trang",
+    },
+  },
+  batch: {
+    intake: {
+      title: "Thêm video",
+    },
+    review: {
+      title: "Duyệt lô",
+    },
+    sources: {
+      title: "Video",
+    },
+    card: {
+      title: "Video",
+    },
+    stages: {
+      title: "Các giai đoạn xử lý",
+    },
+    pipelineStart: {
+      title: "Bắt đầu xử lý",
+    },
+    jobs: {
+      attention: {
+        title: "Cần chú ý",
+      },
+      actions: {
+        title: "Thao tác tác vụ",
+      },
+      retry: {
+        title: "Thử lại tác vụ",
+      },
+    },
+  },
+  presets: {
+    list: {
+      title: "Preset",
+    },
+    editor: {
+      title: "Sửa preset",
+    },
+    sections: {
+      title: "Các mục",
+    },
+    fields: {
+      title: "Trường",
+    },
+    options: {
+      title: "Tùy chọn",
+    },
+    autoRun: {
+      title: "Chạy đến",
+    },
+    validation: {
+      title: "Kiểm tra",
+    },
+    assets: {
+      title: "Tệp đi kèm",
+    },
+    reference: {
+      title: "Tham chiếu",
+    },
+    glossary: {
+      title: "Bảng thuật ngữ",
+    },
+  },
   diagnostics: {
+    page: {
+      title: "Chẩn đoán",
+    },
+    engine: {
+      title: "Engine",
+    },
+    engineState: {
+      title: "Trạng thái engine",
+    },
+    sections: {
+      title: "Các mục",
+    },
+    issueAction: {
+      title: "Khắc phục",
+    },
+    modelsDir: {
+      title: "Thư mục mô hình",
+    },
     codes: {
       FFMPEG_MISSING: "FFmpeg chưa được cài đặt.",
       FFPROBE_MISSING: "FFprobe chưa được cài đặt.",

@@ -24,7 +24,7 @@ describe("project batch library", () => {
     expect(await screen.findByRole("link", { name: "Batch 1" })).toHaveAttribute("href", "/projects/p1/batches/b1");
     expect(screen.getByRole("columnheader", { name: "Done" })).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Failed" })).toBeVisible();
-    expect(screen.getByText("1–1")).toBeVisible();
+    expect(screen.getByText("1–1 of 1 batches")).toBeVisible();
     expect(screen.queryByRole("article")).toBeNull();
     expect(api.calls.some((c) => c.path.includes("/sources"))).toBe(false);
   });

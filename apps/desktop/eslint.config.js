@@ -56,11 +56,9 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/sources/VideoSetupPage.tsx",
   "src/features/sources/VoiceEngineField.tsx",
   "src/features/sources/WorkflowModePicker.tsx",
-  "src/lib/ui/ErrorBanner.tsx",
   "src/lib/ui/FramePicker.tsx",
   "src/lib/ui/JobProgress.tsx",
   "src/lib/ui/Modal.tsx",
-  "src/lib/ui/Pagination.tsx",
   "src/lib/ui/WorkspaceIllustration.tsx",
 ];
 

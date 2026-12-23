@@ -27,6 +27,35 @@ export const en = {
       stay: "Stay",
       saving: "Saving…",
     },
+    screens: {
+      dismiss: "Dismiss",
+      diagnosticId: "Diagnostic ID",
+      errorUnknown: "The engine reported a problem",
+      engineDetail: "Details from the engine",
+      saving: "Saving…",
+      saved: "Saved",
+      delete: "Delete",
+      deleting: "Deleting…",
+      remove: "Remove",
+      unsavedChanges: "Unsaved changes",
+      checkAgain: "Check again",
+      openFolder: "Open folder",
+      chooseFolder: "Choose folder…",
+      none: "None",
+      default: "Default",
+      pagination: {
+        nav: "{list} pages",
+        range: "{first}–{last} of {total} {list}",
+        empty: "No {list}",
+        rowsPerPage: "Rows per page",
+        first: "First page",
+        previous: "Previous page",
+        next: "Next page",
+        last: "Last page",
+        page: "Page {page} of {pages}",
+        records: "records",
+      },
+    },
   },
   nav: {
     main: "Main navigation",
@@ -111,12 +140,153 @@ export const en = {
       vi: "Tiếng Việt",
       en: "English",
     },
+    page: {
+      title: "Settings",
+    },
+    providers: {
+      title: "Providers",
+    },
+    aiConnections: {
+      title: "AI Connections",
+    },
+    workflow: {
+      title: "Workflow",
+    },
+    cookies: {
+      title: "Source cookies",
+    },
+    tools: {
+      title: "Download tool",
+    },
+    models: {
+      title: "Models",
+    },
+    pending: {
+      title: "Unknown outcomes",
+    },
+    about: {
+      title: "About",
+    },
+    onboarding: {
+      title: "Prepare local processing",
+    },
   },
-  projects: {},
-  library: {},
-  batch: {},
-  presets: {},
+  projects: {
+    list: {
+      title: "Projects",
+    },
+    create: {
+      title: "New project",
+    },
+    delete: {
+      title: "Delete",
+    },
+    route: {
+      title: "Project",
+    },
+    welcome: {
+      title: "Welcome to FrameFlow",
+    },
+  },
+  library: {
+    header: {
+      title: "Project library",
+    },
+    filters: {
+      title: "Filters",
+    },
+    table: {
+      title: "Batches",
+    },
+    batchStatus: {
+      title: "Batch status",
+    },
+    pager: {
+      title: "Pages",
+    },
+  },
+  batch: {
+    intake: {
+      title: "Add videos",
+    },
+    review: {
+      title: "Review batch",
+    },
+    sources: {
+      title: "Videos",
+    },
+    card: {
+      title: "Video",
+    },
+    stages: {
+      title: "Pipeline stages",
+    },
+    pipelineStart: {
+      title: "Start processing",
+    },
+    jobs: {
+      attention: {
+        title: "Needs attention",
+      },
+      actions: {
+        title: "Job actions",
+      },
+      retry: {
+        title: "Retry job",
+      },
+    },
+  },
+  presets: {
+    list: {
+      title: "Presets",
+    },
+    editor: {
+      title: "Edit preset",
+    },
+    sections: {
+      title: "Sections",
+    },
+    fields: {
+      title: "Fields",
+    },
+    options: {
+      title: "Options",
+    },
+    autoRun: {
+      title: "Run until",
+    },
+    validation: {
+      title: "Validation",
+    },
+    assets: {
+      title: "Assets",
+    },
+    reference: {
+      title: "Reference",
+    },
+    glossary: {
+      title: "Glossary",
+    },
+  },
   diagnostics: {
+    page: {
+      title: "Diagnostics",
+    },
+    engine: {
+      title: "Engine",
+    },
+    engineState: {
+      title: "Engine state",
+    },
+    sections: {
+      title: "Sections",
+    },
+    issueAction: {
+      title: "Fix",
+    },
+    modelsDir: {
+      title: "Models folder",
+    },
     codes: {
       FFMPEG_MISSING: "FFmpeg is not installed.",
       FFPROBE_MISSING: "FFprobe is not installed.",
