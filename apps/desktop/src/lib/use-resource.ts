@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { translate } from "@/i18n";
 import { ApiError } from "./api/errors";
 
 export function toApiError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
-  return new ApiError(e instanceof Error ? e.message : "Something went wrong.", { status: 0, code: "INTERNAL_ERROR" });
+  return new ApiError(e instanceof Error ? e.message : translate("common.unexpectedError"), { status: 0, code: "INTERNAL_ERROR" });
 }
 
 interface ResourceState<T> { data: T | undefined; error: ApiError | null; loading: boolean }

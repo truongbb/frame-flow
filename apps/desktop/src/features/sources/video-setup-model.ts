@@ -6,7 +6,7 @@ import type {
 } from "@/lib/api/types";
 import type { EditableRect } from "@/lib/ui/RegionEditor";
 import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
-import type { MessageKey } from "@/i18n";
+import { translate, type MessageKey } from "@/i18n";
 
 export type SetupBoxKind = "subtitle" | "logo" | "watermark";
 export type SetupBox = EditableRect & { kind: SetupBoxKind };
@@ -49,11 +49,11 @@ export function draftFromServer(editor: EditorState, detail: SourceDetail): Setu
 
 export function boxesFromSpec(spec: DraftRenderSpec): SetupBox[] {
   const boxes: SetupBox[] = [];
-  if (spec.subtitle_box) boxes.push({ id: SUBTITLE_BOX_ID, rect: spec.subtitle_box, label: "Subtitle box", tone: "region", kind: "subtitle" });
+  if (spec.subtitle_box) boxes.push({ id: SUBTITLE_BOX_ID, rect: spec.subtitle_box, label: translate("studio.stage.boxes.subtitle"), tone: "region", kind: "subtitle" });
   (spec.masks ?? []).filter((m) => m.id !== spec.subtitle_box_mask_id).forEach((m, i) =>
-    boxes.push({ id: m.id, rect: m.rect, label: `Logo box ${i + 1}`, tone: "mask", kind: "logo" }));
+    boxes.push({ id: m.id, rect: m.rect, label: translate("studio.regions.logoN", { n: i + 1 }), tone: "mask", kind: "logo" }));
   (spec.watermarks ?? []).forEach((w, i) =>
-    boxes.push({ id: w.id, rect: w.rect, label: w.kind === "text" && w.text ? `Watermark: ${w.text}` : `Watermark ${i + 1}`, tone: "watermark", kind: "watermark" }));
+    boxes.push({ id: w.id, rect: w.rect, label: w.kind === "text" && w.text ? translate("studio.regions.watermarkNamed", { text: w.text }) : translate("studio.regions.watermarkN", { n: i + 1 }), tone: "watermark", kind: "watermark" }));
   return boxes;
 }
 
@@ -150,15 +150,6 @@ export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean
   return STARTABLE.has(status) || (withoutSetup && status === "needs_setup");
 }
 
-export const SETUP_STATUS_LABEL: Record<SetupStatus, string> = {
-  downloading: "Downloading",
-  needs_setup: "Needs setup",
-  ready_to_start: "Ready to start",
-  processing: "Processing",
-  review: "Review",
-  done: "Done",
-  failed: "Failed",
-};
 
 /**
  * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older

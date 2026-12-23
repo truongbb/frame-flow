@@ -3,6 +3,7 @@ import { ApiError, isApiError } from "@/lib/api/errors";
 import type { EventConnector } from "@/app/providers";
 import type { BatchView, JobEvent, JobView } from "@/lib/api/types";
 import type { SidecarConnection } from "@/lib/sidecar";
+import { translate, type MessageKey } from "@/i18n";
 import { getBatch, getJob } from "./api";
 import { BATCH_TERMINAL, JOB_TERMINAL_OR_REVIEW } from "./states";
 import { useSyncStore } from "./sync-store";
@@ -20,11 +21,11 @@ export interface SyncEngineDeps {
 }
 
 export const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000] as const;
-const CLOSE_COPY: Record<number, string> = {
-  4401: "The engine rejected the live-update credentials.",
-  4403: "The engine refused the live-update connection.",
-  4408: "The live-update connection timed out during authentication.",
-  4409: "Live updates fell behind twice. Reload to resynchronize.",
+const CLOSE_COPY: Record<number, MessageKey> = {
+  4401: "shell.syncErrors.credentials",
+  4403: "shell.syncErrors.refused",
+  4408: "shell.syncErrors.timeout",
+  4409: "shell.syncErrors.behind",
 };
 
 interface Scope { life: number; sock: number; req: number; project: string | null }
@@ -179,7 +180,7 @@ export class SyncEngine {
         onClose: (code) => { if (live()) this.#onClose(code); },
       });
     } catch (e) {
-      this.#fail({ code: 0, message: e instanceof Error ? e.message : "Could not open the live-update connection." });
+      this.#fail({ code: 0, message: e instanceof Error ? e.message : translate("shell.syncErrors.open") });
     }
   }
 
@@ -218,7 +219,7 @@ export class SyncEngine {
         return;
       }
       const first = errors.find((e) => !(isApiError(e) && (e.status === 0 || e.status >= 500))) ?? errors[0];
-      this.#fail(isApiError(first) ? first : new ApiError(first instanceof Error ? first.message : "Live update failed.", { status: 0, code: "INTERNAL_ERROR" }));
+      this.#fail(isApiError(first) ? first : new ApiError(first instanceof Error ? first.message : translate("shell.syncErrors.failed"), { status: 0, code: "INTERNAL_ERROR" }));
       return;
     }
     const store = useSyncStore.getState();
@@ -317,9 +318,9 @@ export class SyncEngine {
     this.#invalidateRequests();
     this.#clearTimers();
     this.#buffer = [];
-    if (code === 4403 || code === 4408) { this.#fail({ code, message: CLOSE_COPY[code] }); return; }
+    if (code === 4403 || code === 4408) { this.#fail({ code, message: translate(CLOSE_COPY[code]) }); return; }
     if (code === 4409) {
-      if (this.#overflowUsed) { this.#fail({ code, message: CLOSE_COPY[4409] }); return; }
+      if (this.#overflowUsed) { this.#fail({ code, message: translate(CLOSE_COPY[4409]) }); return; }
       this.#overflowUsed = true;
       this.#scheduleReconnect();
       return;
@@ -335,7 +336,7 @@ export class SyncEngine {
   async #refreshAfterAuthFailure(life: number, code: number): Promise<void> {
     try { await this.#deps.refreshConnection(); } catch { /* reported below */ }
     // A changed connection replaces (and stops) this engine. Still being current means the credentials did not change.
-    if (!this.#stopped && life === this.#life) this.#fail({ code, message: CLOSE_COPY[4401] });
+    if (!this.#stopped && life === this.#life) this.#fail({ code, message: translate(CLOSE_COPY[4401]) });
   }
 
   #scheduleReconnect(): void {

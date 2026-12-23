@@ -260,7 +260,8 @@ const UI_PROPERTY = /(?:^|[^\w$-])(?:label|help|title|description|tooltip|placeh
 const UI_QUOTED_PROPERTY = /(["'])(?:label|help|title|description|tooltip|placeholder|hint|message|summary)\1\s*:\s*$/;
 const MODULE_SPECIFIER = /\b(?:from|import)\s*\(?\s*$/;
 const NOT_COPY_CALL = /(?<![\w$.])(?:console\s*\.\s*[\w$]+|new\s+Error|cn|clsx|cva)\s*\(/g;
-const NOT_COPY_ATTRIBUTES = new Set(["className", "data-testid"]);
+/** `d` is SVG path data. */
+const NOT_COPY_ATTRIBUTES = new Set(["className", "data-testid", "d"]);
 
 const LETTER_RUN = /\p{L}{2,}/u;
 

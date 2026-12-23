@@ -15,6 +15,7 @@ import type {
   TranslationStatus,
   Watermark,
 } from "@/lib/api/types";
+import { translate } from "@/i18n";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
 
 export const EDITOR_DRAFT_SCHEMA_VERSION = 1 as const;
@@ -594,17 +595,17 @@ export function validateDraft(d: EditorDraft): Record<string, string[]> {
   let prev: DraftSegment | null = null;
   for (const s of d.segments) {
     if (!(Number.isInteger(s.start_ms) && s.start_ms >= 0))
-      add(`segments[${s.id}].start_ms`, "Must be a non-negative integer");
+      add(`segments[${s.id}].start_ms`, translate("studio.subtitles.validation.startInvalid"));
     if (!Number.isInteger(s.end_ms) || s.end_ms <= s.start_ms)
-      add(`segments[${s.id}].end_ms`, "End must be after start");
+      add(`segments[${s.id}].end_ms`, translate("studio.subtitles.validation.endBeforeStart"));
     if (prev && s.start_ms < prev.end_ms)
-      add(`segments[${s.id}].start_ms`, "Segments overlap");
+      add(`segments[${s.id}].start_ms`, translate("studio.subtitles.validation.overlap"));
     if (d.base.duration_ms !== null && s.end_ms > d.base.duration_ms)
-      add(`segments[${s.id}].end_ms`, "Exceeds source duration");
+      add(`segments[${s.id}].end_ms`, translate("studio.subtitles.validation.pastEnd"));
     if (Array.from(s.source_text).length > MAX_TEXT)
-      add(`segments[${s.id}].source_text`, "Too long");
+      add(`segments[${s.id}].source_text`, translate("studio.subtitles.validation.tooLong", { max: MAX_TEXT }));
     if (Array.from(s.translated_text ?? "").length > MAX_TEXT)
-      add(`segments[${s.id}].translated_text`, "Too long");
+      add(`segments[${s.id}].translated_text`, translate("studio.subtitles.validation.tooLong", { max: MAX_TEXT }));
     prev = s;
   }
   return errors;

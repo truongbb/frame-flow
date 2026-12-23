@@ -3,7 +3,7 @@
 /** Product and engine names, never translated. */
 export const PROPER_NOUNS: ReadonlySet<string> = new Set([
   "FrameFlow", "Ollama", "Gemini", "Claude", "Azure", "F5", "F5-TTS", "ViZipVoice", "VieNeu-TTS", "yt-dlp", "FFmpeg",
-  "HDemucs", "RapidOCR", "OCR", "ASR", "TTS", "MP4",
+  "HDemucs", "RapidOCR", "Noto Sans", "OCR", "ASR", "TTS", "MP4",
 ]);
 
 export const ALLOWED_VIETNAMESE: readonly { file: string; literal: string; reason: string }[] = [

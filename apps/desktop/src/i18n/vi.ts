@@ -4,6 +4,7 @@
  */
 export const vi = {
   common: {
+    unexpectedError: "Đã có lỗi xảy ra.",
     save: "Lưu",
     cancel: "Hủy",
     close: "Đóng",
@@ -107,6 +108,15 @@ export const vi = {
     themeLight: "Sáng",
     themeDark: "Tối",
     liveUpdates: "Cập nhật trực tiếp: {status}",
+    syncErrors: {
+      credentials: "Engine từ chối thông tin xác thực của kết nối cập nhật trực tiếp.",
+      refused: "Engine từ chối kết nối cập nhật trực tiếp.",
+      timeout: "Kết nối cập nhật trực tiếp hết thời gian khi xác thực.",
+      behind: "Cập nhật trực tiếp bị trễ hai lần. Hãy tải lại để đồng bộ.",
+      open: "Không mở được kết nối cập nhật trực tiếp.",
+      failed: "Cập nhật trực tiếp gặp lỗi.",
+    },
+    browserPreview: "Đang xem trong trình duyệt: hãy mở ứng dụng FrameFlow để kết nối engine trên máy.",
     sync: {
       live: "Trực tiếp",
       syncing: "Đang đồng bộ…",
@@ -1409,6 +1419,13 @@ export const vi = {
       sampleHint: "Vẽ khung phụ đề trong Vùng & che để xem câu mẫu.",
     },
     subtitles: {
+      validation: {
+        startInvalid: "Thời điểm bắt đầu phải là số nguyên không âm",
+        endBeforeStart: "Thời điểm kết thúc phải sau thời điểm bắt đầu",
+        overlap: "Bị chồng lên câu trước",
+        pastEnd: "Vượt quá thời lượng video",
+        tooLong: "Quá dài (tối đa {max} ký tự)",
+      },
       pending: {
         label: "Duyệt bản thay thế",
         title: "Duyệt phụ đề mới",

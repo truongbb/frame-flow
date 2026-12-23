@@ -11,6 +11,7 @@ import {
   type EditorDraft,
   type RebaseKeep,
 } from "./model";
+import { translate } from "@/i18n";
 import { createHistory, record, undo, redo, type History } from "./history";
 import type { EditorPersistence, SaveOutcome } from "./project-persistence";
 /**
@@ -30,7 +31,7 @@ function rebaseLayout(h: History<EditorDraft>, server: EditorState, takeServer: 
 }
 export class EditorConflictError extends Error {
   constructor(public currentRevision: number) {
-    super("The source changed. Keep or export your draft before reloading.");
+    super(translate("studio.save.conflict"));
   }
 }
 export interface EditorStoreState {

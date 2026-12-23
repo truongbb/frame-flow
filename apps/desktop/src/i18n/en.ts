@@ -3,6 +3,7 @@ import type { Messages } from "./types";
 /** The English catalogue. Copy for strings that exist today is today's English text verbatim. */
 export const en = {
   common: {
+    unexpectedError: "Something went wrong.",
     save: "Save",
     cancel: "Cancel",
     close: "Close",
@@ -106,6 +107,15 @@ export const en = {
     themeLight: "Light",
     themeDark: "Dark",
     liveUpdates: "Live updates: {status}",
+    syncErrors: {
+      credentials: "The engine rejected the live-update credentials.",
+      refused: "The engine refused the live-update connection.",
+      timeout: "The live-update connection timed out during authentication.",
+      behind: "Live updates fell behind twice. Reload to resynchronize.",
+      open: "Could not open the live-update connection.",
+      failed: "Live update failed.",
+    },
+    browserPreview: "Browser preview: open the FrameFlow desktop app to connect to the local engine.",
     sync: {
       live: "Live",
       syncing: "Syncing…",
@@ -1408,6 +1418,13 @@ export const en = {
       sampleHint: "Draw the subtitle box in Regions & masks to see the sample.",
     },
     subtitles: {
+      validation: {
+        startInvalid: "Start must be a non-negative whole number",
+        endBeforeStart: "End must be after start",
+        overlap: "Overlaps the previous segment",
+        pastEnd: "Goes past the end of the video",
+        tooLong: "Too long (at most {max} characters)",
+      },
       pending: {
         label: "Replacement review",
         title: "Approve new subtitles",

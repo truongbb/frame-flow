@@ -4,6 +4,8 @@ import {
   type SetupDraft,
 } from "@/features/sources/video-setup-model";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
+import { setActiveLocale } from "@/i18n";
+import { vi } from "@/i18n/vi";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState } from "../editor/fixtures";
 
@@ -35,6 +37,16 @@ describe("video setup model", () => {
     expect(spec.masks).toEqual([expect.objectContaining({ id: "logo", mode: "blur" })]);
     expect(spec.watermarks).toEqual([expect.objectContaining({ id: "wm", kind: "text", text: "Watermark" })]);
     expect(boxesFromSpec(spec).map((b) => b.kind)).toEqual(["logo", "watermark"]);
+  });
+  it("labels the boxes in the active language", () => {
+    const spec = applyBoxes({ ...baseSpec(), subtitle_box: BOX }, [
+      { id: SUBTITLE_BOX_ID, kind: "subtitle", label: "", rect: BOX },
+      { id: "logo", kind: "logo", label: "", rect: { x: 0, y: 0, width: 0.2, height: 0.1 } },
+    ], ids);
+    const labels = () => boxesFromSpec(spec).map((b) => b.label);
+    expect(labels()).toEqual(["Subtitle box", "Logo box 1"]);
+    setActiveLocale("vi");
+    try { expect(labels()).toEqual([vi.studio.stage.boxes.subtitle, vi.studio.regions.logoN.replace("{n}", "1")]); } finally { setActiveLocale("en"); }
   });
   it("requires the subtitle box for OCR only and compares drafts by value", () => {
     expect(setupErrors(draftWith())).toEqual(["studio.errors.boxRequired"]);
