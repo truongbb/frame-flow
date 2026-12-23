@@ -5,6 +5,14 @@ import type { ApiError } from "@/lib/api/errors";
 import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
+import { hasMessage, useT, type T } from "@/i18n";
+import { Section } from "@/components/app/Section";
+import { Field } from "@/components/app/Field";
+import { FieldPair } from "@/components/app/FieldPair";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   changeAIRun, getAIRun, listAIConnections, listAIRuns, startAIRun, type AIRun, type AIRunState,
 } from "./ai-api";
@@ -15,27 +23,32 @@ import type { EditorState } from "@/lib/api/types";
 const POLL_MS = 1500;
 const TERMINAL = new Set<AIRunState>(["completed", "failed", "cancelled"]);
 const PAUSED = new Set<AIRunState>(["waiting_auth", "waiting_quota", "waiting_review"]);
-const STATE_LABEL: Record<AIRunState, string> = {
-  queued: "Queued", running: "Running", waiting_job: "Waiting for media job", waiting_auth: "Waiting for authentication",
-  waiting_quota: "Waiting for quota", waiting_review: "Needs review", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
-};
+/** A run state's label; an unknown state is shown as received. */
+function stateLabel(t: T, state: string): string {
+  const key = `studio.ai.run.states.${state}`;
+  return hasMessage(key) ? t(key) : state;
+}
 const humanize = (value: string) => value.replaceAll("_", " ");
 const settingsLink = "/settings?section=ai-connections";
+const LINK = "text-accent-strong underline-offset-4 hover:underline";
+const SELECT = "h-8 w-full rounded-md border border-border-strong bg-transparent px-2 text-base text-text disabled:opacity-50";
+const DETAILS_SUMMARY = "cursor-pointer text-sm font-medium text-text";
 
 function formatRunEntry(entry: Record<string, unknown>) {
   const fields = Object.entries(entry).filter(([, value]) => value !== null && value !== "");
-  return fields.map(([key, value]) => <div className="ai-run-entry-field" key={key}>
-    <dt>{humanize(key)}</dt>
-    <dd>{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd>
+  return fields.map(([key, value]) => <div className="flex flex-col" key={key}>
+    <dt className="text-xs text-muted">{humanize(key)}</dt>
+    <dd className="m-0 break-words text-sm text-text-body">{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd>
   </div>);
 }
 
 function RunEntries({ title, entries, empty }: { title: string; entries: AIRun["issues"]; empty: string }) {
-  return <div className="ai-run-entries">
-    <h3>{title}</h3>
-    {entries.length > 0 ? <ul>{entries.map((entry, i) => <li key={i}>
-      <dl>{formatRunEntry(entry)}</dl>
-    </li>)}</ul> : <p className="muted">{empty}</p>}
+  return <div className="flex flex-col gap-1.5">
+    <h3 className="m-0 text-sm font-semibold text-text-strong">{title}</h3>
+    {entries.length > 0 ? <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{entries.map((entry, i) => <li key={i}
+      className="rounded-md border border-border p-2">
+      <dl className="m-0 flex flex-col gap-1">{formatRunEntry(entry)}</dl>
+    </li>)}</ul> : <p className="m-0 text-sm text-muted">{empty}</p>}
   </div>;
 }
 
@@ -54,6 +67,7 @@ export function AIRunPanel({
   editorState?: EditorState;
   onSourceChange(): void;
 }) {
+  const t = useT();
   const heading = useId();
   const connections = useResource(() => listAIConnections(api), [api]);
   const runs = useResource(() => listAIRuns(api, projectId, sourceId), [api, projectId, sourceId]);
@@ -154,116 +168,126 @@ export function AIRunPanel({
     void mutate(() => startAIRun(api, projectId, sourceId, request));
   }
 
-  return <section className="editor-inspector ai-run-panel" aria-labelledby={heading}>
-    <h2 id={heading}>AI Workflow</h2>
+  return <Section icon={Icons.ai} title={t("studio.ai.run.title")}>
     <ErrorBanner error={runs.error} onRetry={() => void runs.reload()} />
     <ErrorBanner error={connections.error} onRetry={() => void connections.reload()} />
     <ErrorBanner error={pollError} onDismiss={() => setPollError(null)} />
     <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
-    {(runs.loading || connections.loading) && <p role="status">Loading AI workflow…</p>}
-    {draftBlocked && <div className="ai-review-guidance" role="status">
-      <p>{draftBlockReason ?? "Save your editor changes and resolve any source conflict to start or resume a run."}</p>
-      <div className="section-actions">
-        {onSaveDraft && <button type="button" className="button primary small" disabled={busy} onClick={onSaveDraft}>Save editor changes</button>}
-        {onReviewDraft && <button type="button" className="button secondary small" disabled={busy} onClick={onReviewDraft}>Review editor changes</button>}
+    {(runs.loading || connections.loading) && <p role="status" className="m-0 text-sm text-muted">{t("studio.ai.run.loading")}</p>}
+    {draftBlocked && <div className="flex flex-col gap-2 rounded-md border border-warn-border bg-warn-bg p-3 text-sm text-text-body" role="status">
+      <p className="m-0">{draftBlockReason ?? t("studio.ai.run.blockedDefault")}</p>
+      <div className="flex flex-wrap gap-2">
+        {onSaveDraft && <Button type="button" size="sm" disabled={busy} onClick={onSaveDraft}>{t("studio.ai.run.saveDraft")}</Button>}
+        {onReviewDraft && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onReviewDraft}>{t("studio.ai.run.reviewDraft")}</Button>}
       </div>
     </div>}
-    {!active && runs.data && connections.data && (connection ? <form onSubmit={start}>
-      <label className="field"><span className="form-label">AI connection</span>
-        <select className="form-input" value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
+    {!active && runs.data && connections.data && (connection ? <form className="flex flex-col gap-3" onSubmit={start}>
+      <Field label={t("studio.ai.run.connection")} htmlFor={`${heading}-connection`}>
+        <select id={`${heading}-connection`} className={SELECT} value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
           {connections.data.connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
         </select>
-      </label>
-      {!connection.key_present && <p className="field-help">This connection has no saved API key. <Link to={settingsLink}>Manage AI connections</Link></p>}
-      {connection.capabilities.tools === false && <p className="field-error" role="note">The connection probe could not use tool calls.</p>}
-      <label className="field"><span className="form-label">Instructions (optional)</span>
-        <textarea className="form-input" rows={3} maxLength={3000} value={goal} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
-      </label>
-      <div className="field-grid">
-        <label className="field"><span className="form-label">Maximum turns</span>
-          <input className="form-input" type="number" min={1} max={200} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
-        </label>
-        <label className="field"><span className="form-label">Maximum repairs</span>
-          <input className="form-input" type="number" min={0} max={10} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
-        </label>
-      </div>
-      <p className="field-help">The workflow can send subtitle text and media samples to the selected endpoint, make saved content changes, and generate voice and preview jobs. Provider charges may apply.</p>
-      <button type="submit" className="button primary" disabled={busy || draftBlocked || runs.loading || !!runs.error || connections.loading || !!connections.error || connection.capabilities.tools === false}>
-        {busy ? "Working…" : "Start AI workflow"}
-      </button>
-    </form> : <p><Link to={settingsLink}>Add a Gemini connection in Settings</Link> to start an AI workflow.</p>)}
+      </Field>
+      {!connection.key_present && <p className="m-0 text-sm text-muted">
+        {t("studio.ai.run.noKey")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>
+      </p>}
+      {connection.capabilities.tools === false && <p className="m-0 text-sm text-danger" role="note">{t("studio.ai.run.noTools")}</p>}
+      <Field label={t("studio.ai.run.instructions")} htmlFor={`${heading}-goal`}>
+        <Textarea id={`${heading}-goal`} rows={3} maxLength={3000} value={goal} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
+      </Field>
+      <FieldPair>
+        <Field label={t("studio.ai.run.maxTurns")} htmlFor={`${heading}-turns`}>
+          <Input id={`${heading}-turns`} type="number" min={1} max={200} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
+        </Field>
+        <Field label={t("studio.ai.run.maxRepairs")} htmlFor={`${heading}-repairs`}>
+          <Input id={`${heading}-repairs`} type="number" min={0} max={10} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
+        </Field>
+      </FieldPair>
+      <p className="m-0 text-sm text-muted">{t("studio.ai.run.disclosure")}</p>
+      <Button type="submit" className="self-start" disabled={busy || draftBlocked || runs.loading || !!runs.error || connections.loading || !!connections.error || connection.capabilities.tools === false}>
+        {busy ? t("studio.ai.run.working") : t("studio.ai.run.start")}
+      </Button>
+    </form> : <p className="m-0 text-sm text-text-body">
+      <Link className={LINK} to={settingsLink}>{t("studio.ai.run.addConnection")}</Link> {t("studio.ai.run.addConnectionTail")}
+    </p>)}
     {run && <>
-      {(runs.data?.runs.length ?? 0) > 1 && <label className="field">
-        <span className="form-label">Run history</span>
-        <select className="form-input" value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
-          {runs.data?.runs.map((r) => <option key={r.id} value={r.id}>{STATE_LABEL[r.state]} · {new Date(r.created_at).toLocaleString()}</option>)}
+      {(runs.data?.runs.length ?? 0) > 1 && <Field label={t("studio.ai.run.history")} htmlFor={`${heading}-history`}>
+        <select id={`${heading}-history`} className={SELECT} value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
+          {runs.data?.runs.map((r) => <option key={r.id} value={r.id}>{stateLabel(t, r.state)} · {new Date(r.created_at).toLocaleString()}</option>)}
         </select>
-      </label>}
-      <div className="ai-run-summary">
-        <p role="status"><strong>{STATE_LABEL[run.state]}</strong></p>
+      </Field>}
+      <div className="flex flex-col gap-3">
+        <p role="status" className="m-0 text-base"><strong className="font-semibold text-text-strong">{stateLabel(t, run.state)}</strong></p>
         <ReviewGuidance run={run} editorState={editorState} onReviewSubtitles={onReviewDraft} onListenAudio={onListenAudio} />
-        {run.state === "waiting_auth" && <p>Check the connection in <Link to={settingsLink}>AI Connections</Link>. If you replace the key or edit the connection, cancel this run and start a new one.</p>}
-        {PAUSED.has(run.state) && <details className="ai-run-settings" open={run.turn_count >= run.max_turns || run.repair_count >= run.max_repairs}>
-          <summary>Run settings</summary>
-        <label className="field">
-          <span className="form-label" id={`${heading}-resume-limit`}>Total turn limit</span>
-          <input className="form-input" type="number" min={Math.max(run.max_turns, run.turn_count + 1)} max={200} step={1}
-            aria-labelledby={`${heading}-resume-limit`} aria-describedby={`${heading}-resume-help`}
-            value={Number.isNaN(resumeLimit) ? "" : resumeLimit} disabled={busy}
-            onChange={(e) => setResumeLimits((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
-          <span className="field-help" id={`${heading}-resume-help`}>Total allowed calls, including {run.turn_count} already used. Resume keeps saved results and continues this run. Maximum 200.</span>
-        </label>
-        <label className="field">
-          <span className="form-label" id={`${heading}-resume-repairs`}>Total repair limit</span>
-          <input className="form-input" type="number" min={run.max_repairs} max={10} step={1}
-            aria-labelledby={`${heading}-resume-repairs`}
-            value={Number.isNaN(resumeRepair) ? "" : resumeRepair} disabled={busy}
-            onChange={(e) => setResumeRepairs((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
-          <span className="field-help">Repair rounds, including {run.repair_count} already used. Maximum 10.</span>
-        </label>
-        <label className="field">
-          <span className="form-label">Request timeout (seconds)</span>
-          <input className="form-input" type="number" min={1} max={300} step={1}
-            value={Number.isNaN(resumeTimeout) ? "" : resumeTimeout} disabled={busy}
-            onChange={(e) => setResumeTimeouts((timeouts) => ({ ...timeouts, [run.id]: e.target.valueAsNumber }))} />
-        </label>
+        {run.state === "waiting_auth" && <p className="m-0 text-sm text-text-body">
+          {t("studio.ai.run.waitingAuth")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>
+        </p>}
+        {PAUSED.has(run.state) && <details className="flex flex-col gap-3 rounded-md border border-border p-2.5"
+          open={run.turn_count >= run.max_turns || run.repair_count >= run.max_repairs}>
+          <summary className={DETAILS_SUMMARY}>{t("studio.ai.run.settings")}</summary>
+          <div className="mt-3 flex flex-col gap-3">
+            <Field label={t("studio.ai.run.turnLimit")} htmlFor={`${heading}-resume-limit`}
+              help={t("studio.ai.run.turnHelp", { used: run.turn_count })}>
+              <Input id={`${heading}-resume-limit`} type="number" min={Math.max(run.max_turns, run.turn_count + 1)} max={200} step={1}
+                aria-describedby={`${heading}-resume-limit-help`}
+                value={Number.isNaN(resumeLimit) ? "" : resumeLimit} disabled={busy}
+                onChange={(e) => setResumeLimits((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
+            </Field>
+            <Field label={t("studio.ai.run.repairLimit")} htmlFor={`${heading}-resume-repairs`}
+              help={t("studio.ai.run.repairHelp", { used: run.repair_count })}>
+              <Input id={`${heading}-resume-repairs`} type="number" min={run.max_repairs} max={10} step={1}
+                aria-describedby={`${heading}-resume-repairs-help`}
+                value={Number.isNaN(resumeRepair) ? "" : resumeRepair} disabled={busy}
+                onChange={(e) => setResumeRepairs((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />
+            </Field>
+            <Field label={t("studio.ai.run.timeout")} htmlFor={`${heading}-resume-timeout`}>
+              <Input id={`${heading}-resume-timeout`} type="number" min={1} max={300} step={1}
+                value={Number.isNaN(resumeTimeout) ? "" : resumeTimeout} disabled={busy}
+                onChange={(e) => setResumeTimeouts((timeouts) => ({ ...timeouts, [run.id]: e.target.valueAsNumber }))} />
+            </Field>
+          </div>
         </details>}
-        {run.step === "request_unknown" && <label className="field">
-          <span><input type="checkbox" checked={retryModel} disabled={busy}
-            onChange={(e) => setRetryModels((retries) => ({ ...retries, [run.id]: e.target.checked }))} />
-            Retry unanswered model request</span>
-          <span className="field-help">The provider may charge again. No tools from the missing response were executed. Saved results stay in this run.</span>
-        </label>}
-        {run.step === "tool_unknown" && <p className="field-error">A tool outcome is unknown. Resume is blocked to prevent duplicate changes.</p>}
-        <div className="section-actions">
-          {PAUSED.has(run.state) && <button type="button" className="button primary small" disabled={busy || draftBlocked || !canResume} onClick={() =>
+        {run.step === "request_unknown" && <div className="flex flex-col gap-1">
+          <label className="flex items-center gap-2 text-sm font-medium text-text-strong">
+            <input type="checkbox" className="accent-accent-solid" checked={retryModel} disabled={busy} aria-describedby={`${heading}-retry-help`}
+              onChange={(e) => setRetryModels((retries) => ({ ...retries, [run.id]: e.target.checked }))} />
+            {t("studio.ai.run.retryModel")}
+          </label>
+          <p id={`${heading}-retry-help`} className="m-0 text-sm text-muted">{t("studio.ai.run.retryModelHelp")}</p>
+        </div>}
+        {run.step === "tool_unknown" && <p className="m-0 text-sm text-danger">{t("studio.ai.run.toolUnknown")}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          {PAUSED.has(run.state) && <Button type="button" size="sm" disabled={busy || draftBlocked || !canResume} onClick={() =>
             void mutate(() => changeAIRun(api, projectId, run.id, "resume", {
               max_turns: resumeLimit, max_repairs: resumeRepair, request_timeout_s: resumeTimeout,
               expected_editor_revision: editorRevision,
               ...(run.step === "request_unknown" && { retry_model_request: retryModel }),
             }))
-          }>Resume run</button>}
-          {!TERMINAL.has(run.state) && <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmCancel(true)}>Cancel run</button>}
-          {busy && <span role="status">Working…</span>}
+          }><Icons.start aria-hidden="true" />{t("studio.ai.run.resume")}</Button>}
+          {!TERMINAL.has(run.state) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmCancel(true)}>
+            <Icons.cancel aria-hidden="true" />{t("studio.ai.run.cancel")}
+          </Button>}
+          {busy && <span role="status" className="text-sm text-muted">{t("studio.ai.run.working")}</span>}
         </div>
       </div>
       <AIRunChanges key={run.id} api={api} projectId={projectId} runId={run.id}
         changeCount={run.changes.length} runState={run.state} editorRevision={editorRevision}
         canRevert={!busy && !draftBlocked && (!active || PAUSED.has(active.state)) && (PAUSED.has(run.state) || TERMINAL.has(run.state))}
         onBusy={setBusy} onSourceChange={onSourceChange} />
-      <details className="ai-technical-details">
-        <summary>Technical details</summary>
-        <p>State: {humanize(run.state)} · Step: {humanize(run.step)}</p>
-        <p>Turns {run.turn_count} / {run.max_turns} · Repairs {run.repair_count} / {run.max_repairs}</p>
-        {run.error_detail && <p>{run.error_detail}</p>}
-        <RunEntries title="Issues" entries={run.issues} empty="No issues reported." />
-        <RunEntries title="Run activity" entries={run.changes} empty="No changes recorded." />
-        {Object.keys(run.usage).length > 0 && <dl>{formatRunEntry(run.usage)}</dl>}
+      <details className="rounded-md border border-border p-2.5">
+        <summary className={DETAILS_SUMMARY}>{t("studio.ai.run.technical")}</summary>
+        <div className="mt-3 flex flex-col gap-3 text-sm text-text-body">
+          <p className="m-0">{t("studio.ai.run.stateStep", { state: humanize(run.state), step: humanize(run.step) })}</p>
+          <p className="m-0">{t("studio.ai.run.counts", { turns: run.turn_count, maxTurns: run.max_turns, repairs: run.repair_count, maxRepairs: run.max_repairs })}</p>
+          {run.error_detail && <p className="m-0 break-words">{run.error_detail}</p>}
+          <RunEntries title={t("studio.ai.run.issues")} entries={run.issues} empty={t("studio.ai.run.noIssues")} />
+          <RunEntries title={t("studio.ai.run.activity")} entries={run.changes} empty={t("studio.ai.run.noActivity")} />
+          {Object.keys(run.usage).length > 0 && <dl className="m-0 flex flex-col gap-1">{formatRunEntry(run.usage)}</dl>}
+        </div>
       </details>
-      {confirmCancel && <ConfirmDialog title="Cancel AI run" confirmLabel="Cancel run" pending={busy}
-        message="Stop this workflow? Changes already saved by the workflow will remain in the editor."
+      {confirmCancel && <ConfirmDialog title={t("studio.ai.run.cancelTitle")} confirmLabel={t("studio.ai.run.cancel")} cancelLabel={t("common.cancel")}
+        pending={busy} message={t("studio.ai.run.cancelMessage")}
         onCancel={() => setConfirmCancel(false)} onConfirm={() => void mutate(() => changeAIRun(api, projectId, run.id, "cancel"))}
       />}
     </>}
-  </section>;
+  </Section>;
 }

@@ -1,0 +1,158 @@
+import { useEffect, useId, useState, type FormEvent } from "react";
+import type { ApiLike } from "@/lib/api/api-like";
+import type { ApiError } from "@/lib/api/errors";
+import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { useMediaUrl } from "@/lib/media-url";
+import { toApiError, useResource } from "@/lib/use-resource";
+import { translate, useT } from "@/i18n";
+import { Section } from "@/components/app/Section";
+import { Field } from "@/components/app/Field";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { getSource } from "@/features/sources/api";
+import { useJob } from "@/features/jobs/sync-context";
+import { continueAIRun, getAIRunSummary, listAIRuns, renderFinal } from "./ai-api";
+
+const entryText = (entry: Record<string, unknown>) =>
+  Object.values(entry).filter((v) => v !== null && v !== "").map((v) => typeof v === "object" ? JSON.stringify(v) : String(v)).join(" — ");
+const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
+
+/** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes (ApprovalPage.tsx). */
+export function ApprovalState({ api, projectId, sourceId }: { api: ApiLike; projectId: string; sourceId: string }) {
+  const t = useT();
+  const noteId = useId();
+  const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId]);
+  const runs = useResource(() => listAIRuns(api, projectId, sourceId), [api, projectId, sourceId]);
+  const last = runs.data?.runs.find((r) => r.mode !== "manual_tab"); // newest AI-mode run (engine uses the same rule)
+  const runActive = !!runs.data?.runs.some((r) => !["completed", "failed", "cancelled"].includes(r.state));
+  const lastId = last?.id;
+  const summary = useResource(
+    () => lastId ? getAIRunSummary(api, projectId, lastId) : Promise.resolve(null),
+    [api, projectId, lastId],
+  );
+  const preview = useResource(
+    () => api.get<{ dependencies: { preview_render: { artifact_id?: string | null } } }>(`/sources/${encodeURIComponent(sourceId)}/preview`, { projectId }),
+    [api, projectId, sourceId],
+  );
+  const previewUrl = useMediaUrl(projectId, preview.data?.dependencies.preview_render.artifact_id ?? null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [renderJobId, setRenderJobId] = useState<string | null>(null);
+  const renderJob = useJob(renderJobId);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const running = source.data?.workflow_status === "ai_running";
+  const renderPending = !!renderJobId && (!renderJob || !["completed", "failed", "cancelled"].includes(renderJob.state));
+  const sourceJobPending = !!source.data?.jobs.some((j) => ["render", "preview_render", "tts"].includes(j.kind) && ["created", "queued", "running"].includes(j.state));
+  const blocked = running || runActive || renderPending || sourceJobPending;
+  const polling = running || renderPending || sourceJobPending || !!runs.data?.runs.some((r) =>
+    ["queued", "running", "waiting_media", "waiting_job"].includes(r.state));
+  const reloadSource = source.reload;
+  const reloadRuns = runs.reload;
+  const reloadSummary = summary.reload;
+  const reloadPreview = preview.reload;
+  useEffect(() => {
+    if (!polling) return;
+    let stopped = false;
+    const refresh = async () => {
+      await Promise.all([reloadSource(), reloadRuns(), reloadSummary(), reloadPreview()]);
+      if (!stopped) timer = window.setTimeout(() => void refresh(), 2000);
+    };
+    let timer = window.setTimeout(() => void refresh(), 2000);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [polling, reloadSource, reloadRuns, reloadSummary, reloadPreview]);
+
+  async function act(action: () => Promise<string>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      setMessage(await action());
+    } catch (e) {
+      setError(toApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const finalRender = () => void act(async () => {
+    const detail = source.data;
+    if (!detail) throw new Error(translate("studio.approval.notLoaded"));
+    const result = await renderFinal(api, projectId, sourceId, detail.source.editor_revision);
+    setRenderJobId(result.job_id);
+    return translate("studio.approval.renderQueued");
+  });
+  const continueRun = (e: FormEvent) => {
+    e.preventDefault();
+    void act(async () => {
+      await continueAIRun(api, projectId, sourceId, note.trim() || null);
+      setNote("");
+      // The summary follows the new run once the runs reload; refresh it now too.
+      void summary.reload();
+      void source.reload();
+      void runs.reload();
+      return translate("studio.approval.continued");
+    });
+  };
+
+  const loadError = source.error ?? runs.error;
+  const issues = last?.issues ?? [];
+  const reviews = summary.data?.reviews ?? [];
+  let body;
+  if (loadError) body = <ErrorBanner error={loadError} onRetry={() => { void source.reload(); void runs.reload(); }} />;
+  else if (!source.data || !runs.data) body = <p role="status" className="m-0 text-sm text-muted">{t("common.loading")}</p>;
+  else body = <>
+    <div className="flex flex-col gap-2">
+      <h3 className={SUBHEADING}>{t("studio.approval.preview")}</h3>
+      {previewUrl
+        ? <video data-testid="approval-preview" className="block aspect-video w-full rounded-md bg-black object-contain" src={previewUrl} controls />
+        : <p className="m-0 text-sm text-muted">{t("studio.approval.noPreview")}</p>}
+    </div>
+    <div className="flex flex-col gap-1.5 text-sm text-text-body">
+      <h3 className={SUBHEADING}>{t("studio.approval.summary")}</h3>
+      {last ? <>
+        {summary.error
+          ? <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+            {t("studio.approval.summaryError")}
+            <Button type="button" variant="outline" size="sm" onClick={() => void summary.reload()}>{t("common.retry")}</Button>
+          </div>
+          : !summary.data
+            ? <p role="status" className="m-0 text-muted">{t("studio.approval.summaryLoading")}</p>
+            : <>
+              <p className="m-0">{t.plural("studio.approval.cuesChanged", summary.data.cues_changed)}</p>
+              <p className="m-0">{t.plural("studio.approval.cuesTranslated", summary.data.cues_translated)}</p>
+              <p className="m-0">{t("studio.approval.voiceChosen", { voice: summary.data.voice_chosen ?? t("studio.approval.voiceNone") })}</p>
+            </>}
+        <p className="m-0">{t("studio.approval.run", { state: last.state, step: last.step })}</p>
+        {reviews.length > 0 && <ul className="m-0 flex flex-col gap-1 pl-4">{reviews.map((r) => <li key={r.scope}>
+          <strong className="font-semibold">{r.scope}</strong>: {r.outcome} <span>{r.summary}</span>
+        </li>)}</ul>}
+      </> : <p className="m-0 text-muted">{t("studio.approval.noRuns")}</p>}
+    </div>
+    <div className="flex flex-col gap-1.5 text-sm text-text-body">
+      <h3 className={SUBHEADING}>{t("studio.approval.issues")}</h3>
+      {issues.length > 0 ? <ul className="m-0 flex flex-col gap-1 pl-4">{issues.map((issue, i) => <li key={i} className="break-words">{entryText(issue)}</li>)}</ul>
+        : <p className="m-0 text-muted">{t("studio.approval.noIssues")}</p>}
+    </div>
+    {error && <ErrorBanner error={error} />}
+    {message && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
+    <div className="flex flex-col items-start gap-1.5">
+      <Button type="button" disabled={busy || blocked || !previewUrl} onClick={finalRender}>
+        <Icons.render aria-hidden="true" />{t("studio.approval.renderFinal")}
+      </Button>
+      {!blocked && !previewUrl && <p className="m-0 text-sm text-muted">{t("studio.approval.renderHint")}</p>}
+    </div>
+    <form className="flex flex-col items-start gap-2" onSubmit={continueRun}>
+      <div className="w-full">
+        <Field label={t("studio.approval.note")} htmlFor={noteId}>
+          <Textarea id={noteId} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+      </div>
+      <Button type="submit" variant="outline" disabled={busy || blocked}>{t("studio.approval.askAI")}</Button>
+      {(running || runActive) && <p className="m-0 text-sm text-muted">{t("studio.approval.runActive")}</p>}
+      {(renderPending || sourceJobPending) && <p role="status" className="m-0 text-sm text-muted">{t("studio.approval.processing")}</p>}
+    </form>
+  </>;
+  return <Section icon={Icons.approve} title={t("studio.approval.title")}>{body}</Section>;
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useStore, type StoreApi } from "zustand";
 import type { ApiLike } from "@/lib/api/api-like";
@@ -19,6 +19,7 @@ import { useStudioShortcuts } from "./use-studio-shortcuts";
 import { Stage } from "./Stage";
 import { StageActions } from "./StageActions";
 import { Timeline } from "./Timeline";
+import { AIPanel } from "./panels/AIPanel";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -131,6 +132,10 @@ function StudioLayout({ locked }: { locked: boolean }) {
   const { panel } = useStudioContext();
   const studioBusy = useStudio((s) => s.saving || s.busy);
   const editorSaving = useEditorState((e) => e.saving);
+  // The AI panel mounts on its first visit and then stays mounted, hidden behind other panels, so a run keeps being
+  // followed (EditorPage.tsx:79-84, 395-412). It sits outside the panel fieldset: the AI lock must not disable it.
+  const [visitedAI, setVisitedAI] = useState(panel === "ai");
+  if (panel === "ai" && !visitedAI) setVisitedAI(true);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
       <TopBar />
@@ -145,6 +150,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
           <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">
             <PanelContent panel={panel} />
           </fieldset>
+          {visitedAI && <div hidden={panel !== "ai"}><AIPanel /></div>}
         </section>
       </div>
     </div>

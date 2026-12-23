@@ -19,16 +19,16 @@ function show(musicMode: MusicMode, ranByAI = true) {
 it("shows Tách nhạc only when the AI chose a separated mix", () => {
   // I4: the default "original" is not an AI choice.
   show("original");
-  expect(screen.queryByText("Tách nhạc")).not.toBeInTheDocument();
+  expect(screen.queryByText("Music separation")).not.toBeInTheDocument();
 });
 
 it("shows the music mode the AI set through run_separation", () => {
   show("background_only");
-  expect(screen.getByText("Tách nhạc")).toBeInTheDocument();
-  expect(screen.getByText("Bỏ giọng, giữ nhạc")).toBeInTheDocument();
+  expect(screen.getByText("Music separation")).toBeInTheDocument();
+  expect(screen.getByText("Remove the voice, keep the music")).toBeInTheDocument();
 });
 
 it("never shows a music mode before the AI has run", () => {
   show("background_only", false);
-  expect(screen.queryByText("Tách nhạc")).not.toBeInTheDocument();
+  expect(screen.queryByText("Music separation")).not.toBeInTheDocument();
 });

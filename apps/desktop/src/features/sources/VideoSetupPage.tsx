@@ -26,6 +26,7 @@ import {
   DEFAULT_FONT_SIZE_PX, SAMPLE_LINE, SETUP_STATUS_LABEL, fontSizeForBox, SUBTITLE_BOX_ID, applyBoxes, applyPreset, boxesFromSpec, canStartFrom,
   draftFromServer, newId, presetFromDraft, sameDraft, setSubtitleCover, setupErrors, setupPayload, subtitleCover,
   type SetupBox, type SetupBoxKind, type SetupDraft,
+  CLONE_PROVIDERS,
 } from "./video-setup-model";
 import { notify } from "@/lib/ui/notifications";
 import { JobActions } from "@/features/jobs/JobActions";
@@ -53,8 +54,8 @@ const MUSIC: { value: MusicMode; label: string }[] = [
 ];
 const CROPS: CropPreset[] = ["original", "9:16", "16:9", "1:1", "4:5"];
 const NEW_SUBTITLE_ID = "subtitle-box-new";
-/** Voice providers that clone a reference clip; they follow the per-video engine instead of a provider select. */
-export const CLONE_PROVIDERS = ["vizip", "f5", "vieneu"];
+// Moved to video-setup-model.ts so the studio does not import this page (deleted in P2 Task 15).
+export { CLONE_PROVIDERS };
 
 /** "#RRGGBBAA" (engine Color) ↔ "#rrggbb" (input[type=color]); the alpha is kept. */
 const rgbOf = (c: string | null | undefined, fallback = "#000000") => (c ? `#${c.slice(1, 7)}` : fallback).toLowerCase();

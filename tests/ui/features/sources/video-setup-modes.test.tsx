@@ -67,7 +67,7 @@ describe("video setup by workflow mode", () => {
     expect(screen.getByRole("radio", { name: "AI auto" })).toBeChecked();
     for (const group of GROUPS) expect(screen.queryByText(group)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Subtitle size (px)")).not.toBeInTheDocument();
-    expect(screen.getByText("AI chưa chọn")).toBeInTheDocument();
+    expect(screen.getByText("The AI has not chosen anything yet")).toBeInTheDocument();
     expect(start).toBeEnabled();
     await app.user.click(start);
     const call = api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/start")!;
@@ -186,9 +186,9 @@ describe("video setup by workflow mode", () => {
   it("switch to manual control sets ai_review", async () => {
     const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, aiRun: true, note: "giọng nữ trẻ" });
     const app = renderApp({ route: ROUTE, api });
-    const chosen = await screen.findByRole("region", { name: "Thông số AI đã chọn" });
-    expect(within(chosen).queryByText("AI chưa chọn")).not.toBeInTheDocument();
-    await app.user.click(within(chosen).getByRole("button", { name: "Chuyển sang tự chỉnh" }));
+    const chosen = await screen.findByRole("region", { name: "AI-chosen settings" });
+    expect(within(chosen).queryByText("The AI has not chosen anything yet")).not.toBeInTheDocument();
+    await app.user.click(within(chosen).getByRole("button", { name: "Switch to manual control" }));
     const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/workflow")!;
     expect(put.body).toEqual({ mode: "ai_review", note: "giọng nữ trẻ" });
   });
@@ -213,14 +213,14 @@ describe("video setup by workflow mode", () => {
   it("names the Settings default when the video does not override it", async () => {
     const api = modeApi({ mode: null, effective: "ai_auto", defaultMode: "ai_auto" });
     renderApp({ route: ROUTE, api });
-    expect(await screen.findByText("Theo mặc định (AI auto)")).toBeInTheDocument();
+    expect(await screen.findByText("Follows the default (AI auto)")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "AI auto" })).toBeChecked();
   });
 
   it("saves an edited AI note before Start", async () => {
     const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: null, note: "cũ" }).on("POST", "/sources/s1/start", { started: true, job_ids: [], ai_run_id: "r1" });
     const app = renderApp({ route: ROUTE, api });
-    const note = await screen.findByLabelText("Ghi chú cho AI");
+    const note = await screen.findByLabelText("Note for the AI");
     await app.user.clear(note);
     await app.user.type(note, "giọng nữ trẻ");
     await app.user.click(screen.getByRole("button", { name: "Bắt đầu" }));
@@ -235,7 +235,7 @@ describe("video setup by workflow mode", () => {
   it("Dùng mặc định clears the video's own mode and keeps the note", async () => {
     const api = modeApi({ mode: "ai_review", effective: "ai_review", box: BOX, note: "giữ tên riêng", defaultMode: "manual" });
     const app = renderApp({ route: ROUTE, api });
-    await app.user.click(await screen.findByRole("button", { name: "Dùng mặc định" }));
+    await app.user.click(await screen.findByRole("button", { name: "Use the default" }));
     const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/workflow")!;
     expect(put.body).toEqual({ mode: null, note: "giữ tên riêng" });
   });
@@ -253,9 +253,9 @@ describe("video setup by workflow mode", () => {
       <Route path="/" element={<Navigate to={ROUTE} replace />} />
       <Route path="/projects/p1/sources/:sourceId/setup" element={<><NextVideo /><VideoSetupRoute /></>} />
     </Routes>, api);
-    await user.type(await screen.findByLabelText("Ghi chú cho AI"), "chỉ cho video 1");
+    await user.type(await screen.findByLabelText("Note for the AI"), "chỉ cho video 1");
     await user.click(screen.getByRole("button", { name: "Video tiếp" }));
-    await waitFor(() => expect(screen.getByLabelText("Ghi chú cho AI")).toHaveValue("ghi chú của video 2"));
+    await waitFor(() => expect(screen.getByLabelText("Note for the AI")).toHaveValue("ghi chú của video 2"));
     expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
   });
 });
