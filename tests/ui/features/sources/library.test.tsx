@@ -142,7 +142,7 @@ describe("source card", () => {
     expect(screen.queryByText("Subtitle extraction")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Cancel processing" }));
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel processing" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel processing" }));
     expect(api.calls.filter((c) => c.method === "POST")[0].path).toBe("/jobs/extract1/cancel");
   });
   it("can stop at translated Vietsub and then open the Editor for review", async () => {
@@ -260,7 +260,7 @@ describe("source card", () => {
   });
   it("identifies the failed stage and hides unstarted downstream progress", () => {
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "failed", review: { state: "failed", reasons: ["TTS_LOCAL_FAILED"], job_id: "j1", job_kind: "tts", job_state: "failed" }, current_job: fx.job({ id: "proxy1", kind: "preview_render", state: "created" }) })} />, createMockApi());
-    expect(screen.getByText("Vietnamese voice failed")).toBeVisible();
+    expect(screen.getByText("Voice failed")).toBeVisible();
     expect(screen.getByText(/Open this video's Logs for details/)).toBeVisible();
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("button", { name: "Retry Voice" })).toBeEnabled();

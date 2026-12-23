@@ -1,4 +1,5 @@
-import { act, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { LoadingState } from "@/components/app/LoadingState";
@@ -67,6 +68,24 @@ describe("ConfirmDialog", () => {
     expect(onConfirm).toHaveBeenCalledOnce();
     await user.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledOnce();
+  });
+  it("returns focus to the element that opened it on Cancel or Escape", async () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>Delete…</button>
+        <ConfirmDialog open={open} title="Delete preset" message="Delete this preset?" confirmLabel="Delete preset" onConfirm={vi.fn()} onCancel={() => setOpen(false)} />
+      </>;
+    }
+    const { user } = renderWithLocale(<Host />);
+    const opener = screen.getByRole("button", { name: "Delete…" });
+    await user.click(opener);
+    await user.click(within(screen.getByRole("alertdialog", { name: "Delete preset" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    await user.click(opener);
+    expect(screen.getByRole("alertdialog", { name: "Delete preset" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });
 describe("Pagination", () => {
