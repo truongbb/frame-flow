@@ -56,6 +56,36 @@ it("shows a local provider's model problem as provider detail", async () => {
   expect(within(row).getByText(translateIn("en", "diagnostics.issueAction.LOCAL_PROVIDER_UNAVAILABLE"))).toBeVisible();
   expect(row.querySelector('[data-slot="issue-detail"]')).toHaveTextContent(`${issue.summary} ${issue.action}`);
 });
+it("lists one row per local provider issue, without React key warnings", async () => {
+  // The engine sends one LOCAL_PROVIDER_UNAVAILABLE issue per local provider, so a code can repeat.
+  const errors = vi.spyOn(console, "error");
+  const provider = (id: string) => ({ code: "LOCAL_PROVIDER_UNAVAILABLE", severity: "warning", area: "tts", summary: `Local voice (F5-TTS) for provider ${id}: its model is missing.`, action: "Download the F5-TTS model, then restart the engine." });
+  renderApp({ route: "/diagnostics", api: createMockApi().on("GET", "/health", health).on("GET", "/capabilities", { ...capabilities, issues: [provider("f5"), provider("f5b")] }) });
+  const issues = await screen.findByRole("list", { name: "Issues" });
+  expect(within(issues).getAllByRole("listitem")).toHaveLength(2);
+  expect([...issues.querySelectorAll('[data-slot="issue-detail"]')].map((el) => el.textContent)).toEqual([
+    expect.stringContaining("provider f5:"),
+    expect.stringContaining("provider f5b:"),
+  ]);
+  expect(errors.mock.calls.filter((args) => args.some((a) => String(a).includes("same key")))).toEqual([]);
+});
+it("shows an issue with an unknown severity as received", async () => {
+  const issue = { code: "DISK_SPACE_LOW", severity: "critical", area: "storage", summary: "Less than 20 GiB free (3.0 GiB).", action: "Free disk space." };
+  renderApp({ route: "/diagnostics", api: createMockApi().on("GET", "/health", health).on("GET", "/capabilities", { ...capabilities, issues: [issue] }) });
+  const row = within(await screen.findByRole("list", { name: "Issues" })).getByRole("listitem");
+  expect(within(row).getByText("critical")).toBeVisible();
+  expect(within(row).getByText(translateIn("en", "diagnostics.codes.DISK_SPACE_LOW"))).toBeVisible();
+});
+it("closes the confirmation and shows the error when changing the models folder fails", async () => {
+  desktop.setModelsDir.mockRejectedValueOnce(new Error("The folder is read-only"));
+  const { user } = renderApp({ route: "/diagnostics", api: diagnosticsApi() });
+  expect(await screen.findByText("/models (default)")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Use default" }));
+  await user.click(within(await screen.findByRole("alertdialog", { name: "Change models folder" })).getByRole("button", { name: "Change folder" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Error: The folder is read-only");
+  expect(screen.getByText("/models (default)")).toBeVisible(); // the current folder is unchanged
+});
 it("asks before changing the models folder because the engine restarts", async () => {
   const { user } = renderApp({ route: "/diagnostics", api: diagnosticsApi() });
   expect(await screen.findByText("/models (default)")).toBeVisible();

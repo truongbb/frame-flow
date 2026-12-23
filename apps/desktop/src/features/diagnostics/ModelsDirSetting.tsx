@@ -53,7 +53,7 @@ export function ModelsDirSetting() {
       <p className="font-mono text-sm break-all text-text">
         {current
           ? t(current.is_default ? "diagnostics.modelsDir.currentDefault" : "diagnostics.modelsDir.current", { path: current.path })
-          : t("diagnostics.modelsDir.loading")}
+          : t("common.loading")}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={busy} onClick={() => void choose()}>

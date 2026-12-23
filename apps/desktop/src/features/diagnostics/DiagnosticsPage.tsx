@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { Icons } from "@/components/app/icons";
+import { Icons, type LucideIcon } from "@/components/app/icons";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Section } from "@/components/app/Section";
 import { StatusBadge, type StatusBadgeProps } from "@/components/app/StatusBadge";
@@ -33,11 +33,13 @@ const ENGINE_TONE: Record<SidecarState["state"], Tone> = {
   incompatible: "danger",
   shutting_down: "neutral",
 };
-const SEVERITY = {
+const SEVERITY: Record<string, { tone: Tone; icon: LucideIcon }> = {
   error: { tone: "danger", icon: Icons.error },
   warning: { tone: "warn", icon: Icons.warning },
   info: { tone: "info", icon: Icons.info },
-} as const;
+};
+/** A severity the engine adds later still renders, as a neutral badge with its raw text. */
+const UNKNOWN_SEVERITY = { tone: "neutral", icon: Icons.info } as const;
 
 /** An engine enum value through `<namespace>.<value>`; a value the catalogue does not know shows as received. */
 function enumLabel(t: T, namespace: string, value: string): string {
@@ -71,7 +73,7 @@ function Availability({ t, probe }: { t: T; probe: Probe | Backend }) {
 }
 
 function IssueRow({ t, issue }: { t: T; issue: Issue }) {
-  const severity = SEVERITY[issue.severity];
+  const severity = Object.hasOwn(SEVERITY, issue.severity) ? SEVERITY[issue.severity] : UNKNOWN_SEVERITY;
   const detail = issueDetail(issue);
   return (
     <li data-code={issue.code} className="flex flex-col gap-1 rounded-md border border-border bg-surface-2 px-3 py-2">
@@ -157,7 +159,8 @@ export function DiagnosticsPage() {
       {caps && (
         <Section icon={Icons.warning} title={t("diagnostics.sections.issues")}>
           <ul aria-label={t("diagnostics.sections.issues")} className="flex flex-col gap-2">
-            {sortIssues(caps.issues).map((issue) => <IssueRow key={issue.code} t={t} issue={issue} />)}
+            {/* A code can repeat (one LOCAL_PROVIDER_UNAVAILABLE per local provider); the summary names the provider. */}
+            {sortIssues(caps.issues).map((issue) => <IssueRow key={`${issue.code}:${issue.summary}`} t={t} issue={issue} />)}
           </ul>
         </Section>
       )}

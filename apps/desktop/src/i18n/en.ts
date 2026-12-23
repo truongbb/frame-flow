@@ -370,7 +370,6 @@ export const en = {
       title: "Models folder",
       current: "{path}",
       currentDefault: "{path} (default)",
-      loading: "Loading…",
       choose: "Choose folder…",
       useDefault: "Use default",
       pickerTitle: "Choose models folder",
