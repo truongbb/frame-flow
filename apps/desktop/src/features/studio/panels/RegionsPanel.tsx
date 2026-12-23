@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/app/Field";
 import { IconButton } from "@/components/app/IconButton";
@@ -17,7 +17,7 @@ import {
 import type { SetupStatus, SourceDetail } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 import { hasPlayablePreview, specOf } from "../save-model";
-import { removeBox } from "../setup-boxes";
+import { removeBox, selectBox, selectLayer } from "../setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
@@ -48,44 +48,14 @@ function AIChosenRegions({ detail }: { detail: SourceDetail }) {
   </div>;
 }
 
-interface Selection {
-  /** The mask or watermark id being edited (the subtitle box's is its cover mask). */
-  overlayId: string | null;
-  select(overlayId: string | null): void;
-}
-
-/**
- * The stage draws boxes into `ui.selectedBoxId` and the canvas picks layers into the editor's `overlayId`; the panel
- * edits whichever was picked last and sets both. Box ids are overlay ids, except the subtitle box, whose layer is its
- * cover mask.
- */
-function useSelection(spec: DraftRenderSpec): Selection {
-  const { studio, editor } = useStudioContext();
-  const boxId = useStudio((s) => s.ui.selectedBoxId);
-  const overlayId = useEditorState((e) => e.selection.overlayId);
-  const [seen, setSeen] = useState({ boxId, overlayId, fromBox: boxId !== null });
-  let fromBox = seen.fromBox;
-  if (seen.boxId !== boxId || seen.overlayId !== overlayId) {
-    if (boxId !== seen.boxId && boxId !== null) fromBox = true;
-    else if (overlayId !== seen.overlayId && overlayId !== null) fromBox = false;
-    setSeen({ boxId, overlayId, fromBox });
-  }
-  const cover = spec.subtitle_box_mask_id ?? null;
-  const picked = fromBox ? (boxId === SUBTITLE_BOX_ID ? cover : boxId) : overlayId;
-  return {
-    overlayId: picked,
-    select(id) {
-      studio.getState().setUi({ selectedBoxId: id !== null && id === cover ? SUBTITLE_BOX_ID : id });
-      editor.getState().select({ overlayId: id });
-    },
-  };
-}
-
 function RegionsForm() {
   const t = useT();
-  const { studio, editor, api, projectId, sourceId } = useStudioContext();
+  const ctx = useStudioContext();
+  const { studio, api, projectId, sourceId } = ctx;
   const spec = useStudioSpec();
-  const selection = useSelection(spec);
+  // The selected box, kept in step with the canvas's selected layer by selectBox/selectLayer (setup-boxes.ts).
+  const selectedBoxId = useStudio((s) => s.ui.selectedBoxId);
+  const layerId = selectedBoxId === SUBTITLE_BOX_ID ? spec.subtitle_box_mask_id ?? null : selectedBoxId;
   // Sliders sit outside the panel fieldset's reach (they are not form controls), so they are disabled here, in the
   // same states as the fieldset.
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
@@ -95,30 +65,31 @@ function RegionsForm() {
   const boxes = boxesFromSpec(spec);
   const masks = spec.masks ?? [];
   const watermarks = spec.watermarks ?? [];
-  const mask = masks.find((m) => m.id === selection.overlayId);
-  const watermark = watermarks.find((w) => w.id === selection.overlayId);
+  const mask = masks.find((m) => m.id === layerId);
+  const watermark = watermarks.find((w) => w.id === layerId);
 
   return <div className="flex flex-col gap-3">
     <Section icon={Icons.region} title={t("studio.regions.boxes")}>
       <DrawButtons kinds={["subtitle", "logo"]} />
-      <BoxList boxes={boxes.filter((b) => b.kind !== "watermark")} label={t("studio.regions.boxList")} selection={selection} spec={spec} />
+      <BoxList boxes={boxes.filter((b) => b.kind !== "watermark")} label={t("studio.regions.boxList")} selectedBoxId={selectedBoxId} spec={spec} />
       <SubtitleCover spec={spec} />
       <SetupErrors spec={spec} />
     </Section>
     <Section icon={Icons.watermark} title={t("studio.regions.watermarks")}>
       <DrawButtons kinds={["watermark"]} />
-      <BoxList boxes={boxes.filter((b) => b.kind === "watermark")} label={t("studio.regions.watermarkList")} selection={selection} spec={spec} />
+      <BoxList boxes={boxes.filter((b) => b.kind === "watermark")} label={t("studio.regions.watermarkList")} selectedBoxId={selectedBoxId} spec={spec} />
       {watermark
         ? <WatermarkFields watermark={watermark} disabled={blocked}
-          onChange={(patch) => edit((d) => upsertWatermark(d, { ...watermark, ...patch }))} onRemove={() => removeBox(studio, editor, watermark.id)} />
+          onChange={(patch) => edit((d) => upsertWatermark(d, { ...watermark, ...patch }))} onRemove={() => removeBox(ctx, watermark.id)} />
         : <p className="text-sm text-muted">{t("studio.regions.watermarkHint")}</p>}
-      <AddWatermarkButtons api={api} projectId={projectId} onAdd={(w) => { edit((d) => upsertWatermark(d, w)); selection.select(w.id); }} />
+      <AddWatermarkButtons api={api} projectId={projectId} onAdd={(w) => { edit((d) => upsertWatermark(d, w)); selectBox(ctx, w.id); }} />
     </Section>
     <Section icon={Icons.mask} title={t("studio.regions.masks")}>
-      <AddMaskButton onAdd={(m) => { edit((d) => upsertMask(d, m)); selection.select(m.id); }} />
-      <OverlaySelect masks={masks} watermarks={watermarks} value={mask || watermark ? selection.overlayId : null} onChange={selection.select} />
+      <AddMaskButton onAdd={(m) => { edit((d) => upsertMask(d, m)); selectBox(ctx, m.id); }} />
+      <OverlaySelect masks={masks} watermarks={watermarks} value={mask || watermark ? layerId : null}
+        onChange={(id) => selectLayer(ctx, id)} />
       {mask && <MaskFields mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
-        onChange={(patch) => edit((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => removeBox(studio, editor, mask.id)} />}
+        onChange={(patch) => edit((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => removeBox(ctx, mask.id)} />}
       <RecalculateRegion api={api} projectId={projectId} sourceId={sourceId}
         onDetected={(box, keyframes) => edit((d) => applySubtitleRegion(d, box, keyframes))} />
     </Section>
@@ -154,12 +125,10 @@ function DrawButtons({ kinds }: { kinds: SetupBoxKind[] }) {
 }
 
 /** One row per box: select it, or remove it the way Delete on the stage does. */
-function BoxList({ boxes, label, selection, spec }: { boxes: SetupBox[]; label: string; selection: Selection; spec: DraftRenderSpec }) {
+function BoxList({ boxes, label, selectedBoxId, spec }: { boxes: SetupBox[]; label: string; selectedBoxId: string | null; spec: DraftRenderSpec }) {
   const t = useT();
-  const { studio, editor } = useStudioContext();
+  const ctx = useStudioContext();
   if (boxes.length === 0) return null;
-  const cover = spec.subtitle_box_mask_id ?? null;
-  const overlayOf = (box: SetupBox) => (box.id === SUBTITLE_BOX_ID ? cover ?? SUBTITLE_BOX_ID : box.id);
   const logos = boxes.filter((b) => b.kind === "logo");
   const marks = boxes.filter((b) => b.kind === "watermark");
   const name = (box: SetupBox) => {
@@ -172,15 +141,15 @@ function BoxList({ boxes, label, selection, spec }: { boxes: SetupBox[]; label: 
   };
   return <ul aria-label={label} className="flex flex-col gap-1">
     {boxes.map((box) => {
-      const selected = selection.overlayId !== null && selection.overlayId === overlayOf(box);
+      const selected = box.id === selectedBoxId;
       const removeLabel = box.kind === "watermark"
         ? t("studio.regions.removeWatermark", { n: marks.indexOf(box) + 1 })
         : t("studio.regions.remove", { label: name(box) });
       return <li key={box.id} className="flex items-center gap-1">
         <Button type="button" size="sm" variant="ghost" aria-pressed={selected}
           className={cn("min-w-0 flex-1 justify-start truncate", selected && "bg-accent-tint text-accent-strong")}
-          onClick={() => selection.select(overlayOf(box))}>{name(box)}</Button>
-        <IconButton icon={Icons.delete} size="sm" label={removeLabel} onClick={() => removeBox(studio, editor, box.id)} />
+          onClick={() => selectBox(ctx, box.id)}>{name(box)}</Button>
+        <IconButton icon={Icons.delete} size="sm" label={removeLabel} onClick={() => removeBox(ctx, box.id)} />
       </li>;
     })}
   </ul>;

@@ -7,6 +7,7 @@ import { upsertMask, upsertWatermark } from "@/features/editor/model";
 import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
 import { useDraftAss } from "@/features/editor/preview/useDraftAss";
 import { hasPlayablePreview, specOf } from "./save-model";
+import { selectLayer } from "./setup-boxes";
 import { StageRegionEditor } from "./StageRegionEditor";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSpec } from "./use-studio-spec";
@@ -77,7 +78,7 @@ export function Stage() {
             mode={stageMode}
             renderedArtifactId={null}
             selectedOverlayId={selectedOverlayId}
-            onSelectOverlay={(overlayId) => editor.getState().select({ overlayId })}
+            onSelectOverlay={(overlayId) => selectLayer({ studio, editor }, overlayId)}
             onMaskChange={(m, key) => { if (!blocked) studio.getState().editSpec(specOf((d) => upsertMask(d, m)), key); }}
             onWatermarkChange={(w, key) => { if (!blocked) studio.getState().editSpec(specOf((d) => upsertWatermark(d, w)), key); }}
             onTime={(ms) => studio.getState().setUi({ currentMs: ms })}

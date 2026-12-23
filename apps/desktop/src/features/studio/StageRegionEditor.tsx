@@ -9,7 +9,7 @@ import {
   boxesFromSpec, newId, SAMPLE_LINE, SUBTITLE_BOX_ID, type SetupBoxKind,
 } from "@/features/sources/video-setup-model";
 import type { DrawTarget } from "./studio-store";
-import { writeBoxes } from "./setup-boxes";
+import { selectBox, writeBoxes } from "./setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSpec } from "./use-studio-spec";
 
@@ -63,7 +63,8 @@ function FittedFrame({ children }: { children: ReactNode }) {
  */
 export function StageRegionEditor({ target }: { target: DrawTarget }) {
   const t = useT();
-  const { studio, projectId } = useStudioContext();
+  const ctx = useStudioContext();
+  const { projectId } = ctx;
   const detail = useStudio((s) => s.detail);
   const kind = useStudio((s) => s.ui.boxKind);
   const selectedId = useStudio((s) => s.ui.selectedBoxId);
@@ -77,7 +78,7 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
 
   // Delete/Backspace on a selected box reports the rects without it; writeBoxes removes it (the panel shares this path).
   const updateBoxes = (rects: EditableRect[], frameHeight: number) => {
-    if (!blocked) writeBoxes(studio, rects, frameHeight);
+    if (!blocked) writeBoxes(ctx, rects, frameHeight, "gesture:boxes");
   };
 
   const { source } = detail;
@@ -92,7 +93,7 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
           onSelect={(id) => {
             const next = id === NEW_SUBTITLE_ID ? SUBTITLE_BOX_ID : id;
             // Only boxes that exist can be selected; updateBoxes selects the one it just drew.
-            if (next === null || boxes.some((b) => b.id === next)) studio.getState().setUi({ selectedBoxId: next });
+            if (next === null || boxes.some((b) => b.id === next)) selectBox(ctx, next);
           }}
           maxRects={100} onChange={(rects) => updateBoxes(rects, frame.height)}
           createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}

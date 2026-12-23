@@ -111,14 +111,33 @@ describe("regions panel", () => {
     expect(spec()).toMatchObject({ subtitle_box: null, subtitle_box_mask_id: null, masks: [] });
   });
 
-  it("clears the canvas selection when the selected layer is removed", async () => {
-    const { editor, spec, user } = await renderPanel(studioApi());
-    await user.click(screen.getByRole("button", { name: "Add mask" }));
-    const id = spec().masks![0].id;
-    act(() => { editor.getState().select({ overlayId: null }); editor.getState().select({ overlayId: id }); });   // picked on the canvas
-    await user.click(screen.getByRole("button", { name: "Delete mask" }));
-    expect(spec().masks).toEqual([]);
+  it("edits the layer picked on the canvas, and removing it clears both selections", async () => {
+    const { editor, studio, spec, user } = await renderPanel(studioApi({ preview: "playable" }));
+    await user.click(screen.getByRole("button", { name: "Add text" }));
+    await user.click(screen.getByRole("button", { name: "Add text" }));
+    const [a, b] = spec().watermarks!.map((w) => w.id);
+    expect(studio.getState().ui.selectedBoxId).toBe(b);                                  // the panel picked the last one added
+    fireEvent.pointerDown(await screen.findByRole("button", { name: `Watermark ${a}` }));   // then the canvas picks the first
+    expect(studio.getState().ui.selectedBoxId).toBe(a);
+    expect(editor.getState().selection.overlayId).toBe(a);
+    fireEvent.change(screen.getByLabelText("Watermark text"), { target: { value: "Kênh A" } });
+    expect(spec().watermarks!.map((w) => w.text)).toEqual(["Kênh A", "Your watermark"]);
+    await user.click(screen.getByRole("button", { name: "Delete watermark" }));
+    expect(spec().watermarks!.map((w) => w.id)).toEqual([b]);
+    expect(studio.getState().ui.selectedBoxId).toBeNull();
     expect(editor.getState().selection.overlayId).toBeNull();
+  });
+
+  it("undoes panel removals one at a time", async () => {
+    const { editor, spec, user } = await renderPanel(studioApi({ preview: "playable" }));
+    await user.click(screen.getByRole("button", { name: "Add mask" }));
+    await user.click(screen.getByRole("button", { name: "Add mask" }));
+    const boxes = within(screen.getByRole("region", { name: "Boxes" }));
+    await user.click(boxes.getByRole("button", { name: "Remove Logo box 1" }));
+    await user.click(boxes.getByRole("button", { name: "Remove Logo box 1" }));
+    expect(spec().masks).toEqual([]);
+    act(() => editor.getState().undo());
+    expect(spec().masks).toHaveLength(1);
   });
 
   it("keeps watermark creation and editing inside its own compact section", async () => {   // port video-setup.test.tsx:104
