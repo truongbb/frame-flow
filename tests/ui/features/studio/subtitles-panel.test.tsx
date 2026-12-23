@@ -373,6 +373,23 @@ describe("subtitles panel", () => {
     expect(saveButton()).toBeEnabled();
     studio.getState().dispose();
   });
+  it("shows an extraction or activation failure once, in the panel only", async () => {
+    const api = panelApi({ source: { active_extraction_id: "e1", editor_revision: 4 }, extraction_config: config(), pending_extraction: { ...PENDING, job_id: "jw" } })
+      .fail("POST", "/sources/s1/extract", { status: 500, code: "INTERNAL", message: "Extractor crashed." })
+      .fail("POST", "/sources/s1/extractions/e2/activate", { status: 500, code: "INTERNAL", message: "Activation crashed." });
+    const { studio, user } = await renderPanel(api);
+    await user.click(startButton());
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/extract")).toBe(true));
+    await waitFor(() => expect(studio.getState().busy).toBe(false));
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
+    expect(studio.getState().error).toBeNull();          // the panel owns this error
+    await user.click(screen.getByRole("button", { name: "Use new subtitles" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/extractions/e2/activate")).toBe(true));
+    await waitFor(() => expect(studio.getState().busy).toBe(false));
+    expect(studio.getState().error).toBeNull();
+    expect(studio.getState().status).toBe("ready");
+    studio.getState().dispose();
+  });
   it("shows Vietnamese copy", async () => {
     renderStudio({ api: panelApi({ extraction_config: config() }), panel: "subtitles", locale: "vi" });
     expect(await screen.findByText("Vùng quét OCR: khung phụ đề")).toBeVisible();
