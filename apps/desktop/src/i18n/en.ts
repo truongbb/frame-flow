@@ -264,6 +264,18 @@ export const en = {
         approved: "Approved",
       },
     },
+    text: {
+      title: "Subtitle text",
+      size: "Subtitle size (px)",
+      sizeHelp: "Applies to every subtitle in this video.",
+      textColour: "Text colour",
+      outlineColour: "Outline colour",
+      outline: "Outline (px)",
+      background: "Background behind subtitles",
+      backgroundColour: "Background colour",
+      showSample: "Show sample on the video",
+      sampleHint: "Draw the subtitle box in Regions & masks to see the sample.",
+    },
   },
   errors: {
     UNAUTHORIZED: "The app could not authenticate with the local engine.",

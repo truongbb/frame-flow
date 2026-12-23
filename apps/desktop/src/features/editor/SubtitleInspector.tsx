@@ -9,7 +9,6 @@ import {
   patchSegment,
   proposeSplitText,
   splitSegment,
-  updateSubtitleStyle,
   type EditorDraft,
 } from "./model";
 import { regenerateVoice, retranslateWithNewContext } from "./actions";
@@ -301,30 +300,6 @@ export function SubtitleInspector({
         </button>
       )}
       </div>
-      </div>
-      <div className="inspector-group">
-      <label className="editor-field" title="Set the font size for all subtitles in the output video">
-        Font size
-        <input
-          type="number"
-          min="8"
-          max="200"
-          value={d.render_spec.subtitle_style.font_size_px}
-          onChange={(e) => {
-            const n = Number(e.target.value);
-            if (n < 8 || n > 200) {
-              setNotice("Font size must be between 8 and 200");
-              return;
-            }
-            setNotice(null);
-            apply(
-              (x) => updateSubtitleStyle(x, { font_size_px: n }),
-              "style:font_size",
-            );
-          }}
-        />
-      </label>
-      <p className="field-help">Applies to every subtitle in this video.</p>
       </div>
       {notice && (
         <p role="status" className="muted">

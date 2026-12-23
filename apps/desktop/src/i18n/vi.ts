@@ -265,6 +265,18 @@ export const vi = {
         approved: "Đã duyệt",
       },
     },
+    text: {
+      title: "Chữ phụ đề",
+      size: "Cỡ chữ phụ đề (px)",
+      sizeHelp: "Áp dụng cho mọi phụ đề trong video này.",
+      textColour: "Màu chữ",
+      outlineColour: "Màu viền",
+      outline: "Viền (px)",
+      background: "Nền sau phụ đề",
+      backgroundColour: "Màu nền",
+      showSample: "Hiện câu mẫu trên video",
+      sampleHint: "Vẽ khung phụ đề trong Vùng & che để xem câu mẫu.",
+    },
   },
   errors: {
     UNAUTHORIZED: "Ứng dụng không xác thực được với engine cục bộ.",
