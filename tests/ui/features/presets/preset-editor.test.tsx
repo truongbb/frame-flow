@@ -7,6 +7,7 @@ import { stubRect } from "../../setup";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import type { PresetUpdate, PresetValue } from "@/lib/api/types";
+import { translateIn } from "@/i18n";
 
 beforeEach(() => {
   useConnectionStore.getState().reset(); useProjectStore.getState().clear();
@@ -17,6 +18,15 @@ afterEach(() => vi.unstubAllGlobals());
 function presetApi(preset = fx.preset({ revision: 3 })): MockApi {
   return createMockApi().on("GET", `/presets/${preset.id}`, preset).on("GET", "/settings/providers", fx.providers())
     .on("GET", "/models", { models: [fx.model()] });
+}
+const f5Provider = () => fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } });
+/** A preset whose library reference voice is outside 3–15 s (`needs_replacement: true`), as in the :183 test. */
+function needsReplacementApi(): MockApi {
+  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "old1" } });
+  return presetApi(preset)
+    .on("GET", "/settings/providers", { providers: [f5Provider()] })
+    .on("GET", "/presets/pr1/assets", [{ id: "old1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/old1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào", created_at: "2026-01-01T00:00:00Z", needs_replacement: true }])
+    .on("GET", "/presets/pr1/assets/old1/content", new Blob(["wav"], { type: "audio/wav" }));
 }
 const lastPut = (api: MockApi) => api.calls.filter((c) => c.method === "PUT").at(-1)?.body as PresetUpdate;
 function drag(el: Element, from: [number, number], to: [number, number]) {
@@ -93,7 +103,7 @@ describe("preset editor", () => {
     await user.type(screen.getByLabelText("Vietnamese term 1"), "Douyin");
     await user.click(screen.getByRole("button", { name: "Add term" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    await user.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    await user.click(screen.getAllByRole("button", { name: /Remove term/ })[1]);
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut(api)).toBeDefined());
     expect(lastPut(api).value.translation_profile!.glossary).toEqual({ "抖音": "Douyin" });
@@ -120,7 +130,7 @@ describe("preset editor", () => {
     const api = presetApi().on("DELETE", "/presets/pr1", undefined).on("GET", "/presets", []);
     const { user, location } = renderApp({ route: "/presets/pr1", api });
     await user.click(await screen.findByRole("button", { name: "Delete preset" }));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Delete this preset? Batches that already used it keep their own copy.");
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Delete preset" }));
@@ -137,9 +147,14 @@ describe("preset editor", () => {
   it("adjusts the original audio and Vietnamese voice volumes independently", async () => {
     const api = presetApi().on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
     const { user } = renderApp({ route: "/presets/pr1", api });
-    fireEvent.change(await screen.findByLabelText("Original audio volume"), { target: { value: "0.3" } });
-    fireEvent.change(screen.getByLabelText("Vietnamese voice volume"), { target: { value: "1.5" } });
+    const original = await screen.findByRole("slider", { name: "Original audio volume" });
+    original.focus(); await user.keyboard("{Home}" + "{ArrowRight}".repeat(6));
+    const voice = screen.getByRole("slider", { name: "Vietnamese voice volume" });
+    voice.focus(); await user.keyboard("{End}" + "{ArrowLeft}".repeat(10));
+    expect(original).toHaveAttribute("aria-valuenow", "0.3");
+    expect(voice).toHaveAttribute("aria-valuenow", "1.5");
     expect(screen.getByText("30%")).toBeVisible();
+    expect(screen.getByText("150%")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut(api)).toBeDefined());
     expect(lastPut(api).value.render_spec_defaults!.audio).toMatchObject({ original_volume: 0.3, voice_volume: 1.5 });
@@ -148,7 +163,7 @@ describe("preset editor", () => {
     renderApp({ route: "/presets", api: createMockApi().on("GET", "/presets", [fx.preset({ revision: 5, auto_run_until: "voiced" })]) });
     expect(await screen.findByText("Revision 5")).toBeVisible();
     expect(screen.getByText("Runs until: Voice")).toBeVisible();
-    expect(screen.getByRole("link", { name: /Open preset/ })).toHaveClass("preset-card");
+    expect(screen.getByRole("link", { name: /Open preset/ })).toHaveAttribute("href", "/presets/pr1");
     expect(screen.getByRole("link", { name: "New preset" })).toHaveAttribute("href", "/presets/new");
   });
 });
@@ -180,15 +195,19 @@ it("uploads reference audio with transcript and saves the selected voice", async
   await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBeNull());
 });
 
-it("marks a library reference voice outside 3–15 s as cần thay", async () => {
+it("marks a library reference voice outside 3–15 s as needing replacement", async () => {
   // I6 / spec §5.4: GET /presets/{id}/assets flags old references that TTS would refuse.
-  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "old1" } });
-  const api = presetApi(preset).on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] })
-    .on("GET", "/presets/pr1/assets", [{ id: "old1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/old1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào", created_at: "2026-01-01T00:00:00Z", needs_replacement: true }])
-    .on("GET", "/presets/pr1/assets/old1/content", new Blob(["wav"], { type: "audio/wav" }));
-  renderApp({ route: "/presets/pr1", api });
-  expect(await screen.findByRole("option", { name: /cần thay/ })).toHaveValue("old1");
-  expect(screen.getByRole("alert")).toHaveTextContent(/Cần thay/);
+  renderApp({ route: "/presets/pr1", api: needsReplacementApi() });
+  expect(await screen.findByRole("option", { name: /— needs replacement/ })).toHaveValue("old1");
+  expect(screen.getByRole("alert")).toHaveTextContent("Needs replacement: this reference voice is outside the 3–15 second limit, so voice generation will reject it. Upload a new clip.");
+});
+
+it("marks a reference voice outside 3–15 s in Vietnamese", async () => {
+  renderApp({ route: "/presets/pr1", api: needsReplacementApi(), locale: "vi" });
+  expect(await screen.findByRole("option", { name: new RegExp(translateIn("vi", "presets.reference.needsReplacementTag")) })).toHaveValue("old1");
+  expect(screen.getByRole("alert")).toHaveTextContent(translateIn("vi", "presets.reference.needsReplacement"));
+  // Still fails after Step 3 adds the keys: the section titles are English literals until Step 4 (PresetEditor.tsx:332 "Voice").
+  expect(screen.getByRole("region", { name: translateIn("vi", "presets.sections.voice") })).toBeVisible();
 });
 
 it("does not mark a usable reference voice", async () => {
@@ -199,7 +218,7 @@ it("does not mark a usable reference voice", async () => {
   renderApp({ route: "/presets/pr1", api });
   expect(await screen.findByRole("option", { name: "Saved reference voice" })).toBeInTheDocument();
   await waitFor(() => expect(api.calls.some((c) => c.path === "/presets/pr1/assets")).toBe(true));
-  expect(screen.queryByText(/cần thay/i)).toBeNull();
+  expect(screen.queryByText(/needs replacement/i)).toBeNull();
 });
 
 const f5Providers = { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] };
@@ -290,6 +309,7 @@ describe("preset editor layout", () => {
     const grid = screen.getByTestId("preset-editor-grid");
     expect(within(grid).getByRole("heading", { name: "Voice" })).toBeVisible();
     expect(within(grid).getByRole("heading", { name: "Name" })).toBeVisible();
+    expect(screen.getByTestId("preset-editor-bar")).toHaveClass("sticky");
   });
   it("uses the same sticky bar on the new-preset screen", async () => {
     renderApp({ route: "/presets/new", api: newPresetApi() });
@@ -341,7 +361,7 @@ describe("reference voice review fixes", () => {
     await user.upload(await screen.findByLabelText("Reference audio"), new File(["wav"], "voice.wav", { type: "audio/wav" }));
     await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
     expect(screen.getByText("Ready to upload: voice.wav")).toBeVisible();
-    await user.click(screen.getByRole("link", { name: "← All presets" }));
+    await user.click(screen.getByRole("link", { name: "All presets" }));
     await user.click(await screen.findByRole("link", { name: "New preset" }));
     await waitFor(() => expect(location()).toBe("/presets/new"));
     await user.selectOptions(await screen.findByLabelText("TTS provider"), "f5");

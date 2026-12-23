@@ -1,33 +1,46 @@
 import { Link } from "react-router";
 import { paths } from "@/app/paths";
+import { EmptyState } from "@/components/app/EmptyState";
+import { Icons } from "@/components/app/icons";
+import { LoadingState } from "@/components/app/LoadingState";
+import { PageHeader } from "@/components/app/PageHeader";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { Icon } from "@/lib/ui/Icon";
 import { listPresets } from "./api";
-import { AUTO_RUN_LABEL } from "./labels";
+import { autoRunLabel } from "./labels";
 
 export function PresetsPage() {
+  const t = useT();
   const api = useApi();
   const generation = useGeneration();
   const res = useResource(() => listPresets(api), [api, generation]);
   const presets = res.data ?? [];
-  return <>
-    <div className="page-heading">
-      <div><div className="eyebrow">REUSABLE SETTINGS</div><h1>Presets</h1><p>Extraction, voice, translation and render defaults you can apply to a batch.</p></div>
-      <Link className="button primary" to={paths.preset("new")}><Icon name="plus" size={16} />New preset</Link>
-    </div>
+  const newPreset = <Button asChild size="lg">
+    <Link to={paths.preset("new")}><Icons.add aria-hidden="true" />{t("presets.list.new")}</Link>
+  </Button>;
+  return <div className="flex flex-col gap-6">
+    <PageHeader title={t("presets.list.title")} description={t("presets.list.description")} actions={newPreset} />
+    {res.loading && presets.length === 0 && !res.error && <LoadingState label={t("presets.list.loading")} />}
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    {!res.loading && presets.length === 0 && !res.error && <div className="empty-state"><h3>No presets yet</h3><p>Create one to reuse your settings across batches.</p></div>}
-    {presets.length > 0 && <div className="library"><ul className="preset-card-grid" aria-label="Presets">
+    {!res.loading && presets.length === 0 && !res.error && <EmptyState icon={Icons.preset} title={t("presets.list.emptyTitle")} description={t("presets.list.emptyDescription")} action={newPreset} />}
+    {presets.length > 0 && <ul aria-label={t("presets.list.title")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {presets.map((p) => <li key={p.id}>
-        <Link className="preset-card" to={paths.preset(p.id)} aria-label={`Open preset ${p.name}`}>
-          <span className="preset-card-heading"><span className="folder-tile"><Icon name="layers" /></span><strong>{p.name}</strong></span>
-          <span className="preset-card-meta">Revision {p.revision}</span>
-          <span className="preset-card-meta">Runs until: {AUTO_RUN_LABEL[p.auto_run_until]}</span>
-          <span className="preset-card-open">Open preset <span aria-hidden="true">→</span></span>
+        <Link to={paths.preset(p.id)} aria-label={t("presets.list.openPreset", { name: p.name })}
+          className="group flex h-full flex-col gap-2 rounded-lg border border-border bg-surface p-4 transition-colors outline-none hover:border-accent-border hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/40">
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-strong"><Icons.preset aria-hidden="true" className="size-4" /></span>
+            <strong className="truncate text-md font-semibold text-text-strong">{p.name}</strong>
+          </span>
+          <span className="text-sm text-muted">{t("presets.list.revision", { revision: p.revision })}</span>
+          <span className="text-sm text-muted">{t("presets.list.runsUntil", { label: autoRunLabel(p.auto_run_until) })}</span>
+          <span className="mt-auto inline-flex items-center gap-1 pt-1 text-sm font-medium text-accent-strong">
+            {t("presets.list.open")}<Icons.open aria-hidden="true" className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+          </span>
         </Link>
       </li>)}
-    </ul></div>}
-  </>;
+    </ul>}
+  </div>;
 }

@@ -1,5 +1,6 @@
 import { isValidNormRect } from "@/lib/geometry";
 import type { PresetValue, RenderSpecValue } from "@/lib/api/types";
+import { translate } from "@/i18n";
 
 /** The form edits a deep copy of PresetValue; there is no lossy view model. */
 export type PresetForm = PresetValue;
@@ -64,37 +65,37 @@ const add = (e: Record<string, string[]>, k: string, m: string) => { (e[k] ??= [
 export function validatePresetValue(v: PresetValue): Record<string, string[]> {
   const e: Record<string, string[]> = {};
   const name = v.name?.trim() ?? "";
-  if (name.length < 1 || name.length > 200) add(e, "name", "Enter a name (1–200 characters)");
+  if (name.length < 1 || name.length > 200) add(e, "name", translate("presets.validation.name"));
   const x = v.extraction_defaults;
   if (x) {
-    if (!(x.sample_fps >= 0.5 && x.sample_fps <= 5)) add(e, "extraction_defaults.sample_fps", "Sample FPS must be between 0.5 and 5.0");
-    if (!Number.isInteger(x.ocr_merge_gap_ms) || x.ocr_merge_gap_ms < 0) add(e, "extraction_defaults.ocr_merge_gap_ms", "Enter a whole number of milliseconds, 0 or more");
+    if (!(x.sample_fps >= 0.5 && x.sample_fps <= 5)) add(e, "extraction_defaults.sample_fps", translate("presets.validation.sampleFps"));
+    if (!Number.isInteger(x.ocr_merge_gap_ms) || x.ocr_merge_gap_ms < 0) add(e, "extraction_defaults.ocr_merge_gap_ms", translate("presets.validation.ocrMergeGap"));
     // Plan B: the region is optional; each video's own setup draws its subtitle box on its frames.
-    if (x.region && !isValidNormRect(x.region)) add(e, "extraction_defaults.region", "The subtitle region must lie inside the frame");
+    if (x.region && !isValidNormRect(x.region)) add(e, "extraction_defaults.region", translate("presets.validation.region"));
   }
   const f = v.fitting;
-  if (f && !(f.max_speed >= 1 && f.max_speed <= 1.5)) add(e, "fitting.max_speed", "Max speed must be between 1.0 and 1.5");
+  if (f && !(f.max_speed >= 1 && f.max_speed <= 1.5)) add(e, "fitting.max_speed", translate("presets.validation.maxSpeed"));
   const glossary = v.translation_profile?.glossary ?? {};
   const seen = new Set<string>();
   for (const [k, val] of Object.entries(glossary)) {
     const key = k.trim();
-    if (!key) add(e, "translation_profile.glossary", "Glossary terms cannot be empty");
-    else if (seen.has(key)) add(e, "translation_profile.glossary", `Duplicate term: ${key}`);
+    if (!key) add(e, "translation_profile.glossary", translate("presets.validation.glossaryEmpty"));
+    else if (seen.has(key)) add(e, "translation_profile.glossary", translate("presets.validation.glossaryDuplicate", { term: key }));
     seen.add(key);
-    if (!val.trim()) add(e, "translation_profile.glossary", `Enter a Vietnamese term for ${key || "the empty term"}`);
+    if (!val.trim()) add(e, "translation_profile.glossary", key ? translate("presets.validation.glossaryValue", { term: key }) : translate("presets.validation.glossaryValueEmptyTerm"));
   }
   const spec = v.render_spec_defaults;
-  (spec?.masks ?? []).forEach((m, i) => { if (!isValidNormRect(m.rect)) add(e, `render_spec_defaults.masks.${i}.rect`, "The mask must lie inside the frame"); });
+  (spec?.masks ?? []).forEach((m, i) => { if (!isValidNormRect(m.rect)) add(e, `render_spec_defaults.masks.${i}.rect`, translate("presets.validation.maskRect")); });
   (spec?.watermarks ?? []).forEach((w, i) => {
-    if (!isValidNormRect(w.rect)) add(e, `render_spec_defaults.watermarks.${i}.rect`, "The watermark must lie inside the frame");
-    if (w.kind === "image" && !w.image_artifact_id) add(e, `render_spec_defaults.watermarks.${i}.image_artifact_id`, "Upload an image for this watermark");
-    if (w.kind === "text" && !w.text?.trim()) add(e, `render_spec_defaults.watermarks.${i}.text`, "Enter the watermark text");
-    if (!(w.opacity >= 0 && w.opacity <= 1)) add(e, `render_spec_defaults.watermarks.${i}.opacity`, "Opacity must be between 0 and 1");
+    if (!isValidNormRect(w.rect)) add(e, `render_spec_defaults.watermarks.${i}.rect`, translate("presets.validation.watermarkRect"));
+    if (w.kind === "image" && !w.image_artifact_id) add(e, `render_spec_defaults.watermarks.${i}.image_artifact_id`, translate("presets.validation.watermarkImage"));
+    if (w.kind === "text" && !w.text?.trim()) add(e, `render_spec_defaults.watermarks.${i}.text`, translate("presets.validation.watermarkText"));
+    if (!(w.opacity >= 0 && w.opacity <= 1)) add(e, `render_spec_defaults.watermarks.${i}.opacity`, translate("presets.validation.opacity"));
   });
   const audio = spec?.audio;
   if (audio) {
-    if (!(audio.original_volume >= 0 && audio.original_volume <= 2)) add(e, "render_spec_defaults.audio.original_volume", "Volume must be between 0% and 200%");
-    if (!(audio.voice_volume >= 0 && audio.voice_volume <= 2)) add(e, "render_spec_defaults.audio.voice_volume", "Volume must be between 0% and 200%");
+    if (!(audio.original_volume >= 0 && audio.original_volume <= 2)) add(e, "render_spec_defaults.audio.original_volume", translate("presets.validation.volume"));
+    if (!(audio.voice_volume >= 0 && audio.voice_volume <= 2)) add(e, "render_spec_defaults.audio.voice_volume", translate("presets.validation.volume"));
   }
   return e;
 }
@@ -104,11 +105,11 @@ export const MAX_WATERMARK_BYTES = 20 * 1024 * 1024;
 /** Early client feedback only; the server stays authoritative. */
 export function validateAssetFile(kind: "watermark" | "font", f: File): string | null {
   if (kind === "watermark") {
-    if (!WATERMARK_TYPES.includes(f.type)) return "Use a PNG, JPEG or WebP image";
-    if (f.size > MAX_WATERMARK_BYTES) return "Images must be 20 MB or smaller";
+    if (!WATERMARK_TYPES.includes(f.type)) return translate("presets.validation.imageType");
+    if (f.size > MAX_WATERMARK_BYTES) return translate("presets.validation.imageSize");
     return null;
   }
-  return /\.(ttf|otf|ttc)$/i.test(f.name) ? null : "Use a TTF, OTF or TTC font file";
+  return /\.(ttf|otf|ttc)$/i.test(f.name) ? null : translate("presets.validation.fontType");
 }
 /** Strips "body." and "body.value." prefixes so server keys match form paths. */
 export function serverFieldErrors(fe: Record<string, string[]>): Record<string, string[]> {
@@ -127,8 +128,8 @@ export const MAX_REFERENCE_TRANSCRIPT = 500;
 /** Client-side checks before upload; the engine still validates 3–15 s and the transcript. */
 export function referenceDraftProblem(d: ReferenceDraft): string | null {
   const text = d.transcript.trim();
-  if (!text || text.length > MAX_REFERENCE_TRANSCRIPT) return `Enter the exact transcript (1–${MAX_REFERENCE_TRANSCRIPT} characters) heard in the reference audio`;
-  if (!d.file) return "Choose a reference audio file (3–15 seconds)";
+  if (!text || text.length > MAX_REFERENCE_TRANSCRIPT) return translate("presets.validation.transcript", { max: MAX_REFERENCE_TRANSCRIPT });
+  if (!d.file) return translate("presets.validation.referenceFile");
   return null;
 }
 // FileReader rather than Blob.arrayBuffer(): available in every WebView and in the test DOM.
@@ -142,11 +143,11 @@ function readBytes(f: Blob): Promise<ArrayBuffer> {
 }
 /** Reads a UTF-8 .txt transcript and keeps the first 500 characters for the reference field. */
 export async function readTranscriptFile(f: File): Promise<{ text: string } | { error: string }> {
-  if (!/\.txt$/i.test(f.name) && f.type !== "text/plain") return { error: "Choose a plain-text .txt file" };
+  if (!/\.txt$/i.test(f.name) && f.type !== "text/plain") return { error: translate("presets.validation.txtType") };
   let raw: string;
   try { raw = new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(f)); }
-  catch { return { error: "The transcript file must be UTF-8 text" }; }
+  catch { return { error: translate("presets.validation.txtEncoding") }; }
   const text = raw.replace(/^\uFEFF/, "").trim();
-  if (!text) return { error: "The transcript file is empty" };
+  if (!text) return { error: translate("presets.validation.txtEmpty") };
   return { text: text.slice(0, MAX_REFERENCE_TRANSCRIPT) };
 }
