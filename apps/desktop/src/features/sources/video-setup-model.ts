@@ -33,6 +33,9 @@ export interface SetupDraft {
 
 export const OCR_MODES: ReadonlySet<ExtractionMode> = new Set(["ocr", "hybrid"]);
 
+/** Voice providers that clone a reference clip; they follow the per-video engine instead of a provider select. */
+export const CLONE_PROVIDERS = ["vizip", "f5", "vieneu"];
+
 export function newId(): string {
   return crypto.randomUUID();
 }

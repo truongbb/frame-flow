@@ -9,10 +9,7 @@ import frameflow from "./eslint/frameflow-ui.js";
 // commit that translates it; P4 empties the list.
 export const LEGACY_UNTRANSLATED = [
   "src/app/SidecarGate.tsx",
-  "src/features/ai/AIRunChanges.tsx",
-  "src/features/ai/AIRunPanel.tsx",
   "src/features/ai/ApprovalPage.tsx",
-  "src/features/ai/ReviewGuidance.tsx",
   "src/features/diagnostics/DiagnosticsPage.tsx",
   "src/features/diagnostics/ModelsDirSetting.tsx",
   "src/features/editor/ApproximationNotice.tsx",
@@ -40,7 +37,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/settings/SourceCredentialsSection.tsx",
   "src/features/settings/ToolsSection.tsx",
   "src/features/settings/WorkflowSection.tsx",
-  "src/features/sources/AIChosenSettings.tsx",
   "src/features/sources/BatchIntakePage.tsx",
   "src/features/sources/BatchSources.tsx",
   "src/features/sources/ExtractionSetupPage.tsx",
@@ -51,7 +47,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/sources/SourceLogsPage.tsx",
   "src/features/sources/VideoSetupPage.tsx",
   "src/features/sources/VoiceEngineField.tsx",
-  "src/features/sources/WorkflowModePicker.tsx",
   "src/lib/ui/ErrorBanner.tsx",
   "src/lib/ui/Modal.tsx",
   "src/lib/ui/Pagination.tsx",

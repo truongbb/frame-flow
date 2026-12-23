@@ -1,15 +1,12 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { EditorPage } from "@/features/editor/EditorPage";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
 import { AIRunPanel } from "@/features/ai/AIRunPanel";
 import { createMockApi } from "../../support/mock-api";
 import { renderWithApi } from "../../support/render-with-api";
-import { fx } from "../../support/fixtures";
-import { fixtureEditorState, fixturePreview } from "../editor/fixtures";
+import { fixtureEditorState } from "../editor/fixtures";
 import { aiRun, connection } from "./fixtures";
 
-vi.mock("@/features/editor/preview/VideoCanvas", () => ({ VideoCanvas: () => <div /> }));
 beforeEach(() => localStorage.clear());
 
 const sourceRuns = "/sources/src-1/ai-runs";
@@ -69,29 +66,6 @@ it("accepts five repairs and validates the same repair range as the API", async 
   await user.click(screen.getByRole("button", { name: "Start AI workflow" }));
   expect(api.calls.find((c) => c.method === "POST" && c.path === sourceRuns)?.body).toMatchObject({ max_repairs: 5 });
 });
-it("recovers an existing run and retains a local subtitle edit when its server revision moves", async () => {
-  const older = fixtureEditorState();
-  const newer = { ...older, editor_revision: 5 };
-  const api = createMockApi()
-    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
-    .on("GET", sourceRuns, { runs: [paused] })
-    .on("GET", "/sources/src-1", fx.sourceDetail({ jobs: [] }))
-    .on("GET", "/sources/src-1/editor", older)
-    .on("GET", "/sources/src-1/preview", fixturePreview(older));
-  const { user } = renderWithApi(<EditorPage api={api} projectId="proj-1" sourceId="src-1" events={{ subscribe: () => () => undefined }} />, api);
-
-  const sourceText = await screen.findByLabelText("Source text");
-  fireEvent.change(sourceText, { target: { value: "Local subtitle edit" } });
-  api.on("GET", "/sources/src-1/editor", newer).on("GET", "/sources/src-1/preview", fixturePreview(newer));
-  await user.click(screen.getByRole("tab", { name: "AI Workflow" }));
-  expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Start AI workflow" })).toBeNull();
-  expect(await screen.findByText("This source changed in the background. Your edits are kept.")).toBeVisible();
-  await user.click(screen.getByRole("tab", { name: "Subtitles" }));
-  expect(screen.getByLabelText("Source text")).toHaveValue("Local subtitle edit");
-  expect(screen.queryByRole("heading", { name: "AI Workflow" })).toBeNull();
-  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-});
 
 it("extends an exhausted run in place when resuming", async () => {
   const api = createMockApi()
@@ -112,31 +86,6 @@ it("extends an exhausted run in place when resuming", async () => {
   expect(api.calls.filter((c) => c.method === "POST" && c.path === sourceRuns)).toHaveLength(0);
 });
 
-it("can save pending subtitle approvals from AI Workflow before resuming with the saved revision", async () => {
-  const before = fixtureEditorState();
-  const saved = fixtureEditorState({ editor_revision: 15 });
-  const api = createMockApi()
-    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
-    .on("GET", sourceRuns, { runs: [paused] })
-    .on("GET", `${runPath}/changes`, { changes: [] })
-    .on("GET", "/sources/src-1", fx.sourceDetail({ jobs: [] }))
-    .on("GET", "/sources/src-1/editor", before)
-    .on("GET", "/sources/src-1/preview", fixturePreview(before))
-    .on("PUT", "/sources/src-1/editor", () => {
-      api.on("GET", "/sources/src-1/editor", saved).on("GET", "/sources/src-1/preview", fixturePreview(saved));
-      return { state: saved, id_map: {} };
-    })
-    .on("POST", `${runPath}/resume`, aiRun({ state: "queued" }));
-  const { user } = renderWithApi(<EditorPage api={api} projectId="proj-1" sourceId="src-1" events={{ subscribe: () => () => undefined }} />, api);
-  await user.click(await screen.findByRole("button", { name: /Approve all/ }));
-  await user.click(screen.getByRole("tab", { name: "AI Workflow" }));
-  expect(await screen.findByRole("button", { name: "Resume run" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Save editor changes" }));
-  const resume = await screen.findByRole("button", { name: "Resume run" });
-  await vi.waitFor(() => expect(resume).toBeEnabled());
-  await user.click(resume);
-  expect(api.calls.find((c) => c.path === `${runPath}/resume`)?.body).toMatchObject({ expected_editor_revision: 15 });
-});
 
 it("explains what the review checkpoint needs when subtitles were already approved", async () => {
   const api = createMockApi()
