@@ -1,5 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
+import { LoadingState } from "@/components/app/LoadingState";
+import { PageHeader } from "@/components/app/PageHeader";
+import { Section } from "@/components/app/Section";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Icons, type LucideIcon } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { useLocale, useT, type T } from "@/i18n";
 import { useApi } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { RenderReadyResponse } from "@/lib/api/types";
@@ -7,29 +14,46 @@ import { toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { fromEnvelope, type BatchRouteState } from "@/features/sources/batch-route-state";
-import { intakeOutcomeLabel } from "@/features/sources/intake-rows";
+import { intakeOutcomeDetail, intakeOutcomeLabel } from "@/features/sources/intake-rows";
 import { startReady } from "@/features/sources/api";
 import { renderReady, startBatch } from "./api";
 import { attentionLabel } from "./states";
 import { useBatch, useSync, useSyncStatus } from "./sync-context";
 import { BatchSources } from "@/features/sources/BatchSources";
-import { Icon, type IconName } from "@/lib/ui/Icon";
-import { batchStatusLabel, batchStatusTone, type Tone } from "./status-tones";
+import { batchStatusLabel, batchStatusTone } from "./status-tones";
 import { PipelineStartDialog, type PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
 import { paths } from "@/app/paths";
 
-function StatTile({ icon, tone, value, label }: { icon: IconName; tone: Tone; value: number; label: string }) {
-  return <div className="stat-tile"><span className={`stat-icon tone-${tone}`} aria-hidden="true"><Icon name={icon} size={18} /></span>
-    <span className="stat-copy"><strong>{value}</strong><span>{label}</span></span></div>;
+const STAT_TONES = {
+  accent: "bg-accent-tint text-accent-strong",
+  info: "bg-info-bg text-info",
+  ok: "bg-ok-bg text-ok",
+  danger: "bg-danger-bg text-danger",
+} as const;
+
+function StatTile({ icon: Icon, tone, value, label }: { icon: LucideIcon; tone: keyof typeof STAT_TONES; value: string; label: string }) {
+  return <div role="group" aria-label={label} className="flex items-center gap-3 rounded-lg border border-border bg-surface p-4">
+    <span aria-hidden="true" className={`flex size-9 shrink-0 items-center justify-center rounded-md ${STAT_TONES[tone]}`}><Icon className="size-4" /></span>
+    <span className="flex min-w-0 flex-col">
+      <strong className="text-xl font-semibold text-text-strong tabular-nums">{value}</strong>
+      <span className="truncate text-sm text-muted">{label}</span>
+    </span>
+  </div>;
 }
 
 type Result = RenderReadyResponse["results"][number];
 
-function resultText(r: Result): string {
-  if (r.error_code === "DEPENDENCIES_STALE") return `Not rendered: dependencies changed — open in editor (${r.affected_ids.length} ${r.affected_ids.length === 1 ? "item" : "items"})`;
-  if (r.error_code) return `Not rendered: ${attentionLabel(r.error_code)}`;
-  return r.job_id ? "Rendering" : "Not rendered";
+function resultText(t: T, r: Result): string {
+  if (r.error_code === "DEPENDENCIES_STALE") return t.plural("batch.review.staleItems", r.affected_ids.length);
+  if (r.error_code) return t("batch.review.notRendered", { reason: attentionLabel(r.error_code) });
+  return r.job_id ? t("batch.review.rendering") : t("batch.review.notRenderedPlain");
+}
+
+function skippedReason(t: T, reason: string): string {
+  if (reason === "failed_import") return t("batch.review.skippedFailedImport");
+  if (reason === "already_running") return t("batch.review.skippedAlreadyRunning");
+  return reason;
 }
 
 export function BatchReviewPage() {
@@ -38,6 +62,9 @@ export function BatchReviewPage() {
 }
 
 function BatchReviewContent() {
+  const t = useT();
+  const { locale } = useLocale();
+  const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const navigate = useNavigate();
   const { batchId = "" } = useParams();
   const project = useCurrentProject();
@@ -55,7 +82,8 @@ function BatchReviewContent() {
   const view = entry?.view;
   const readyCount = useMemo(() => view?.sources.filter((s) => s.review.state === "ready").length ?? 0, [view]);
   const startableCount = useMemo(() => view?.sources.filter((s) => s.setup_status === "ready_to_start").length ?? 0, [view]);
-  const [startNotice, setStartNotice] = useState<string | null>(null);
+  // Counts, not text, so a locale switch re-translates the notice.
+  const [startNotice, setStartNotice] = useState<{ started: number; failed: number } | null>(null);
 
   async function startAllReady(until: PipelineUntil) {
     if (inFlight.current || startableCount === 0) return;
@@ -65,7 +93,7 @@ function BatchReviewContent() {
       setStartDialog(false);
       const started = response.results.filter((r) => r.started).length;
       const failed = response.results.filter((r) => r.error_code).length;
-      setStartNotice(`Started ${started} video${started === 1 ? "" : "s"}${failed ? `; ${failed} could not start (open Set up)` : ""}.`);
+      setStartNotice({ started, failed });
       await engine.refetchBatch(batchId).catch(() => undefined);
     } catch (e) { setError(toApiError(e)); }
     finally { inFlight.current = false; setBusy(false); }
@@ -97,43 +125,75 @@ function BatchReviewContent() {
   const importIssues = (routeState.intakeItems ?? []).filter((i) => i.outcome !== "created");
   const skipped = routeState.startResult?.skipped ?? [];
   const b = view?.batch;
-  return <>
+  const batchName = b?.name || t("batch.review.fallbackName");
+  const noticeText = startNotice && (startNotice.failed
+    ? t.plural("batch.review.startedWithFailures", startNotice.started, { count: startNotice.started, failed: number.format(startNotice.failed) })
+    : t.plural("batch.review.started", startNotice.started, { count: startNotice.started }));
+  return <div className="flex flex-col gap-6">
     {startDialog && <PipelineStartDialog pending={busy} onClose={() => setStartDialog(false)} onStart={(until) => void startAllReady(until)} />}
-    <div className="page-heading">
-      <div><h1>{b?.name || "Batch"}</h1>
-        {b && <p className="batch-summary"><span className={`tone-pill tone-${batchStatusTone(b.status)}`}>{batchStatusLabel(b.status)}</span>{b.applied_preset?.name ? <span>Preset: {b.applied_preset.name}</span> : null}</p>}</div>
-      <div className="heading-actions">
-        {b && <DeleteWorkspaceButton kind="batch" id={batchId} projectId={project.id} name={b.name || "Batch"} onDeleted={() => navigate(paths.project(project.id))} />}
-        <button type="button" className="button secondary" disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>Start all ready ({startableCount})</button>
-        <button type="button" className="button primary" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>Render all ready ({readyCount})</button>
-      </div>
+    <div className="flex flex-col gap-2">
+      <PageHeader
+        title={batchName}
+        actions={<>
+          {b && <DeleteWorkspaceButton kind="batch" id={batchId} projectId={project.id} name={batchName} onDeleted={() => navigate(paths.project(project.id))} />}
+          <Button type="button" variant="outline" disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>
+            <Icons.start aria-hidden="true" />{t("batch.review.startAll", { count: number.format(startableCount) })}
+          </Button>
+          <Button type="button" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>
+            <Icons.render aria-hidden="true" />{t("batch.review.renderAll", { count: number.format(readyCount) })}
+          </Button>
+        </>}
+      />
+      {/* PageHeader's description is text only, so the status badge and preset sit in their own line under it. */}
+      {b && <div className="flex flex-wrap items-center gap-2 text-base text-muted">
+        <StatusBadge tone={batchStatusTone(b.status)}>{batchStatusLabel(b.status)}</StatusBadge>
+        {b.applied_preset?.name ? <span>{t("batch.review.preset", { name: b.applied_preset.name })}</span> : null}
+      </div>}
     </div>
-    {startNotice && <p className="render-result" role="status">{startNotice}</p>}
-    <ErrorBanner error={startError} >{startError && <button type="button" className="button secondary small" disabled={busy} onClick={() => void retryStart()}>Retry start</button>}</ErrorBanner>
+    {startNotice && <p role="status" className={`rounded-lg border px-4 py-3 text-base text-text ${startNotice.failed ? "border-warn-border bg-warn-bg" : "border-ok-border bg-ok-bg"}`}>{noticeText}</p>}
+    <ErrorBanner error={startError}>
+      {startError && <div><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void retryStart()}>
+        <Icons.retry aria-hidden="true" />{t("batch.review.retryStart")}
+      </Button></div>}
+    </ErrorBanner>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {status === "error" && engine.error && <ErrorBanner error={"status" in engine.error ? engine.error : toApiError(new Error(engine.error.message))} />}
-    {(importIssues.length > 0 || skipped.length > 0) && <section className="panel" aria-labelledby="import-title"><h2 id="import-title" className="section-heading">Import results</h2>
-      <ul className="plain-list">
-        {importIssues.map((i) => <li key={`i${i.index}`}>Row {i.index + 1}: {intakeOutcomeLabel(i)}</li>)}
-        {skipped.map((s) => <li key={`s${s.source_id}`}>Not started ({s.source_id}): {s.reason === "failed_import" ? "import failed" : s.reason === "already_running" ? "already running" : s.reason}</li>)}
-      </ul></section>}
-    {!view && <div className="empty-state" role="status"><span className="loading-indicator" /><h3>Loading batch…</h3></div>}
+    {(importIssues.length > 0 || skipped.length > 0) && <Section icon={Icons.info} title={t("batch.review.importResults")}>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-base">
+        {importIssues.map((i) => {
+          const detail = intakeOutcomeDetail(i);
+          return <li key={`i${i.index}`} className="flex flex-col">
+            <span>{t("batch.review.importRow", { row: i.index + 1, outcome: intakeOutcomeLabel(i) })}</span>
+            {detail && <span className="text-xs break-words text-muted">{detail}</span>}
+          </li>;
+        })}
+        {skipped.map((s) => <li key={`s${s.source_id}`}>{t("batch.review.notStarted", { id: s.source_id, reason: skippedReason(t, s.reason) })}</li>)}
+      </ul>
+    </Section>}
+    {!view && <LoadingState label={t("batch.review.loading")} />}
     {view && <>
-      <section className="stat-grid" aria-label="Batch summary">
-        <StatTile icon="film" tone="accent" value={view.sources.length} label="Videos" />
-        <StatTile icon="clock" tone="info" value={view.sources.filter((s) => s.setup_status === "processing" || s.setup_status === "downloading").length} label="Processing" />
-        <StatTile icon="play" tone="ok" value={readyCount} label="Ready to render" />
-        <StatTile icon="alert" tone="danger" value={view.sources.filter((s) => s.setup_status === "failed").length} label="Need retry" />
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label={t("batch.review.summary")}>
+        <StatTile icon={Icons.video} tone="accent" value={number.format(view.sources.length)} label={t("batch.review.statVideos")} />
+        <StatTile icon={Icons.duration} tone="info" value={number.format(view.sources.filter((s) => s.setup_status === "processing" || s.setup_status === "downloading").length)} label={t("batch.review.statProcessing")} />
+        <StatTile icon={Icons.start} tone="ok" value={number.format(readyCount)} label={t("batch.review.statReady")} />
+        <StatTile icon={Icons.warning} tone="danger" value={number.format(view.sources.filter((s) => s.setup_status === "failed").length)} label={t("batch.review.statRetry")} />
       </section>
-      {b && <section className="batch-progress" aria-label="Batch progress">
-        <div className="batch-progress-head"><span>Pipeline outcomes</span><span><strong>{b.completed_count}</strong> completed · <strong>{b.failed_count}</strong> failed · {b.input_count} total</span></div>
-        <div className="progress-track" role="progressbar" aria-label="Batch completion" aria-valuemin={0} aria-valuemax={Math.max(b.input_count, 1)} aria-valuenow={b.completed_count + b.failed_count}>
-          <span className="done" style={{ width: `${(b.completed_count / Math.max(b.input_count, 1)) * 100}%` }} />
-          <span className="failed" style={{ width: `${(b.failed_count / Math.max(b.input_count, 1)) * 100}%` }} />
+      {b && <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4" aria-label={t("batch.review.progress")}>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-base">
+          <span className="font-medium text-text-strong">{t("batch.review.pipelineOutcomes")}</span>
+          <span className="text-muted tabular-nums">{t("batch.review.outcomes", { completed: number.format(b.completed_count), failed: number.format(b.failed_count), total: number.format(b.input_count) })}</span>
+        </div>
+        <div className="flex h-2 overflow-hidden rounded-sm bg-surface-3" role="progressbar" aria-label={t("batch.review.completion")} aria-valuemin={0} aria-valuemax={Math.max(b.input_count, 1)} aria-valuenow={b.completed_count + b.failed_count}>
+          <span className="h-full bg-ok" style={{ width: `${(b.completed_count / Math.max(b.input_count, 1)) * 100}%` }} />
+          <span className="h-full bg-danger" style={{ width: `${(b.failed_count / Math.max(b.input_count, 1)) * 100}%` }} />
         </div>
       </section>}
-      {Object.entries(results).map(([id, r]) => <p key={id} role="status" className={r.error_code ? "field-error" : "ok-text"}>{view.sources.find((s) => s.source.id === id)?.source.title ?? "Video"}: {resultText(r)}</p>)}
+      {Object.keys(results).length > 0 && <div className="flex flex-col gap-1">
+        {Object.entries(results).map(([id, r]) => <p key={id} role="status" className={r.error_code ? "text-base text-danger" : "text-base text-ok"}>
+          {t("batch.review.result", { title: view.sources.find((s) => s.source.id === id)?.source.title ?? t("batch.review.resultFallbackTitle"), result: resultText(t, r) })}
+        </p>)}
+      </div>}
       <BatchSources key={`${project.id}:${batchId}`} projectId={project.id} batchId={batchId} />
     </>}
-  </>;
+  </div>;
 }

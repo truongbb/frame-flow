@@ -9,6 +9,7 @@ import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import type { BatchView } from "@/lib/api/types";
+import { translateIn } from "@/i18n";
 
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
 const ROUTE = "/projects/p1/batches/b1";
@@ -24,6 +25,11 @@ function mixed(): BatchView {
 }
 const baseApi = (view: BatchView = mixed()): MockApi => createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/batches/b1", view)
   .on("GET", "/projects/p1/sources?offset=0&limit=24&batch_id=b1", { items: view.sources.map((item) => fx.sourceSummary({ source: item.source, review: item.review, setup_status: item.setup_status })), total: view.sources.length, next_cursor: null });
+const readyToStart = (): BatchView => fx.batchView({ batch: { revision: 1, status: "needs_review" }, sources: [
+  fx.batchItem({ source: { id: "s1", title: "s1" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
+  fx.batchItem({ source: { id: "s2", title: "s2" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
+] });
+const started = (...ids: string[]) => ({ batch_id: "b1", results: ids.map((id) => ({ source_id: id, started: true, job_ids: [`j-${id}`], error_code: null, ai_run_id: null })) });
 describe("batch review", () => {
   it("keeps the batch visible and disables actions while the engine restarts", async () => {
     const sidecar = createFakeSidecar({ state: "ready", port: 5000 });
@@ -45,7 +51,7 @@ describe("batch review", () => {
     expect(screen.getByRole("region", { name: "Batch progress" })).toBeVisible();
     expect(screen.getByText("Preset: Douyin 9:16")).toBeVisible();
     expect(screen.getByRole("region", { name: "Batch progress" })).toHaveTextContent("1 completed · 1 failed · 5 total");
-    expect(screen.getByRole("region", { name: "Batch summary" }).querySelectorAll(".stat-tile")).toHaveLength(4);
+    expect(within(screen.getByRole("region", { name: "Batch summary" })).getAllByRole("group")).toHaveLength(4);
   });
   it("updates readiness when the last job completes after the initial GET", async () => {
     const first = fx.batchView({ batch: { revision: 1, status: "running" }, sources: [item("s1", { state: "processing", job_id: "j1", job_kind: "preview_render", job_state: "running", job_revision: 2 })] });
@@ -113,5 +119,42 @@ describe("batch review", () => {
     expect(api.calls.filter((c) => c.path === "/batches/b1/start")).toHaveLength(2);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retry start" })).toBeNull());
     expect(api.calls.filter((c) => c.path === "/batches/b1").length).toBeGreaterThan(fetchesBefore);
+  });
+  it("shows an import rejection's translated reason with the engine's specific cause as detail", async () => {
+    const api = baseApi().on("POST", "/batches/b1/start", { batch_id: "b1", batch_revision: 2, status: "running", started: [], skipped: [] })
+      .on("POST", "/projects/p1/batches", { batch: fx.batchView().batch, items: [fx.intakeItem({ index: 0 }),
+        fx.intakeItem({ index: 1, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "douyin sources are disabled" })] })
+      .on("GET", "/presets", []);
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await user.type(await screen.findByLabelText("Paste links"), "https://www.bilibili.com/video/BV1x\nhttps://www.douyin.com/video/7300000000000000000");
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    const results = await screen.findByRole("region", { name: "Import results" });
+    expect(within(results).getByText("Row 2: That link or file is not a valid video source.")).toBeVisible();
+    expect(within(results).getByText("douyin sources are disabled")).toBeVisible();
+  });
+  it.each([
+    { name: "one result", response: started("s1"), notice: "Started 1 video." },
+    { name: "two results", response: started("s1", "s2"), notice: "Started 2 videos." },
+    {
+      name: "one started, one failed",
+      response: { batch_id: "b1", results: [...started("s1").results, { source_id: "s2", started: false, job_ids: [], error_code: "SETUP_INCOMPLETE", ai_run_id: null }] },
+      notice: "Started 1 video; 1 could not start (open Set up).",
+    },
+  ])("reports started counts with plural forms ($name)", async ({ response, notice }) => {
+    const api = baseApi(readyToStart()).on("POST", "/batches/b1/start-ready", response);
+    const { user } = renderApp({ route: ROUTE, api });
+    await user.click(await screen.findByRole("button", { name: "Start all ready (2)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
+    await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
+    await waitFor(() => expect(api.calls).toContainEqual(expect.objectContaining({ method: "POST", path: "/batches/b1/start-ready", body: { until: "translated" } })));
+    // findByText matches the element's whole text, so this is exact: no "1 videos", and the failure clause only in the third case.
+    expect(await screen.findByText(notice)).toHaveAttribute("role", "status");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  it("shows batch review in Vietnamese", async () => {
+    renderApp({ route: ROUTE, api: baseApi(), locale: "vi" });
+    expect(await screen.findByRole("region", { name: translateIn("vi", "batch.review.summary") })).toBeVisible();
+    expect(screen.getByRole("button", { name: translateIn("vi", "batch.review.renderAll", { count: 1 }) })).toBeVisible();
   });
 });
