@@ -37,16 +37,25 @@ export function Studio({ api, projectId, sourceId, events }: { api: ApiLike; pro
       void editor.getState().load();
       void studio.getState().load();
     }
+    // A state change of a job for this video can change the video: a run ended (VideoSetupPage.tsx:473-478) or an AI
+    // run just took it over (EditorPage.tsx:104-111). Progress ticks don't. A reload while load() runs would supersede
+    // load() and leave the studio loading for good (the store's detail epoch), so such a change waits for the load to
+    // finish and then re-reads the video once: load() may have read it before the change.
+    let missed = false;
     const off = events.subscribe((e) => {
       editor.getState().onJobEvent(e);
-      // A state change of a job for this video can change the video: a run ended (VideoSetupPage.tsx:473-478) or an AI
-      // run just took it over (EditorPage.tsx:104-111). Progress ticks don't. Before the first load is done, load()
-      // reads the fresh source itself; a reload then would supersede it and leave the studio loading for good.
-      if (e.source_video_id === sourceId && e.event_type === "state_changed" && studio.getState().status === "ready")
-        void studio.getState().reloadDetail();
+      if (e.source_video_id !== sourceId || e.event_type !== "state_changed") return;
+      if (studio.getState().status === "ready") void studio.getState().reloadDetail();
+      else missed = true;
+    });
+    const offStatus = studio.subscribe((s, prev) => {
+      if (!missed || s.status !== "ready" || prev.status === "ready") return;
+      missed = false;
+      void s.reloadDetail();
     });
     return () => {
       off();
+      offStatus();
       const timer = setTimeout(() => {
         if (pendingDispose.current?.timer === timer) pendingDispose.current = null;
         studio.getState().dispose();
@@ -91,7 +100,8 @@ function StudioScreen() {
   // While the AI holds the video, re-read it until the lock clears (EditorPage.tsx:92-96)…
   useEffect(() => {
     if (!locked) return;
-    const timer = setInterval(() => void studio.getState().reloadDetail(), 3000);
+    // Not while (re)loading: the reload would supersede load() and keep the studio loading.
+    const timer = setInterval(() => { if (studio.getState().status === "ready") void studio.getState().reloadDetail(); }, 3000);
     return () => clearInterval(timer);
   }, [locked, studio]);
   // …then reload the editor: AI spec changes keep the editor revision, so a stale draft would pass the save CAS (:97-103).

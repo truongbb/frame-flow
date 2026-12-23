@@ -79,7 +79,7 @@ export function TopBar() {
         <IconButton icon={Icons.redo} label="studio.topbar.redo" shortcut="Shift+Mod+Z"
           disabled={!canRedo} onClick={() => editor.getState().redo()} />
         <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
-          tooltip={blocker ? t(blocker) : undefined} onClick={() => void studio.getState().saveAll()} />
+          disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />
         {/* The ⋯ menu and the primary action arrive with the top-bar actions. */}
         <IconButton icon={Icons.more} label="studio.topbar.more" disabled />
         <div data-slot="primary-action" />

@@ -65,15 +65,22 @@ describe("studio shell", () => {
     await user.click(redo);
     expect(screen.getByLabelText("Translated text")).toHaveValue("Đổi");
   });
-  it("finishes loading when a job event for the video arrives while the video is still loading", async () => {
-    const api = studioApi();
+  it("finishes loading when a job event for the video arrives while the video is still loading, then re-reads it once", async () => {
+    // The first read is held back; any later read returns the video as the job left it.
+    const api = studioApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { id: "s1", title: "After the event" }, extraction_config: null }));
     const detail = api.defer("GET", "/sources/s1");
     const { events } = renderStudio({ api, panel: "subtitles" });
-    await waitFor(() => expect(api.calls.some((c) => c.method === "GET" && c.path === "/sources/s1")).toBe(true));
+    const reads = () => api.calls.filter((c) => c.method === "GET" && c.path === "/sources/s1").length;
+    await waitFor(() => expect(reads()).toBe(1));
     await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
     act(() => events.sockets[0].emit({ source_video_id: "s1", event_type: "state_changed", state: "running" }));
-    await act(async () => { detail.resolve(fx.sourceDetail({ source: { id: "s1" }, setup_status: "needs_setup", extraction_config: null })); });
+    act(() => events.sockets[0].emit({ source_video_id: "s1", event_type: "state_changed", state: "completed" }));
+    expect(reads()).toBe(1);
+    await act(async () => { detail.resolve(fx.sourceDetail({ source: { id: "s1", title: "Before the event" }, extraction_config: null })); });
     expect(await screen.findByRole("button", { name: "Subtitles" })).toHaveAttribute("aria-pressed", "true");
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(await crumbs.findByText("After the event")).toBeInTheDocument();
+    expect(reads()).toBe(2);
   });
   it("paths.source builds the studio URL", () => {
     expect(paths.source("p 1", "s/1")).toBe("/projects/p%201/sources/s%2F1");
