@@ -1,4 +1,5 @@
-import type { IconName } from "@/lib/ui/Icon";
+import type { IconName } from "@/components/app/icons";
+import { translate } from "@/i18n";
 import type { Tone } from "@/features/jobs/status-tones";
 import type { JobState, SourceSummaryModel } from "@/lib/api/types";
 
@@ -6,12 +7,12 @@ export type StageKey = "download" | "extract" | "translate" | "tts" | "render";
 export type StageState = "pending" | "running" | "done" | "review" | "failed" | "skipped";
 export interface Stage { key: StageKey; label: string; icon: IconName; state: StageState; detail: string }
 
-const STAGES: { key: StageKey; label: string; icon: IconName }[] = [
-  { key: "download", label: "Download", icon: "download" },
-  { key: "extract", label: "Subtitles", icon: "captions" },
-  { key: "translate", label: "Translation", icon: "translate" },
-  { key: "tts", label: "Voice", icon: "mic" },
-  { key: "render", label: "Render", icon: "render" },
+const STAGES: { key: StageKey; icon: IconName }[] = [
+  { key: "download", icon: "download" },
+  { key: "extract", icon: "subtitles" },
+  { key: "translate", icon: "translate" },
+  { key: "tts", icon: "voice" },
+  { key: "render", icon: "render" },
 ];
 /** Where each pipeline job kind sits on the card's stage strip. */
 const KIND_STAGE: Record<string, StageKey> = {
@@ -20,7 +21,8 @@ const KIND_STAGE: Record<string, StageKey> = {
 };
 const ORDER: StageKey[] = STAGES.map((s) => s.key);
 /** In the AI modes the last stage is the preview the AI stops at; final render is the user's decision. */
-const AI_LABEL: Partial<Record<StageKey, string>> = { render: "Preview" };
+const stageLabel = (key: StageKey, ai: boolean): string =>
+  ai && key === "render" ? translate("batch.stages.preview") : translate(`batch.stages.${key}`);
 const AI_ACTIVE = ["queued", "running", "waiting_job"];
 
 /** True for an AI-mode video that has an AI run in flight (`queued|running|waiting_job`). */
@@ -32,9 +34,6 @@ const followsAiRun = (summary: SourceSummaryModel): boolean =>
 
 export const STAGE_TONE: Record<StageState, Tone> = {
   pending: "neutral", running: "info", done: "ok", review: "warn", failed: "danger", skipped: "neutral",
-};
-const STATE_TEXT: Record<StageState, string> = {
-  pending: "Not started", running: "In progress", done: "Done", review: "Needs review", failed: "Failed", skipped: "Not needed",
 };
 
 function fromJob(state: JobState | null | undefined): StageState {
@@ -97,8 +96,8 @@ export function pipelineStages(summary: SourceSummaryModel, liveState?: JobState
     }
   }
   return STAGES.map((s) => {
-    const label = ai ? AI_LABEL[s.key] ?? s.label : s.label;
-    const text = states[s.key] === "running" && runDetail ? runDetail : STATE_TEXT[states[s.key]];
-    return { ...s, label, state: states[s.key], detail: `${label}: ${text}` };
+    const label = stageLabel(s.key, ai);
+    const text = states[s.key] === "running" && runDetail ? runDetail : translate(`batch.stages.state.${states[s.key]}`);
+    return { ...s, label, state: states[s.key], detail: translate("batch.stages.detail", { label, state: text }) };
   });
 }
