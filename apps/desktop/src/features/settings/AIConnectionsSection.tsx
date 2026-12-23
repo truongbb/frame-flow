@@ -1,14 +1,24 @@
 import { useId, useRef, useState, type FormEvent } from "react";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { Field } from "@/components/app/Field";
+import { FieldPair } from "@/components/app/FieldPair";
+import { IconButton } from "@/components/app/IconButton";
+import { Icons } from "@/components/app/icons";
+import { LoadingState } from "@/components/app/LoadingState";
+import { NativeSelect } from "@/components/app/NativeSelect";
+import { Section } from "@/components/app/Section";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useT, type MessageKey } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
-import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
 import {
   deleteAIConnection, listAIConnections, listAIModels, probeAIConnection, saveAIConnection, updateAICredential,
   type AICapability, type AIConnection, type AIConnectionInput, type AIModel, type AIProtocol,
 } from "@/features/ai/ai-api";
-import { Icon } from "@/lib/ui/Icon";
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_COMPAT_URL = `${GEMINI_URL}/openai`;
@@ -16,12 +26,22 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1";
 const INITIAL: AIConnectionInput = {
   label: "Gemini", provider: "gemini", protocol: "gemini_native", base_url: GEMINI_URL, model: "", timeout_s: 60,
 };
-const PROBE_LABEL: Record<AIConnection["probe_status"], string> = {
-  untested: "Untested", ok: "Probe passed", auth_failed: "Authentication failed",
-  rate_limited: "Rate limited", unreachable: "Endpoint unreachable", failed: "Probe failed",
+const PROBE_LABEL: Record<AIConnection["probe_status"], MessageKey> = {
+  untested: "settings.aiConnections.probe.untested", ok: "settings.aiConnections.probe.ok", auth_failed: "settings.aiConnections.probe.auth_failed",
+  rate_limited: "settings.aiConnections.probe.rate_limited", unreachable: "settings.aiConnections.probe.unreachable", failed: "settings.aiConnections.probe.failed",
 };
-const CAPABILITY_LABEL: Record<AICapability, string> = {
-  text: "Text", tools: "Tool calls", image: "Image input", audio: "Audio input", video: "Video input", continuation: "Tool result continuation", usage: "Usage reporting",
+const PROBE_TONE: Record<AIConnection["probe_status"], "neutral" | "ok" | "warn" | "danger"> = {
+  untested: "neutral", ok: "ok", auth_failed: "danger", rate_limited: "warn", unreachable: "danger", failed: "danger",
+};
+const CAPABILITY_LABEL: Record<AICapability, MessageKey> = {
+  text: "settings.aiConnections.capabilities.text", tools: "settings.aiConnections.capabilities.tools", image: "settings.aiConnections.capabilities.image",
+  audio: "settings.aiConnections.capabilities.audio", video: "settings.aiConnections.capabilities.video",
+  continuation: "settings.aiConnections.capabilities.continuation", usage: "settings.aiConnections.capabilities.usage",
+};
+const PROTOCOL_LABEL: Record<AIProtocol, MessageKey> = {
+  gemini_native: "settings.aiConnections.protocols.gemini_native",
+  openai_chat_completions: "settings.aiConnections.protocols.openai_chat_completions",
+  anthropic_messages: "settings.aiConnections.protocols.anthropic_messages",
 };
 
 function inputFrom(connection: AIConnection | null): AIConnectionInput {
@@ -36,6 +56,7 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
   onRemove(): void;
 }) {
   const api = useApi();
+  const t = useT();
   const id = useId();
   const keyInput = useRef<HTMLInputElement>(null);
   const initial = inputFrom(connection);
@@ -56,7 +77,7 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
     } catch (e) {
       if (credential) {
         const { status, code } = toApiError(e);
-        setError(new ApiError("The API key could not be updated. Refresh the connection and try again.", { status, code }));
+        setError(new ApiError(t("settings.aiConnections.key.failed"), { status, code }));
       } else {
         setError(toApiError(e));
       }
@@ -78,67 +99,68 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
     void run(async () => adopt(await saveAIConnection(api, body, connection)));
   }
 
-  return <div className={`provider-card${connection ? "" : " is-new"}`} role="group" aria-label={connection?.label ?? "New AI connection"}>
-    <div className="provider-card-head">
-      <div className="provider-title">
-        <strong>{connection?.label ?? "New AI connection"}</strong>
-        {connection && <>
-          <span className="chip">{PROBE_LABEL[connection.probe_status]}</span>
-          <span className={`chip ${connection.key_present ? "chip-ok" : "chip-warn"}`}>{connection.key_present ? "Key saved" : "No key"}</span>
-        </>}
+
+  const name = connection?.label ?? t("settings.aiConnections.newConnection");
+  return <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4" role="group" aria-label={name}>
+    <div className="flex flex-wrap items-center gap-2">
+      <strong className="text-md font-semibold text-text-strong">{name}</strong>
+      {connection && <>
+        <StatusBadge tone={PROBE_TONE[connection.probe_status]}>{t(PROBE_LABEL[connection.probe_status])}</StatusBadge>
+        <StatusBadge tone={connection.key_present ? "ok" : "warn"}>{t(connection.key_present ? "settings.aiConnections.keySaved" : "settings.aiConnections.noKey")}</StatusBadge>
+      </>}
+      <div className="ml-auto">
+        {connection
+          ? <IconButton icon={Icons.delete} label="settings.aiConnections.remove" size="sm" disabled={busy} onClick={() => setConfirm("connection")} />
+          : <IconButton icon={Icons.close} label="common.discard" size="sm" disabled={busy} onClick={onRemove} />}
       </div>
-      <button type="button" className="button secondary small provider-remove-button" disabled={busy} onClick={() => connection ? setConfirm("connection") : onRemove()}>
-        <Icon name="close" size={14} />{connection ? "Remove connection" : "Discard"}
-      </button>
     </div>
-    <form onSubmit={submit}>
-      <div className="field-grid">
-        <label className="field"><span className="form-label">Connection name</span>
-          <input className="form-input" required maxLength={120} value={draft.label} disabled={busy} onChange={(e) => patch({ label: e.target.value })} />
-        </label>
-        <label className="field"><span className="form-label">Protocol</span>
-          <select className="form-input" value={draft.protocol} disabled={busy} onChange={(e) => {
+    <form className="flex flex-col gap-4" onSubmit={submit}>
+      <FieldPair>
+        <Field label={t("settings.aiConnections.fields.name")} htmlFor={`${id}-name`}>
+          <Input id={`${id}-name`} required maxLength={120} value={draft.label} disabled={busy} onChange={(e) => patch({ label: e.target.value })} />
+        </Field>
+        <Field label={t("settings.aiConnections.fields.protocol")} htmlFor={`${id}-protocol`}>
+          <NativeSelect id={`${id}-protocol`} value={draft.protocol} disabled={busy} onChange={(e) => {
             const protocol = e.target.value as AIProtocol;
             const standardUrl = [GEMINI_URL, GEMINI_COMPAT_URL].includes(draft.base_url);
             patch({ protocol, base_url: standardUrl ? (protocol === "gemini_native" ? GEMINI_URL : protocol === "openai_chat_completions" ? GEMINI_COMPAT_URL : ANTHROPIC_URL) : draft.base_url });
             setModels(null);
           }}>
-            <option value="gemini_native">Gemini native</option>
-            <option value="openai_chat_completions">OpenAI-compatible Chat Completions</option>
-            <option value="anthropic_messages">Anthropic Messages (x-api-key)</option>
-          </select>
-        </label>
-        <div className="field"><label className="form-label" htmlFor={`${id}-url`}>Base URL</label>
-          <input id={`${id}-url`} className="form-input mono" type="url" required maxLength={2048} spellCheck={false} value={draft.base_url} disabled={busy}
-            aria-describedby={`${id}-url-help`} onChange={(e) => { patch({ base_url: e.target.value }); setModels(null); }} />
-          <span className="field-help" id={`${id}-url-help`}>Include the API version or gateway prefix. Enter the key separately.</span>
-        </div>
-        <label className="field"><span className="form-label">Model ID</span>
-          <input className="form-input mono" required maxLength={200} spellCheck={false} value={draft.model} disabled={busy} onChange={(e) => patch({ model: e.target.value })} />
-        </label>
-        <label className="field"><span className="form-label">Timeout (seconds)</span>
-          <input className="form-input" type="number" min={1} max={300} step="any" required value={draft.timeout_s || ""} disabled={busy}
+            {(Object.keys(PROTOCOL_LABEL) as AIProtocol[]).map((protocol) => <option key={protocol} value={protocol}>{t(PROTOCOL_LABEL[protocol])}</option>)}
+          </NativeSelect>
+        </Field>
+      </FieldPair>
+      <Field label={t("settings.aiConnections.fields.baseUrl")} htmlFor={`${id}-url`} help={t("settings.aiConnections.fields.baseUrlHelp")}>
+        <Input id={`${id}-url`} className="font-mono" type="url" required maxLength={2048} spellCheck={false} value={draft.base_url} disabled={busy}
+          aria-describedby={`${id}-url-help`} onChange={(e) => { patch({ base_url: e.target.value }); setModels(null); }} />
+      </Field>
+      <FieldPair>
+        <Field label={t("settings.aiConnections.fields.model")} htmlFor={`${id}-model`}>
+          <Input id={`${id}-model`} className="font-mono" required maxLength={200} spellCheck={false} value={draft.model} disabled={busy} onChange={(e) => patch({ model: e.target.value })} />
+        </Field>
+        <Field label={t("settings.aiConnections.fields.timeout")} htmlFor={`${id}-timeout`}>
+          <Input id={`${id}-timeout`} type="number" min={1} max={300} step="any" required value={draft.timeout_s || ""} disabled={busy}
             onChange={(e) => patch({ timeout_s: Number(e.target.value) })} />
-        </label>
-        {models && models.length > 0 && <label className="field"><span className="form-label">Discovered models</span>
-          <select className="form-input" value="" disabled={busy} onChange={(e) => patch({ model: e.target.value })}>
-            <option value="" disabled>Choose a model</option>
-            {models.map((model) => <option key={model.id} value={model.id}>{model.label} ({model.id})</option>)}
-          </select>
-        </label>}
-      </div>
+        </Field>
+      </FieldPair>
+      {models && models.length > 0 && <Field label={t("settings.aiConnections.fields.discovered")} htmlFor={`${id}-discovered`}>
+        <NativeSelect id={`${id}-discovered`} value="" disabled={busy} onChange={(e) => patch({ model: e.target.value })}>
+          <option value="" disabled>{t("settings.aiConnections.fields.chooseModel")}</option>
+          {models.map((model) => <option key={model.id} value={model.id}>{model.label} ({model.id})</option>)}
+        </NativeSelect>
+      </Field>}
       {connection?.key_present && (draft.base_url !== initial.base_url || draft.protocol !== initial.protocol) &&
-        <p className="field-help">If you change the endpoint or protocol, enter the API key again after saving.</p>}
-      <div className="section-actions">
-        <button type="submit" className="button primary small" disabled={busy || (!!connection && !dirty)}>{connection ? "Save connection" : "Create connection"}</button>
-        {dirty && connection && <button type="button" className="button secondary small" disabled={busy} onClick={() => {
+        <p className="text-sm text-muted">{t("settings.aiConnections.reenterKey")}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={busy || (!!connection && !dirty)}>{t(connection ? "settings.aiConnections.save" : "settings.aiConnections.create")}</Button>
+        {dirty && connection && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
           setDraft(initial); setModels(null); setError(null);
-        }}>Discard changes</button>}
+        }}>{t("settings.aiConnections.discardChanges")}</Button>}
       </div>
-      {connection?.probe_detail && <p className="field-error ai-probe-detail" role="alert">{connection.probe_detail}</p>}
+      {connection?.probe_detail && <p className="text-sm text-danger" role="alert">{connection.probe_detail}</p>}
     </form>
     {connection && <>
-      <form className="key-form" onSubmit={(e) => {
+      <form className="flex flex-col gap-3 border-t border-border pt-4" onSubmit={(e) => {
         e.preventDefault();
         const input = keyInput.current;
         if (!input || !input.value || dirty || busy) return;
@@ -146,40 +168,47 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
         input.value = "";
         void run(async () => adopt(await updateAICredential(api, connection, key)), true);
       }}>
-        <div className="field">
-          <label className="form-label" htmlFor={`${id}-key`}>API key</label>
-          <div className="inline-controls">
-            <input ref={keyInput} id={`${id}-key`} className="form-input" type="password" autoComplete="off" required spellCheck={false}
-              disabled={dirty || busy} placeholder={connection.key_present ? "Enter a new key to replace the stored one" : "Paste the API key"} />
-            <button type="submit" className="button primary small" disabled={dirty || busy}>Save key</button>
-            {connection.key_present && <button type="button" className="button secondary small" disabled={dirty || busy} onClick={() => setConfirm("key")}>Delete key</button>}
+        <Field label={t("settings.aiConnections.key.label")} htmlFor={`${id}-key`} help={t("settings.aiConnections.key.help")}>
+          <div className="flex items-center gap-2">
+            <Input ref={keyInput} id={`${id}-key`} type="password" autoComplete="off" required spellCheck={false} aria-describedby={`${id}-key-help`}
+              disabled={dirty || busy} placeholder={t(connection.key_present ? "settings.aiConnections.key.replacePlaceholder" : "settings.aiConnections.key.pastePlaceholder")} />
+            <Button type="submit" size="sm" disabled={dirty || busy}>{t("settings.aiConnections.key.save")}</Button>
+            {connection.key_present && <Button type="button" variant="outline" size="sm" disabled={dirty || busy} onClick={() => setConfirm("key")}>{t("settings.aiConnections.key.delete")}</Button>}
           </div>
-          <p className="field-help">Stored in the system keychain.</p>
-        </div>
+        </Field>
       </form>
-      <div className="section-actions">
-        <button type="button" className="button secondary small" disabled={dirty || busy} onClick={() =>
-          void run(async () => adopt(await probeAIConnection(api, connection.id)))
-        }>Check connection</button>
-        <button type="button" className="button secondary small" disabled={dirty || busy} onClick={() =>
-          void run(async () => setModels((await listAIModels(api, connection.id)).models))
-        }>List models</button>
-        {busy && <span role="status">Working…</span>}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={dirty || busy} onClick={() =>
+            void run(async () => adopt(await probeAIConnection(api, connection.id)))
+          }>{t("settings.aiConnections.check")}</Button>
+          <Button type="button" variant="outline" size="sm" disabled={dirty || busy} onClick={() =>
+            void run(async () => setModels((await listAIModels(api, connection.id)).models))
+          }>{t("settings.aiConnections.listModels")}</Button>
+          {busy && <span role="status" className="text-sm text-muted">{t("settings.aiConnections.working")}</span>}
+        </div>
+        <p className="text-sm text-muted">{t("settings.aiConnections.checkHelp")}</p>
+        {models?.length === 0 && <p role="status" className="text-base text-text">{t("settings.aiConnections.noModels")}</p>}
       </div>
-      <p className="field-help">Checking the connection sends up to six small test requests to the configured endpoint.</p>
-      {models?.length === 0 && <p role="status">The endpoint returned no models. You can enter a model ID manually.</p>}
-      <ul className="provider-meta" aria-label="Model capabilities">
-        {(Object.entries(CAPABILITY_LABEL) as [AICapability, string][]).map(([capability, label]) => {
+      <dl aria-label={t("settings.aiConnections.capabilitiesLabel")} className="grid grid-cols-2 gap-x-4 gap-y-2 text-base">
+        {(Object.entries(CAPABILITY_LABEL) as [AICapability, MessageKey][]).map(([capability, label]) => {
           const supported = connection.capabilities[capability];
-          return <li key={capability}>{label} · {supported === true ? "Supported" : supported === false ? "Unavailable" : "Unverified"}</li>;
+          return <div key={capability} className="flex items-center justify-between gap-2">
+            <dt className="text-text">{t(label)}</dt>
+            <dd>{supported === true
+              ? <StatusBadge tone="ok">{t("settings.aiConnections.capabilityState.supported")}</StatusBadge>
+              : supported === false
+                ? <StatusBadge tone="neutral">{t("settings.aiConnections.capabilityState.unavailable")}</StatusBadge>
+                : <StatusBadge tone="warn">{t("settings.aiConnections.capabilityState.unverified")}</StatusBadge>}</dd>
+          </div>;
         })}
-      </ul>
+      </dl>
     </>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
-    {connection && confirm && <ConfirmDialog
-      title={confirm === "key" ? "Delete API key" : "Remove AI connection"}
-      message={confirm === "key" ? `Delete the stored API key for ${connection.label}?` : `Remove ${connection.label} and its stored API key?`}
-      confirmLabel={confirm === "key" ? "Delete key" : "Remove connection"} pending={busy}
+    {connection && <ConfirmDialog open={confirm !== null}
+      title={t(confirm === "key" ? "settings.aiConnections.key.deleteTitle" : "settings.aiConnections.removeTitle")}
+      message={confirm === "key" ? t("settings.aiConnections.key.deleteMessage", { label: connection.label }) : t("settings.aiConnections.removeMessage", { label: connection.label })}
+      confirmLabel={t(confirm === "key" ? "settings.aiConnections.key.delete" : "settings.aiConnections.remove")} pending={busy}
       onCancel={() => setConfirm(null)} onConfirm={() => {
         if (confirm === "key") void run(async () => adopt(await updateAICredential(api, connection, null)), true);
         else void run(async () => { await deleteAIConnection(api, connection); onRemove(); });
@@ -190,6 +219,7 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
 
 export function AIConnectionsSection() {
   const api = useApi();
+  const t = useT();
   const generation = useGeneration();
   const connections = useResource(() => listAIConnections(api), [api, generation]);
   const [adding, setAdding] = useState(false);
@@ -198,20 +228,17 @@ export function AIConnectionsSection() {
     if (current.some((c) => c.id === saved.id)) return { connections: current.map((c) => c.id === saved.id ? saved : c) };
     return { connections: [...current, saved] };
   });
-  return <section className="settings-section" id="settings-ai-connections" aria-labelledby="settings-ai-connections-title">
-    <div className="settings-section-head"><div>
-      <h2 id="settings-ai-connections-title">AI Connections</h2>
-      <p className="muted">Configure Gemini for the AI Workflow tab in the editor. Select the protocol your endpoint supports.</p>
-    </div></div>
+  return <Section icon={Icons.ai} title={t("settings.aiConnections.title")}>
+    <p className="text-base text-muted">{t("settings.aiConnections.description")}</p>
     <ErrorBanner error={connections.error} onRetry={() => void connections.reload()} />
-    {connections.loading && <p role="status">Loading AI connections…</p>}
-    {connections.data && <div className="provider-list">
+    {connections.loading && <LoadingState label={t("settings.aiConnections.loading")} />}
+    {connections.data && <>
       {connections.data.connections.map((connection) => <ConnectionCard key={`${generation}:${connection.id}:${connection.revision}`}
         connection={connection} onSaved={adopt} onRemove={() => connections.setData((previous) => ({
           connections: (previous?.connections ?? []).filter((c) => c.id !== connection.id),
         }))} />)}
       {adding && <ConnectionCard key={generation} connection={null} onSaved={(saved) => { adopt(saved); setAdding(false); }} onRemove={() => setAdding(false)} />}
-      {!adding && <div className="section-actions"><button type="button" className="button secondary" onClick={() => setAdding(true)}>Add Gemini connection</button></div>}
-    </div>}
-  </section>;
+      {!adding && <div><Button type="button" variant="outline" onClick={() => setAdding(true)}><Icons.add aria-hidden="true" />{t("settings.aiConnections.add")}</Button></div>}
+    </>}
+  </Section>;
 }

@@ -19,13 +19,13 @@ it("refreshes engine readiness after visiting Models and keeps unsaved workflow 
     .on("GET", "/voice-engines", { engines: [eng("vizip", "not_installed"), eng("vieneu", "not_installed")] });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  await user.selectOptions(await screen.findByLabelText("Engine giọng"), "vieneu");
-  expect(screen.getByText("Chưa cài")).toBeVisible();
+  await user.selectOptions(await screen.findByLabelText("Voice engine"), "vieneu");
+  expect(screen.getByText("Not installed")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Models" }));
   api.on("GET", "/voice-engines", ENGINES);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  expect(await screen.findByText("Sẵn sàng")).toBeVisible();
-  expect(screen.getByLabelText("Engine giọng")).toHaveValue("vieneu");
+  expect(await screen.findByText("Ready")).toBeVisible();
+  expect(screen.getByLabelText("Voice engine")).toHaveValue("vieneu");
   expect(screen.getByRole("button", { name: "Save workflow" })).toBeEnabled();
 });
 
@@ -39,7 +39,7 @@ it("refetches engine status when retrying a failed workflow load", async () => {
   const retry = await screen.findByRole("button", { name: "Retry" });
   api.on("GET", "/settings/workflow", manual).on("GET", "/voice-engines", ENGINES);
   await user.click(retry);
-  expect(await screen.findByText("Sẵn sàng")).toBeVisible();
+  expect(await screen.findByText("Ready")).toBeVisible();
   await waitFor(() => expect(api.calls.filter((c) => c.method === "GET" && c.path === "/voice-engines")).toHaveLength(2));
 });
 
@@ -52,7 +52,7 @@ it("requires an AI connection for AI modes and saves the workflow settings", asy
     .on("PUT", "/settings/workflow", saved);
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const group = await screen.findByRole("radiogroup", { name: "Chế độ mặc định" });
+  const group = await screen.findByRole("radiogroup", { name: "Default mode" });
   expect(group).toBeVisible();
   expect(screen.getByRole("radio", { name: /Manual/ })).toBeChecked();
   await user.click(screen.getByRole("radio", { name: /AI auto/ }));
@@ -60,8 +60,8 @@ it("requires an AI connection for AI modes and saves the workflow settings", asy
   expect(save).toBeDisabled();
   await user.selectOptions(await screen.findByLabelText("AI connection"), "c1");
   expect(save).toBeEnabled();
-  expect(screen.getByLabelText("Lượt tối đa")).toHaveValue(40);
-  expect(screen.getByLabelText("Repair tối đa")).toHaveValue(5);
+  expect(screen.getByLabelText("Max turns")).toHaveValue(40);
+  expect(screen.getByLabelText("Max repairs")).toHaveValue(5);
   await user.click(save);
   expect(api.calls.find((c) => c.method === "PUT" && c.path === "/settings/workflow")?.body).toEqual(saved);
 });
@@ -88,7 +88,7 @@ it("saves manual mode without a connection and disables Save for out-of-range li
     .on("PUT", "/settings/workflow", manual);
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const turns = await screen.findByLabelText("Lượt tối đa");
+  const turns = await screen.findByLabelText("Max turns");
   const save = screen.getByRole("button", { name: "Save workflow" });
   expect(save).toBeDisabled();
   await user.clear(turns);
@@ -109,17 +109,21 @@ it("puts the mode cards above one row of label → input fields with the help te
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
   const select = await screen.findByLabelText("AI connection");
-  const row = select.closest(".workflow-limits")!;
-  expect(row).not.toBeNull();
-  expect(screen.getByRole("radiogroup", { name: "Chế độ mặc định" }).closest(".workflow-limits")).toBeNull();
-  const fields = [select, screen.getByLabelText("Lượt tối đa"), screen.getByLabelText("Repair tối đa")].map((el) => el.closest(".field")!);
-  for (const field of fields) {
-    expect(field.parentElement).toBe(row);
-    expect(field.firstElementChild?.classList.contains("form-label")).toBe(true);
-    expect(field.children[1]?.classList.contains("form-input")).toBe(true);
-  }
-  const help = screen.getByText("Bắt buộc với chế độ AI.");
-  expect(help.parentElement).toBe(fields[0]);
+  const controls = [select, screen.getByLabelText("Max turns"), screen.getByLabelText("Max repairs")];
+  const labels = ["AI connection", "Max turns", "Max repairs"].map((name) => screen.getByText(name, { selector: "label" }));
+  // Each field wraps its label and control; the three fields share one row that does not hold the mode cards.
+  const fields = controls.map((control, i) => {
+    let field = control.parentElement!;
+    while (!field.contains(labels[i])) field = field.parentElement!;
+    return field;
+  });
+  const row = fields[0].parentElement!;
+  for (const field of fields) expect(field.parentElement).toBe(row);
+  expect(row.contains(screen.getByRole("radiogroup", { name: "Default mode" }))).toBe(false);
+  controls.forEach((control, i) => expect(labels[i].compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+  const help = screen.getByText("Required for AI modes.");
+  expect(fields[0].contains(help)).toBe(true);
+  expect(select.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(select).toHaveAttribute("aria-describedby", help.id);
 });
 
@@ -131,17 +135,17 @@ it("shows engine status and saves the voice engine with the workflow", async () 
     .on("PUT", "/settings/workflow", { ...manual, voice_engine: "f5" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const select = await screen.findByLabelText("Engine giọng");
+  const select = await screen.findByLabelText("Voice engine");
   expect(screen.getAllByRole("option", { name: /ViZipVoice|F5|VieNeu-TTS/ }).map((o) => o.textContent)).toEqual(["ViZipVoice", "F5", "VieNeu-TTS"]);
   expect(select).toHaveValue("vizip");
-  expect(screen.getByText("Chưa cài")).toBeVisible();
+  expect(screen.getByText("Not installed")).toBeVisible();
   expect(screen.getByText("Chưa tải ViZipVoice")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Mở Models" })).toHaveAttribute("href", "/settings?section=models");
+  expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/settings?section=models");
   await user.selectOptions(select, "f5");
-  expect(screen.getByText("Sẵn sàng")).toBeVisible();
-  expect(screen.queryByRole("link", { name: "Mở Models" })).toBeNull();
+  expect(screen.getByText("Ready")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Open Models" })).toBeNull();
   await user.selectOptions(select, "vieneu");
-  expect(screen.getByText("Chưa cài")).toBeVisible();
+  expect(screen.getByText("Not installed")).toBeVisible();
   expect(screen.getByText("Thiếu thư viện")).toBeVisible();
   await user.selectOptions(select, "f5");
   await user.click(screen.getByRole("button", { name: "Save workflow" }));
@@ -156,10 +160,10 @@ it("keeps the workflow form usable and saves when GET /voice-engines fails", asy
     .on("PUT", "/settings/workflow", { ...manual, voice_engine: "vieneu" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const select = await screen.findByLabelText("Engine giọng");
-  expect(await screen.findByText(/Không tải được trạng thái engine giọng/)).toBeVisible();
-  expect(screen.queryByText("Sẵn sàng")).toBeNull();
-  expect(screen.queryByText("Chưa cài")).toBeNull();
+  const select = await screen.findByLabelText("Voice engine");
+  expect(await screen.findByText(/Could not load the voice engine status/)).toBeVisible();
+  expect(screen.queryByText("Ready")).toBeNull();
+  expect(screen.queryByText("Not installed")).toBeNull();
   expect(select).not.toHaveAttribute("aria-describedby");
   expect(screen.getAllByRole("option", { name: /ViZipVoice|F5|VieNeu-TTS/ })).toHaveLength(3);
   await user.selectOptions(select, "vieneu");
@@ -174,11 +178,11 @@ it("shows the form without an engine status chip while GET /voice-engines is sti
   const pending = api.defer("GET", "/voice-engines");
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
-  const select = await screen.findByLabelText("Engine giọng");
-  expect(screen.queryByText("Sẵn sàng")).toBeNull();
-  expect(screen.queryByText("Chưa cài")).toBeNull();
+  const select = await screen.findByLabelText("Voice engine");
+  expect(screen.queryByText("Ready")).toBeNull();
+  expect(screen.queryByText("Not installed")).toBeNull();
   expect(select).not.toHaveAttribute("aria-describedby");
   pending.resolve({ engines: [eng("vizip", "ready"), eng("f5", "ready"), eng("vieneu", "ready")] });
-  expect(await screen.findByText("Sẵn sàng")).toBeVisible();
+  expect(await screen.findByText("Ready")).toBeVisible();
   expect(select).toHaveAttribute("aria-describedby");
 });

@@ -39,8 +39,11 @@ it("creates Gemini settings, stores a key separately, and displays probe capabil
 
   await user.click(screen.getByRole("button", { name: "Check connection" }));
   expect(await screen.findByText("Probe passed")).toBeVisible();
-  expect(screen.getByText("Image input · Unavailable")).toBeVisible();
-  expect(screen.getByText("Audio input · Unverified")).toBeVisible();
+  const capabilities = screen.getByLabelText("Model capabilities");
+  const state = (name: string) => within(capabilities).getByText(name, { selector: "dt" }).nextElementSibling;
+  expect(state("Image input")).toHaveTextContent("Unavailable");
+  expect(state("Audio input")).toHaveTextContent("Unverified");
+  expect(state("Text")).toHaveTextContent("Supported");
 });
 
 it("shows a safe provider hint after a failed probe", async () => {
