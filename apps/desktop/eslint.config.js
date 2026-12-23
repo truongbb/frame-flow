@@ -30,10 +30,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/presets/PresetAssetField.tsx",
   "src/features/presets/PresetEditor.tsx",
   "src/features/presets/PresetsPage.tsx",
-  "src/features/projects/CreateProjectDialog.tsx",
-  "src/features/projects/DeleteWorkspaceButton.tsx",
-  "src/features/projects/ProjectRoute.tsx",
-  "src/features/projects/ProjectsPage.tsx",
   "src/features/settings/AIConnectionsSection.tsx",
   "src/features/settings/AboutSection.tsx",
   "src/features/settings/ModelOnboarding.tsx",
@@ -59,7 +55,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/lib/ui/FramePicker.tsx",
   "src/lib/ui/JobProgress.tsx",
   "src/lib/ui/Modal.tsx",
-  "src/lib/ui/WorkspaceIllustration.tsx",
 ];
 
 export default tseslint.config(
