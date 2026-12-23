@@ -1,10 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { connection } from "../ai/fixtures";
 import { renderWithApi } from "../../support/render-with-api";
-import { settingsApi } from "./settings-support";
+import { alertDialogNode, holdClosingAlertDialogs, settingsApi } from "./settings-support";
 
 it("creates Gemini settings, stores a key separately, and displays probe capabilities", async () => {
   const saved = connection();
@@ -39,8 +39,11 @@ it("creates Gemini settings, stores a key separately, and displays probe capabil
 
   await user.click(screen.getByRole("button", { name: "Check connection" }));
   expect(await screen.findByText("Probe passed")).toBeVisible();
-  expect(screen.getByText("Image input · Unavailable")).toBeVisible();
-  expect(screen.getByText("Audio input · Unverified")).toBeVisible();
+  const capabilities = screen.getByLabelText("Model capabilities");
+  const state = (name: string) => within(capabilities).getByText(name, { selector: "dt" }).nextElementSibling;
+  expect(state("Image input")).toHaveTextContent("Unavailable");
+  expect(state("Audio input")).toHaveTextContent("Unverified");
+  expect(state("Text")).toHaveTextContent("Supported");
 });
 
 it("shows a safe provider hint after a failed probe", async () => {
@@ -69,4 +72,22 @@ it("uses the selected model and current revision when saving an existing connect
   await user.click(screen.getByRole("button", { name: "Save connection" }));
   expect(api.calls.find((c) => c.method === "PUT" && c.path === path)?.body).toMatchObject({ expected_revision: 4, model: "discovered" });
   expect(await screen.findByRole("button", { name: "Save connection" })).toBeDisabled();
+});
+
+it("keeps the delete-key copy while the confirmation closes after a failed delete", async () => {
+  // A failed delete keeps the card mounted; a successful one bumps the revision, which remounts the card and drops the dialog.
+  holdClosingAlertDialogs();
+  const saved = connection({ key_present: true });
+  const api = settingsApi()
+    .on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .fail("PUT", `${AI_CONNECTIONS}/${saved.id}/credential`, { status: 500, code: "INTERNAL", message: "keychain locked" });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  await user.click(await screen.findByRole("button", { name: "Delete key" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete key" }));
+  await waitFor(() => expect(alertDialogNode()).toHaveAttribute("data-state", "closed"));
+  const closing = alertDialogNode();
+  expect(closing).toHaveTextContent("Delete API key");
+  expect(closing).toHaveTextContent(`Delete the stored API key for ${saved.label}?`);
+  expect(closing).not.toHaveTextContent("Remove");
 });
