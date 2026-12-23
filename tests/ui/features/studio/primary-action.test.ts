@@ -22,8 +22,15 @@ describe("primaryAction", () => {
     expect(primaryAction(input({ dirty: true, setupStatus: "review", activeJob: job("render") }))).toEqual({ kind: "save" });
     expect(primaryAction(input({ conflict: true, dirty: true }))).toEqual({ kind: "resolveConflict" });
   });
-  it("2 downloading shows progress and no action", () =>
-    expect(primaryAction(input({ setupStatus: "downloading", activeJob: job("download") }))).toEqual({ kind: "progress", reason: "downloading", jobId: "j-download" }));
+  it("2 downloading with no active job shows progress and no action", () =>
+    expect(primaryAction(input({ setupStatus: "downloading" }))).toEqual({ kind: "progress", reason: "downloading", jobId: null }));
+  it.each([
+    ["download", "downloading"], ["proxy", "processing"], ["separate", "processing"],
+  ] as const)("3 an active current_job of any kind (%s) offers Cancel, like VideoSetupPage.tsx:640", (kind, setup_status) => {
+    const d = fx.sourceDetail({ setup_status, current_job: fx.job({ id: `c-${kind}`, kind, state: "running" }) });
+    expect(primaryAction(buildPrimaryActionInput(d, null, { dirty: false, conflict: false })))
+      .toEqual({ kind: "cancel", jobId: `c-${kind}`, jobKind: kind, cancellable: true });
+  });
   it("3 a queued or running pipeline, voice or render job offers Cancel", () => {
     for (const kind of ["extract", "translate", "tts", "render", "preview_render"] as const)
       expect(primaryAction(input({ setupStatus: "processing", activeJob: job(kind) }))).toMatchObject({ kind: "cancel", jobKind: kind });
@@ -84,5 +91,16 @@ describe("primaryAction", () => {
   it("buildPrimaryActionInput takes the active job from current_job, else from jobs", () => {
     const d = fx.sourceDetail({ current_job: null, jobs: [fx.job({ id: "t1", kind: "tts", state: "running" })] });
     expect(buildPrimaryActionInput(d, null, { dirty: false, conflict: false }).activeJob).toMatchObject({ id: "t1", kind: "tts", cancellable: true });
+  });
+  it("buildPrimaryActionInput falls back from a non-active current_job to an active tts job in jobs", () => {
+    const d = fx.sourceDetail({ setup_status: "review", current_job: fx.job({ id: "c1", kind: "extract", state: "completed" }),
+      jobs: [fx.job({ id: "t1", kind: "tts", state: "running" })] });
+    const i = buildPrimaryActionInput(d, null, { dirty: false, conflict: false });
+    expect(i.activeJob).toEqual({ id: "t1", kind: "tts", state: "running", cancellable: true });
+    expect(primaryAction(i)).toEqual({ kind: "cancel", jobId: "t1", jobKind: "tts", cancellable: true });
+  });
+  it("buildPrimaryActionInput looks in jobs only for pipeline, voice or render kinds", () => {
+    const d = fx.sourceDetail({ current_job: null, jobs: [fx.job({ id: "x1", kind: "proxy", state: "running" })] });
+    expect(buildPrimaryActionInput(d, null, { dirty: false, conflict: false }).activeJob).toBeNull();
   });
 });

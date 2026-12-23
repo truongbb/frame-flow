@@ -13,6 +13,7 @@ export interface PrimaryActionInput {
   /** review.job_id/job_state when state ∈ failed|cancelled|waiting_review, whatever setup_status is (VideoSetupPage.tsx:498).
    *  errorCode = "PROVIDER_OUTCOME_UNKNOWN" when review.reasons has it, else current_job?.error_code ?? null (VideoSetupPage.tsx:644). */
   retryJob: { id: string; state: JobState; errorCode: string | null } | null;
+  /** The active current_job (any kind, cancellable: true; VideoSetupPage.tsx:640), else an active extract|translate|tts|render|preview_render job from jobs. */
   activeJob: { id: string; kind: JobKind; state: JobState; cancellable: boolean } | null;
   pendingExtraction: boolean;
   dirty: boolean; conflict: boolean;
@@ -48,12 +49,14 @@ export function primaryAction(i: PrimaryActionInput): PrimaryAction {
   // 1. Unsaved or conflicted drafts first.
   if (i.conflict) return { kind: "resolveConflict" };
   if (i.dirty) return { kind: "save" };
-  // 2. Downloading: progress only.
-  if (i.setupStatus === "downloading") return { kind: "progress", reason: "downloading", jobId: i.activeJob?.id ?? null };
-  // 3. A queued or running pipeline, voice or render job.
+  // 3. A queued or running job: the current_job of any kind (download, proxy and separate included, as
+  //    VideoSetupPage.tsx:640 offers today; it arrives cancellable), or a pipeline, voice or render job.
+  //    Checked before rule 2 so an active download keeps its Cancel.
   const a = i.activeJob;
-  if (a && CANCEL_KINDS.has(a.kind) && ACTIVE_JOB_STATES.has(a.state))
+  if (a && ACTIVE_JOB_STATES.has(a.state) && (a.cancellable || CANCEL_KINDS.has(a.kind)))
     return { kind: "cancel", jobId: a.id, jobKind: a.kind, cancellable: a.cancellable };
+  // 2. Downloading with no cancellable job: progress only.
+  if (i.setupStatus === "downloading") return { kind: "progress", reason: "downloading", jobId: a?.id ?? null };
   // 4. New subtitles waiting for review.
   if (i.pendingExtraction) return { kind: "reviewSubtitles" };
   // 5. Retry a failed, cancelled (or, when setup failed, waiting_review) job.
@@ -97,7 +100,8 @@ function activeJobOf(detail: SourceDetail): PrimaryActionInput["activeJob"] {
   // current_job is cancelled through JobActions cancelOnly today (VideoSetupPage.tsx:642).
   const cur = detail.current_job;
   if (cur && ACTIVE_JOB_STATES.has(cur.state)) return { id: cur.id, kind: cur.kind, state: cur.state, cancellable: true };
-  const other = detail.jobs.find((j) => ACTIVE_JOB_STATES.has(j.state));
+  // No active current_job: only a pipeline, voice or render job from jobs.
+  const other = detail.jobs.find((j) => ACTIVE_JOB_STATES.has(j.state) && CANCEL_KINDS.has(j.kind));
   if (other) return { id: other.id, kind: other.kind, state: other.state, cancellable: CANCELLABLE_KINDS.has(other.kind) };
   return null;
 }
