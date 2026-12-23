@@ -86,6 +86,10 @@ describe("JobActions", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Job already finished");
     expect(alert).toHaveTextContent("diag-test-1");
+    // The banner sits on its own line under the buttons, not inside their non-wrapping row.
+    const row = screen.getByRole("button", { name: "Cancel processing" }).parentElement!;
+    expect(row).not.toContainElement(alert);
+    expect(row.parentElement).toContainElement(alert);
   });
   it("explains the icon actions with tooltips", async () => {
     const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="failed" />, createMockApi());

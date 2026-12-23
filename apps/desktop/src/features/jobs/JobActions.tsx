@@ -83,24 +83,27 @@ export function JobActions({ projectId, jobId, state, errorCode, outputFolder, o
     try { await native.revealInFolder(projectId, outputFolder!); }
     catch (e) { setError(toApiError(typeof e === "string" ? new Error(e) : e)); }
   }
-  return <div className="flex shrink-0 items-center gap-1">
-    {CANCELLABLE.has(current) && <IconButton
-      icon={Icons.cancel}
-      label="batch.jobs.actions.cancel"
-      className="text-danger hover:bg-danger-bg hover:text-danger"
-      disabled={pending}
-      onClick={() => setCancelDialog(true)}
-    />}
-    {!cancelOnly && RETRYABLE.has(current) && <IconButton
-      icon={Icons.retry}
-      label="batch.jobs.actions.retry"
-      tooltip={pending ? t("batch.jobs.actions.queueing") : undefined}
-      disabled={pending}
-      onClick={() => void retry()}
-    />}
-    {outputFolder && current === "completed" && <Button type="button" variant="outline" size="sm" onClick={() => void openFolder()}>
-      <Icons.folder aria-hidden="true" />{t("common.screens.openFolder")}
-    </Button>}
+  // The buttons keep one non-shrinking row; an error goes on its own full-width line below them.
+  return <div className="grid gap-1">
+    <div className="flex shrink-0 items-center gap-1">
+      {CANCELLABLE.has(current) && <IconButton
+        icon={Icons.cancel}
+        label="batch.jobs.actions.cancel"
+        className="text-danger hover:bg-danger-bg hover:text-danger"
+        disabled={pending}
+        onClick={() => setCancelDialog(true)}
+      />}
+      {!cancelOnly && RETRYABLE.has(current) && <IconButton
+        icon={Icons.retry}
+        label="batch.jobs.actions.retry"
+        tooltip={pending ? t("batch.jobs.actions.queueing") : undefined}
+        disabled={pending}
+        onClick={() => void retry()}
+      />}
+      {outputFolder && current === "completed" && <Button type="button" variant="outline" size="sm" onClick={() => void openFolder()}>
+        <Icons.folder aria-hidden="true" />{t("common.screens.openFolder")}
+      </Button>}
+    </div>
     <RetryDialog open={dialog} pending={pending} onClose={() => setDialog(false)} onConfirm={() => void confirmRetry()} />
     <ConfirmDialog
       open={cancelDialog}
