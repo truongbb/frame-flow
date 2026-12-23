@@ -9,7 +9,6 @@ import { useJob, type EditorEventSource } from "@/features/jobs/sync-context";
 import { createEditorPersistence } from "@/features/editor/project-persistence";
 import { createEditorStore, type EditorStoreState } from "@/features/editor/store";
 import type { VideoCanvasHandle } from "@/features/editor/preview/VideoCanvas";
-import { SubtitleInspector } from "@/features/editor/SubtitleInspector";
 import { createStudioStore, type StudioState } from "./studio-store";
 import { StudioProvider, useEditorState, useStudio, useStudioContext, type StudioContextValue } from "./StudioContext";
 import { StudioCrumbs } from "./StudioCrumbs";
@@ -21,6 +20,8 @@ import { StageActions } from "./StageActions";
 import { Timeline } from "./Timeline";
 import { LogsPanel } from "./panels/LogsPanel";
 import { RegionsPanel } from "./panels/RegionsPanel";
+import { TextStylePanel } from "./panels/TextStylePanel";
+import { SubtitlesPanel } from "./panels/SubtitlesPanel";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -156,13 +157,10 @@ function StudioLayout({ locked }: { locked: boolean }) {
   );
 }
 
-/** The open panel. Each panel's own component replaces its slot here; until then the subtitle inspector stands in. */
+/** The open panel. Each panel's own component replaces its slot here. */
 function PanelContent({ panel }: { panel: StudioPanel }) {
-  const { api, projectId, sourceId, editor, player } = useStudioContext();
-  const segmentId = useEditorState((e) => e.selection.segmentId);
-  // Only the subtitle inspector follows the playhead; other panels must not re-render on every tick.
-  const currentMs = useStudio((s) => (panel === "subtitles" ? s.ui.currentMs : 0));
   if (panel === "regions") return <RegionsPanel />;
-  if (panel !== "subtitles") return null;
-  return <SubtitleInspector key={segmentId} store={editor} api={api} projectId={projectId} sourceId={sourceId} player={player} currentMs={currentMs} />;
+  if (panel === "text") return <TextStylePanel />;
+  if (panel === "subtitles") return <SubtitlesPanel />;
+  return null;
 }

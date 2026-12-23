@@ -13,7 +13,7 @@ import { useSyncStore } from "@/features/jobs/sync-store";
 import { listModels } from "@/features/settings/api";
 import {
   getEditorState, getSource, putSourceVoiceEngine, putSourceWorkflow, saveExtractionConfig, saveSetup, startSource,
-  uploadSourceVoiceReference, type VoiceEngine,
+  uploadSourceVoiceReference, type VoiceEngine, activateExtraction, startExtraction,
 } from "@/features/sources/api";
 import {
   applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
@@ -29,6 +29,8 @@ import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } 
 import { rebaseValue, specOwner, type SaveAllResult, type SavePart, type SpecOwner } from "./save-model";
 
 export interface PendingReference { file: File | null; transcript: string }
+/** What the Subtitles panel shows after an extraction request: the job it queued, or why nothing happened. */
+export interface ExtractionRequestResult { jobId?: string; notice?: MessageKey; error?: ApiError }
 /** One drawing target: the OCR search area is the subtitle box (see extractionValue), so there is no separate OCR target. */
 export type DrawTarget = "boxes";
 
@@ -63,6 +65,9 @@ export interface StudioState {
   startPipeline(until: PipelineUntil): Promise<void>;
   changeMode(mode: WorkflowMode | null): Promise<void>;
   renderPreview(): Promise<void>; exportFull(): Promise<void>; generateVoice(): Promise<void>; rebuildVoiceTrack(): Promise<void>;
+  /** The Subtitles panel's Start and "Use new subtitles", run like Start: the studio is busy until each settles. */
+  startExtractionJob(): Promise<ExtractionRequestResult>;
+  activatePendingExtraction(): Promise<ExtractionRequestResult>;
   /** Stops following the editor store and job updates. */
   dispose(): void;
 }
@@ -363,6 +368,23 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       return result;
     }
 
+    /** Re-reads the editor until it shows `revision` or later: true then. False after three reads that land short or
+     *  fail, or when no read lands within 30 s. */
+    function editorReaches(revision: number): Promise<boolean> {
+      return new Promise((resolve) => {
+        let reads = 1;
+        const finish = (ok: boolean) => { clearTimeout(timer); off(); resolve(ok); };
+        const timer = setTimeout(() => finish(false), 30_000);
+        const off = editor.subscribe((e, prev) => {
+          if (e.derivedResources === prev.derivedResources && e.error === prev.error) return;
+          if ((e.derivedResources?.editor.editor_revision ?? -1) >= revision) finish(true);
+          else if (reads >= 3) finish(false);
+          else { reads++; ed().refreshResources(); }
+        });
+        ed().refreshResources();
+      });
+    }
+
     async function videoAction(
       kind: VideoBusy,
       call: (a: ApiLike, st: StoreApi<EditorStoreState>, projectId: string, sourceId: string) => Promise<{ job_id: string }>,
@@ -541,6 +563,69 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           set({ noteEdit: null });
           await fetchDetail();
         });
+      },
+
+      startExtractionJob() {
+        // ExtractionSetupPage.tsx:119-130
+        const result: ExtractionRequestResult = {};
+        return run(async () => {
+          const st = get();
+          const hash = st.detail?.source.source_hash;
+          let revision = st.extraction.savedRevision;
+          if (!hash || revision === null) return;
+          let reload = false;
+          try {
+            // As startPipeline does: a stored OCR area that differs from the subtitle box is written first.
+            const { baseline } = st.extraction;
+            const box = draftBox(st, ed());
+            if (baseline && OCR_MODES.has(baseline.mode) && box && stableJson(baseline.region) !== stableJson(box)) {
+              const saved = await saveExtractionConfig(api, p, s, revision, extractionValue(baseline, box));
+              const adopted = withDefaultModels(formFromConfig(saved), get().models);
+              patchExtraction({ form: adopted, baseline: adopted, savedRevision: saved.revision });
+              revision = saved.revision;
+              reload = true; // the next setup PUT sends the config revision the detail holds
+            }
+            result.jobId = (await startExtraction(api, p, s, revision, hash)).job_id;
+          } catch (err) {
+            const a = toApiError(err);
+            if (a.code === "SOURCE_HASH_MISMATCH" || a.code === "REVISION_CONFLICT") { result.notice = "studio.subtitles.extraction.changed"; reload = true; }
+            else if (a.code === "MODEL_NOT_INSTALLED") result.notice = "studio.errors.installModel";
+            else if (a.code === "SOURCE_NOT_READY") result.notice = "studio.subtitles.extraction.waitingDownload";
+            else { result.error = a; if (reload) await fetchDetail(); throw err; }
+          }
+          if (reload) await fetchDetail();
+        }).then(() => result);
+      },
+      activatePendingExtraction() {
+        // ExtractionSetupPage.tsx:131-139
+        const result: ExtractionRequestResult = {};
+        return run(async () => {
+          const detail = get().detail;
+          const pending = detail?.pending_extraction;
+          const draft = ed().history?.present;
+          // The new lines replace the editor draft only while it has no unsaved edits (the panel asks to save first).
+          if (!detail || !pending || (draft && isDirty(draft))) return;
+          let editorRevision: number;
+          try {
+            ({ editor_revision: editorRevision } = await activateExtraction(api, p, s, pending.id, {
+              expected_active_extraction_id: detail.source.active_extraction_id ?? null,
+              expected_editor_revision: detail.source.editor_revision ?? 1, replace_edited: true,
+            }));
+          } catch (err) {
+            const a = toApiError(err);
+            if (a.code !== "REVISION_CONFLICT") { result.error = a; throw err; }
+            result.notice = "studio.subtitles.pending.changed";
+            await fetchDetail();
+            return;
+          }
+          // Busy until the editor shows the new lines, so no edit lands on the old draft meanwhile. If they cannot be
+          // read, the old (clean) draft is marked behind the server, so it can never be saved over the new lines.
+          if (!(await editorReaches(editorRevision))) {
+            ed().markConflict(editorRevision);
+            result.notice = "studio.subtitles.pending.notLoaded";
+          }
+          await fetchDetail();
+        }).then(() => result);
       },
 
       renderPreview: () => videoAction("preview", renderPreview, "studio.video.previewQueued", "studio.video.previewFailed"),

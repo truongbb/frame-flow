@@ -6,9 +6,6 @@ import { createEditorStore } from "@/features/editor/store";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
 import { createMockApi } from "../../support/mock-api";
-import { SubtitleInspector } from "@/features/editor/SubtitleInspector";
-import { renderWithApi } from "../../support/render-with-api";
-import { createFakeNative } from "../../support/fake-native";
 import { ApproximationNotice } from "@/features/editor/ApproximationNotice";
 import { patchSegment } from "@/features/editor/model";
 import { useSyncStore } from "@/features/jobs/sync-store";
@@ -72,32 +69,6 @@ function storeFor(overrides: Parameters<typeof fixtureEditorState>[0] = {}) {
   const store = createEditorStore({ persistence, sourceId: state.source_id });
   return { store, persistence };
 }
-it("plays the media artifact rather than requesting the voice database row as a file", async () => {
-  const state = fixtureEditorState();
-  state.segments[0].voice = { state: "ready", voice_artifact_id: "voice-row", artifact_id: "audio-file", duration_ms: 1000 };
-  const { store } = storeFor(state);
-  await store.getState().load();
-  const requestMediaUrl = vi.fn(async () => "asset://voice.wav");
-  renderWithApi(<SubtitleInspector store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" player={{ current: null }} currentMs={0} />, createMockApi(), createFakeNative({ requestMediaUrl }));
-  await waitFor(() => expect(requestMediaUrl).toHaveBeenCalledWith("proj-1", "audio-file"));
-  expect(await screen.findByLabelText("Segment voice")).toBeVisible();
-  // Listening must not silently approve/reject subtitle text as an audio review.
-  expect(screen.queryByRole("button", { name: "Approve voice" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Reject voice" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Play voice" })).toBeNull();
-  store.getState().dispose();
-});
-it("keeps the newly merged subtitle selected instead of jumping to the first line", async () => {
-  const { store } = storeFor();
-  await store.getState().load();
-  store.getState().select({ segmentId: "b" });
-  renderWithApi(<SubtitleInspector store={store} api={createMockApi()} projectId="proj-1" sourceId="src-1" player={{ current: null }} currentMs={1500} />, createMockApi());
-  fireEvent.click(screen.getByRole("button", { name: "Merge with next" }));
-  const selected = store.getState().selection.segmentId;
-  expect(store.getState().history?.present.segments.find((s) => s.id === selected)?.translated_text).toBe("hai ba");
-  expect(screen.getByRole("textbox", { name: "Translated text" })).toHaveValue("hai ba");
-  store.getState().dispose();
-});
 
 describe("audio inspector", () => {
   it("disables separated modes without separation and keeps voice/original volumes independent", async () => {
