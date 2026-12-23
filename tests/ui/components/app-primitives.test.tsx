@@ -12,6 +12,13 @@ import { useTheme } from "@/lib/theme";
 import { renderWithLocale } from "../support/render-with-locale";
 
 describe("IconButton", () => {
+  it("shows extra tooltip detail while the accessible name stays the label", async () => {
+    const { user } = renderWithLocale(<IconButton icon={Icons.warning} label="Two issues" tooltip={<ul><li>FFmpeg missing</li><li>Model missing</li></ul>} />);
+    const button = screen.getByRole("button", { name: "Two issues" });
+    await user.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("FFmpeg missing");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Model missing");
+  });
   it("translates a key label into aria-label and tooltip, and exposes pressed and shortcut", async () => {
     const { user } = renderWithLocale(<IconButton icon={Icons.save} label="common.save" pressed shortcut="Mod+S" />);
     const btn = screen.getByRole("button", { name: "Save" });

@@ -28,3 +28,12 @@ it("Checkbox toggles", async () => {
   await user.click(screen.getByRole("checkbox", { name: "Agree" }));
   expect(screen.getByRole("checkbox", { name: "Agree" })).toBeChecked();
 });
+
+it("Slider exposes its accessible name on the thumb (the element with role slider)", () => {
+  renderWithLocale(<Slider aria-label="Original volume" defaultValue={[40]} max={100} />);
+  expect(screen.getByRole("slider", { name: "Original volume" })).toHaveAttribute("aria-valuenow", "40");
+});
+it("Slider with a range names each thumb", () => {
+  renderWithLocale(<Slider aria-label="Trim" defaultValue={[10, 90]} max={100} />);
+  expect(screen.getAllByRole("slider", { name: "Trim" })).toHaveLength(2);
+});
