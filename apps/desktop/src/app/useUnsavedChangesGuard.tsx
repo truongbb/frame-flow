@@ -18,6 +18,8 @@ export interface UnsavedChangesGuardOptions {
  * does not emit another close-requested event, so no re-entry guard is needed.
  * If `save()` rejects, the dialog closes and the user stays (the page shows its own error).
  * A close requested while a save is running is held and carried out once that save succeeds.
+ * A close requested while the leave dialog is open takes precedence: Save/Discard then close the
+ * window instead of navigating.
  *
  * Mount at most one guard at a time: Tauri destroys the window when any close listener does not
  * prevent the close, so a second, clean guard would close the window under a dirty one.
@@ -52,11 +54,17 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
 
   const leaving = blocker.state === "blocked";
   const open = leaving || closeAsked;
-  const intent = leaving ? "leave" : lastIntent;
+  // A close request wins over a pending navigation: the window is going away either way.
+  const intent = closeAsked ? "close" : leaving ? "leave" : lastIntent;
 
   const finish = async () => {
+    if (closeAsked) {
+      setCloseAsked(false);
+      if (leaving) blocker.reset?.();
+      await native.destroyWindow();
+      return;
+    }
     if (leaving) { setLastIntent("leave"); blocker.proceed?.(); }
-    else { setCloseAsked(false); await native.destroyWindow(); }
   };
   const stay = () => {
     if (leaving) { setLastIntent("leave"); blocker.reset?.(); }
@@ -77,7 +85,9 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
     }
     savingRef.current = false;
     setSaving(false);
-    const closeAfter = closeQueuedRef.current && leaving;
+    // A close requested during the save (held by the listener) is carried out after it, unless
+    // finish() already destroys the window for a close asked before the save.
+    const closeAfter = closeQueuedRef.current && !closeAsked;
     closeQueuedRef.current = false;
     await finish();
     if (closeAfter) await native.destroyWindow();

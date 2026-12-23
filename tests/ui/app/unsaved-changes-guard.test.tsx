@@ -64,6 +64,16 @@ describe("in-app navigation", () => {
 });
 
 describe("window close", () => {
+  it.each([["Save and close"], ["Discard and close"]] as const)("a close requested while the leave dialog is open wins: the dialog switches to closing and %s closes the window", async (choice) => {
+    const s = setup();
+    await s.user.click(screen.getByRole("link", { name: "Leave" }));
+    await screen.findByRole("alertdialog");
+    const e = await s.close();
+    expect(e.preventDefault).toHaveBeenCalled();
+    await s.user.click(await screen.findByRole("button", { name: choice }));
+    await waitFor(() => expect(s.native.destroyWindow).toHaveBeenCalledTimes(1));
+    expect(s.router.state.location.pathname).toBe("/studio");
+  });
   it("lets a clean close through", async () => {
     const s = setup({ dirty: false });
     const e = await s.close();
