@@ -17,7 +17,7 @@ describe("JobActions", () => {
     const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="failed" />, api);
     await user.click(screen.getByRole("button", { name: "Retry failed step" }));
     await user.click(await screen.findByRole("button", { name: "Cancel processing" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Cancel processing?" })).getByRole("button", { name: "Cancel processing" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Cancel processing?" })).getByRole("button", { name: "Cancel processing" }));
     expect(posts(api).map((c) => c.path)).toEqual(["/jobs/j1/retry", "/jobs/replacement/cancel"]);
   });
   it("does not send an outcome_unknown retry until the possible charge is acknowledged", async () => {
@@ -63,10 +63,10 @@ describe("JobActions", () => {
     const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="running" />, api);
     await user.click(screen.getByRole("button", { name: "Cancel processing" }));
     expect(posts(api)).toHaveLength(0);
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Keep running" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Cancel processing?" })).getByRole("button", { name: "Keep running" }));
     expect(posts(api)).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Cancel processing" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel processing" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Cancel processing?" })).getByRole("button", { name: "Cancel processing" }));
     await waitFor(() => expect(useSyncStore.getState().jobs.j1.state).toBe("cancelled"));
     expect(posts(api)[0]).toMatchObject({ path: "/jobs/j1/cancel", projectId: "p1" });
   });
@@ -82,9 +82,21 @@ describe("JobActions", () => {
     const api = createMockApi().fail("POST", "/jobs/j1/cancel", { status: 409, code: "INVALID_STATE_TRANSITION", message: "Job already finished" });
     const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="running" />, api);
     await user.click(screen.getByRole("button", { name: "Cancel processing" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel processing" }));
+    await user.click(within(screen.getByRole("alertdialog", { name: "Cancel processing?" })).getByRole("button", { name: "Cancel processing" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Job already finished");
     expect(alert).toHaveTextContent("diag-test-1");
+  });
+  it("explains the icon actions with tooltips", async () => {
+    const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="failed" />, createMockApi());
+    await user.hover(screen.getByRole("button", { name: "Retry failed step" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Retry failed step");
+  });
+  it("returns focus to the retry button when the acknowledgement is cancelled", async () => {
+    const { user } = renderWithApi(<JobActions projectId="p1" jobId="j1" state="waiting_review" errorCode="PROVIDER_OUTCOME_UNKNOWN" />, createMockApi());
+    const retry = screen.getByRole("button", { name: "Retry failed step" });
+    await user.click(retry);
+    await user.click(within(screen.getByRole("dialog", { name: "Retry may charge again" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(retry).toHaveFocus());
   });
 });
