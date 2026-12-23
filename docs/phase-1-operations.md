@@ -6,6 +6,10 @@ Phase 1 is an unsigned personal build. Record the exact commit, platform and pac
 
 On macOS open the DMG and move FrameFlow to Applications. For a personal unsigned build use Finder's Open action when Gatekeeper asks; record the prompt in the acceptance evidence. On Windows extract the portable ZIP from the GitHub release into its own folder, run `frameflow-desktop.exe` and record the SmartScreen choice. Uninstall from Applications or Windows Installed apps after quitting FrameFlow; retain the app-data folder only if you need projects, logs or credentials.
 
+## Language and appearance
+
+The app starts in Vietnamese. Switch to English in Settings → General → Language (Cài đặt → Chung → Ngôn ngữ); the change applies at once and is remembered on this computer. The theme is light, dark or the system's. Errors show a translated headline with the engine's own English text under it; an error the UI does not recognise shows only the engine's text. The paths in this document use the English labels.
+
 ## Data locations
 
 `$AD` is `~/Library/Application Support/app.frameflow.desktop` on macOS and `$env:APPDATA\app.frameflow.desktop` on Windows. The database is `$AD/frameflow.db`; logs are `$AD/logs`; temporary work and credentials are under `$AD/tmp`; the default models folder is `$AD/models`. Project folders remain where you choose them. A diagnostics Copy report is evidence, not a backup.

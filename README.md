@@ -4,7 +4,7 @@
 
 FrameFlow takes short videos from Bilibili, Douyin or RedNote (Xiaohongshu), or files you already
 have. It reads the burned-in Chinese subtitles (OCR) or transcribes the speech (ASR), translates
-them into Vietnamese, generates a Vietnamese voice-over, lets you review everything in an editor,
+them into Vietnamese, generates a Vietnamese voice-over, lets you review everything in one studio screen,
 and renders the final MP4 with FFmpeg on your own machine. With the default local stack, no
 content leaves your computer apart from the video downloads themselves.
 
@@ -52,22 +52,31 @@ content leaves your computer apart from the video downloads themselves.
   proxy copy is created for fast preview.
 - Per-platform cookies for sign-in-only content are stored encrypted.
 
-### Per-video setup
+### Video studio
+Opening a video hides the app sidebar and shows one screen, with the video and its timeline always
+visible. The left rail switches between **Regions & masks**, **Text style**, **Subtitles**,
+**Audio & voice**, **AI** and **Logs** (shortcuts `1`–`6`). The top bar holds the save state, undo
+and redo, a ⋯ menu and one primary action that follows the video's state. Leaving with unsaved
+changes asks whether to save them first.
+
 - Scrub to a frame with subtitles and **draw the subtitle box** directly on the video. That one box:
   1. is the region OCR reads the Chinese subtitles from;
   2. generates a **blur** (or solid-colour) mask that hides the original subtitles;
   3. is where the Vietnamese subtitles are placed — preview and final render share the same layout.
-- Draw additional **logo boxes** (blur or fill) and add a text **watermark**.
+- Draw additional **logo boxes** (blur or fill) and add a **watermark** (text or image).
 - Adjust font size, colour, outline and background; balance original audio against the
   Vietnamese voice; separate vocals from background music (HDemucs) to mute or duck the original
-  speech while keeping the music; flip the image; choose the output aspect ratio.
+  speech while keeping the music; crop or flip the image; choose the output aspect ratio.
 - Choose a voice. F5-TTS (default) **requires a reference voice**: a 3–15 s clip plus its exact
   transcript, uploaded for that video or taken from a preset applied at import. The reference
   applies to that video only. Azure TTS offers its built-in voices instead.
+- Edit subtitle text and timing with undo/redo.
+- Live ASS subtitle preview with JASSUB (approximate); **Render preview** produces an exact FFmpeg
+  render.
 - **Apply** or **save presets**. Presets store the boxes too, so videos from the same channel only
   need a quick check.
-- **Start** runs extraction → translation → voice-over → preview render. **Start all ready** on
-  the batch page runs every video that is ready.
+- **Start processing** runs extraction → translation → voice-over → preview render. **Start all
+  ready** on the batch page runs every video that is ready.
 
 Each video moves through `Downloading` → `Needs setup` → `Ready to start` → `Processing` →
 `Review` → `Done` (or `Failed`).
@@ -85,16 +94,15 @@ Each video moves through `Downloading` → `Needs setup` → `Ready to start` �
 - Paid providers have a daily spending cap and a confirmation step when it is unclear whether a
   request was billed, so nothing is sent twice.
 
-### Editor
-- Edit subtitle text and timing with undo/redo.
-- Adjust subtitle style, masks, watermark (text or image), crop, flip and audio mix.
-- Live ASS subtitle preview with JASSUB (approximate); **Render preview** produces an exact FFmpeg
-  render.
-
 ### Rendering
 - Local MP4 rendering with a bundled, integrity-checked FFmpeg.
 - Resumable jobs: completed steps — especially paid ones — are never repeated after an
   interruption.
+
+### Language and appearance
+- The app starts in Vietnamese. Switch to English in **Settings → General → Language**
+  (*Cài đặt → Chung → Ngôn ngữ*); the change applies at once and is remembered on this computer.
+- Light, dark or system theme.
 
 ### Also included
 A **Diagnostics** page (runtime, FFmpeg, yt-dlp, model folder), model installation and
@@ -106,7 +114,7 @@ reinstallation in **Settings → Models**, and a configurable model folder.
 
 ```
  Link or file ──► Download ──► Set up video ──► Extract ──► Translate ──► Voice-over ──► Review ──► Render MP4
-                 (yt-dlp)     (boxes, voice,    (OCR/ASR)   (Ollama or    (F5-TTS or    (editor)   (FFmpeg)
+                 (yt-dlp)     (boxes, voice,    (OCR/ASR)   (Ollama or    (F5-TTS or    (studio)   (FFmpeg)
                                style, preset)               Claude)       Azure)
 ```
 
@@ -156,14 +164,17 @@ healthy. See [`docs/phase-1-operations.md`](docs/phase-1-operations.md) for oper
 1. **Create a project** — pick a folder that will hold the project's videos and outputs.
 2. **Import** — *New batch* → paste links or add files → optionally pick a preset under
    *Pre-fill setup* → **Download all**.
-3. **Set up each video** — **Set up video** → draw the subtitle box over the Chinese text (and
-   logo boxes if needed) → adjust text, audio and voice → **Save setup** → **Start**.
+3. **Set up each video** — open the video → draw the subtitle box over the Chinese text (and
+   logo boxes if needed) → adjust text, audio and voice → **Save** → **Start processing**.
    Videos created from a preset that already has a subtitle box are *Ready to start*; just press
    **Start all ready** on the batch page.
-4. **Review** — **Open in editor** to fix translations, timing or voice; **Render preview** for a
+4. **Review** — open the video again to fix translations, timing or voice; **Render preview** for a
    draft.
-5. **Render** — **Render all ready** on the batch page, then **Open output folder** on the video
-   card to get the MP4.
+5. **Render** — **Export full video** in the studio, or **Render all ready** on the batch page, then
+   **Open output folder** to get the MP4.
+
+The labels above are the English ones; the app starts in Vietnamese (see
+[Language and appearance](#language-and-appearance)).
 
 ---
 
@@ -230,7 +241,8 @@ Never commit cookies, API keys, videos or acceptance data to this repository.
 
 ```
 apps/desktop/            Desktop app
-  src/                   React UI (features: sources, editor, jobs, presets, settings, diagnostics, projects)
+  src/                   React UI (features: studio, sources, jobs, presets, settings, diagnostics, projects;
+                         components: ui, app; i18n)
   src-tauri/             Tauri/Rust shell and sidecar management
 engine/frameflow/        Python engine
   api/                   FastAPI routes and schemas
@@ -290,6 +302,10 @@ the UI alone in a browser (no engine): `make ui-dev`.
   the existing routes.
 - After changing the API schema, run `make api-types`; never hand-edit `openapi.json` or
   `schema.d.ts`.
+- Every user-visible string goes through `t()`, with keys in both `i18n/vi.ts` and `i18n/en.ts`.
+- Styling uses Tailwind tokens only: no arbitrary values, and inline styles only for the run-time
+  geometry listed in `tests/ui/hygiene/allowlist.ts`. Icons come from `components/app/icons.ts`.
+  `make ui-lint` and `make ui-test` enforce these.
 - Tests must not call paid APIs or download real models.
 
 ---
