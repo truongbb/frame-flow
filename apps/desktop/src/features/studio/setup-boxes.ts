@@ -3,6 +3,7 @@ import type { EditableRect } from "@/lib/ui/RegionEditor";
 import {
   applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, SUBTITLE_BOX_ID, type SetupBox,
 } from "@/features/sources/video-setup-model";
+import type { EditorStoreState } from "@/features/editor/store";
 import type { StudioState } from "./studio-store";
 
 /**
@@ -35,10 +36,14 @@ export function writeBoxes(studio: StoreApi<StudioState>, rects: EditableRect[],
   if (made) studio.getState().setUi({ selectedBoxId: kind === "subtitle" ? SUBTITLE_BOX_ID : made.id });
 }
 
-/** Removes one box (`SetupBox.id`) the way Delete on the stage does, and drops it from the selection. */
-export function removeBox(studio: StoreApi<StudioState>, id: string): void {
-  const rest = boxesFromSpec(studio.getState().spec()).filter((b) => b.id !== id);
+/** Removes one box (`SetupBox.id`) the way Delete on the stage does, and drops it from both selections: the stage's
+ *  `ui.selectedBoxId` and the canvas's editor `overlayId` (the subtitle box's layer is its cover mask). */
+export function removeBox(studio: StoreApi<StudioState>, editor: StoreApi<EditorStoreState>, id: string): void {
+  const spec = studio.getState().spec();
+  const layer = id === SUBTITLE_BOX_ID ? spec.subtitle_box_mask_id ?? null : id;
+  const rest = boxesFromSpec(spec).filter((b) => b.id !== id);
   // No rect is new, so no font is sized and the frame height is not read.
   writeBoxes(studio, rest, 0);
   if (studio.getState().ui.selectedBoxId === id) studio.getState().setUi({ selectedBoxId: null });
+  if (layer !== null && editor.getState().selection.overlayId === layer) editor.getState().select({ overlayId: null });
 }

@@ -111,6 +111,16 @@ describe("regions panel", () => {
     expect(spec()).toMatchObject({ subtitle_box: null, subtitle_box_mask_id: null, masks: [] });
   });
 
+  it("clears the canvas selection when the selected layer is removed", async () => {
+    const { editor, spec, user } = await renderPanel(studioApi());
+    await user.click(screen.getByRole("button", { name: "Add mask" }));
+    const id = spec().masks![0].id;
+    act(() => { editor.getState().select({ overlayId: null }); editor.getState().select({ overlayId: id }); });   // picked on the canvas
+    await user.click(screen.getByRole("button", { name: "Delete mask" }));
+    expect(spec().masks).toEqual([]);
+    expect(editor.getState().selection.overlayId).toBeNull();
+  });
+
   it("keeps watermark creation and editing inside its own compact section", async () => {   // port video-setup.test.tsx:104
     const { user } = await renderPanel(studioApi(withBox()));
     const boxes = screen.getByRole("region", { name: "Boxes" });

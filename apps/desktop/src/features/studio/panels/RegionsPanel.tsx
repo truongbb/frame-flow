@@ -83,7 +83,7 @@ function useSelection(spec: DraftRenderSpec): Selection {
 
 function RegionsForm() {
   const t = useT();
-  const { studio, api, projectId, sourceId } = useStudioContext();
+  const { studio, editor, api, projectId, sourceId } = useStudioContext();
   const spec = useStudioSpec();
   const selection = useSelection(spec);
   // Sliders sit outside the panel fieldset's reach (they are not form controls), so they are disabled here, in the
@@ -110,7 +110,7 @@ function RegionsForm() {
       <BoxList boxes={boxes.filter((b) => b.kind === "watermark")} label={t("studio.regions.watermarkList")} selection={selection} spec={spec} />
       {watermark
         ? <WatermarkFields watermark={watermark} disabled={blocked}
-          onChange={(patch) => edit((d) => upsertWatermark(d, { ...watermark, ...patch }))} onRemove={() => removeBox(studio, watermark.id)} />
+          onChange={(patch) => edit((d) => upsertWatermark(d, { ...watermark, ...patch }))} onRemove={() => removeBox(studio, editor, watermark.id)} />
         : <p className="text-sm text-muted">{t("studio.regions.watermarkHint")}</p>}
       <AddWatermarkButtons api={api} projectId={projectId} onAdd={(w) => { edit((d) => upsertWatermark(d, w)); selection.select(w.id); }} />
     </Section>
@@ -118,7 +118,7 @@ function RegionsForm() {
       <AddMaskButton onAdd={(m) => { edit((d) => upsertMask(d, m)); selection.select(m.id); }} />
       <OverlaySelect masks={masks} watermarks={watermarks} value={mask || watermark ? selection.overlayId : null} onChange={selection.select} />
       {mask && <MaskFields mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
-        onChange={(patch) => edit((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => removeBox(studio, mask.id)} />}
+        onChange={(patch) => edit((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => removeBox(studio, editor, mask.id)} />}
       <RecalculateRegion api={api} projectId={projectId} sourceId={sourceId}
         onDetected={(box, keyframes) => edit((d) => applySubtitleRegion(d, box, keyframes))} />
     </Section>
@@ -156,7 +156,7 @@ function DrawButtons({ kinds }: { kinds: SetupBoxKind[] }) {
 /** One row per box: select it, or remove it the way Delete on the stage does. */
 function BoxList({ boxes, label, selection, spec }: { boxes: SetupBox[]; label: string; selection: Selection; spec: DraftRenderSpec }) {
   const t = useT();
-  const { studio } = useStudioContext();
+  const { studio, editor } = useStudioContext();
   if (boxes.length === 0) return null;
   const cover = spec.subtitle_box_mask_id ?? null;
   const overlayOf = (box: SetupBox) => (box.id === SUBTITLE_BOX_ID ? cover ?? SUBTITLE_BOX_ID : box.id);
@@ -180,7 +180,7 @@ function BoxList({ boxes, label, selection, spec }: { boxes: SetupBox[]; label: 
         <Button type="button" size="sm" variant="ghost" aria-pressed={selected}
           className={cn("min-w-0 flex-1 justify-start truncate", selected && "bg-accent-tint text-accent-strong")}
           onClick={() => selection.select(overlayOf(box))}>{name(box)}</Button>
-        <IconButton icon={Icons.delete} size="sm" label={removeLabel} onClick={() => removeBox(studio, box.id)} />
+        <IconButton icon={Icons.delete} size="sm" label={removeLabel} onClick={() => removeBox(studio, editor, box.id)} />
       </li>;
     })}
   </ul>;
