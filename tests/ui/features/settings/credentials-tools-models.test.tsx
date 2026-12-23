@@ -4,6 +4,8 @@ import { renderApp } from "../../support/render-app";
 import { createFakeEvents } from "../../support/fake-events";
 import { fx } from "../../support/fixtures";
 import { resetStores, settingsApi } from "./settings-support";
+import { translateIn } from "@/i18n";
+import { formatBytes, formatUtc } from "@/i18n/format";
 
 beforeEach(resetStores);
 const ROUTE = "/settings?section=models";
@@ -47,7 +49,7 @@ describe("source cookies", () => {
     expect(within(block).getByText("SOURCE_AUTH_REQUIRED")).toBeVisible();
     expect(within(block).getByText("Fresh cookies needed — re-import cookies or update yt-dlp")).toBeVisible();
     await user.click(within(block).getByRole("button", { name: "Remove cookies" }));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Remove cookies" }));
     await waitFor(() => expect(within(block).getByText("No cookies imported")).toBeVisible());
@@ -108,7 +110,8 @@ describe("yt-dlp", () => {
     await user.click(within(section).getByRole("button", { name: "Update yt-dlp" }));
     const s = await socket(events);
     s.emit({ ...global, job_id: "t1", job_revision: 2, state: "running", step: "downloading", progress: 0.5 });
-    expect(await within(section).findByRole("progressbar", { name: "yt-dlp update progress" })).toHaveAttribute("value", "0.5");
+    // JobProgress shows an indeterminate bar until the first progress event arrives.
+    await waitFor(() => expect(within(section).getByRole("progressbar", { name: "yt-dlp update progress" })).toHaveAttribute("value", "0.5"));
     expect(within(section).getByRole("button", { name: "Update yt-dlp" })).toBeDisabled();
     api.on("GET", "/tools", fx.tools({ ytdlp: { active: { version: "2026.12.01" }, previous: { id: "t-p", version: "2026.10.01", sha256: "y", installed_at: T1, is_active: false }, update_job: null } }));
     s.emit({ ...global, job_id: "t1", job_revision: 3, state: "completed", step: "done", progress: 1 });
@@ -198,6 +201,18 @@ describe("models", () => {
     expect(within(row).getByRole("button", { name: "Install" })).toBeEnabled();
   });
 
+  it("shows model status, size and install date in Vietnamese", async () => {
+    const model = fx.model({ model_id: "asr-large", area: "asr", status: "installed", installed_at: "2026-12-01T08:00:00Z", size_bytes: 1_610_612_736 });
+    renderApp({ route: ROUTE, api: settingsApi().on("GET", "/models", { models: [model] }), locale: "vi" });
+    expect(await screen.findByRole("heading", { name: translateIn("vi", "settings.models.title") })).toBeVisible();
+    // Still fails after Step 3 adds the keys: the status chip is the English literal "Installed" until Step 4 (ModelsSection.tsx:39).
+    expect(screen.getByText(translateIn("vi", "settings.models.status.installed"))).toBeVisible();
+    expect(screen.queryByText("Installed")).toBeNull();
+    // Sizes and dates already follow the active locale through P1's lib/format delegates; these lock that in.
+    expect(screen.getByText(formatBytes(1_610_612_736, "vi"), { exact: false })).toBeVisible(); // "1,5 GB"
+    expect(screen.getByText(formatUtc("2026-12-01T08:00:00Z", "vi"), { exact: false })).toBeVisible();
+  });
+
   it("offers reinstall for a corrupt model", async () => {
     const api = settingsApi()
       .on("GET", "/models", { models: [fx.model({ model_id: "ocr-bad", status: "corrupt", installed_at: null })] })
@@ -231,4 +246,15 @@ it("keeps model license acknowledgement after leaving and reopening Settings", a
   const reopened = await group("Model f5-tts-vi-vivoice");
   expect(within(reopened).getByRole("checkbox", { name: /non-commercial/ })).toBeChecked();
   expect(within(reopened).getByRole("button", { name: "Install" })).toBeEnabled();
+});
+
+it("shows engine versions, backends and this computer in About", async () => {
+  renderApp({ route: "/settings?section=about", api: settingsApi() });
+  const section = await screen.findByRole("region", { name: "About" });
+  const value = (term: string) => within(section).getByText(term).nextElementSibling;
+  await waitFor(() => expect(value("FrameFlow")).toHaveTextContent("0.1.0"));
+  expect(value("yt-dlp")).toHaveTextContent("Not available");
+  expect(value("Text recognition (OCR)")).toHaveTextContent("Available · rapidocr");
+  expect(value("Speech recognition (ASR)")).toHaveTextContent("Unavailable");
+  await waitFor(() => expect(value("Computer")).toHaveTextContent("darwin · arm64 · 8 cores · 16.0 GB"));
 });

@@ -1,28 +1,36 @@
 import { useState } from "react";
+import { Icons } from "@/components/app/icons";
+import { Section } from "@/components/app/Section";
+import { Button } from "@/components/ui/button";
+import { useLocale, useT, type MessageKey } from "@/i18n";
+import { jobStepLabel } from "@/i18n/engine";
+import { formatUtc } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
-import { formatUtc } from "@/lib/format";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
 import { getTools, rollbackYtDlp, updateYtDlp } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 
-const ROLLBACK_COPY: Record<string, string> = {
-  TOOL_UPDATE_IN_PROGRESS: "An update is running",
-  TOOL_ROLLBACK_UNAVAILABLE: "No previous version",
-  TOOL_SMOKE_TEST_FAILED: "Previous version failed its check; current version kept",
+const ROLLBACK_COPY: Record<string, MessageKey> = {
+  TOOL_UPDATE_IN_PROGRESS: "settings.tools.rollbackErrors.TOOL_UPDATE_IN_PROGRESS",
+  TOOL_ROLLBACK_UNAVAILABLE: "settings.tools.rollbackErrors.TOOL_ROLLBACK_UNAVAILABLE",
+  TOOL_SMOKE_TEST_FAILED: "settings.tools.rollbackErrors.TOOL_SMOKE_TEST_FAILED",
 };
 
 /** yt-dlp version, update (a job tracked by events) and rollback. */
 export function ToolsSection() {
+  const t = useT();
+  const { locale } = useLocale();
   const api = useApi();
   const generation = useGeneration();
   const res = useResource(() => getTools(api), [api, generation]);
   const [startedJob, setStartedJob] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<MessageKey | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
 
@@ -58,30 +66,33 @@ export function ToolsSection() {
     try { res.setData(await rollbackYtDlp(api)); }
     catch (e) {
       const err = toApiError(e);
-      const copy = isApiError(err) ? ROLLBACK_COPY[err.code] : undefined;
+      const copy = isApiError(err) && Object.prototype.hasOwnProperty.call(ROLLBACK_COPY, err.code) ? ROLLBACK_COPY[err.code] : undefined;
       if (copy) setNote(copy); else setError(err);
     } finally { setBusy(false); }
   }
   const state = entry?.state ?? (ytdlp?.update_job?.id === jobId ? ytdlp?.update_job?.state : undefined);
-  return <section className="settings-section" id="settings-tools" aria-labelledby="settings-tools-title">
-    <h2 id="settings-tools-title">Download tool (yt-dlp)</h2>
-    <p className="muted">yt-dlp downloads videos from Bilibili, Douyin and RedNote. Sites change often; update when downloads start failing.</p>
+  const updating = t("settings.tools.updating", { state: jobStateLabel(state ?? "queued"), step: entry?.step ? ` · ${jobStepLabel(t, entry.step)}` : "" });
+  const version = (v: string) => <span className="font-mono text-base text-text">{v}</span>;
+  return <Section icon={Icons.tools} title={t("settings.tools.title")}>
+    <p className="text-base text-muted">{t("settings.tools.description")}</p>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    {ytdlp && <dl className="meta-grid">
-      <div><dt>Active version</dt><dd>{ytdlp.active ? <span className="mono">{ytdlp.active.version}</span> : "Not installed"}</dd></div>
-      {ytdlp.active && <div><dt>Installed</dt><dd>{formatUtc(ytdlp.active.installed_at)}</dd></div>}
-      <div><dt>Previous version</dt><dd>{ytdlp.previous ? <span className="mono">{ytdlp.previous.version}</span> : "None"}</dd></div>
+    {ytdlp && <dl className="grid grid-cols-3 gap-x-6 gap-y-2">
+      <div className="flex flex-col gap-0.5"><dt className="text-sm text-muted">{t("settings.tools.activeVersion")}</dt>
+        <dd className="text-base text-text">{ytdlp.active ? version(ytdlp.active.version) : t("settings.tools.notInstalled")}</dd></div>
+      {ytdlp.active && <div className="flex flex-col gap-0.5"><dt className="text-sm text-muted">{t("settings.tools.installed")}</dt>
+        <dd className="text-base text-text">{formatUtc(ytdlp.active.installed_at, locale)}</dd></div>}
+      <div className="flex flex-col gap-0.5"><dt className="text-sm text-muted">{t("settings.tools.previousVersion")}</dt>
+        <dd className="text-base text-text">{ytdlp.previous ? version(ytdlp.previous.version) : t("common.screens.none")}</dd></div>
     </dl>}
-    {running && <div className="job-progress" role="group" aria-label="yt-dlp update">
-      <span>Updating · {jobStateLabel(state ?? "queued")}{entry?.step ? ` · ${entry.step}` : ""}</span>
-      {entry && entry.progress !== null && <progress value={entry.progress} max={1} aria-label="yt-dlp update progress" />}
+    {running && <div role="group" aria-label={t("settings.tools.progressGroup")}>
+      <JobProgress label={t("settings.tools.progress")} detail={updating} progress={entry?.progress ?? null} />
     </div>}
-    {failed && !running && <p className="warn-text" role="status">Update failed — the previous version is still active</p>}
-    {note && <p className="warn-text" role="status">{note}</p>}
+    {failed && !running && <p className="text-base text-warn" role="status">{t("settings.tools.updateFailed")}</p>}
+    {note && <p className="text-base text-warn" role="status">{t(note)}</p>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
-    {ytdlp && <div className="section-actions">
-      <button type="button" className="button primary" disabled={busy || running} onClick={() => void update()}>Update yt-dlp</button>
-      {ytdlp.previous && <button type="button" className="button secondary" disabled={busy || running} onClick={() => void rollback()}>Roll back to {ytdlp.previous.version}</button>}
+    {ytdlp && <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" disabled={busy || running} onClick={() => void update()}><Icons.download aria-hidden="true" />{t("settings.tools.update")}</Button>
+      {ytdlp.previous && <Button type="button" variant="outline" disabled={busy || running} onClick={() => void rollback()}><Icons.undo aria-hidden="true" />{t("settings.tools.rollback", { version: ytdlp.previous.version })}</Button>}
     </div>}
-  </section>;
+  </Section>;
 }
