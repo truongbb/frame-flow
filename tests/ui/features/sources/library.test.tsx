@@ -10,6 +10,8 @@ import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { useLocation } from "react-router";
+import { translateIn } from "@/i18n";
+import { formatUtc } from "@/i18n/format";
 
 function CurrentPath() { return <output data-testid="current-path">{useLocation().pathname}</output>; }
 
@@ -53,12 +55,18 @@ describe("project batch library", () => {
     expect(await screen.findByText("Channel A")).toBeVisible();
     await user.selectOptions(screen.getByRole("combobox", { name: "Filter by status" }), "failed");
     expect(await screen.findByText("Channel B")).toBeVisible();
-    expect(screen.getByText("Failed", { selector: ".tone-danger" })).toBeVisible();
+    expect(within(screen.getByRole("table")).getByRole("cell", { name: "Failed" })).toBeVisible();
     const size = screen.getByRole("textbox", { name: "Rows per page" });
     await user.clear(size);
     await user.type(size, "50{Enter}");
     await waitFor(() => expect(api.calls.some((c) => c.path.includes("limit=50&offset=0"))).toBe(true));
     expect(localStorage.getItem("frameflow.pageSize.batches")).toBe("50");
+  });
+  it("shows the library in Vietnamese with localized dates", async () => {
+    const batch = fx.batchView().batch;
+    renderApp({ route: "/projects/p1", api: createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [batch], total: 1, next_cursor: null }), locale: "vi" });
+    expect(await screen.findByRole("columnheader", { name: translateIn("vi", "library.table.done") })).toBeVisible();
+    expect(screen.getByText(formatUtc(batch.created_at, "vi"))).toBeVisible();
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import { toApiError } from "@/lib/use-resource";
@@ -20,13 +20,6 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const inFlight = useRef(false);
-  // ConfirmDialog has no Radix trigger, so return focus to the invoking button when it closes.
-  const trigger = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (wasOpen.current && !open) trigger.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
   async function remove() {
     if (inFlight.current) return;
     inFlight.current = true; setPending(true); setError(null);
@@ -48,8 +41,8 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
   const openConfirm = () => { setError(null); setOpen(true); };
   return <>
     {iconOnly
-      ? <IconButton ref={trigger} icon={Icons.delete} label={label} size="sm" className="text-danger hover:bg-danger-bg hover:text-danger" onClick={openConfirm} />
-      : <Button ref={trigger} type="button" variant="destructive" size="sm" aria-label={label} onClick={openConfirm}>{t(`projects.delete.${kind}.button`)}</Button>}
+      ? <IconButton icon={Icons.delete} label={label} size="sm" className="text-danger hover:bg-danger-bg hover:text-danger" onClick={openConfirm} />
+      : <Button type="button" variant="destructive" size="sm" aria-label={label} onClick={openConfirm}>{t(`projects.delete.${kind}.button`)}</Button>}
     <ConfirmDialog
       open={open}
       title={t(`projects.delete.${kind}.title`)}

@@ -242,12 +242,37 @@ export const en = {
   library: {
     header: {
       title: "Project library",
+      back: "Projects",
+      folder: "Project folder",
+      newBatch: "New batch",
     },
     filters: {
       title: "Filters",
+      name: "Batch name",
+      search: "Search batches",
+      placeholder: "Search by name",
+      status: "Status",
+      byStatus: "Filter by status",
+      all: "All statuses",
+      clear: "Clear filters",
+      find: "Find batches",
     },
     table: {
       title: "Batches",
+      batch: "Batch",
+      status: "Status",
+      videos: "Videos",
+      done: "Done",
+      failed: "Failed",
+      created: "Created",
+      actions: "Actions",
+      untitled: "Untitled batch",
+      preset: "Preset: {name}",
+      loading: "Loading batches…",
+      emptyFiltered: "No matching batches",
+      emptyFilteredHelp: "Try another name or status.",
+      empty: "No batches yet",
+      emptyHelp: "Create a batch to add and organize your videos.",
     },
     batchStatus: {
       title: "Batch status",
@@ -260,6 +285,7 @@ export const en = {
     },
     pager: {
       title: "Pages",
+      noun: "batches",
     },
   },
   batch: {
