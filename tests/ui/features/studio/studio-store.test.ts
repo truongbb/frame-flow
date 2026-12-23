@@ -1,0 +1,409 @@
+import { describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/react";
+import { createEditorStore } from "@/features/editor/store";
+import { createEditorPersistence, draftStorageKey } from "@/features/editor/project-persistence";
+import { patchSegment } from "@/features/editor/model";
+import {
+  createStudioStore, extractionValue, selectCanSave, selectDirty, selectUnsaved,
+} from "@/features/studio/studio-store";
+import type { EditorSaveRequest, EditorState, ExtractionConfig, ModelState, PreviewManifest, SetupPut, SourceDetail } from "@/lib/api/types";
+import { createMockApi, type MockApi } from "../../support/mock-api";
+import { fx } from "../../support/fixtures";
+import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
+
+
+const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };
+
+function memoryStorage(): Storage {
+  const m = new Map<string, string>();
+  return {
+    get length() { return m.size; },
+    clear: () => m.clear(),
+    getItem: (k) => m.get(k) ?? null,
+    key: (i) => [...m.keys()][i] ?? null,
+    removeItem: (k) => { m.delete(k); },
+    setItem: (k, v) => { m.set(k, String(v)); },
+  };
+}
+
+function extractionConfig(over: Partial<ExtractionConfig> = {}): ExtractionConfig {
+  return {
+    revision: 1, mode: "ocr", region: null, sample_fps: 2, ocr_merge_gap_ms: 750,
+    asr_model_id: null, ocr_model_id: null, source_hash: null, source_video_id: "s1", updated_at: "2026-12-11T08:00:00.000Z", ...over,
+  };
+}
+
+function baseApi({ editor, preview, detail = fx.sourceDetail(), models = [] }: {
+  editor: EditorState; preview: PreviewManifest; detail?: SourceDetail; models?: ModelState[];
+}): MockApi {
+  return createMockApi()
+    .on("GET", "/sources/s1", detail)
+    .on("GET", "/sources/s1/editor", editor)
+    .on("GET", "/sources/s1/preview", preview)
+    .on("GET", "/models", { models });
+}
+
+async function loadStudio(api: MockApi, { storage = memoryStorage() }: { storage?: Storage } = {}) {
+  const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1", storage), sourceId: "s1" });
+  const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
+  await editor.getState().load();
+  await studio.getState().load();
+  return { studio, editor };
+}
+
+describe("studio store", () => {
+  it("saves a subtitle box and a subtitle line in one editor PUT, without a conflict, once the preview plays", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/editor"]);
+    const body = writes[0].body as EditorSaveRequest;
+    expect(body.render_spec.subtitle_box).toEqual(BOX);
+    expect(body.commands).toEqual([expect.objectContaining({ op: "patch", id: "a", translated_text: "Xin chào" })]);
+    expect(editor.getState().conflict).toBeNull();
+  });
+  it("before the preview plays, setup carries the box and the editor PUT follows on the new revision without overwriting it", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) });
+    api.on("PUT", "/sources/s1/setup", (b) => {
+      const body = b as SetupPut;
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings });
+      return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+    }).on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 6, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const { studio, editor } = await loadStudio(api);
+    expect(studio.getState().owner()).toBe("setup");
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/setup", "PUT /sources/s1/editor"]);
+    const body = writes[1].body as EditorSaveRequest;
+    expect(body.expected_editor_revision).toBe(5);
+    expect(body.render_spec.subtitle_box).toEqual(BOX);
+  });
+  it("uploads a reference voice and saves a segment edit on the revision the upload returned", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const L5 = { ...state.localization_settings!, voice: { ...state.localization_settings!.voice, reference_artifact_id: "ref-5" } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+    api.on("POST", "/sources/s1/voice-reference", () => {
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, localization_settings: L5 });
+      return { editor_revision: 5, localization_settings: L5 };
+    }).on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 6, localization_settings: L5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().setReference({ file: new File(["x"], "ref.wav"), transcript: "xin chào" });
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /sources/s1/voice-reference", "PUT /sources/s1/editor"]);
+    expect((writes[0].body as FormData).get("expected_editor_revision")).toBe("4");
+    const put = writes[1].body as EditorSaveRequest;
+    expect(put.expected_editor_revision).toBe(5);
+    expect(put.localization_settings?.voice.reference_artifact_id ?? "ref-5").toBe("ref-5");  // absent, or L5's id — never the old one
+    expect(studio.getState().reference).toEqual({ file: null, transcript: "" });
+  });
+  it("rebases the extraction form after setup wrote the config, keeping the user's fps", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const detail = fx.sourceDetail({ extraction_config: null });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail, models: [fx.model()] });
+    api.on("PUT", "/sources/s1/setup", (b) => {
+      const body = b as SetupPut;
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
+      api.on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: BOX }) }));
+      return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+    }).on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 2 }));
+    const { studio } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    studio.getState().setExtraction("sample_fps", 3);
+    await expect(studio.getState().saveAll()).resolves.toMatchObject({ ok: true });
+    const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/extraction-config")!;
+    expect(put.body).toMatchObject({ expected_revision: 1, region: BOX, sample_fps: 3 });
+  });
+  it("setup owner: moving the subtitle box moves the OCR area through the setup PUT alone", async () => {
+    const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+    const config = (revision: number, region: typeof OLD) => extractionConfig({ revision, mode: "ocr", region, ocr_model_id: "rapidocr-v1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: config(1, OLD) }), models: [fx.model()] });
+    api.on("PUT", "/sources/s1/setup", (b) => {
+      const body = b as SetupPut;   // the engine sets config.region = subtitle_box for OCR modes (services/setup.py:105-123, 189-205)
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
+      api.on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: config(2, body.render_spec.subtitle_box!) }));
+      return { editor_revision: 5, extraction_config_revision: 2, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+    });
+    const { studio, editor } = await loadStudio(api);
+    expect(studio.getState().owner()).toBe("setup");
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    expect(extractionValue(studio.getState().extraction.form!, studio.getState().spec().subtitle_box ?? null).region).toEqual(BOX);
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/setup"]);   // no second, competing region write
+    const body = writes[0].body as SetupPut;
+    expect(body.render_spec.subtitle_box).toEqual(BOX);
+    expect(body.extraction_mode).toBe("ocr");
+    expect(body.extraction_region ?? null).toBeNull();                                          // the engine derives it; never a mismatching value
+    expect(studio.getState().extraction.savedRevision).toBe(2);
+    expect(studio.getState().extraction.baseline?.region).toEqual(BOX);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  });
+  it("editor owner: moving the subtitle box writes the OCR area and the box in the same Save, and undo takes both back", async () => {
+    const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OLD, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 2 }))
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const { studio, editor } = await loadStudio(api);
+    expect(studio.getState().owner()).toBe("editor");
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }), "gesture:boxes");
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(true);
+    editor.getState().undo();
+    expect(extractionValue(studio.getState().extraction.form!, studio.getState().spec().subtitle_box ?? null).region).toEqual(OLD);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);                   // box and OCR area went back together
+    editor.getState().redo();
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/extraction-config", "PUT /sources/s1/editor"]);
+    expect(writes[0].body).toMatchObject({ expected_revision: 1, mode: "ocr", region: BOX });
+    expect((writes[1].body as EditorSaveRequest).render_spec.subtitle_box).toEqual(BOX);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  });
+  it("stops at the first failure and names the part", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) })
+      .fail("PUT", "/sources/s1/setup", { status: 409, code: "REVISION_CONFLICT" });
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "setup" });
+    expect(api.calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual(["/sources/s1/setup"]);
+    expect(studio.getState().setup.conflict).toBe(true);
+    expect(studio.getState().saveFailure?.part).toBe("setup");
+  });
+  it("stops with an editor conflict when the server moved past our own write", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) });
+    api.on("PUT", "/sources/s1/setup", (b) => {
+      const body = b as SetupPut;
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 6 });           // someone else wrote rev 6
+      return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+    });
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "editor" });
+    expect(api.calls.some((c) => c.method === "PUT" && c.path === "/sources/s1/editor")).toBe(false);
+    expect(editor.getState().conflict?.currentRevision).toBe(6);
+    expect(editor.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("Xin chào");
+  });
+  it("saves everything but a reference clip that still has no transcript", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().setReference({ file: new File(["x"], "ref.wav"), transcript: "" });
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: true });
+    expect(api.calls.some((c) => c.path === "/sources/s1/voice-reference")).toBe(false);
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(true);
+  });
+  it("runs one save sequence when saveAll is called twice", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+    const put = api.defer("PUT", "/sources/s1/editor");
+    const { studio, editor } = await loadStudio(api);
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    const first = studio.getState().saveAll();
+    const second = studio.getState().saveAll();
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "PUT")).toHaveLength(1));
+    put.resolve({ state: { ...state, editor_revision: 5 }, id_map: {} });
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual(b);
+    expect(api.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  });
+  it("is not dirty for a video without an extraction config, but can save it once the form is valid", async () => {
+    const boxed = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...boxed, render_spec: { ...boxed.render_spec, subtitle_box: BOX } };   // OCR reads inside this box
+    const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail: fx.sourceDetail({ extraction_config: null }), models: [fx.model()] }));
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);   // ExtractionSetupPage.tsx:95 counted savedRevision===null as dirty
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);
+    const empty = await loadStudio(baseApi({ editor: boxed, preview: fixturePlayablePreview(boxed), detail: fx.sourceDetail({ extraction_config: null }) }));
+    expect(selectCanSave(empty.studio.getState(), empty.editor.getState())).toBe(false);   // no box and no OCR model: nothing valid to create
+  });
+  it("derives the OCR search area from the subtitle box; a stored area that differs is not a change", async () => {
+    const OTHER = { x: 0.2, y: 0.1, width: 0.5, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX } };
+    const detail = fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OTHER, ocr_model_id: "rapidocr-v1" }) });
+    const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail, models: [fx.model()] }));
+    const s = studio.getState();
+    expect(extractionValue(s.extraction.form!, s.spec().subtitle_box ?? null).region).toEqual(BOX);
+    expect(extractionValue({ ...s.extraction.form!, mode: "asr" }, BOX).region).toBeNull();
+    expect(selectUnsaved(s, editor.getState())).toBe(false);
+  });
+  it("discardAll drops setup, extraction, engine, note, reference and editor drafts and clears the stash", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const storage = memoryStorage();
+    const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePreview(state) }), { storage });
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    studio.getState().setExtraction("sample_fps", 3);
+    studio.getState().setEngine("f5");
+    studio.getState().setNote("x");
+    studio.getState().setReference({ file: new File(["x"], "ref.wav"), transcript: "a" });
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    studio.getState().discardAll();
+    const s = studio.getState();
+    expect(selectDirty(s, editor.getState())).toBe(false);
+    expect(selectUnsaved(s, editor.getState())).toBe(false);
+    expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "" }]);
+    expect(storage.getItem(draftStorageKey("s1"))).toBeNull();
+  });
+  it("keeps an unsaved setup draft when the detail reloads and follows the server when clean", async () => {   // VideoSetupPage.tsx:479-485
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) });
+    const { studio } = await loadStudio(api);
+    api.on("GET", "/sources/s1", fx.sourceDetail({ source: { title: "Renamed" } }));
+    await studio.getState().reloadDetail();
+    expect(studio.getState().setup.draft).toEqual(studio.getState().setup.baseline);       // clean → follows
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    await studio.getState().reloadDetail();
+    expect(studio.getState().spec().subtitle_box).toEqual(BOX);                            // dirty → kept
+  });
+  it("starts the pipeline with the expected revisions after saving a changed note", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: null, workflow_mode: "ai_review" }) })
+      .on("PUT", "/sources/s1/workflow", (b) => b)
+      .on("POST", "/sources/s1/start", { started: true });
+    const { studio } = await loadStudio(api);
+    studio.getState().setNote("x");
+    await studio.getState().startPipeline("preview_rendered");
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow", "POST /sources/s1/start"]);
+    expect(writes[0].body).toEqual({ mode: "ai_review", note: "x" });
+    expect(writes[1].body).toEqual({ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" });
+  });
+  it("a note-only edit is unsaved and saveable, and Save writes only the note, without blocking Start", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });   // no subtitle box, no extraction config, no models
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: null }) });
+    api.on("PUT", "/sources/s1/workflow", (b) => {
+      api.on("GET", "/sources/s1", fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: "giữ tên riêng" }));
+      return { mode: "ai_review", effective_mode: "ai_review", note: (b as { note: string }).note };
+    });
+    const { studio, editor } = await loadStudio(api);
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);     // nothing to save yet
+    studio.getState().setNote("giữ tên riêng");
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);       // Start/AI draft gates unchanged (VideoSetupPage.tsx:493)
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);      // badge and guard
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);      // untouched setup/extraction errors do not block it
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = api.calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow"]);   // no editor sync, no extraction write
+    expect(writes[0].body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
+    expect(studio.getState().noteEdit).toBeNull();
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+    expect(editor.getState().conflict).toBeNull();
+  });
+  it("in ai_auto a voice-engine change is saved at once, as today", async () => {   // VideoSetupPage.tsx:566-570
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_auto", effective_workflow_mode: "ai_auto" }) })
+      .on("PUT", "/sources/s1/voice-engine", (b) => b);
+    const { studio, editor } = await loadStudio(api);
+    await studio.getState().setEngine("f5");
+    expect(api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine")?.body).toMatchObject({ voice_engine: "f5" });
+    expect(studio.getState().engineEdit).toBeUndefined();
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+  });
+});
+
+describe("studio store: drafts across server changes", () => {
+  it("keeps the spec with a dirty setup draft when the preview starts playing", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) });
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    api.on("GET", "/sources/s1/preview", fixturePlayablePreview(state));
+    editor.getState().refreshResources();
+    await waitFor(() => expect(editor.getState().derivedResources?.preview.playback).not.toBeNull());
+    expect(studio.getState().owner()).toBe("setup");
+    expect(studio.getState().spec().subtitle_box).toEqual(BOX);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);
+  });
+  it("keeps the spec with a restored dirty editor draft while the preview cannot play", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const storage = memoryStorage();
+    const first = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state) }), { storage });
+    first.studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    first.editor.getState().dispose();                                         // stashes the dirty draft
+    const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePreview(state) }), { storage });
+    expect(editor.getState().restoredFromStash).toBe(true);
+    expect(studio.getState().owner()).toBe("editor");
+    expect(studio.getState().spec().subtitle_box).toEqual(BOX);
+  });
+  it("rebases a dirty setup draft onto a newer server spec, keeping only what it changed", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state) });
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: { ...state.render_spec, audio: { ...state.render_spec.audio!, original_volume: 0.3 } } });
+    editor.getState().refreshResources();
+    await waitFor(() => expect(editor.getState().derivedResources?.editor.editor_revision).toBe(5));
+    expect(studio.getState().spec().subtitle_box).toEqual(BOX);
+    expect(studio.getState().spec().audio.original_volume).toBe(0.3);
+  });
+  it("moves the editor draft onto the setup revision even when a later write fails", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review" }) })
+      .fail("PUT", "/sources/s1/workflow", { status: 500, code: "INTERNAL_ERROR" });
+    api.on("PUT", "/sources/s1/setup", (b) => {
+      const body = b as SetupPut;
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
+      return { editor_revision: 5, extraction_config_revision: null, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+    });
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    studio.getState().setNote("x");
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "setup" });
+    expect(editor.getState().history!.present.expected_editor_revision).toBe(5);
+    expect(editor.getState().conflict).toBeNull();
+    expect(studio.getState().saveFailure?.part).toBe("setup");
+  });
+  it("stops with a conflict instead of moving a dirty editor draft over a revision someone else wrote", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+    const { studio, editor } = await loadStudio(api);
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    const other = { ...state, editor_revision: 5 };
+    api.on("GET", "/sources/s1/editor", other).on("GET", "/sources/s1/preview", fixturePlayablePreview(other));
+    editor.getState().refreshResources();
+    await waitFor(() => expect(editor.getState().serverAhead).toBe(true));
+    api.on("POST", "/sources/s1/voice-reference", () => {
+      api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 6 });
+      return { editor_revision: 6, localization_settings: state.localization_settings };
+    });
+    studio.getState().setReference({ file: new File(["x"], "ref.wav"), transcript: "xin chào" });
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "editor" });
+    expect(api.calls.some((c) => c.method === "PUT" && c.path === "/sources/s1/editor")).toBe(false);
+    expect(editor.getState().conflict?.currentRevision).toBe(6);
+  });
+});
+
+describe("extraction validation keys", () => {
+  it("reports message keys for each invalid field", async () => {
+    const { validateExtractionForm, formFromConfig } = await import("@/features/sources/extraction-form");
+    const bad = { ...formFromConfig(null), mode: "hybrid" as const, region: { x: 0.9, y: 0.9, width: 0.5, height: 0.5 }, sample_fps: 9, ocr_merge_gap_ms: 1.5 };
+    expect(validateExtractionForm(bad, [fx.model({ status: "not_installed" })])).toEqual({
+      region: ["studio.errors.regionOutside"], sample_fps: ["studio.errors.sampleFps"], ocr_merge_gap_ms: ["studio.errors.mergeGap"],
+      ocr_model_id: ["studio.errors.chooseModelOcr"], asr_model_id: ["studio.errors.chooseModelAsr"],
+    });
+    expect(validateExtractionForm({ ...formFromConfig(null), ocr_model_id: "rapidocr-v1" }, [fx.model({ status: "not_installed" })])).toEqual({
+      region: ["studio.errors.regionRequired"], ocr_model_id: ["studio.errors.installModel"],
+    });
+  });
+});

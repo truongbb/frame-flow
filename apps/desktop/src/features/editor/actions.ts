@@ -2,6 +2,7 @@ import type { ApiLike } from "@/lib/api/api-like";
 import type { components } from "@/lib/api/schema";
 import type { EditorStoreState } from "./store";
 import type { StoreApi } from "zustand/vanilla";
+import { translate } from "@/i18n";
 type S = components["schemas"];
 async function saved(store: StoreApi<EditorStoreState>) {
   return store.getState().ensureSaved();
@@ -50,11 +51,11 @@ export async function regenerateVoice(
 export async function generateAllVoices(api: ApiLike, store: StoreApi<EditorStoreState>, projectId: string, sourceId: string): Promise<S["LocalizationJobCreated"]> {
   const r = await saved(store);
   const editor = store.getState().derivedResources?.editor;
-  if (!editor) throw new Error("Load the editor before generating voice.");
+  if (!editor) throw new Error(translate("studio.errors.editorNotLoaded"));
   const segmentIds = editor.segments
     .filter((s) => s.voice_enabled && s.translated_text?.trim())
     .map((s) => s.id);
-  if (!segmentIds.length) throw new Error("Enable voice for at least one translated subtitle before generating voice.");
+  if (!segmentIds.length) throw new Error(translate("studio.errors.noVoiceSegments"));
   return api.post(`/sources/${sourceId}/voice`, {
     expected_editor_revision: r.editorRevision, segment_ids: segmentIds, acknowledge_possible_charge: false,
   }, { projectId });

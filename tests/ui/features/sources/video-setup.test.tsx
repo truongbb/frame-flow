@@ -48,7 +48,8 @@ describe("video setup model", () => {
     expect(boxesFromSpec(spec).map((b) => b.kind)).toEqual(["logo", "watermark"]);
   });
   it("requires the subtitle box for OCR only and compares drafts by value", () => {
-    expect(setupErrors(draftWith())).toHaveLength(1);
+    expect(setupErrors(draftWith())).toEqual(["studio.errors.boxRequired"]);
+    expect(setupErrors(draftWith({ render_spec: { ...baseSpec(), subtitle_box: { x: 0.1, y: 0.8, width: 0.005, height: 0.1 } } }))).toEqual(["studio.errors.boxTooSmall"]);
     expect(setupErrors(draftWith({ extraction_mode: "asr" }))).toEqual([]);
     const a = draftWith();
     const b = JSON.parse(JSON.stringify({ extraction_mode: a.extraction_mode, localization_settings: a.localization_settings, render_spec: a.render_spec })) as SetupDraft;

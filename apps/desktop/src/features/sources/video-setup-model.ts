@@ -6,6 +6,7 @@ import type {
 } from "@/lib/api/types";
 import type { EditableRect } from "@/lib/ui/RegionEditor";
 import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
+import type { MessageKey } from "@/i18n";
 
 export type SetupBoxKind = "subtitle" | "logo" | "watermark";
 export type SetupBox = EditableRect & { kind: SetupBoxKind };
@@ -120,11 +121,12 @@ export function sameDraft(a: SetupDraft | null, b: SetupDraft | null): boolean {
   return !!a && !!b && stableJson(a) === stableJson(b);
 }
 
-export function setupErrors(draft: SetupDraft): string[] {
-  const errors: string[] = [];
+/** Message keys; callers translate them. */
+export function setupErrors(draft: SetupDraft): MessageKey[] {
+  const errors: MessageKey[] = [];
   const box = draft.render_spec.subtitle_box;
-  if (OCR_MODES.has(draft.extraction_mode) && !box) errors.push("Draw the subtitle box over the original subtitles (needed to read them).");
-  if (box && (box.width < MIN_BOX_FRACTION || box.height < MIN_BOX_FRACTION)) errors.push("The subtitle box is too small.");
+  if (OCR_MODES.has(draft.extraction_mode) && !box) errors.push("studio.errors.boxRequired");
+  if (box && (box.width < MIN_BOX_FRACTION || box.height < MIN_BOX_FRACTION)) errors.push("studio.errors.boxTooSmall");
   return errors;
 }
 

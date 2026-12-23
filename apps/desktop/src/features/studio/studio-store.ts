@@ -1,0 +1,536 @@
+// The studio's store: the setup and extraction drafts next to the editor store, one ordered Save
+// that carries every draft onto each newer server revision, and the actions of today's setup,
+// extraction and editor tabs.
+import { createStore, type StoreApi } from "zustand/vanilla";
+import type { ApiLike } from "@/lib/api/api-like";
+import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
+import type { EditorState, LocalizationSettings, ModelState, PresetValue, SourceDetail, WorkflowMode } from "@/lib/api/types";
+import type { NormRect } from "@/lib/geometry";
+import { toApiError } from "@/lib/use-resource";
+import { notify } from "@/lib/ui/notifications";
+import { hasMessage, translate, type MessageKey } from "@/i18n";
+import { useSyncStore } from "@/features/jobs/sync-store";
+import { listModels } from "@/features/settings/api";
+import {
+  getEditorState, getSource, putSourceVoiceEngine, putSourceWorkflow, saveExtractionConfig, saveSetup, startSource,
+  uploadSourceVoiceReference, type VoiceEngine,
+} from "@/features/sources/api";
+import {
+  applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
+} from "@/features/sources/video-setup-model";
+import {
+  formFromConfig, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
+} from "@/features/sources/extraction-form";
+import type { PipelineUntil } from "@/features/sources/PipelineStartDialog";
+import { completeRenderSpec, deepEqual, isDirty, setLocalization, withServerReference, type DraftRenderSpec } from "@/features/editor/model";
+import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
+import type { StageMode } from "@/features/editor/preview/geometry";
+import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
+import { rebaseValue, specOwner, type SaveAllResult, type SavePart, type SpecOwner } from "./save-model";
+
+export interface PendingReference { file: File | null; transcript: string }
+/** One drawing target: the OCR search area is the subtitle box (see extractionValue), so there is no separate OCR target. */
+export type DrawTarget = "boxes";
+
+/** The extraction value that is validated, compared and saved. Its region is never edited on its own:
+ *  OCR modes read inside the subtitle box (engine services/setup.py:105-123), other modes send null. */
+export function extractionValue(form: ExtractionFormValue, subtitleBox: NormRect | null): ExtractionFormValue {
+  return { ...form, region: OCR_MODES.has(form.mode) ? subtitleBox : null };
+}
+
+type VideoBusy = "preview" | "export" | "voice" | "rebuild";
+export interface StudioState {
+  status: "loading" | "ready" | "error"; error: ApiError | null;
+  detail: SourceDetail | null; models: ModelState[];
+  setup: { draft: SetupDraft | null; baseline: SetupDraft | null; conflict: boolean };
+  extraction: { form: ExtractionFormValue | null; baseline: ExtractionFormValue | null; savedRevision: number | null;
+                serverErrors: Record<string, string[]>; conflict: number | null };
+  engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
+  saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
+  ui: { stageMode: StageMode; draw: DrawTarget | null; boxKind: SetupBoxKind; selectedBoxId: string | null;
+        currentMs: number; timelineVisible: boolean; follow: boolean };
+  video: { jobId: string | null; busy: VideoBusy | null; notice: string | null; error: string | null };
+  load(): Promise<void>; reloadDetail(): Promise<void>;
+  owner(): SpecOwner; spec(): DraftRenderSpec; localization(): LocalizationSettings | null;
+  editSpec(fn: (s: DraftRenderSpec) => DraftRenderSpec, key?: string): void;
+  editLocalization(s: LocalizationSettings): void;
+  setExtraction<K extends Exclude<keyof ExtractionFormValue, "region">>(k: K, v: ExtractionFormValue[K]): void;
+  setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReference): void;
+  applyPresetValue(p: PresetValue): void;
+  setUi(patch: Partial<StudioState["ui"]>): void;
+  saveAll(): Promise<SaveAllResult>; discardAll(): void;
+  reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
+  startPipeline(until: PipelineUntil): Promise<void>;
+  changeMode(mode: WorkflowMode | null): Promise<void>;
+  renderPreview(): Promise<void>; exportFull(): Promise<void>; generateVoice(): Promise<void>; rebuildVoiceTrack(): Promise<void>;
+  /** Stops following the editor store and job updates. */
+  dispose(): void;
+}
+
+const NO_REFERENCE: PendingReference = { file: null, transcript: "" };
+/** The states editor/store.ts:384 refreshes on. */
+const ENDED = new Set(["completed", "failed", "cancelled", "waiting_review"]);
+
+// --- derived values, shared by the store and the selectors -------------------------------------
+
+const pendingSetup = (s: StudioState) => !!s.setup.draft && !!s.setup.baseline && !sameDraft(s.setup.draft, s.setup.baseline);
+/** The editor draft has unsaved spec or localization changes (a restored stash can have them without a playable preview). */
+function pendingEditorSpec(e: EditorStoreState): boolean {
+  const d = e.history?.present;
+  return !!d && (d.localization_dirty || !deepEqual(d.render_spec, completeRenderSpec(d.base.render_spec)));
+}
+/** specOwner, except that a draft with unsaved spec changes keeps the spec until it is saved or discarded, even if the
+ *  preview starts or stops playing meanwhile: its edits would otherwise be neither shown nor saved as shown. */
+const ownerOf = (s: StudioState, e: EditorStoreState): SpecOwner =>
+  pendingSetup(s) ? "setup" : pendingEditorSpec(e) ? "editor" : specOwner(e.status === "ready", e.derivedResources?.preview);
+/** The spec being edited: the editor draft's once the editor owns it, the setup draft's before. */
+function draftSpec(s: StudioState, e: EditorStoreState): DraftRenderSpec | null {
+  return ownerOf(s, e) === "editor" ? e.history?.present.render_spec ?? null : s.setup.draft?.render_spec ?? null;
+}
+const draftBox = (s: StudioState, e: EditorStoreState): NormRect | null => draftSpec(s, e)?.subtitle_box ?? null;
+/** The subtitle box as last saved, read from the base of whichever draft holds the box. */
+function savedBox(s: StudioState, e: EditorStoreState): NormRect | null {
+  if (ownerOf(s, e) === "editor") return e.history?.present.base.render_spec.subtitle_box ?? null;
+  return (s.setup.baseline?.render_spec ?? e.derivedResources?.editor.render_spec)?.subtitle_box ?? null;
+}
+/** The newest server editor state the editor store knows: a save updates the draft base before the resources refresh. */
+function latestServer(e: EditorStoreState): EditorState | null {
+  const loaded = e.derivedResources?.editor ?? null;
+  const base = e.history?.present.base ?? null;
+  if (!loaded || !base) return loaded ?? base;
+  return base.editor_revision > loaded.editor_revision ? base : loaded;
+}
+/** Only the setup owner edits the setup draft, so a dirty draft means the setup owns the spec. */
+const setupChanged = (s: StudioState): boolean => pendingSetup(s);
+/** Three-way rebase of a setup draft: changed spec and localization keys stay, the rest follow the server;
+ *  the reference voice is always the server's (it is never edited in the draft). */
+function rebaseSetup(draft: SetupDraft, oldBase: SetupDraft, newBase: SetupDraft): SetupDraft {
+  const [mine, old, next] = [draft.localization_settings, oldBase.localization_settings, newBase.localization_settings];
+  const localization = mine && old && next ? rebaseValue(mine, old, next)
+    : stableJson(mine) !== stableJson(old) ? mine : next;
+  return {
+    render_spec: rebaseValue(draft.render_spec, oldBase.render_spec, newBase.render_spec),
+    localization_settings: withServerReference(localization, next),
+    extraction_mode: newBase.extraction_mode,
+  };
+}
+const engineChanged = (s: StudioState) => s.engineEdit !== undefined && !!s.detail && s.engineEdit !== s.detail.voice_engine;
+const noteChanged = (s: StudioState) => s.noteEdit !== null && s.noteEdit !== (s.detail?.workflow_note ?? "");
+function extractionChanged(s: StudioState, e: EditorStoreState): boolean {
+  const { form, baseline } = s.extraction;
+  return !!form && !!baseline && !sameForm(extractionValue(form, draftBox(s, e)), extractionValue(baseline, savedBox(s, e)));
+}
+function extractionValid(s: StudioState, e: EditorStoreState): boolean {
+  const form = s.extraction.form;
+  return !!form && Object.keys(validateExtractionForm(extractionValue(form, draftBox(s, e)), s.models)).length === 0;
+}
+
+/** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it (VideoSetupPage.tsx:493, 626). */
+export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
+  return setupChanged(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e)
+    || (!!e.history && isDirty(e.history.present));
+}
+/** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
+export function selectUnsaved(s: StudioState, e: EditorStoreState): boolean {
+  return selectDirty(s, e) || noteChanged(s);
+}
+export function selectConflict(s: StudioState, e: EditorStoreState): boolean {
+  return s.setup.conflict || s.extraction.conflict !== null || !!e.conflict || !!e.layoutConflict || !!e.unsupportedStash;
+}
+export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
+  if (s.status !== "ready" || s.saving || e.saving || selectConflict(s, e)) return false;
+  const valid = extractionValid(s, e);
+  if (!selectUnsaved(s, e) && !(s.extraction.savedRevision === null && valid)) return false;
+  const { draft } = s.setup;
+  if (setupChanged(s) && draft && setupErrors({ ...draft, extraction_mode: s.extraction.form?.mode ?? draft.extraction_mode }).length) return false;
+  return !extractionChanged(s, e) || valid;
+}
+
+function stripBody(fe: Record<string, string[]>): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(fe).map(([k, v]) => [k.replace(/^body\./, ""), v]));
+}
+/** A failure's text: a conflict gets the studio's copy, an engine code its translation, anything else its own message. */
+function failureText(e: unknown): string {
+  if (isRevisionConflict(e) || e instanceof EditorConflictError) return translate("studio.save.conflict");
+  const code = (e as { code?: unknown } | null)?.code;
+  const key = typeof code === "string" ? `errors.${code}` : "";
+  if (key && hasMessage(key)) return translate(key);
+  return e instanceof Error ? e.message : String(e);
+}
+
+export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
+  api: ApiLike; projectId: string; sourceId: string; editor: StoreApi<EditorStoreState>;
+}): StoreApi<StudioState> {
+  const ed = () => editor.getState();
+  let saveRun: Promise<SaveAllResult> | null = null;
+  let running = false;
+  let detailEpoch = 0;
+  let adoptedDetail: SourceDetail | null = null;
+  let adoptedEditor: EditorState | null = null;
+  let endedJob: string | null = null;
+  let adoptServer = () => {};
+
+  const store = createStore<StudioState>((set, get) => {
+    const patchSetup = (patch: Partial<StudioState["setup"]>) => set({ setup: { ...get().setup, ...patch } });
+    const patchExtraction = (patch: Partial<StudioState["extraction"]>) => set({ extraction: { ...get().extraction, ...patch } });
+    const patchVideo = (patch: Partial<StudioState["video"]>) => set({ video: { ...get().video, ...patch } });
+    const extractionBaseline = (detail: SourceDetail) =>
+      withDefaultModels(formFromConfig(detail.extraction_config ?? null), get().models);
+
+    /** VideoSetupPage.tsx:479-485 and ExtractionSetupPage.tsx:61-71: a clean slice follows the server, a dirty one keeps
+     *  its draft. A dirty setup draft keeps only the keys it changed, so its next PUT never writes back stale server values. */
+    function adopt() {
+      const { detail } = get();
+      if (!detail) return;
+      const detailChanged = detail !== adoptedDetail;
+      if (detailChanged) {
+        adoptedDetail = detail;
+        const baseline = extractionBaseline(detail);
+        const { form, baseline: old } = get().extraction;
+        patchExtraction({
+          baseline, savedRevision: detail.extraction_config?.revision ?? null,
+          form: !form || !old || sameForm(form, old) ? baseline : form,
+        });
+      }
+      const server = ed().derivedResources?.editor ?? null;
+      if (server && (detailChanged || server !== adoptedEditor)) {
+        adoptedEditor = server;
+        const baseline = draftFromServer(server, detail);
+        const { draft, baseline: old } = get().setup;
+        patchSetup({ baseline, draft: !draft || !old || sameDraft(draft, old) ? baseline : rebaseSetup(draft, old, baseline) });
+      }
+    }
+    adoptServer = adopt;
+    async function fetchDetail(): Promise<SourceDetail> {
+      const n = ++detailEpoch;
+      const detail = await getSource(api, p, s);
+      if (n === detailEpoch) { set({ detail }); adopt(); }
+      return detail;
+    }
+    /** VideoSetupPage.tsx:506-513: one action at a time; a revision conflict flags the setup, anything else is shown. */
+    async function run(work: () => Promise<void>) {
+      if (running) return;
+      running = true; set({ busy: true, error: null });
+      try { await work(); } catch (e) {
+        const err = toApiError(e);
+        if (err.code === "REVISION_CONFLICT") patchSetup({ conflict: true }); else set({ error: err });
+      } finally { running = false; set({ busy: false }); }
+    }
+
+    async function sequence(fail: (part: SavePart, e: unknown) => SaveAllResult): Promise<SaveAllResult> {
+      /** The revision our first revision-producing write expected, and the revision our last one returned. */
+      let sent: number | null = null;
+      let wrote: number | null = null;
+      let referenceWaiting = false;
+      // Captured once: saving the setup draft can hand the spec to the editor mid-sequence.
+      const owner = get().owner();
+
+      /** Step 3. Carries every draft onto the revision our own writes produced, or stops on someone else's. */
+      async function sync(): Promise<SaveAllResult | null> {
+        let server: EditorState;
+        try { server = await getEditorState(api, p, s); } catch (err) { return fail("editor", err); }
+        const conflict = () => { ed().markConflict(server.editor_revision); return fail("editor", translate("studio.save.conflict")); };
+        if (server.editor_revision !== wrote) return conflict();
+        let keep = owner === "editor";
+        const current = ed().history?.present;
+        if (current && current.expected_editor_revision !== sent) {
+          // The editor draft predates a revision we did not write: moving its edits on would overwrite that revision.
+          if (isDirty(current)) return conflict();
+          keep = false;
+        }
+        const setupBefore = get().setup;
+        const extractionBefore = get().extraction;
+        if (ed().rebaseOnto(server, { spec: keep, localization: keep }) === "conflict") return fail("editor", translate("studio.save.conflict"));
+        let detail: SourceDetail;
+        try { detail = await fetchDetail(); } catch (err) { return fail("editor", err); }
+        const setupBase = draftFromServer(server, detail);
+        patchSetup({
+          baseline: setupBase,
+          draft: setupBefore.draft && setupBefore.baseline ? rebaseSetup(setupBefore.draft, setupBefore.baseline, setupBase) : setupBase,
+        });
+        const extractionBase = extractionBaseline(detail);
+        patchExtraction({
+          baseline: extractionBase, savedRevision: detail.extraction_config?.revision ?? null,
+          form: extractionBefore.form && extractionBefore.baseline ? rebaseValue(extractionBefore.form, extractionBefore.baseline, extractionBase) : extractionBase,
+        });
+        return null;
+      }
+      /** A failure after a committed revision-producing write still syncs first, so a retry does not start from a stale revision. */
+      async function stop(part: SavePart, err: unknown): Promise<SaveAllResult> {
+        if (wrote !== null) await sync();
+        return fail(part, err);
+      }
+
+      // 1. setup: the setup draft (while it owns the spec), the voice engine and the AI note.
+      {
+        const st = get(); const e = ed();
+        const server = latestServer(e);
+        if (setupChanged(st) && st.setup.draft && server && st.detail) {
+          const draft = { ...st.setup.draft, extraction_mode: st.extraction.form?.mode ?? st.setup.draft.extraction_mode };
+          try {
+            const saved = await saveSetup(api, p, s, setupPayload(draft, server, st.detail));
+            const next: SetupDraft = { ...get().setup.draft!, render_spec: completeRenderSpec(saved.render_spec), localization_settings: saved.localization_settings ?? null };
+            patchSetup({ draft: next, baseline: next });
+            sent = server.editor_revision;
+            wrote = saved.editor_revision;
+          } catch (err) {
+            if (isRevisionConflict(err)) patchSetup({ conflict: true });
+            return fail("setup", err);
+          }
+        }
+      }
+      if (engineChanged(get())) {
+        try { await putSourceVoiceEngine(api, p, s, get().engineEdit ?? null); set({ engineEdit: undefined }); }
+        catch (err) { return stop("setup", err); }
+      }
+      if (noteChanged(get())) {
+        try { await putSourceWorkflow(api, p, s, { mode: get().detail!.workflow_mode, note: get().noteEdit || null }); set({ noteEdit: null }); }
+        catch (err) { return stop("setup", err); }
+      }
+
+      // 2. reference: a clip without its transcript waits; everything else is saved now.
+      const ref = get().reference;
+      if (ref.file && ref.transcript.trim()) {
+        const revision = wrote ?? latestServer(ed())?.editor_revision;
+        if (revision === undefined) return fail("reference", translate("studio.save.notLoaded"));
+        try {
+          const r = await uploadSourceVoiceReference(api, p, s, revision, ref.file, ref.transcript);
+          sent ??= revision;
+          wrote = r.editor_revision;
+          set({ reference: NO_REFERENCE });
+        } catch (err) { return stop("reference", err); }
+      } else if (ref.file) referenceWaiting = true;
+
+      // 3. sync
+      if (wrote !== null) {
+        const stopped = await sync();
+        if (stopped) return stopped;
+      }
+
+      // 4. extraction: before the editor PUT, so a moved box and its OCR area are written in the same Save.
+      {
+        const st = get(); const e = ed();
+        const { form, savedRevision } = st.extraction;
+        if (form && (extractionChanged(st, e) || savedRevision === null) && extractionValid(st, e)) {
+          patchExtraction({ serverErrors: {}, conflict: null });
+          try {
+            const saved = await saveExtractionConfig(api, p, s, savedRevision, extractionValue(form, draftBox(st, e)));
+            const value = withDefaultModels(formFromConfig(saved), get().models);
+            patchExtraction({ form: value, baseline: value, savedRevision: saved.revision });
+          } catch (err) {
+            const a = toApiError(err);
+            if (a.code === "REVISION_CONFLICT") patchExtraction({ conflict: typeof a.details?.current_revision === "number" ? a.details.current_revision : -1 });
+            else if (a.status === 422 && Object.keys(a.fieldErrors).length) patchExtraction({ serverErrors: stripBody(a.fieldErrors) });
+            return fail("extraction", err);
+          }
+        }
+      }
+
+      // 5. editor
+      const e = ed();
+      if (e.history && isDirty(e.history.present)) {
+        try {
+          const out = await e.save();
+          if (out?.kind === "conflict") return fail("editor", translate("studio.save.conflict"));
+          if (out?.kind === "invalid") return fail("editor", translate("studio.save.invalid"));
+        } catch (err) { return fail("editor", err); }
+      }
+      return { ok: true, referenceWaiting };
+    }
+
+    async function runSave(): Promise<SaveAllResult> {
+      set({ saving: true, saveFailure: null });
+      const fail = (part: SavePart, e: unknown): SaveAllResult => {
+        set({ saveFailure: { part, message: typeof e === "string" ? e : failureText(e) } });
+        return { ok: false, part };
+      };
+      let result: SaveAllResult;
+      try {
+        result = get().detail ? await sequence(fail) : fail("setup", translate("studio.save.notLoaded"));
+      } catch (err) {
+        result = fail("editor", err);
+      }
+      await get().reloadDetail();
+      ed().refreshResources();
+      if (result.ok) {
+        if (result.referenceWaiting) notify(translate("studio.save.referenceWaiting"), "warning");
+        else notify(translate("studio.save.saved"));
+      }
+      return result;
+    }
+
+    async function videoAction(
+      kind: VideoBusy,
+      call: (a: ApiLike, st: StoreApi<EditorStoreState>, projectId: string, sourceId: string) => Promise<{ job_id: string }>,
+      queued: MessageKey | null,
+      fallback: MessageKey,
+    ) {
+      if (get().video.busy) return;
+      patchVideo({ busy: kind, notice: null, error: null });
+      try {
+        const r = await call(api, editor, p, s);
+        patchVideo({ jobId: r.job_id, notice: queued ? translate(queued) : null });
+      } catch (e) {
+        patchVideo({ error: e instanceof Error ? failureText(e) : translate(fallback) });
+      } finally { patchVideo({ busy: null }); }
+    }
+
+    return {
+      status: "loading", error: null, detail: null, models: [],
+      setup: { draft: null, baseline: null, conflict: false },
+      extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
+      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
+      saving: false, saveFailure: null, busy: false,
+      ui: { stageMode: "output", draw: null, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, follow: true },
+      video: { jobId: null, busy: null, notice: null, error: null },
+
+      async load() {
+        const n = ++detailEpoch;
+        set({ status: "loading", error: null });
+        try {
+          const [detail, models] = await Promise.all([getSource(api, p, s), listModels(api)]);
+          if (n !== detailEpoch) return;
+          set({ detail, models });
+          adopt();
+          set({ status: "ready" });
+        } catch (e) {
+          if (n === detailEpoch) set({ status: "error", error: toApiError(e) });
+        }
+      },
+      async reloadDetail() {
+        try { await fetchDetail(); } catch (e) { set({ error: toApiError(e) }); }
+      },
+
+      owner: () => ownerOf(get(), ed()),
+      spec() {
+        return draftSpec(get(), ed()) ?? completeRenderSpec(ed().derivedResources?.editor.render_spec ?? {});
+      },
+      localization() {
+        return get().owner() === "editor" ? ed().history?.present.localization_settings ?? null : get().setup.draft?.localization_settings ?? null;
+      },
+      editSpec(fn, key) {
+        if (get().owner() === "editor") { ed().apply((d) => ({ ...d, render_spec: fn(d.render_spec) }), key); return; }
+        const { draft } = get().setup;
+        if (draft && !get().saving) patchSetup({ draft: { ...draft, render_spec: fn(draft.render_spec) } });
+      },
+      editLocalization(value) {
+        if (get().owner() === "editor") { ed().apply((d) => setLocalization(d, value)); return; }
+        const { draft } = get().setup;
+        if (draft && !get().saving) patchSetup({ draft: { ...draft, localization_settings: value } });
+      },
+      setExtraction(k, v) {
+        const { form, serverErrors } = get().extraction;
+        if (!form || get().saving) return;
+        const errors = { ...serverErrors };
+        delete errors[k];
+        patchExtraction({ form: { ...form, [k]: v }, serverErrors: errors });
+      },
+      async setEngine(engine) {
+        const detail = get().detail;
+        if (!detail || get().saving) return;
+        // AI auto has no Save step for it: the choice applies at once (VideoSetupPage.tsx:564-568).
+        if (detail.effective_workflow_mode === "ai_auto") {
+          await run(async () => { await putSourceVoiceEngine(api, p, s, engine); await fetchDetail(); });
+        } else set({ engineEdit: engine });
+      },
+      setNote(n) { if (!get().saving) set({ noteEdit: n }); },
+      setReference(r) { if (!get().saving) set({ reference: r }); },
+      applyPresetValue(preset) {
+        const st = get();
+        const form = st.extraction.form;
+        if (!form) return;
+        const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
+        st.editSpec(() => next.render_spec);
+        if (next.localization_settings) st.editLocalization(next.localization_settings);
+        st.setExtraction("mode", next.extraction_mode);
+      },
+      setUi(patch) { set({ ui: { ...get().ui, ...patch } }); },
+
+      saveAll() {
+        if (saveRun) return saveRun;
+        saveRun = runSave().finally(() => { saveRun = null; set({ saving: false }); });
+        return saveRun;
+      },
+      discardAll() {
+        const st = get();
+        if (st.saving) return;
+        set({
+          setup: { ...st.setup, draft: st.setup.baseline },
+          extraction: { ...st.extraction, form: st.extraction.baseline, serverErrors: {} },
+          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveFailure: null,
+        });
+        if (!ed().saving) ed().discardDraft();
+      },
+      async reloadDiscarding(part) {
+        if (get().saving) return;
+        if (part === "setup") {
+          // VideoSetupPage.tsx:560-563, which also reloaded the editor state the setup draft is built on.
+          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined });
+          adoptedEditor = null;
+          ed().refreshResources();
+        } else {
+          // ExtractionSetupPage.tsx:152
+          patchExtraction({ form: null, baseline: null, conflict: null, serverErrors: {} });
+          adoptedDetail = null;
+        }
+        await get().reloadDetail();
+      },
+      startPipeline(until) {
+        // VideoSetupPage.tsx:538-549
+        return run(async () => {
+          const st = get();
+          const detail = st.detail;
+          if (!detail) return;
+          if (noteChanged(st)) await putSourceWorkflow(api, p, s, { mode: detail.workflow_mode, note: st.noteEdit || null });
+          const r = await startSource(api, p, s, {
+            expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
+            expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
+            until,
+          });
+          await fetchDetail();
+          set({ noteEdit: null });
+          if (!r.started) { notify(translate("studio.start.alreadyRunning"), "warning"); return; }
+          notify(translate(detail.effective_workflow_mode !== "manual" ? "studio.start.startedAi"
+            : until === "translated" ? "studio.start.startedTranslated" : "studio.start.startedPreview"));
+        });
+      },
+      changeMode(mode) {
+        // VideoSetupPage.tsx:550-554
+        return run(async () => {
+          const st = get();
+          const note = st.noteEdit ?? st.detail?.workflow_note ?? "";
+          await putSourceWorkflow(api, p, s, { mode, note: note || null });
+          set({ noteEdit: null });
+          await fetchDetail();
+        });
+      },
+
+      renderPreview: () => videoAction("preview", renderPreview, "studio.video.previewQueued", "studio.video.previewFailed"),
+      exportFull: () => videoAction("export", exportFullVideo, "studio.video.exportQueued", "studio.video.exportFailed"),
+      generateVoice: () => videoAction("voice", generateAllVoices, null, "studio.video.voiceFailed"),
+      rebuildVoiceTrack() {
+        // A track made with another engine needs new voice, not a rebuild (ApproximationNotice.tsx:67).
+        const engineSwitched = !!ed().derivedResources?.preview.dependencies.voice_track.engine_changed;
+        return videoAction("rebuild", engineSwitched ? generateAllVoices : rebuildVoiceTrack, null, "studio.video.voiceFailed");
+      },
+      dispose() {
+        detailEpoch++;
+        unsubscribeEditor();
+        unsubscribeJobs();
+      },
+    };
+  });
+
+  const unsubscribeEditor = editor.subscribe((e, prev) => {
+    if (e.derivedResources?.editor !== prev.derivedResources?.editor) adoptServer();
+  });
+  // When a job a video action queued ends, the editor resources show its result (ApproximationNotice.tsx:42-46).
+  const unsubscribeJobs = useSyncStore.subscribe((sync) => {
+    const id = store.getState().video.jobId;
+    const state = id ? sync.jobs[id]?.state : undefined;
+    if (!id || id === endedJob || !state || !ENDED.has(state)) return;
+    endedJob = id;
+    ed().refreshResources();
+  });
+  return store;
+}

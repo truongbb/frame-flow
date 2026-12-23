@@ -9,6 +9,7 @@ import type {
 import { isRevisionConflict, isApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/schema";
 import { notify } from "@/lib/ui/notifications";
+import { translate } from "@/i18n";
 
 type Schemas = components["schemas"];
 export type SaveOutcome =
@@ -43,7 +44,7 @@ export function createEditorPersistence(
   const read = (key: string) => { try { return storage.getItem(key); } catch { return null; } };
   const write = (key: string, value: string) => {
     try { storage.setItem(key, value); }
-    catch { notify("Local draft backup is unavailable. Save your editor changes before leaving this screen.", "warning"); }
+    catch { notify(translate("studio.errors.draftBackupUnavailable"), "warning"); }
   };
   const remove = (key: string) => { try { storage.removeItem(key); } catch { /* A stale backup can be ignored on the next load. */ } };
   return {

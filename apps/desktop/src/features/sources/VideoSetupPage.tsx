@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { Link, useParams } from "react-router";
 import { paths } from "@/app/paths";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type {
@@ -128,9 +129,10 @@ export function VideoSetupPage({ title, frame, draft, onChange, onSave, onStart,
   statusLabel, conflict, error, notice, backLink, voicePanel, presetMenu, frameControls, retryAction, statusNotes, startLabel = "Start", mode = "manual", modePicker, aiChosen, aiEngine }: VideoSetupPageProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [kind, setKind] = useState<SetupBoxKind>("subtitle");
+  const t = useT();
   const spec = draft.render_spec;
   const boxes = boxesFromSpec(spec);
-  const errors = setupErrors(draft);
+  const errors = setupErrors(draft).map((key) => t(key));
   const setSpec = (patch: Partial<RenderSpecValue>) => onChange({ ...draft, render_spec: { ...spec, ...patch } });
   const setStyle = (patch: Partial<SubtitleStyle>) => setSpec({ subtitle_style: { ...spec.subtitle_style, ...patch } });
   const setAudio = (patch: Partial<RenderSpecValue["audio"]>) => setSpec({ audio: { ...spec.audio, ...patch } });

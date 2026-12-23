@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { paths } from "@/app/paths";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { ModelState, SourceDetail } from "@/lib/api/types";
@@ -37,6 +38,7 @@ function stripBody(fe: Record<string, string[]>): Record<string, string[]> {
 
 export function ExtractionSetupPage() {
   const { sourceId = "" } = useParams();
+  const t = useT();
   const project = useCurrentProject();
   const api = useApi();
   const generation = useGeneration();
@@ -89,7 +91,7 @@ export function ExtractionSetupPage() {
   if (!detail || !form || !baseline) return <div className="empty-state" role="status"><span className="loading-indicator" /><h3>Loading source…</h3></div>;
 
   const source = detail.source;
-  const clientErrors = validateExtractionForm(form, models);
+  const clientErrors = Object.fromEntries(Object.entries(validateExtractionForm(form, models)).map(([k, keys]) => [k, keys.map((key) => t(key))]));
   const errors = { ...serverErrors, ...clientErrors };
   const dirty = !sameForm(form, baseline) || savedRevision === null;
   const hashMissing = !source.source_hash;
