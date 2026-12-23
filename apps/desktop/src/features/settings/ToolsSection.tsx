@@ -85,7 +85,7 @@ export function ToolsSection() {
         <dd className="text-base text-text">{ytdlp.previous ? version(ytdlp.previous.version) : t("common.screens.none")}</dd></div>
     </dl>}
     {running && <div role="group" aria-label={t("settings.tools.progressGroup")}>
-      <JobProgress label={t("settings.tools.progress")} detail={updating} progress={entry?.progress ?? null} />
+      <JobProgress label={t("settings.tools.progress")} detail={updating} progress={entry?.state === "running" ? entry.progress : null} />
     </div>}
     {failed && !running && <p className="text-base text-warn" role="status">{t("settings.tools.updateFailed")}</p>}
     {note && <p className="text-base text-warn" role="status">{t(note)}</p>}

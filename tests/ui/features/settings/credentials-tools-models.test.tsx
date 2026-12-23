@@ -258,3 +258,15 @@ it("shows engine versions, backends and this computer in About", async () => {
   expect(value("Speech recognition (ASR)")).toHaveTextContent("Unavailable");
   await waitFor(() => expect(value("Computer")).toHaveTextContent("darwin · arm64 · 8 cores · 16.0 GB"));
 });
+
+it("shows a cookie status the UI does not know as received instead of failing to render", async () => {
+  const cookie = { ...fx.credential({ present: true, kind: "cookies_txt", imported_at: T1 }), status: "expired" } as unknown as ReturnType<typeof fx.credential>;
+  renderApp({ route: "/settings?section=cookies", api: settingsApi().on("GET", "/settings/source-credentials", [cookie]) });
+  expect(within(await group("Cookies Bilibili")).getByText("expired")).toBeVisible();
+});
+
+it("shows a model status the UI does not know as received instead of failing to render", async () => {
+  const model = { ...fx.model({ model_id: "odd", installed_at: null }), status: "downloading" } as unknown as ReturnType<typeof fx.model>;
+  renderApp({ route: ROUTE, api: settingsApi().on("GET", "/models", { models: [model] }) });
+  expect(within(await group("Model odd")).getByText("downloading")).toBeVisible();
+});

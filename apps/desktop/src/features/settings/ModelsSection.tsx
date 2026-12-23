@@ -31,6 +31,11 @@ const STATUS: Record<ModelState["status"], { key: MessageKey; tone: "neutral" | 
   not_installed: { key: "settings.models.status.not_installed", tone: "neutral" },
 };
 
+/** A status outside the API union is shown as received, in a neutral badge. */
+function statusOf(status: string): { key: MessageKey | null; tone: "neutral" | "ok" | "danger"; raw: string } {
+  return Object.prototype.hasOwnProperty.call(STATUS, status) ? { ...STATUS[status as ModelState["status"]], raw: status } : { key: null, tone: "neutral", raw: status };
+}
+
 function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
   model: ModelState; jobId: string | null; entry: JobEntry | undefined; failed: boolean; busy: boolean; onInstall(): void;
 }) {
@@ -41,7 +46,7 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
   const nonCommercial = model.area === "tts" && /NC|non.?commercial/i.test(model.license);
   const licenseKey = `frameflow.model-license:${model.model_id}:${model.version}`;
   const [acknowledged, setAcknowledged] = useState(() => localStorage.getItem(licenseKey) === "accepted");
-  const status = STATUS[model.status];
+  const status = statusOf(model.status);
   const installingText = t("settings.models.installing", { state: jobStateLabel(entry?.state ?? "queued"), step: entry?.step ? ` · ${jobStepLabel(t, entry.step)}` : "" });
   const blocked = busy || (nonCommercial && !acknowledged);
   return <div role="group" aria-label={t("settings.models.row", { id: model.model_id })} className="flex items-start gap-4 rounded-lg border border-border p-4">
@@ -49,7 +54,7 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
       <div className="flex flex-wrap items-center gap-2">
         <strong className="font-mono text-base font-semibold text-text-strong">{model.model_id}</strong>
         {model.default && <StatusBadge tone="accent">{t("common.screens.default")}</StatusBadge>}
-        {!installing && <StatusBadge tone={status.tone}>{t(status.key)}</StatusBadge>}
+        {!installing && <StatusBadge tone={status.tone}>{status.key ? t(status.key) : status.raw}</StatusBadge>}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
         <span>{model.backend}</span><span>{t("settings.models.version", { version: model.version })}</span><span>{formatBytes(model.size_bytes, locale)}</span><span>{model.license}</span>

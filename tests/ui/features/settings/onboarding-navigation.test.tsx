@@ -41,6 +41,18 @@ it.each([
   expect(within(dialog).getByText(text)).toBeVisible();
 });
 
+it("closes the onboarding dialog on Escape and remembers that it was seen", async () => {
+  localStorage.removeItem("frameflow.model-onboarding.v1");
+  const model = fx.model({ model_id: "ocr-default", license: "MIT", default: true, status: "not_installed", installed_at: null });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [model] });
+  const { user } = renderApp({ route: "/", api, onboarding: true });
+  await screen.findByRole("dialog", { name: "Prepare local processing" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Prepare local processing" })).toBeNull());
+  expect(localStorage.getItem("frameflow.model-onboarding.v1")).toBe("seen");
+  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
 it("asks before downloading models and keeps installation visible after navigation", async () => {
   localStorage.removeItem("frameflow.model-onboarding.v1");
   const model = fx.model({ model_id: "ocr-default", area: "ocr", license: "MIT", status: "not_installed", installed_at: null });

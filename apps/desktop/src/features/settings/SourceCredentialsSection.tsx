@@ -20,6 +20,10 @@ const STATUS: Record<CredentialStatus, { key: MessageKey; tone: "neutral" | "ok"
   working: { key: "settings.cookies.status.working", tone: "ok" },
   failing: { key: "settings.cookies.status.failing", tone: "danger" },
 };
+/** A status outside the API union is shown as received, in a neutral badge. */
+function statusOf(status: string): { key: MessageKey | null; tone: "neutral" | "ok" | "danger"; raw: string } {
+  return Object.prototype.hasOwnProperty.call(STATUS, status) ? { ...STATUS[status as CredentialStatus], raw: status } : { key: null, tone: "neutral", raw: status };
+}
 const ORDER: CookiePlatform[] = ["bilibili", "douyin", "rednote"];
 
 function emptyView(platform: CookiePlatform): SourceCredentialView {
@@ -55,7 +59,7 @@ function CookieBlock({ view, onChange }: { view: SourceCredentialView; onChange(
     catch (err) { setConfirm(false); setError(toApiError(err)); }
     finally { setBusy(false); }
   }
-  const status = view.present && view.status ? STATUS[view.status] : null;
+  const status = view.present && view.status ? statusOf(view.status) : null;
   const meta: [MessageKey, string | null][] = [
     ["settings.cookies.imported", view.imported_at],
     ["settings.cookies.lastSuccess", view.last_success_at],
@@ -64,7 +68,7 @@ function CookieBlock({ view, onChange }: { view: SourceCredentialView; onChange(
   return <div role="group" aria-label={t("settings.cookies.group", { platform: label })} className="flex flex-col gap-3 rounded-lg border border-border p-4">
     <div className="flex items-center gap-2">
       <strong className="text-md font-semibold text-text-strong">{label}</strong>
-      {status ? <StatusBadge tone={status.tone}>{t(status.key)}</StatusBadge> : <span className="text-sm text-muted">{t("settings.cookies.none")}</span>}
+      {status ? <StatusBadge tone={status.tone}>{status.key ? t(status.key) : status.raw}</StatusBadge> : <span className="text-sm text-muted">{t("settings.cookies.none")}</span>}
     </div>
     {view.present && <dl className="grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-4">
       {meta.map(([key, value]) => <div key={key} className="flex flex-col gap-0.5">

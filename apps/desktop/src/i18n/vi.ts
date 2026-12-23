@@ -188,7 +188,7 @@ export const vi = {
       update: "Cập nhật yt-dlp",
       rollback: "Quay về {version}",
       rollbackErrors: {
-        TOOL_UPDATE_IN_PROGRESS: "Đang có bản cập nhật chạy",
+        TOOL_UPDATE_IN_PROGRESS: "Một bản cập nhật đang chạy",
         TOOL_ROLLBACK_UNAVAILABLE: "Không có phiên bản trước",
         TOOL_SMOKE_TEST_FAILED: "Phiên bản trước không qua bước kiểm tra; giữ phiên bản hiện tại",
       },
@@ -224,7 +224,7 @@ export const vi = {
       noProject: "Mở một dự án để xem các yêu cầu nhà cung cấp đang chờ.",
       empty: "Không có yêu cầu nào chưa rõ kết quả trong {project}.",
       kindLine: "{kind} · Chưa rõ kết quả yêu cầu nhà cung cấp",
-      truncated: "Chỉ {limit} video đầu tiên của dự án này đã được kiểm tra.",
+      truncated: "Mới kiểm tra {limit} video đầu tiên của dự án này.",
     },
     about: {
       title: "Giới thiệu",
@@ -237,7 +237,7 @@ export const vi = {
         computer: "Máy tính",
       },
       computer: "{platform} · {arch} · {cores} nhân · {ram}",
-      notAvailable: "Không khả dụng",
+      notAvailable: "Chưa có thông tin",
       backend: "{status} · {backend}",
       availability: {
         available: "Khả dụng",
