@@ -1,0 +1,34 @@
+import type { NativeBridge } from "@/app/providers";
+import type { StudioPanel } from "@/app/paths";
+import type { Locale } from "@/i18n";
+import type { EditorState, SetupStatus, SourceDetail } from "@/lib/api/types";
+import { renderApp } from "../../support/render-app";
+import { createMockApi, type MockApi } from "../../support/mock-api";
+import { fx, merge, type DeepPartial } from "../../support/fixtures";
+import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
+
+/** The engine as the studio at `/projects/p1/sources/s1` sees it: project p1, source s1 (editor revision 4) and empty settings lists. */
+export function studioApi(o: {
+  setupStatus?: SetupStatus; preview?: "none" | "playable"; editor?: Partial<EditorState>; detail?: DeepPartial<SourceDetail>;
+} = {}): MockApi {
+  const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null, ...o.editor });
+  const detail = fx.sourceDetail(merge<DeepPartial<SourceDetail>>(
+    { source: { id: "s1" }, setup_status: o.setupStatus ?? "needs_setup", extraction_config: null }, o.detail));
+  return createMockApi()
+    .on("GET", "/projects/p1", fx.project())
+    .on("GET", "/sources/s1", detail)
+    .on("GET", "/sources/s1/editor", editor)
+    .on("GET", "/sources/s1/preview", o.preview === "playable" ? fixturePlayablePreview(editor) : fixturePreview(editor))
+    .on("GET", "/models", { models: [] })
+    .on("GET", "/presets", [])
+    .on("GET", "/settings/providers", fx.providers())
+    .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: null, max_turns: 40, max_repairs: 5 })
+    .on("GET", "/voice-engines", { engines: [] })
+    .on("GET", "/sources/s1/ai-runs", { runs: [] });
+}
+
+/** Opens the studio for p1/s1, optionally on one panel (`?panel=`). */
+export function renderStudio(o: { api: MockApi; panel?: StudioPanel; locale?: Locale; native?: NativeBridge }): ReturnType<typeof renderApp> {
+  const route = `/projects/p1/sources/s1${o.panel ? `?panel=${o.panel}` : ""}`;
+  return renderApp({ route, api: o.api, locale: o.locale, native: o.native });
+}

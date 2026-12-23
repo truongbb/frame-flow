@@ -27,6 +27,7 @@ import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
 import { EditorRoute } from "@/features/editor/EditorPage";
 import { DiagnosticsPage } from "@/features/diagnostics/DiagnosticsPage";
+import { StudioRoute } from "@/features/studio/StudioRoute";
 
 /** Static data attached to a route object; `focus` hides the sidebar (focus mode). */
 export interface RouteHandle {
@@ -60,11 +61,15 @@ export function projectChildRoutes(): ReactNode {
       <Route index element={<LibraryPage />} />
       <Route path="batches/new" element={<BatchIntakePage />} />
       <Route path="batches/:batchId" element={<BatchReviewPage />} />
-      <Route path="sources/:sourceId" element={<SourceLayout />} handle={FOCUS}>
-        <Route path="setup" element={<VideoSetupRoute />} />
-        <Route path="extraction" element={<ExtractionSetupPage />} />
-        <Route path="editor" element={<EditorRoute />} />
-        <Route path="logs" element={<SourceLogsPage />} />
+      <Route path="sources/:sourceId" handle={FOCUS}>
+        {/* The studio is the source's index; the old work areas keep their own layout until they are removed. */}
+        <Route index element={<StudioRoute />} />
+        <Route element={<SourceLayout />}>
+          <Route path="setup" element={<VideoSetupRoute />} />
+          <Route path="extraction" element={<ExtractionSetupPage />} />
+          <Route path="editor" element={<EditorRoute />} />
+          <Route path="logs" element={<SourceLogsPage />} />
+        </Route>
       </Route>
     </>
   );
