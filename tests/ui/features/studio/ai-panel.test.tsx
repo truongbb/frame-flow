@@ -402,7 +402,7 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
     expect(screen.getByText(/AI is running this video/)).toBeVisible();      // the studio is locked by the run
     expect(cancel).toBeEnabled();
     await user.click(cancel);
-    const dialog = await screen.findByRole("dialog", { name: "Cancel AI run" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Cancel AI run" });
     await user.click(within(dialog).getByRole("button", { name: "Cancel run" }));
     await waitFor(() => expect(api.calls.find((c) => c.method === "POST" && c.path === `${runPath}/cancel`)).toMatchObject({ projectId: "p1" }));
   });

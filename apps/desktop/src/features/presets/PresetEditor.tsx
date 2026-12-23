@@ -20,7 +20,7 @@ import type { ApiError } from "@/lib/api/errors";
 import type { CropPreset, Mask, ModelState, Preset, PresetValue, ProviderSettingsView, SourceDetail, Watermark } from "@/lib/api/types";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { fieldMessages } from "@/lib/ui/FieldErrors";
+import { fieldMessages } from "@/lib/field-messages";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
 import { useProjectStore } from "@/features/projects/project-store";

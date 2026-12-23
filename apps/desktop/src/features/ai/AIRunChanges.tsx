@@ -1,12 +1,12 @@
 import { useId, useState } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
-import { formatDurationMs, formatUtc } from "@/lib/format";
-import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
+import { formatDurationMs, formatUtc } from "@/i18n/format";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
-import { translate, useT, type MessageKey } from "@/i18n";
+import { translate, useLocale, useT, type Locale, type MessageKey } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import {
   listAIContentChanges, revertAIContentChange, type AIContentChange, type AIContentRow,
@@ -19,18 +19,18 @@ const ROW_LABEL: Record<"subtitle" | "utterance", Record<"edited" | "added" | "r
   utterance: { edited: "studio.ai.changes.rows.utteranceEdited", added: "studio.ai.changes.rows.utteranceAdded", removed: "studio.ai.changes.rows.utteranceRemoved" },
 };
 
-function timestamp(ms: number) {
-  return `${formatDurationMs(ms)}.${String(ms % 1000).padStart(3, "0")}`;
+function timestamp(ms: number, locale: Locale) {
+  return `${formatDurationMs(ms, locale)}.${String(ms % 1000).padStart(3, "0")}`;
 }
 
 /** A row's compared values. Engine statuses are shown as received (underscores as spaces). */
-function displayFields(row: AIContentRow | undefined): Partial<Record<FieldId, string>> {
+function displayFields(row: AIContentRow | undefined, locale: Locale): Partial<Record<FieldId, string>> {
   if (!row) return {};
   return {
     source: row.source_text ?? "",
     translated: row.translated_text ?? "",
     spoken: row.spoken_text ?? "",
-    timing: `${timestamp(row.start_ms)} – ${timestamp(row.end_ms)}`,
+    timing: `${timestamp(row.start_ms, locale)} – ${timestamp(row.end_ms, locale)}`,
     voice: translate(row.voice_enabled ? "studio.ai.changes.yes" : "studio.ai.changes.no"),
     review: row.review_status?.replaceAll("_", " ") ?? "",
     translation: row.translation_status?.replaceAll("_", " ") ?? "",
@@ -39,6 +39,7 @@ function displayFields(row: AIContentRow | undefined): Partial<Record<FieldId, s
 
 function ContentDiff({ change }: { change: AIContentChange }) {
   const t = useT();
+  const { locale } = useLocale();
   const before = new Map(change.before.map((row) => [row.id, row]));
   const after = new Map(change.after.map((row) => [row.id, row]));
   const ids = new Set([...before.keys(), ...after.keys()]);
@@ -46,8 +47,8 @@ function ContentDiff({ change }: { change: AIContentChange }) {
   const diffs = [...ids].flatMap((id) => {
     const oldRow = before.get(id);
     const newRow = after.get(id);
-    const previous = displayFields(oldRow);
-    const next = displayFields(newRow);
+    const previous = displayFields(oldRow, locale);
+    const next = displayFields(newRow, locale);
     const fields = FIELDS.filter((field) => (field in previous || field in next) && (previous[field] ?? "") !== (next[field] ?? ""));
     const kind = oldRow && newRow ? "edited" : newRow ? "added" : "removed";
     return fields.length ? [{ id, previous, next, fields, label: ROW_LABEL[unit][kind] }] : [];
@@ -80,11 +81,12 @@ function ChangeCard({ change, canRevert, reverted, onConfirm }: {
   onConfirm(): void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
   const [expanded, setExpanded] = useState(false);
   const kind = t(change.kind === "segments" ? "studio.ai.changes.kindSubtitles" : "studio.ai.changes.kindSpeech");
   return <details className="rounded-md border border-border" onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary className="cursor-pointer px-2.5 py-1.5 text-sm font-medium text-text">
-      {kind} · {change.reverts_command_id ? t("studio.ai.changes.revertedByUser") : formatUtc(change.created_at)}
+      {kind} · {change.reverts_command_id ? t("studio.ai.changes.revertedByUser") : formatUtc(change.created_at, locale)}
     </summary>
     {expanded && <div className="flex flex-col gap-2 border-t border-border p-2.5 text-sm text-text-body">
       {change.reason && <p className="m-0">{change.reason}</p>}
@@ -146,8 +148,8 @@ export function AIRunChanges({
     {history.data && changes.length === 0 && <p className="m-0 text-sm text-muted">{t("studio.ai.changes.empty")}</p>}
     {changes.map((change) => <ChangeCard key={change.command_id} change={change} reverted={reverted.has(change.command_id)}
       canRevert={canRevert && !history.loading && !history.error} onConfirm={() => setConfirmation(change)} />)}
-    {confirmation && (canRevert || pending) && <ConfirmDialog title={t("studio.ai.changes.revertTitle")} confirmLabel={t("studio.ai.changes.revert")}
+    <ConfirmDialog open={!!confirmation && (canRevert || pending)} title={t("studio.ai.changes.revertTitle")} confirmLabel={t("studio.ai.changes.revert")}
       cancelLabel={t("common.cancel")} pending={pending} message={t("studio.ai.changes.revertMessage")}
-      onCancel={() => setConfirmation(null)} onConfirm={() => void revert()} />}
+      onCancel={() => setConfirmation(null)} onConfirm={() => void revert()} />
   </section>;
 }

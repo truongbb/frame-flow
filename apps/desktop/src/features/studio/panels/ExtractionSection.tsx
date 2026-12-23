@@ -5,7 +5,7 @@ import { formatBytes } from "@/i18n/format";
 import type { ApiError } from "@/lib/api/errors";
 import type { ExtractionMode, ModelState } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { fieldMessages } from "@/lib/ui/FieldErrors";
+import { fieldMessages } from "@/lib/field-messages";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

@@ -8,7 +8,10 @@ it("formats bytes per locale", () => {
   expect(formatBytes(2048, "en")).toBe("2.0 KB");
 });
 it("formats durations and tolerates missing values", () => {
+  expect(formatDurationMs(0, "en")).toBe("0:00");
+  expect(formatDurationMs(65_000, "vi")).toBe("1:05");
   expect(formatDurationMs(3_725_000, "vi")).toBe("1:02:05");
+  expect(formatDurationMs(Number.NaN, "vi")).toBe("—");
   expect(formatDurationMs(undefined, "en")).toBe("—");
   expect(formatDurationMs(null, "vi")).toBe("—");
 });

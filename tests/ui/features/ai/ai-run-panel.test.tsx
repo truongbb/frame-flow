@@ -41,7 +41,7 @@ it("starts a scoped run, polls review data, resumes, then cancels", async () => 
   await user.click(resume);
   expect(api.calls.find((c) => c.path === `${runPath}/resume`)).toMatchObject({ projectId: "proj-1", method: "POST" });
   await user.click(await screen.findByRole("button", { name: "Cancel run" }));
-  const dialog = await screen.findByRole("dialog", { name: "Cancel AI run" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Cancel AI run" });
   await user.click(within(dialog).getByRole("button", { name: "Cancel run" }));
   expect(await screen.findByText("Cancelled", { selector: "strong" })).toBeVisible();
   expect(api.calls.find((c) => c.path === `${runPath}/cancel`)).toMatchObject({ projectId: "proj-1", method: "POST" });

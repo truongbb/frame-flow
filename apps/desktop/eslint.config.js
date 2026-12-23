@@ -9,7 +9,6 @@ import frameflow from "./eslint/frameflow-ui.js";
 // commit that translates it; P4 empties the list.
 export const LEGACY_UNTRANSLATED = [
   "src/features/editor/preview/SubtitleLayer.tsx",
-  "src/lib/ui/Modal.tsx",
 ];
 
 export default tseslint.config(

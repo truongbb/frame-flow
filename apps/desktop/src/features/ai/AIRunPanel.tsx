@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
-import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { useT } from "@/i18n";
@@ -280,10 +280,10 @@ export function AIRunPanel({
           {Object.keys(run.usage).length > 0 && <dl className="m-0 flex flex-col gap-1">{formatRunEntry(run.usage)}</dl>}
         </div>
       </details>
-      {confirmCancel && <ConfirmDialog title={t("studio.ai.run.cancelTitle")} confirmLabel={t("studio.ai.run.cancel")} cancelLabel={t("common.cancel")}
+      <ConfirmDialog open={confirmCancel} title={t("studio.ai.run.cancelTitle")} confirmLabel={t("studio.ai.run.cancel")} cancelLabel={t("common.cancel")}
         pending={busy} message={t("studio.ai.run.cancelMessage")}
         onCancel={() => setConfirmCancel(false)} onConfirm={() => void mutate(() => changeAIRun(api, projectId, run.id, "cancel"))}
-      />}
+      />
     </>}
   </Section>;
 }
