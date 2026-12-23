@@ -207,7 +207,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
     }
     /** VideoSetupPage.tsx:506-513: one action at a time; a revision conflict flags the setup, anything else is shown. */
     async function run(work: () => Promise<void>) {
-      if (running || get().saving) return;
+      // Nor while a video action is starting: it saves the editor draft and sends its revision.
+      if (running || get().saving || get().video.busy) return;
       running = true; set({ busy: true, error: null });
       try { await work(); } catch (e) {
         const err = toApiError(e);
@@ -368,8 +369,9 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       queued: MessageKey | null,
       fallback: MessageKey,
     ) {
-      // Video actions save the editor draft and send its revision: never while the studio Save runs.
-      if (get().video.busy || get().saving) return;
+      // Video actions save the editor draft and send its revision: never while the studio Save or a run action
+      // (start, mode, engine) is in progress.
+      if (get().video.busy || get().saving || running) return;
       patchVideo({ busy: kind, notice: null, error: null });
       try {
         const r = await call(api, editor, p, s);

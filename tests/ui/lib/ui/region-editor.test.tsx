@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
+import { setActiveLocale } from "@/i18n";
 import { stubRect } from "../../setup";
 
 const frame = { src: null, kind: "image" as const, width: 1920, height: 960 };
@@ -68,5 +69,13 @@ describe("RegionEditor", () => {
     fireEvent.pointerMove(surface, { clientX: 1500, clientY: 300, pointerId: 1 });
     fireEvent.pointerUp(surface, { clientX: 1500, clientY: 300, pointerId: 1 });
     expect(onChange.mock.lastCall![0][0].rect).toEqual({ x: 0.8, y: 0.5, width: 0.2, height: 0.2 });
+  });
+  it("speaks the locale in its status line", () => {
+    setActiveLocale("vi");
+    render(<Harness initial={[]} />);
+    const surface = screen.getByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    drag(surface, [100, 100], [100, 300]);
+    expect(screen.getByRole("status")).toHaveTextContent("Vùng quá nhỏ");
   });
 });

@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import type { StoreApi } from "zustand";
 import { BridgeProvider } from "@/app/providers";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { createEditorStore } from "@/features/editor/store";
+import { upsertMask } from "@/features/editor/model";
 import { createEditorPersistence } from "@/features/editor/project-persistence";
 import type { VideoCanvasHandle } from "@/features/editor/preview/VideoCanvas";
-import { createStudioStore } from "@/features/studio/studio-store";
+import { createStudioStore, type StudioState } from "@/features/studio/studio-store";
 import { StudioProvider } from "@/features/studio/StudioContext";
 import { Stage } from "@/features/studio/Stage";
+import { StageActions } from "@/features/studio/StageActions";
 import { SAMPLE_LINE } from "@/features/sources/video-setup-model";
 import type { MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
@@ -28,7 +32,7 @@ function drag(el: Element, from: [number, number], to: [number, number]) {
   fireEvent.pointerUp(el, { clientX: to[0], clientY: to[1], pointerId: 1 });
 }
 
-/** The stage alone over loaded stores, so a test can set `ui.draw` the way the Regions panel's draw buttons do. */
+/** The stage and its actions over loaded stores, so a test can set `ui.draw` the way the Regions panel's draw buttons do. */
 async function renderStage(api: MockApi) {
   const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1"), sourceId: "s1" });
   const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
@@ -36,9 +40,23 @@ async function renderStage(api: MockApi) {
   await studio.getState().load();
   const player = { current: null as VideoCanvasHandle | null };
   const value = { api, projectId: "p1", sourceId: "s1", studio, editor, player, panel: "regions" as const, setPanel: () => undefined };
-  const view = render(<BridgeProvider native={createFakeNative()}><StudioProvider value={value}><Stage /></StudioProvider></BridgeProvider>);
+  const view = render(<BridgeProvider native={createFakeNative()}><MemoryRouter><StudioProvider value={value}>
+    <Stage /><StageActions />
+  </StudioProvider></MemoryRouter></BridgeProvider>);
   return { ...view, studio, editor, user: userEvent.setup() };
 }
+
+type Blocker = "saving" | "busy" | "AI running";
+const BLOCKERS: Blocker[] = ["saving", "busy", "AI running"];
+/** Puts the studio in one of the states where nothing on the stage may be edited or queued. */
+function block(studio: StoreApi<StudioState>, blocker: Blocker) {
+  act(() => {
+    if (blocker === "saving") studio.setState({ saving: true });
+    else if (blocker === "busy") studio.setState({ busy: true });
+    else studio.setState({ detail: { ...studio.getState().detail!, workflow_status: "ai_running" } });
+  });
+}
+const MASK = { id: "m9", rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, mode: "blur" as const, blur_radius: 12, fill_rgba: null, enabled: true };
 
 describe("studio stage", () => {
   it("uses the frame picker and region editor until the preview can play", async () => {
@@ -181,5 +199,47 @@ describe("studio stage", () => {
     const actions = within(await screen.findByRole("group", { name: "Video actions" }));
     expect(actions.getByRole("button", { name: "Render preview" })).toBeInTheDocument();
     expect(screen.queryByText("Voice needs regenerating")).toBeNull();
+  });
+  it.each(BLOCKERS)("stops box edits while %s: no drawing, no new selection", async (blocker) => {
+    const { studio } = await renderStage(studioApi({ preview: "none" }));
+    const surface = await screen.findByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    block(studio, blocker);
+    expect(surface.closest("[aria-disabled='true']")).not.toBeNull();
+    drag(surface, [100, 400], [900, 475]);
+    expect(studio.getState().spec().subtitle_box).toBeNull();
+    expect(studio.getState().ui.selectedBoxId).toBeNull();
+    studio.getState().dispose();
+  });
+  it.each(BLOCKERS)("stops canvas mask edits while %s", async (blocker) => {
+    const { studio, editor } = await renderStage(studioApi({ preview: "playable" }));
+    act(() => editor.getState().apply((d) => upsertMask(d, MASK)));
+    const mask = await screen.findByRole("button", { name: "Mask m9" });
+    fireEvent.keyDown(mask, { key: "ArrowRight" });                                       // unblocked: the drag lands
+    const moved = studio.getState().spec().masks?.find((m) => m.id === "m9")?.rect;
+    expect(moved?.x).toBeGreaterThan(0.1);
+    block(studio, blocker);
+    fireEvent.keyDown(mask, { key: "ArrowRight" });
+    expect(studio.getState().spec().masks?.find((m) => m.id === "m9")?.rect).toEqual(moved);
+    studio.getState().dispose();
+  });
+  it.each(BLOCKERS)("disables Render preview and Export full video while %s", async (blocker) => {
+    const { studio } = await renderStage(studioApi({ preview: "playable" }));
+    const renderButton = await screen.findByRole("button", { name: "Render preview" });
+    expect(renderButton).toBeEnabled();
+    block(studio, blocker);
+    expect(renderButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export full video" })).toBeDisabled();
+    studio.getState().dispose();
+  });
+  it("keeps draw mode when Escape is pressed in a text field", async () => {
+    const { studio } = await renderStage(studioApi({ preview: "playable" }));
+    await screen.findByLabelText("Video preview");
+    act(() => studio.getState().setUi({ draw: "boxes" }));
+    const field = document.body.appendChild(document.createElement("input"));
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(studio.getState().ui.draw).toBe("boxes");
+    field.remove();
+    studio.getState().dispose();
   });
 });

@@ -583,6 +583,37 @@ describe("studio store: fix round 2", () => {
     await previewing;
     expect(studio.getState().video.jobId).toBe("job-2");
   });
+  it("does not start the pipeline or change the mode while a video action is starting", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("POST", "/sources/s1/start", { started: true, job_ids: [] });
+    const render = api.defer("POST", "/sources/s1/preview-render");
+    const { studio } = await loadStudio(api);
+    const previewing = studio.getState().renderPreview();
+    await waitFor(() => expect(studio.getState().video.busy).toBe("preview"));
+    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().changeMode("ai_review");
+    expect(api.calls.some((c) => c.path === "/sources/s1/start" || c.path === "/sources/s1/workflow")).toBe(false);
+    expect(studio.getState().busy).toBe(false);
+    render.resolve({ job_id: "job-1" });
+    await previewing;
+  });
+  it("does not queue a video action while a pipeline action runs", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("POST", "/sources/s1/preview-render", { job_id: "job-1" })
+      .on("POST", "/sources/s1/render", { job_id: "job-2" });
+    const start = api.defer("POST", "/sources/s1/start");
+    const { studio } = await loadStudio(api);
+    const starting = studio.getState().startPipeline("preview_rendered");
+    await waitFor(() => expect(studio.getState().busy).toBe(true));
+    await studio.getState().renderPreview();
+    await studio.getState().exportFull();
+    expect(api.calls.some((c) => c.path === "/sources/s1/preview-render" || c.path === "/sources/s1/render")).toBe(false);
+    expect(studio.getState().video.busy).toBeNull();
+    start.resolve({ started: true, job_ids: [] });
+    await starting;
+  });
   it("ignores a voice-engine change made while the save writes the engine", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });

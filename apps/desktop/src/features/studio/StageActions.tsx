@@ -22,8 +22,9 @@ export function StageActions() {
   const finalDep = useEditorState((e) => e.derivedResources?.preview.dependencies.render);
   // `engine_changed`: the saved voice was made with another engine than the video now uses.
   const engineChanged = useEditorState((e) => !!e.derivedResources?.preview.dependencies.voice_track?.engine_changed);
-  // Video actions save the editor draft and render the saved video: never over unsaved drafts or during a save.
-  const blocked = useStudioSelector((s, e) => selectDirty(s, e) || s.saving);
+  // Video actions save the editor draft and render the saved video: never over unsaved drafts, during a save, or
+  // while a run action (start, mode, engine) is in progress.
+  const blocked = useStudioSelector((s, e) => selectDirty(s, e) || s.saving || s.busy);
   const aiRunning = useStudio((s) => s.detail?.workflow_status === "ai_running");
   const jobRunning = useStudio((s) => !!s.detail?.jobs.some((j) => VIDEO_JOB_KINDS.includes(j.kind) && ACTIVE.includes(j.state)));
   const video = useStudio((s) => s.video);

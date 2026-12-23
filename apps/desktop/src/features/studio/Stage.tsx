@@ -11,8 +11,9 @@ import { StageRegionEditor } from "./StageRegionEditor";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSpec } from "./use-studio-spec";
 
-/** Targets whose own Escape must not also end draw mode. */
-const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/** Targets whose own Escape must not also end draw mode: overlays, lists, and fields where a key is typed. */
+const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], '
+  + "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
 /**
  * The studio's stage: the playable preview (VideoCanvas) once there is one, else the frame picker with the box editor.
@@ -24,7 +25,10 @@ export function Stage() {
   const { api, projectId, sourceId, studio, editor, player } = useStudioContext();
   const draw = useStudio((s) => s.ui.draw);
   const stageMode = useStudio((s) => s.ui.stageMode);
-  const locked = useStudio((s) => s.detail?.workflow_status === "ai_running");
+  // Like the panel fieldset: no edits while the AI holds the video, a save runs or a run action starts.
+  const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
+  const editorSaving = useEditorState((e) => e.saving);
+  const blocked = studioBlocked || editorSaving;
   const preview = useEditorState((e) => e.derivedResources?.preview ?? null);
   const editorDraft = useEditorState((e) => e.history?.present ?? null);
   const selectedOverlayId = useEditorState((e) => e.selection.overlayId);
@@ -74,8 +78,8 @@ export function Stage() {
             renderedArtifactId={null}
             selectedOverlayId={selectedOverlayId}
             onSelectOverlay={(overlayId) => editor.getState().select({ overlayId })}
-            onMaskChange={(m, key) => { if (!locked) studio.getState().editSpec(specOf((d) => upsertMask(d, m)), key); }}
-            onWatermarkChange={(w, key) => { if (!locked) studio.getState().editSpec(specOf((d) => upsertWatermark(d, w)), key); }}
+            onMaskChange={(m, key) => { if (!blocked) studio.getState().editSpec(specOf((d) => upsertMask(d, m)), key); }}
+            onWatermarkChange={(w, key) => { if (!blocked) studio.getState().editSpec(specOf((d) => upsertWatermark(d, w)), key); }}
             onTime={(ms) => studio.getState().setUi({ currentMs: ms })}
           />
         </div>

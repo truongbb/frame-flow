@@ -4,6 +4,7 @@ import type { SubtitleStyle } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
+import { cn } from "@/lib/utils";
 import {
   applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, newId, SAMPLE_LINE, SUBTITLE_BOX_ID,
   type SetupBox, type SetupBoxKind,
@@ -103,11 +104,18 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
     width={source.width ?? null} height={source.height ?? null} controlsInChildren>
     {(frame, controls) => <div className="flex h-full min-h-0 flex-col gap-1">
       <FittedFrame>
+        {/* While blocked the editor takes no pointer input, so no rect is drawn only to vanish on release. */}
+        <div aria-disabled={blocked} className={cn(blocked && "pointer-events-none opacity-60")}>
         <RegionEditor label={t(KIND[kind].label)} defaultTone={KIND[kind].tone} frame={frame} rects={boxes} selectedId={selectedId}
-          onSelect={(id) => studio.getState().setUi({ selectedBoxId: id === NEW_SUBTITLE_ID ? SUBTITLE_BOX_ID : id })}
+          onSelect={(id) => {
+            const next = id === NEW_SUBTITLE_ID ? SUBTITLE_BOX_ID : id;
+            // Only boxes that exist can be selected; updateBoxes selects the one it just drew.
+            if (next === null || boxes.some((b) => b.id === next)) studio.getState().setUi({ selectedBoxId: next });
+          }}
           maxRects={100} onChange={(rects) => updateBoxes(rects, frame.height)}
           createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}
           renderRect={(r) => (r.id === SUBTITLE_BOX_ID ? <SubtitleSample style={spec.subtitle_style} rect={r.rect} frameHeight={frame.height} /> : null)} />
+        </div>
       </FittedFrame>
       {controls}
       <p className="text-xs text-muted">{t("studio.stage.drawHint")}</p>
