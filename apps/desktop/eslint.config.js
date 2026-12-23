@@ -7,9 +7,7 @@ import frameflow from "./eslint/frameflow-ui.js";
 
 // Files that still hold user-visible JSX literals. Remove a file in the same
 // commit that translates it; P4 empties the list.
-export const LEGACY_UNTRANSLATED = [
-  "src/features/editor/preview/SubtitleLayer.tsx",
-];
+export const LEGACY_UNTRANSLATED = [];
 
 export default tseslint.config(
   { ignores: ["dist/**", "src-tauri/**", "src/lib/api/schema.d.ts"] },

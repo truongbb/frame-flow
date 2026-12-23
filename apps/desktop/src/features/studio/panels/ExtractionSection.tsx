@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Field } from "@/components/app/Field";
 import { FieldPair } from "@/components/app/FieldPair";
 import { Section } from "@/components/app/Section";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
@@ -25,7 +26,6 @@ import type { PanelAction } from "./SubtitlesPanel";
 const ACTIVE = new Set(["created", "queued", "running"]);
 const ENDED = ["completed", "waiting_review", "failed", "cancelled"];
 const MODES: ExtractionMode[] = ["embedded", "ocr", "asr", "hybrid"];
-const select = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body aria-invalid:border-danger disabled:opacity-50";
 
 /** Model ids, backends and versions are engine text and are shown as received. */
 function modelLabel(t: T, m: ModelState, locale: Locale): string {
@@ -105,12 +105,12 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   const modelSelect = (area: "ocr" | "asr", key: "ocr_model_id" | "asr_model_id", htmlFor: string) => {
     const messages = fieldMessages(errors, key);
     return <Field label={t(area === "ocr" ? "studio.subtitles.extraction.ocrModel" : "studio.subtitles.extraction.asrModel")} htmlFor={htmlFor} error={messages}>
-      <select id={htmlFor} className={select} value={form[key] ?? ""} aria-invalid={messages.length > 0}
+      <NativeSelect id={htmlFor} className="h-7 text-sm" value={form[key] ?? ""} aria-invalid={messages.length > 0}
         onChange={(e) => studio.getState().setExtraction(key, e.target.value || null)}>
         <option value="">{t("studio.subtitles.extraction.chooseModel")}</option>
         {models.filter((m) => m.area === area).map((m) =>
           <option key={m.model_id} value={m.model_id} disabled={m.status !== "installed"}>{modelLabel(t, m, locale)}</option>)}
-      </select>
+      </NativeSelect>
     </Field>;
   };
   const regionErrors = fieldMessages(errors, "region");
@@ -119,9 +119,9 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
     <Section icon={Icons.subtitles} title={t("studio.subtitles.extraction.title")}>
       <p className="text-sm text-muted">{t("studio.subtitles.extraction.help")}</p>
       <Field label={t("studio.subtitles.extraction.mode")} htmlFor={ids.mode} error={fieldMessages(errors, "mode")}>
-        <select id={ids.mode} className={select} value={form.mode} onChange={(e) => setMode(e.target.value as ExtractionMode)}>
+        <NativeSelect id={ids.mode} className="h-7 text-sm" value={form.mode} onChange={(e) => setMode(e.target.value as ExtractionMode)}>
           {MODES.map((m) => <option key={m} value={m}>{t(`studio.subtitles.extraction.modes.${m}` as const)}</option>)}
-        </select>
+        </NativeSelect>
       </Field>
       <FieldPair>
         <Field label={t("studio.subtitles.extraction.sampleFps")} htmlFor={ids.fps} error={fieldMessages(errors, "sample_fps")}>

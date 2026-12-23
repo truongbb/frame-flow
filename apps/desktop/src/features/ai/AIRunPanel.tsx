@@ -12,6 +12,7 @@ import { FieldPair } from "@/components/app/FieldPair";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Textarea } from "@/components/ui/textarea";
 import {
   changeAIRun, getAIRun, listAIConnections, listAIRuns, startAIRun, type AIRun, type AIRunState,
@@ -27,7 +28,6 @@ const PAUSED = new Set<AIRunState>(["waiting_auth", "waiting_quota", "waiting_re
 const humanize = (value: string) => value.replaceAll("_", " ");
 const settingsLink = "/settings?section=ai-connections";
 const LINK = "text-accent-strong underline-offset-4 hover:underline";
-const SELECT = "h-8 w-full rounded-md border border-border-strong bg-transparent px-2 text-base text-text disabled:opacity-50";
 const DETAILS_SUMMARY = "cursor-pointer text-sm font-medium text-text";
 
 function formatRunEntry(entry: Record<string, unknown>) {
@@ -179,9 +179,9 @@ export function AIRunPanel({
     </div>}
     {!active && runs.data && connections.data && (connection ? <form className="flex flex-col gap-3" onSubmit={start}>
       <Field label={t("studio.ai.run.connection")} htmlFor={`${heading}-connection`}>
-        <select id={`${heading}-connection`} className={SELECT} value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
+        <NativeSelect id={`${heading}-connection`} value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
           {connections.data.connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
-        </select>
+        </NativeSelect>
       </Field>
       {!connection.key_present && <p className="m-0 text-sm text-muted">
         {t("studio.ai.run.noKey")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>
@@ -207,9 +207,9 @@ export function AIRunPanel({
     </p>)}
     {run && <>
       {(runs.data?.runs.length ?? 0) > 1 && <Field label={t("studio.ai.run.history")} htmlFor={`${heading}-history`}>
-        <select id={`${heading}-history`} className={SELECT} value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
+        <NativeSelect id={`${heading}-history`} value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
           {runs.data?.runs.map((r) => <option key={r.id} value={r.id}>{runStateLabel(t, r.state)} · {new Date(r.created_at).toLocaleString()}</option>)}
-        </select>
+        </NativeSelect>
       </Field>}
       <div className="flex flex-col gap-3">
         <p role="status" className="m-0 text-base"><strong className="font-semibold text-text-strong">{runStateLabel(t, run.state)}</strong></p>

@@ -1,33 +1,13 @@
-@layer legacy, theme, base, components, utilities;
-
-/*
- * The single global stylesheet. Legacy sheets keep today's cascade order inside `layer(legacy)`
- * (the lowest layer): `main.tsx` used to import theme/styles/app first, the per-screen sheets landed
- * in module-import order, and `app/ui.css` came last on purpose. Tailwind runs without preflight
- * until P4, so legacy screens render exactly as before.
- */
-@import "../theme.css" layer(legacy);
-@import "../styles.css" layer(legacy);
-@import "../app.css" layer(legacy);
-@import "../features/sources/library-repair.css" layer(legacy);
-@import "../app/compact-shell.css" layer(legacy);
-@import "../app/ui.css" layer(legacy);
-
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
+/* The single global stylesheet: Tailwind (theme, preflight, utilities) plus the FrameFlow tokens. */
+@import "tailwindcss";
 @import "tw-animate-css";
 
-/*
- * Tailwind scans every source file. Legacy markup uses `inline` as a modifier class (`form-label inline`,
- * `source-workspace-actions inline`) styled `display:flex` in legacy CSS; a generated `.inline{display:inline}`
- * would outrank it from the utilities layer. Drop that one candidate until P4 removes the legacy modifier.
- */
-@source not inline("inline");
-
+/* `lib/theme.ts` always resolves the choice to a concrete `data-theme`, so dark needs no media query. */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
-/* Direction-A scales. The stock palette, type, radius and shadow scales are cleared. */
-@theme {
+/* Scales and light colours. The stock palette, type, radius and shadow
+ * scales are cleared. `static`: every token is emitted, so a token that only TSX reads still resolves. */
+@theme static {
   --color-*: initial;
   --text-*: initial;
   --radius-*: initial;
@@ -58,84 +38,185 @@
 
   --color-black: #000;
   --color-white: #fff;
+
+  --color-bg: #f6f5f9;
+  --color-surface: #ffffff;
+  --color-surface-2: #faf9fc;
+  --color-surface-3: #f1eef6;
+  --color-border: #e7e3ee;
+  --color-border-strong: #d8d1e3;
+  --color-text-strong: #221d2c;
+  --color-text: #2e2938;
+  --color-text-body: #4a4457;
+  --color-muted-strong: #625b70;
+  --color-muted: #7d768a;
+  --color-faint: #a39cae;
+  --color-accent: #6e5da3;
+  --color-accent-strong: #554585;
+  --color-accent-solid: #6e5da3;
+  --color-accent-solid-hover: #5f4f92;
+  --color-accent-tint: #f2eff8;
+  --color-accent-tint-strong: #e8e2f3;
+  --color-accent-border: #ded6ec;
+  --color-accent-border-strong: #c3b7da;
+  --color-on-accent: #ffffff;
+  --color-ok: #3e7a4e;
+  --color-ok-bg: #ebf4ee;
+  --color-ok-border: #cfe3d4;
+  --color-danger: #a8433b;
+  --color-danger-bg: #fbefee;
+  --color-danger-border: #f0d6d2;
+  --color-warn: #8a6514;
+  --color-warn-bg: #fbf4e3;
+  --color-warn-border: #eedcae;
+  --color-info: #2f6db0;
+  --color-info-bg: #eaf2fb;
+  --color-info-border: #cfe0f3;
+  --color-media: #17151f;
+  --color-scrollbar: #cdc6d8;
+  --color-selection: #ded6ec;
 }
 
-/*
- * Colour tokens map 1:1 onto the legacy variables in `theme.css`, inlined so utilities read the live
- * variable and follow `html[data-theme]` (and the OS scheme) without duplicating light/dark values.
- */
+/* Inline: the shadows read a run-time variable, which the dark theme overrides. */
 @theme inline {
-  --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-surface-3: var(--surface-3);
+  --shadow-sm: 0 1px 2px rgb(var(--shadow-tint) / 0.06);
+  --shadow-md: 0 4px 12px rgb(var(--shadow-tint) / 0.10);
+  --shadow-lg: 0 12px 32px rgb(var(--shadow-tint) / 0.16);
+}
 
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-
-  --color-text-strong: var(--text-strong);
-  --color-text: var(--text);
-  --color-text-body: var(--text-body);
-  --color-muted-strong: var(--muted-strong);
-  --color-muted: var(--muted);
-  --color-faint: var(--faint);
-
-  --color-accent: var(--accent);
-  --color-accent-strong: var(--accent-strong);
-  --color-accent-solid: var(--accent-solid);
-  --color-accent-solid-hover: var(--accent-solid-hover);
-  --color-accent-tint: var(--accent-tint);
-  --color-accent-tint-strong: var(--accent-tint-strong);
-  --color-accent-border: var(--accent-border);
-  --color-accent-border-strong: var(--accent-border-strong);
-  --color-on-accent: var(--on-accent);
-
-  --color-ok: var(--ok);
-  --color-ok-bg: var(--ok-bg);
-  --color-ok-border: var(--ok-border);
-  --color-danger: var(--danger);
-  --color-danger-bg: var(--danger-bg);
-  --color-danger-border: var(--danger-border);
-  --color-warn: var(--warn);
-  --color-warn-bg: var(--warn-bg);
-  --color-warn-border: var(--warn-border);
-  --color-info: var(--info);
-  --color-info-bg: var(--info-bg);
-  --color-info-border: var(--info-border);
-
-  --color-media: var(--media-bg);
-
-  --shadow-sm: 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
-  --shadow-md: 0 4px 12px rgb(var(--shadow-rgb) / 0.10);
-  --shadow-lg: 0 12px 32px rgb(var(--shadow-rgb) / 0.16);
+/* The element is a size container, so its children can use `cqh`. */
+@utility container-size {
+  container-type: size;
 }
 
 @utility scrollbar-stable {
   scrollbar-gutter: stable;
 }
 
-/*
- * Scoped base reset for shadcn/project components only (every one carries `data-slot`). It beats legacy
- * element rules such as `button{border:0}`, `h1{font-size:32px}` and `main{max-width:1300px}` for those
- * elements and leaves legacy screens untouched.
- */
 @layer base {
-  :where([data-slot]) {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    border: 0 solid;
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
+  :root {
+    color-scheme: light;
+    --shadow-tint: 36 28 52;
+    /* `rem` sizes (the container scale: max-w-sm, max-w-md, …) are laid out against 14px. */
+    font-size: 14px;
   }
-  :where(button, input, textarea, select)[data-slot] {
-    background-color: transparent;
-    border-radius: 0;
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --shadow-tint: 0 0 0;
+    --color-bg: #121118;
+    --color-surface: #1a1922;
+    --color-surface-2: #1f1e28;
+    --color-surface-3: #272533;
+    --color-border: #2e2b39;
+    --color-border-strong: #3d394a;
+    --color-text-strong: #f3f1f7;
+    --color-text: #e6e3ec;
+    --color-text-body: #ccc7d6;
+    --color-muted-strong: #aea8bb;
+    --color-muted: #918a9e;
+    --color-faint: #6d677a;
+    --color-accent: #ab9de3;
+    --color-accent-strong: #c6bcf0;
+    --color-accent-solid: #6f5eb5;
+    --color-accent-solid-hover: #7d6cc4;
+    --color-accent-tint: #252135;
+    --color-accent-tint-strong: #2e2842;
+    --color-accent-border: #3b3456;
+    --color-accent-border-strong: #51477a;
+    --color-on-accent: #ffffff;
+    --color-ok: #82c695;
+    --color-ok-bg: #17261c;
+    --color-ok-border: #2a4632;
+    --color-danger: #f0938a;
+    --color-danger-bg: #2d1a1a;
+    --color-danger-border: #4d2b29;
+    --color-warn: #e2b95e;
+    --color-warn-bg: #2a2214;
+    --color-warn-border: #4a3b1d;
+    --color-info: #86b7ec;
+    --color-info-bg: #15212e;
+    --color-info-border: #26405a;
+    --color-media: #0c0b10;
+    --color-scrollbar: #3d394a;
+    --color-selection: #3b3456;
+  }
+
+  body {
+    min-width: 760px;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    -webkit-font-smoothing: antialiased;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--color-selection);
+    color: var(--color-text-strong);
+  }
+
+  * {
+    scrollbar-color: var(--color-scrollbar) transparent;
+  }
+
+  ::placeholder {
+    color: var(--color-muted);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--color-accent);
+  }
+
+  input:is([type="checkbox"], [type="radio"], [type="range"]) {
+    accent-color: var(--color-accent-solid);
+  }
+
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  input[type="color"]::-webkit-color-swatch {
+    border: 0;
+    border-radius: var(--radius-sm);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  /* Components set their own `focus-visible:` utilities, which win over this fallback. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+
+  /* A theme switch recolours everything at once; skip the cross-fade of every transition. */
+  .theme-switching,
+  .theme-switching * {
+    transition: none !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 /*
- * Overlay z-index scale: legacy layers top out at 80 (`.toast-viewport`). Dialog, alert-dialog, popover,
- * dropdown-menu, select content and tooltip use `z-100` and stack by portal order; sonner toasts use `z-110`.
+ * Overlay z-index scale: dialog, alert-dialog, popover, dropdown-menu, select content and tooltip use
+ * `z-100` and stack by portal order; sonner toasts use `z-110`.
  */

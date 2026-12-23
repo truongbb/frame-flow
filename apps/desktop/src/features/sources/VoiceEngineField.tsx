@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Link } from "react-router";
 import { StatusBadge } from "@/components/app/StatusBadge";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
 import type { VoiceEngineStatus } from "@/features/settings/api";
 import type { VoiceEngine } from "./api";
@@ -27,13 +28,13 @@ export function VoiceEngineField({ value, settingsEngine, applied, engines, busy
   const ready = status?.status === "ready";
   return <div className="flex flex-col gap-1.5">
     <label className="text-sm font-medium text-text-strong" htmlFor={`${id}-engine`}>{t("studio.audio.engine")}</label>
-    <select id={`${id}-engine`} value={value ?? ""} disabled={busy} aria-describedby={status ? `${id}-engine-status` : undefined}
-      className="h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50"
+    <NativeSelect id={`${id}-engine`} value={value ?? ""} disabled={busy} aria-describedby={status ? `${id}-engine-status` : undefined}
+      className="h-7 text-sm"
       onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as VoiceEngine))}>
       <option value="">{settingsEngine ? t("studio.audio.followSettingsEngine", { engine: engineLabel(settingsEngine) }) : t("studio.audio.followSettings")}</option>
       {ENGINES.map((engine) => <option key={engine} value={engine}>{engineLabel(engine)}</option>)}
       {value && !ENGINES.includes(value) && <option value={value}>{engineLabel(value)}</option>}
-    </select>
+    </NativeSelect>
     {status && <div className="flex flex-wrap items-center gap-2 text-sm">
       <span id={`${id}-engine-status`} className="inline-flex">
         <StatusBadge tone={ready ? "ok" : "warn"}>{ready ? t("studio.audio.engineReady") : t("studio.audio.engineNotInstalled")}</StatusBadge>

@@ -6,6 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import { Field } from "@/components/app/Field";
 import { Icons } from "@/components/app/icons";
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary } from "@/features/presets/GlossaryEditor";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
 import type { EditorState, LocalizationSettings, MusicMode, RenderSpecValue } from "@/lib/api/types";
 import { deepEqual } from "./model";
@@ -15,7 +16,6 @@ import { useMediaUrl } from "./preview/useMediaUrl";
 // whichever draft it edits.
 
 type Audio = NonNullable<RenderSpecValue["audio"]>;
-const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 const MUSIC_MODES: MusicMode[] = ["original", "background_only", "background_plus_vocals"];
 const VOLUMES = [["original_volume", "studio.audio.originalVolume", 2], ["voice_volume", "studio.audio.voiceVolume", 2],
   ["vocals_volume", "studio.audio.vocalsVolume", 1]] as const;
@@ -43,11 +43,11 @@ export function AudioMixFields({ audio, separation, disabled = false, onChange }
   const missing = separation === "missing";
   return <div className="flex flex-col gap-4">
     <Field label={t("studio.audio.musicMode")} htmlFor={`${id}-mode`} help={missing ? t("studio.audio.needsSeparation") : undefined}>
-      <select id={`${id}-mode`} className={SELECT} value={audio.music_mode} aria-describedby={missing ? `${id}-mode-help` : undefined}
+      <NativeSelect id={`${id}-mode`} className="h-7 text-sm" value={audio.music_mode} aria-describedby={missing ? `${id}-mode-help` : undefined}
         onChange={(e) => onChange({ music_mode: e.target.value as MusicMode })}>
         {MUSIC_MODES.map((m) => <option key={m} value={m} disabled={missing && m !== "original"}>{t(`studio.audio.musicModes.${m}` as const)}</option>)}
         {!MUSIC_MODES.includes(audio.music_mode) && <option value={audio.music_mode}>{audio.music_mode}</option>}
-      </select>
+      </NativeSelect>
     </Field>
     <p className="text-sm text-muted">{t("studio.audio.mixHelp")}</p>
     {VOLUMES.filter(([key]) => key !== "vocals_volume" || audio.music_mode === "background_plus_vocals").map(([key, label, max]) =>

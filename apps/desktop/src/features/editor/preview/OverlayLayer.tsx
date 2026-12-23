@@ -4,6 +4,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { useT } from "@/i18n";
 import type { components } from "@/lib/api/schema";
 import type { PreviewGeometry } from "@/lib/api/types";
 import {
@@ -16,6 +17,7 @@ import {
   type Handle,
   type StageLayout,
 } from "./geometry";
+import { cn } from "@/lib/utils";
 import { useMediaUrl } from "./useMediaUrl";
 type S = components["schemas"];
 export interface OverlayLayerProps {
@@ -38,6 +40,7 @@ function RectBox({
   enabled,
   onSelect,
   onDelta,
+  className,
   style,
   children,
 }: {
@@ -47,9 +50,12 @@ function RectBox({
   enabled: boolean;
   onSelect(): void;
   onDelta(dx: number, dy: number, key: string, handle: Handle | null): void;
+  className?: string;
+  /** Only values computed at run time: the fill or blur, the watermark's size and opacity. */
   style?: CSSProperties;
   children?: ReactNode;
 }) {
+  const t = useT();
   const gesture = useRef<{
     x: number;
     y: number;
@@ -104,36 +110,26 @@ function RectBox({
         e.preventDefault();
         onDelta(d[0], d[1], `keyboard:${++gestureSequence}`, null);
       }}
-      style={{
-        position: "absolute",
-        left: box.x,
-        top: box.y,
-        width: box.width,
-        height: box.height,
-        border: selected ? "2px solid var(--accent)" : "1px dashed var(--accent)",
-        opacity: enabled ? 1 : 0.3,
-        pointerEvents: "auto",
-        touchAction: "none",
-        ...style,
-      }}
+      className={cn(
+        "pointer-events-auto absolute touch-none border-accent",
+        selected ? "border-2" : "border border-dashed",
+        !enabled && "opacity-30",
+        className,
+      )}
+      style={{ left: box.x, top: box.y, width: box.width, height: box.height, ...style }}
     >
       {children}
       {selected &&
         (["nw", "ne", "sw", "se"] as const).map((handle) => (
           <div
             key={handle}
-            aria-label={`${label} resize ${handle}`}
+            aria-label={t("studio.stage.resizeHandle", { label, handle })}
             onPointerDown={(e) => down(e, handle)}
-            style={{
-              position: "absolute",
-              width: 8,
-              height: 8,
-              background: "var(--accent-solid)",
-              left: handle.includes("w") ? -4 : undefined,
-              right: handle.includes("e") ? -4 : undefined,
-              top: handle.includes("n") ? -4 : undefined,
-              bottom: handle.includes("s") ? -4 : undefined,
-            }}
+            className={cn(
+              "absolute size-2 bg-accent-solid",
+              handle.includes("w") ? "-left-1" : "-right-1",
+              handle.includes("n") ? "-top-1" : "-bottom-1",
+            )}
           />
         ))}
     </div>
@@ -148,19 +144,13 @@ export function SourceOverlay(p: OverlayLayerProps) {
     onSelect,
     onMaskChange,
   } = p;
+  const t = useT();
   const clip = l.mode === "output" ? l.content : l.stage;
   return (
     <div
       data-layer="source-overlay"
-      style={{
-        position: "absolute",
-        left: clip.x,
-        top: clip.y,
-        width: clip.width,
-        height: clip.height,
-        overflow: "hidden",
-        pointerEvents: "none",
-      }}
+      className="pointer-events-none absolute overflow-hidden"
+      style={{ left: clip.x, top: clip.y, width: clip.width, height: clip.height }}
     >
       {masks.map((m) => {
         if (!m.enabled) return null;
@@ -181,7 +171,7 @@ export function SourceOverlay(p: OverlayLayerProps) {
         };
         return (
           <RectBox
-            label={`Mask ${m.id}`}
+            label={t("studio.stage.maskBox", { id: m.id })}
             key={m.id}
             box={box}
             selected={m.id === selectedId}
@@ -234,12 +224,7 @@ function ImageWatermark({
       src={url}
       alt=""
       draggable={false}
-      style={{
-        width: "100%",
-        height: "100%",
-        objectFit: "contain",
-        pointerEvents: "none",
-      }}
+      className="pointer-events-none size-full object-contain"
     />
   ) : null;
 }
@@ -251,22 +236,17 @@ export function OutputOverlay({
   onSelect,
   onWatermarkChange,
 }: OverlayLayerProps) {
+  const t = useT();
   if (l.mode !== "output") return null;
   return (
     <div
       data-layer="output-overlay"
-      style={{
-        position: "absolute",
-        left: l.stage.x,
-        top: l.stage.y,
-        width: l.stage.width,
-        height: l.stage.height,
-        pointerEvents: "none",
-      }}
+      className="pointer-events-none absolute"
+      style={{ left: l.stage.x, top: l.stage.y, width: l.stage.width, height: l.stage.height }}
     >
       {watermarks.map((w) => (
         <RectBox
-          label={`Watermark ${w.id}`}
+          label={t("studio.stage.watermarkBox", { id: w.id })}
           key={w.id}
           box={{
             x: w.rect.x * l.stage.width,
@@ -277,11 +257,10 @@ export function OutputOverlay({
           selected={w.id === selectedId}
           enabled={w.enabled}
           onSelect={() => onSelect(w.id)}
+          className="overflow-hidden text-white"
           style={{
             opacity: (w.enabled ? 1 : 0.3) * w.opacity,
             fontSize: w.rect.height * l.stage.height * 0.7,
-            color: "white",
-            overflow: "hidden",
           }}
           onDelta={(dx, dy, key, handle) => {
             const d = key.startsWith("keyboard:")

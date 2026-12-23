@@ -57,7 +57,7 @@ function WatermarkPreview({ presetId, wm }: { presetId: string | null; wm: Water
   const url = usePresetAssetUrl(wm.kind === "image" ? presetId : null, wm.kind === "image" ? wm.image_artifact_id ?? null : null);
   // Opacity is data-driven, so it stays an inline style.
   if (wm.kind === "text") return <span className="pointer-events-none grid size-full place-items-center overflow-hidden text-xs text-ok" style={{ opacity: wm.opacity }}>{wm.text}</span>;
-  return url ? <img src={url} alt="" style={{ opacity: wm.opacity }} />
+  return url ? <img src={url} alt="" className="size-full object-contain" style={{ opacity: wm.opacity }} />
     : <span className="pointer-events-none grid size-full place-items-center border border-dashed border-ok text-xs text-ok">{t("presets.fields.imageWatermark")}</span>;
 }
 function withMissing(options: string[], current: string | null | undefined): { value: string; label: string }[] {

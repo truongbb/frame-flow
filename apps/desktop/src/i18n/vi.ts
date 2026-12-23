@@ -1230,6 +1230,12 @@ export const vi = {
     stage: {
       label: "Khung xem video",
       videoPreview: "Xem trước video",
+      subtitles: "Phụ đề",
+      subtitlesUnavailable: "Chưa xem trước được phụ đề",
+      subtitlesUnsupported: "Máy này không vẽ được phụ đề xem trước.",
+      maskBox: "Vùng che {id}",
+      watermarkBox: "Watermark {id}",
+      resizeHandle: "{label}, đổi kích thước {handle}",
       voiceTrack: "Giọng đọc tiếng Việt",
       backgroundAudio: "Âm nền",
       originalVocals: "Giọng gốc",

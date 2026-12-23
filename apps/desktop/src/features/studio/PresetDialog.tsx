@@ -7,6 +7,7 @@ import { toApiError, useResource } from "@/lib/use-resource";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Field } from "@/components/app/Field";
 import { createPreset, listPresets } from "@/features/presets/api";
 import { presetFromDraft } from "@/features/sources/video-setup-model";
@@ -46,11 +47,10 @@ function ApplyPreset({ locked, onClose }: { locked: boolean; onClose(): void }) 
   return <>
     <ErrorBanner error={presets.error} onRetry={() => void presets.reload()} />
     <Field label={t("studio.menu.preset")} htmlFor={id}>
-      <select id={id} value={presetId} disabled={locked || !presets.data?.length} onChange={(e) => setPresetId(e.target.value)}
-        className="h-8 w-full rounded-md border border-border-strong bg-surface px-2 text-base text-text-body disabled:opacity-50">
+      <NativeSelect id={id} value={presetId} disabled={locked || !presets.data?.length} onChange={(e) => setPresetId(e.target.value)}>
         <option value="">{t(presets.loading ? "studio.menu.loadingPresets" : presets.data && !presets.data.length ? "studio.menu.noPresets" : "studio.menu.choosePreset")}</option>
         {presets.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
+      </NativeSelect>
     </Field>
     <DialogFooter>
       <Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>

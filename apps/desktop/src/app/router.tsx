@@ -11,6 +11,9 @@ import {
   type RouteObject,
 } from "react-router";
 import { useT, type T } from "@/i18n";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/app/EmptyState";
+import { Icons } from "@/components/app/icons";
 import { AppShell } from "./AppShell";
 import { EngineGate } from "./SidecarGate";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -39,12 +42,10 @@ export function useFocusMode(): boolean {
 function NotBuilt() {
   const t = useT();
   return (
-    <div className="page-heading">
-      <div>
-        <div className="eyebrow">{t("shell.notFound.eyebrow")}</div>
-        <h1>{t("shell.notFound.title")}</h1>
-        <p>{t("shell.notFound.body")}</p>
-      </div>
+    <div className="flex flex-col gap-1">
+      <p className="text-sm text-muted">{t("shell.notFound.eyebrow")}</p>
+      <h1 className="text-xl font-semibold text-text-strong">{t("shell.notFound.title")}</h1>
+      <p className="text-base text-muted">{t("shell.notFound.body")}</p>
     </div>
   );
 }
@@ -77,7 +78,10 @@ function LocationReporter({ onChange }: { onChange?(path: string): void }) {
 }
 
 function RouteErrorScreen({ t }: { t: T }) {
-  return <section className="empty-state" role="alert"><h2>{t("shell.routeError.title")}</h2><p>{t("shell.routeError.body")}</p><Link className="button primary" to="/">{t("shell.routeError.back")}</Link></section>;
+  return <section role="alert">
+    <EmptyState icon={Icons.warning} title={t("shell.routeError.title")} description={t("shell.routeError.body")}
+      action={<Button asChild><Link to="/">{t("shell.routeError.back")}</Link></Button>} />
+  </section>;
 }
 
 /**

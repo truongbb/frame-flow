@@ -14,25 +14,25 @@ import { useTheme } from "@/lib/theme"
 // (above Radix overlays at z-100) and the tone colours therefore go in as inline style.
 const TONES = {
   zIndex: 110,
-  "--normal-bg": "var(--surface)",
-  "--normal-text": "var(--text)",
-  "--normal-border": "var(--border)",
-  "--success-bg": "var(--ok-bg)",
-  "--success-text": "var(--ok)",
-  "--success-border": "var(--ok-border)",
-  "--error-bg": "var(--danger-bg)",
-  "--error-text": "var(--danger)",
-  "--error-border": "var(--danger-border)",
-  "--warning-bg": "var(--warn-bg)",
-  "--warning-text": "var(--warn)",
-  "--warning-border": "var(--warn-border)",
-  "--info-bg": "var(--info-bg)",
-  "--info-text": "var(--info)",
-  "--info-border": "var(--info-border)",
-  "--border-radius": "8px",
+  "--normal-bg": "var(--color-surface)",
+  "--normal-text": "var(--color-text)",
+  "--normal-border": "var(--color-border)",
+  "--success-bg": "var(--color-ok-bg)",
+  "--success-text": "var(--color-ok)",
+  "--success-border": "var(--color-ok-border)",
+  "--error-bg": "var(--color-danger-bg)",
+  "--error-text": "var(--color-danger)",
+  "--error-border": "var(--color-danger-border)",
+  "--warning-bg": "var(--color-warn-bg)",
+  "--warning-text": "var(--color-warn)",
+  "--warning-border": "var(--color-warn-border)",
+  "--info-bg": "var(--color-info-bg)",
+  "--info-text": "var(--color-info)",
+  "--info-border": "var(--color-info-border)",
+  "--border-radius": "var(--radius-lg)",
 } as React.CSSProperties
 
-function Toaster({ toastOptions, style, ...props }: ToasterProps) {
+function Toaster({ toastOptions, ...props }: Omit<ToasterProps, "style">) {
   const t = useT()
   // Sonner themes its own chrome (close button, loader) from this; the tone colours come from TONES.
   const theme = useTheme((s) => s.choice)
@@ -55,7 +55,7 @@ function Toaster({ toastOptions, style, ...props }: ToasterProps) {
           error: <OctagonXIcon className="size-4" />,
           loading: <Loader2Icon className="size-4 animate-spin" />,
         }}
-        style={{ ...TONES, ...style }}
+        style={TONES}
         {...props}
       />
     </div>

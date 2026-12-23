@@ -27,8 +27,7 @@ const rgbOf = (c: string | null | undefined, fallback = "#000000") => (c ? `#${c
 /** Approximates the Vietnamese line inside the box (the engine's ASS placement is exact; this is the drawing aid). */
 export function SubtitleSample({ style, rect, frameHeight }: { style: SubtitleStyle; rect: NormRect; frameHeight: number }) {
   const boxPx = Math.max(rect.height * frameHeight, 1);
-  return <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-end justify-center overflow-hidden"
-    style={{ containerType: "size", paddingBottom: "4%" }}>
+  return <div aria-hidden="true" className="pointer-events-none absolute inset-0 container-size flex items-end justify-center overflow-hidden pb-1">
     <span className="max-w-full px-1 text-center leading-tight font-semibold whitespace-normal" style={{
       fontSize: `${(style.font_size_px / boxPx) * 100}cqh`,
       color: rgbOf(style.primary_color, "#ffffff"),

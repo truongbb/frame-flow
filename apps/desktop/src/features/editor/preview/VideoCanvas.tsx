@@ -292,13 +292,12 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
             if (remembered.current)
               e.currentTarget.currentTime = remembered.current;
           }}
+          className="absolute max-w-none object-fill"
           style={{
-            position: "absolute",
             left: layout.video.x,
             top: layout.video.y,
             width: layout.video.width,
             height: layout.video.height,
-            objectFit: "fill",
             transform:
               !renderedArtifactId && draft.render_spec.transform.mirror
                 ? "scaleX(-1)"

@@ -13,14 +13,13 @@ import type { ApiLike } from "@/lib/api/api-like";
 import type { CropPreset, Mask, Transform, Watermark } from "@/lib/api/types";
 import type { components } from "@/lib/api/schema";
 import { isApiError } from "@/lib/api/errors";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { errorMessage } from "@/i18n/engine";
 import { formatTimecode } from "./SubtitleTimeline";
 
 // The overlay and framing controls of the studio's Regions panel. Each one reports a patch; the caller writes it to
 // whichever draft it edits.
 
-/** A dense native select, styled like the panel's other controls. */
-const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 const CROPS: CropPreset[] = ["original", "9:16", "16:9", "1:1", "4:5", "custom"];
 const FULL_FRAME = { x: 0, y: 0, width: 1, height: 1 };
 const CROP_KEYS = [["x", "studio.regions.cropX"], ["y", "studio.regions.cropY"], ["width", "studio.regions.cropWidth"],
@@ -52,12 +51,12 @@ export function MaskFields({ mask, isSubtitleCover, onChange, onRemove }: {
     </div>}
     <Toggle label={t("studio.regions.enabled")} checked={mask.enabled} onChange={(enabled) => onChange({ enabled })} />
     <Field label={t("studio.regions.mode")} htmlFor={`${id}-mode`}>
-      <select id={`${id}-mode`} className={SELECT} value={mask.mode} onChange={(e) => onChange(e.target.value === "solid"
+      <NativeSelect id={`${id}-mode`} className="h-7 text-sm" value={mask.mode} onChange={(e) => onChange(e.target.value === "solid"
         ? { mode: "solid", fill_rgba: mask.fill_rgba ?? "#000000FF", blur_radius: null }
         : { mode: "blur", blur_radius: 20, fill_rgba: null })}>
         <option value="blur">{t("studio.regions.blur")}</option>
         <option value="solid">{t("studio.regions.solid")}</option>
-      </select>
+      </NativeSelect>
     </Field>
     {mask.mode === "solid"
       ? <Field label={t("studio.regions.fill")} htmlFor={`${id}-fill`} error={fillError ?? undefined}>
@@ -124,7 +123,7 @@ export function TransformFields({ transform, durationMs = null, disabled = false
     c === "original" ? t("studio.regions.cropOriginal") : c === "custom" ? t("studio.regions.cropCustom") : c;
   return <div className="flex flex-col gap-4">
     <Field label={t("studio.regions.cropPreset")} htmlFor={`${id}-crop`} help={t("studio.regions.cropHint")}>
-      <select id={`${id}-crop`} className={SELECT} value={transform.crop_preset} aria-describedby={`${id}-crop-help`}
+      <NativeSelect id={`${id}-crop`} className="h-7 text-sm" value={transform.crop_preset} aria-describedby={`${id}-crop-help`}
         onChange={(e) => {
           const preset = e.target.value as CropPreset;
           setCropError(null);
@@ -132,7 +131,7 @@ export function TransformFields({ transform, durationMs = null, disabled = false
         }}>
         {CROPS.map((c) => <option key={c} value={c}>{cropLabel(c)}</option>)}
         {!CROPS.includes(transform.crop_preset) && <option value={transform.crop_preset}>{transform.crop_preset}</option>}
-      </select>
+      </NativeSelect>
     </Field>
     {transform.crop_preset === "custom" && <div className="flex flex-col gap-1.5">
       <FieldPair>
@@ -186,11 +185,11 @@ export function OverlaySelect({ masks, watermarks, value, onChange }: {
   const t = useT();
   const id = useId();
   return <Field label={t("studio.regions.selectedOverlay")} htmlFor={id}>
-    <select id={id} className={SELECT} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+    <NativeSelect id={id} className="h-7 text-sm" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">{t("studio.regions.chooseOverlay")}</option>
       {masks.map((m, i) => <option key={m.id} value={m.id}>{t("studio.regions.maskN", { n: i + 1 })}</option>)}
       {watermarks.map((w, i) => <option key={w.id} value={w.id}>{t("studio.regions.watermarkN", { n: i + 1 })}</option>)}
-    </select>
+    </NativeSelect>
   </Field>;
 }
 

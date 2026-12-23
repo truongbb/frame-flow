@@ -4,6 +4,7 @@ import { Field } from "@/components/app/Field";
 import { IconButton } from "@/components/app/IconButton";
 import { Section } from "@/components/app/Section";
 import { Icons } from "@/components/app/icons";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
 import type { DraftRenderSpec } from "@/features/editor/model";
 import { applySubtitleRegion, updateTransform, upsertMask, upsertWatermark } from "@/features/editor/model";
@@ -23,7 +24,6 @@ import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
 /** Before processing, AI auto picks the regions itself. */
 const AI_PICKS: ReadonlySet<SetupStatus> = new Set(["downloading", "needs_setup", "ready_to_start"]);
-const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 
 /** The Regions & masks panel: setup boxes, watermarks, masks and framing, all edited through `studio.editSpec`. */
 export function RegionsPanel() {
@@ -163,11 +163,11 @@ function SubtitleCover({ spec }: { spec: DraftRenderSpec }) {
   const cover = subtitleCover(spec);
   if (!cover) return null;
   return <Field label={t("studio.regions.originalSubtitles")} htmlFor={id}>
-    <select id={id} className={SELECT} value={cover.mode}
+    <NativeSelect id={id} className="h-7 text-sm" value={cover.mode}
       onChange={(e) => studio.getState().editSpec((s) => setSubtitleCover(s, e.target.value as "blur" | "solid"))}>
       <option value="blur">{t("studio.regions.coverBlur")}</option>
       <option value="solid">{t("studio.regions.coverSolid")}</option>
-    </select>
+    </NativeSelect>
   </Field>;
 }
 

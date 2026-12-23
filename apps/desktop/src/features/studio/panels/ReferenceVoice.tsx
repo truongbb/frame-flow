@@ -5,12 +5,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/app/Field";
 import { Icons } from "@/components/app/icons";
 import { TRANSCRIPT_MAX, transcriptFromFile } from "@/features/sources/transcript-file";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
 import type { LocalizationSettings, Preset } from "@/lib/api/types";
 import { useMediaUrl } from "@/lib/media-url";
 import type { PendingReference } from "../studio-store";
 
-const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 
 export interface ReferenceVoiceProps {
   projectId: string;
@@ -51,11 +51,11 @@ export function ReferenceVoice(p: ReferenceVoiceProps) {
     {cloneVoice && !hasReference && <p className="text-sm text-danger">{t("studio.audio.referenceRequired")}</p>}
     {cloneVoice && <p className="text-sm text-muted">{t("studio.audio.referenceShared")}</p>}
     <Field label={t("studio.audio.library")} htmlFor={`${id}-library`}>
-      <select id={`${id}-library`} className={SELECT} value={p.selectedLibraryId ?? ""} disabled={p.libraryBusy || !p.library}
+      <NativeSelect id={`${id}-library`} className="h-7 text-sm" value={p.selectedLibraryId ?? ""} disabled={p.libraryBusy || !p.library}
         onChange={(e) => { if (e.target.value) p.onSelectLibrary(e.target.value); }}>
         <option value="">{t("studio.audio.libraryPlaceholder")}</option>
         {p.library?.filter((preset) => preset.voice?.reference_asset_id).map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-      </select>
+      </NativeSelect>
     </Field>
     {hasReference ? <div className="flex flex-col items-start gap-2">
       {referenceUrl && <audio controls src={referenceUrl} aria-label={t("studio.audio.playReference")} className="w-full" />}

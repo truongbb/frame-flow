@@ -6,8 +6,6 @@ import { describe, expect, it } from "vitest";
 
 const desktop = process.cwd();
 const entry = resolve(desktop, "src/styles/index.css");
-const LEGACY_ORDER = ["../theme.css", "../styles.css", "../app.css", "../features/sources/library-repair.css",
-  "../app/compact-shell.css", "../app/ui.css"];
 
 /** Bare CSS ids resolve through the package's `exports` (`style` condition); tw-animate-css exports nothing else. */
 function resolveCss(id: string): string {
@@ -29,12 +27,10 @@ async function build(candidates: string[]) {
 }
 
 describe("entry stylesheet", () => {
-  it("declares the layer order first and imports every legacy sheet into layer(legacy) in today's cascade order", () => {
-    const src = readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").trim();
-    expect(src.startsWith("@layer legacy, theme, base, components, utilities;")).toBe(true);
-    const imports = [...src.matchAll(/@import "([^"]+)" layer\(legacy\);/g)].map((m) => m[1]);
-    expect(imports).toEqual(LEGACY_ORDER);
-    expect(src).not.toMatch(/preflight/);
+  it("imports Tailwind whole (preflight on) and nothing into a legacy layer", () => {
+    const src = readFileSync(entry, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect([...src.matchAll(/@import "([^"]+)"/g)].map((m) => m[1])).toEqual(["tailwindcss", "tw-animate-css"]);
+    expect(src).not.toMatch(/layer\(legacy\)|@layer\s+legacy|tailwindcss\/(theme|utilities)\.css|@source not inline\("inline"\)/);
   });
   it("is the only stylesheet any module imports", () => {
     const offenders: string[] = [];
@@ -53,22 +49,21 @@ describe("entry stylesheet", () => {
     expect(css).toMatch(/--text-md:\s*14px/);
     expect(css).toMatch(/--spacing:\s*4px/);
     expect(css).toMatch(/--radius-md:\s*6px/);
-    expect(css).toMatch(/\.bg-surface\s*\{\s*background-color:\s*var\(--surface\)/);
+    // Utilities read the --color-* token, which carries a literal light value and a dark override.
+    expect(css).toMatch(/\.bg-surface\s*\{\s*background-color:\s*var\(--color-surface\)/);
+    expect(css).toMatch(/--color-surface:\s*#[0-9a-f]{3,8}/i);
+    expect(css).toMatch(/\[data-theme="?dark"?\]\s*\{[^}]*--color-surface:\s*#[0-9a-f]{3,8}/i);
     expect(css).toMatch(/\[data-theme=dark\]/);
     expect(css).not.toMatch(/\.bg-red-500/);
     expect(css).not.toMatch(/\.text-3xl/);
     expect(css).toMatch(/scrollbar-gutter:\s*stable/);
-    // Preflight's opening selector list. Legacy CSS has `::backdrop` (styles.css) and `::file-selector-button`
-    // (app/ui.css:222) separately, but never this list, so it only matches when preflight is present.
-    expect(css).not.toMatch(/\*,\s*::after,\s*::before,\s*::backdrop,\s*::file-selector-button\s*\{/);
+    // Preflight's opening selector list.
+    expect(css).toMatch(/\*,\s*::after,\s*::before,\s*::backdrop,\s*::file-selector-button\s*\{/);
     expect(css).toMatch(/\.z-100\s*\{\s*z-index:\s*100/);
     expect(css).toMatch(/\.z-110\s*\{\s*z-index:\s*110/);
     expect(css).toMatch(/\.h-8\s*\{\s*height:\s*calc\(var\(--spacing\)\s*\*\s*8\)/);
-    expect(css).toMatch(/@layer legacy\s*\{[\s\S]*\.app-shell/);
-    // Legacy markup uses `inline` as a modifier class (`form-label inline`, `source-workspace-actions inline`,
-    // styled `display:flex` in legacy CSS). A Tailwind `.inline{display:inline}` would outrank it from the
-    // utilities layer, so that one candidate is excluded until P4 removes the legacy modifier.
-    expect(css).not.toMatch(/(^|[\s{};,])\.inline\s*\{/);
+    expect(css).not.toMatch(/@layer legacy|\.app-shell/);
+    expect(css).toMatch(/(^|[\s{};,])\.inline\s*\{\s*display:\s*inline;?\s*\}/);
     expect(css).toMatch(/\.inline-flex\s*\{\s*display:\s*inline-flex/);
   });
 });

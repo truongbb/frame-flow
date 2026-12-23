@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { useMediaUrl } from "@/lib/media-url";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
 import type { RegionEditorProps } from "./RegionEditor";
 
@@ -40,10 +41,10 @@ export function FramePicker({ projectId, thumbnailArtifactId, videoArtifactId, w
     </div>}
     {neutral && !(width && height) && <label className="flex items-center gap-2 text-sm text-muted-strong">
       <span className="shrink-0">{t("common.p2.frameShape")}</span>
-      <select className="h-7 rounded-md border border-border bg-surface px-2 text-sm text-text-body" value={aspect}
+      <NativeSelect className="h-7 text-sm" value={aspect}
         onChange={(e) => setAspect(e.target.value as Aspect)} aria-label={t("common.p2.frameShape")}>
         {Object.keys(ASPECTS).map((a) => <option key={a} value={a}>{a}</option>)}
-      </select></label>}
+      </NativeSelect></label>}
   </>;
   return <div className="flex h-full min-w-0 flex-col gap-2"
     onLoadedMetadataCapture={(e) => { const v = e.target as HTMLVideoElement; if (Number.isFinite(v.duration)) setDurationMs(Math.floor(v.duration * 1000)); }}

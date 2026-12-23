@@ -1229,6 +1229,12 @@ export const en = {
     stage: {
       label: "Video stage",
       videoPreview: "Video preview",
+      subtitles: "Subtitles",
+      subtitlesUnavailable: "Subtitle preview unavailable",
+      subtitlesUnsupported: "This system cannot draw the subtitle preview.",
+      maskBox: "Mask {id}",
+      watermarkBox: "Watermark {id}",
+      resizeHandle: "{label} resize {handle}",
       voiceTrack: "Vietnamese voice",
       backgroundAudio: "Background audio",
       originalVocals: "Original vocals",

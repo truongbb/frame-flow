@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { translate, useT } from "@/i18n";
 import type { Box } from "./geometry";
 import JASSUB from "jassub";
 import workerUrl from "jassub/dist/worker/worker.js?worker&url";
@@ -70,6 +71,7 @@ export function SubtitleLayer({
   box: Box;
   createRenderer?: CreateSubtitleRenderer;
 }) {
+  const t = useT();
   const host = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement | null>(null),
     renderer = useRef<SubtitleRenderer | null>(null);
@@ -86,7 +88,7 @@ export function SubtitleLayer({
     // (re-created fonts, Strict Mode re-runs and remounts would otherwise fail on the old one).
     const el = document.createElement("canvas");
     el.setAttribute("aria-hidden", "true");
-    el.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+    el.className = "pointer-events-none absolute inset-0 size-full";
     el.width = Math.max(1, Math.round(box.width));
     el.height = Math.max(1, Math.round(box.height));
     host.current.appendChild(el);
@@ -108,7 +110,7 @@ export function SubtitleLayer({
       el.remove();
       queueMicrotask(() =>
         setError(
-          e instanceof Error && e.message ? e.message : "This system cannot draw the subtitle preview.",
+          e instanceof Error && e.message ? e.message : translate("studio.stage.subtitlesUnsupported"),
         ),
       );
     }
@@ -142,18 +144,12 @@ export function SubtitleLayer({
     <>
       <div
         ref={host}
-        style={{
-          position: "absolute",
-          left: box.x,
-          top: box.y,
-          width: box.width,
-          height: box.height,
-          pointerEvents: "none",
-        }}
-        aria-label="Subtitles"
+        className="pointer-events-none absolute"
+        style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+        aria-label={t("studio.stage.subtitles")}
       />
       {error && (
-        <span role="status" className="preview-badge" title={error}>Subtitle preview unavailable</span>
+        <span role="status" className="absolute bottom-1 left-1 rounded-sm bg-warn-bg px-2 py-0.5 text-xs text-warn" title={error}>{t("studio.stage.subtitlesUnavailable")}</span>
       )}
     </>
   );

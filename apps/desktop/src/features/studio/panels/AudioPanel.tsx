@@ -8,6 +8,7 @@ import { toApiError, useResource } from "@/lib/use-resource";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/app/Field";
 import { Section } from "@/components/app/Section";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
 import { AudioMixFields, VoiceSettingsFields, VoiceTrackPlayer } from "@/features/editor/AudioFields";
 import { updateAudio } from "@/features/editor/model";
@@ -24,7 +25,6 @@ import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 import { ReferenceVoice } from "./ReferenceVoice";
 
-const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 /** Jobs that write the video or its voice: a voice action waits for them. */
 const VIDEO_JOB_KINDS = ["render", "preview_render", "tts"];
 /** Which library voice a pending clip came from, so the pick shows for as long as that clip waits. */
@@ -94,16 +94,16 @@ function Voice({ detail }: { detail: SourceDetail }) {
       ? <VoiceEngineField value={engine} settingsEngine={settingsEngine} applied={engine ?? settingsEngine ?? detail.effective_voice_engine}
           engines={engines.data ?? null} busy={blocked} onChange={(e) => void studio.getState().setEngine(e)} />
       : voice && <Field label={t("studio.audio.provider")} htmlFor={`${id}-provider`}>
-          <select id={`${id}-provider`} className={SELECT} value={voice.provider} onChange={(e) => setVoice({ provider: e.target.value })}>
+          <NativeSelect id={`${id}-provider`} className="h-7 text-sm" value={voice.provider} onChange={(e) => setVoice({ provider: e.target.value })}>
             {!tts.some((p) => p.provider_id === voice.provider) && <option value={voice.provider}>{voice.provider}</option>}
             {tts.map((p) => <option key={p.provider_id} value={p.provider_id}>{p.provider_id}</option>)}
-          </select>
+          </NativeSelect>
         </Field>}
     {voice && voices.length > 0 && <Field label={t("studio.audio.voiceName")} htmlFor={`${id}-voice`}>
-      <select id={`${id}-voice`} className={SELECT} value={voice.voice_id} onChange={(e) => setVoice({ voice_id: e.target.value })}>
+      <NativeSelect id={`${id}-voice`} className="h-7 text-sm" value={voice.voice_id} onChange={(e) => setVoice({ voice_id: e.target.value })}>
         {!voices.some((v) => v.voice_id === voice.voice_id) && <option value={voice.voice_id}>{voice.voice_id}</option>}
         {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}
-      </select>
+      </NativeSelect>
     </Field>}
     {settings && <VoiceSettingsFields settings={settings} onChange={(next) => studio.getState().editLocalization(next)} />}
   </Section>;
