@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setActiveLocale } from "@/i18n";
 import { parseUrlLines, validateRows, type IntakeRow } from "@/features/sources/intake-rows";
+
+beforeEach(() => setActiveLocale("en"));
 
 const urlRow = (value: string, id = value): IntakeRow => ({ id, kind: "url", value, error: null });
 

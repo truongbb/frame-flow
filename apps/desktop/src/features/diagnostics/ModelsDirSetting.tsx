@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { Icons } from "@/components/app/icons";
+import { Section } from "@/components/app/Section";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 import { getModelsDir, setModelsDir, type ModelsDirState } from "@/lib/desktop";
 export function ModelsDirSetting() {
+  const t = useT();
   const [current, setCurrent] = useState<ModelsDirState | null>(null);
   const [pending, setPending] = useState<{ path: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,7 +29,7 @@ export function ModelsDirSetting() {
     const p = await open({
       directory: true,
       multiple: false,
-      title: "Choose models folder",
+      title: t("diagnostics.modelsDir.pickerTitle"),
     });
     if (typeof p === "string") setPending({ path: p });
   };
@@ -33,58 +39,42 @@ export function ModelsDirSetting() {
     try {
       await setModelsDir(pending.path);
       setCurrent(await getModelsDir());
-      setPending(null);
       setError(null);
     } catch (e) {
       setError(String(e));
     } finally {
+      // Close on failure too: the error shows in the section, which the modal would cover.
+      setPending(null);
       setBusy(false);
     }
   };
   return (
-    <section className="settings-section">
-      <h2>Models folder</h2>
-      <p>
+    <Section icon={Icons.folder} title={t("diagnostics.modelsDir.title")}>
+      <p className="font-mono text-sm break-all text-text">
         {current
-          ? `${current.path}${current.is_default ? " (default)" : ""}`
-          : "Loading…"}
+          ? t(current.is_default ? "diagnostics.modelsDir.currentDefault" : "diagnostics.modelsDir.current", { path: current.path })
+          : t("common.loading")}
       </p>
-      <button
-        type="button"
-        className="button secondary"
-        disabled={busy}
-        onClick={() => void choose()}
-      >
-        Choose folder…
-      </button>
-      <button
-        type="button"
-        className="button secondary"
-        disabled={busy}
-        onClick={() => setPending({ path: null })}
-      >
-        Use default
-      </button>
-      {pending && (
-        <div role="dialog" aria-label="Change models folder">
-          <p>
-            Changing the models folder restarts the engine. Running jobs stop
-            and can be retried. Models already downloaded stay in the old
-            folder; move them yourself or install them again.
-          </p>
-          <button type="button" disabled={busy} onClick={() => void confirm()}>
-            Change folder
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setPending(null)}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void choose()}>
+          <Icons.folder aria-hidden="true" />
+          {t("diagnostics.modelsDir.choose")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setPending({ path: null })}>
+          {t("diagnostics.modelsDir.useDefault")}
+        </Button>
+      </div>
+      {error && <p role="alert" className="text-sm break-words text-danger">{error}</p>}
+      <ConfirmDialog
+        open={pending !== null}
+        title={t("diagnostics.modelsDir.confirmTitle")}
+        message={t("diagnostics.modelsDir.confirmMessage")}
+        confirmLabel={t("diagnostics.modelsDir.confirm")}
+        destructive={false}
+        pending={busy}
+        onConfirm={() => void confirm()}
+        onCancel={() => setPending(null)}
+      />
+    </Section>
   );
 }

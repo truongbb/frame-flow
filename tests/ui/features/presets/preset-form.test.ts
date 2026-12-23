@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setActiveLocale } from "@/i18n";
+import { autoRunLabel } from "@/features/presets/labels";
 import { newPresetValue, serverFieldErrors, setIn, validateAssetFile, validatePresetValue } from "@/features/presets/preset-form";
 import { fx } from "../../support/fixtures";
 import type { PresetValue } from "@/lib/api/types";
 
 const base = (): PresetValue => ({ ...newPresetValue(), name: "A", extraction_defaults: { ...newPresetValue().extraction_defaults!, mode: "asr" } });
+beforeEach(() => setActiveLocale("en"));
 describe("preset form", () => {
   it("round-trips an unchanged preset value byte-for-byte", () => {
     const v = fx.presetValue();
@@ -56,5 +59,12 @@ describe("preset form", () => {
     expect(v.fitting!.max_speed).toBe(1.2);
     expect(v.auto_run_until).toBe("preview_rendered");
     expect(v.render_spec_defaults).toEqual(fx.defaultRenderSpec());
+  });
+});
+
+describe("auto-run labels", () => {
+  it("shows an unknown auto-run stop as received, not a raw message key", () => {
+    expect(autoRunLabel("translated" as never)).toBe("translated");
+    expect(autoRunLabel("voiced")).not.toMatch(/^presets\./);
   });
 });

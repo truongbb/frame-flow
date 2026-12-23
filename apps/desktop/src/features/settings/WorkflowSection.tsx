@@ -1,15 +1,27 @@
 import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { Field } from "@/components/app/Field";
+import { Icons } from "@/components/app/icons";
+import { LoadingState } from "@/components/app/LoadingState";
+import { NativeSelect } from "@/components/app/NativeSelect";
+import { Section } from "@/components/app/Section";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import type { WorkflowMode, WorkflowSettings } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { cn } from "@/lib/utils";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { listAIConnections, type AIConnection } from "@/features/ai/ai-api";
 import { getVoiceEngines, getWorkflowSettings, putWorkflowSettings, type VoiceEngineStatus } from "./api";
 import { WORKFLOW_MODES } from "./workflow-modes";
 
 type VoiceEngine = WorkflowSettings["voice_engine"];
+/** Engine brand names: the same in every language. */
 const VOICE_ENGINE_OPTIONS: { value: VoiceEngine; label: string }[] = [
   { value: "vizip", label: "ViZipVoice" }, { value: "f5", label: "F5" }, { value: "vieneu", label: "VieNeu-TTS" },
 ];
@@ -18,6 +30,7 @@ const inRange = (text: string, min: number, max: number) => /^\d+$/.test(text) &
 
 function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: { saved: WorkflowSettings; connections: AIConnection[]; engines: VoiceEngineStatus[]; enginesFailed: boolean; onSaved(next: WorkflowSettings): void }) {
   const api = useApi();
+  const t = useT();
   const id = useId();
   const [mode, setMode] = useState<WorkflowMode>(saved.default_mode);
   const savedConnectionId = connections.some((c) => c.id === saved.ai_connection_id) ? (saved.ai_connection_id ?? "") : "";
@@ -52,48 +65,56 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
     }
   }
 
-  return <form className="workflow-form" onSubmit={submit}>
-    <div className="mode-options" role="radiogroup" aria-labelledby={`${id}-mode`}>
-      <span className="form-label" id={`${id}-mode`}>Chế độ mặc định</span>
-      {WORKFLOW_MODES.map((option) => <div key={option.value} className="mode-option">
-        <label><input type="radio" name={`${id}-mode`} value={option.value} checked={mode === option.value} disabled={busy}
-          aria-describedby={`${id}-${option.value}-help`} onChange={() => setMode(option.value)} /> {option.label}</label>
-        <span className="field-help" id={`${id}-${option.value}-help`}>{option.help}</span>
-      </div>)}
+
+  return <form className="flex flex-col gap-5" onSubmit={submit}>
+    <div className="flex flex-col gap-2">
+      <span className="text-sm font-medium text-text-strong" id={`${id}-mode`}>{t("settings.workflow.defaultMode")}</span>
+      <RadioGroup aria-labelledby={`${id}-mode`} value={mode} disabled={busy} onValueChange={(value) => setMode(value as WorkflowMode)} className="grid grid-cols-3 gap-3">
+        {WORKFLOW_MODES.map((option) => <label key={option.value} htmlFor={`${id}-${option.value}`}
+          className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3", mode === option.value ? "border-accent-border bg-accent-tint" : "border-border bg-surface")}>
+          <RadioGroupItem id={`${id}-${option.value}`} value={option.value} aria-labelledby={`${id}-${option.value}-label`} aria-describedby={`${id}-${option.value}-help`} className="mt-0.5" />
+          <span className="flex flex-col gap-1">
+            <span className="text-base font-medium text-text-strong" id={`${id}-${option.value}-label`}>{option.label}</span>
+            <span className="text-sm text-muted" id={`${id}-${option.value}-help`}>{option.help}</span>
+          </span>
+        </label>)}
+      </RadioGroup>
     </div>
-    <div className="field voice-engine">
-      <label className="form-label" htmlFor={`${id}-voice-engine`}>Engine giọng</label>
-      <div className="voice-engine-row">
-        <select id={`${id}-voice-engine`} className="form-input" value={voiceEngine} disabled={busy}
-          aria-describedby={engine ? `${id}-voice-engine-status` : undefined} onChange={(e) => setVoiceEngine(e.target.value as VoiceEngine)}>
-          {VOICE_ENGINE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-        {engine && <span className="chip" id={`${id}-voice-engine-status`}>{engineReady ? "Sẵn sàng" : "Chưa cài"}</span>}
-        {engine && !engineReady && <Link className="text-link" to="/settings?section=models">Mở Models</Link>}
+    <Field label={t("settings.workflow.voiceEngine")} htmlFor={`${id}-voice-engine`}>
+      <div className="flex items-center gap-3">
+        <div className="w-60">
+          <NativeSelect id={`${id}-voice-engine`} value={voiceEngine} disabled={busy}
+            aria-describedby={engine ? `${id}-voice-engine-status` : undefined} onChange={(e) => setVoiceEngine(e.target.value as VoiceEngine)}>
+            {VOICE_ENGINE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </NativeSelect>
+        </div>
+        {engine && <span id={`${id}-voice-engine-status`}>
+          <StatusBadge tone={engineReady ? "ok" : "warn"}>{t(engineReady ? "settings.workflow.engineReady" : "settings.workflow.engineMissing")}</StatusBadge>
+        </span>}
+        {engine && !engineReady && <Link className="text-base text-accent-strong underline-offset-4 hover:underline" to="/settings?section=models">{t("settings.workflow.openModels")}</Link>}
       </div>
-      {enginesFailed && <span className="field-help">Không tải được trạng thái engine giọng. Bạn vẫn có thể chọn và lưu.</span>}
-      {engine && !engineReady && engine.detail && <span className="field-help">{engine.detail}</span>}
-    </div>
-    {/* Each field is label → input → optional help, top-aligned, so help text never shifts its neighbours. */}
-    <div className="field-grid workflow-limits">
-      <div className="field"><label className="form-label" htmlFor={`${id}-connection`}>AI connection</label>
-        <select id={`${id}-connection`} className="form-input" value={connectionId} required={isAI} disabled={busy}
+      {enginesFailed && <p className="text-sm text-muted">{t("settings.workflow.enginesFailed")}</p>}
+      {engine && !engineReady && engine.detail && <p className="text-sm text-muted">{engine.detail}</p>}
+    </Field>
+    {/* One row of three fields; each help line sits under its own control, so it never shifts its neighbours. */}
+    <div className="grid grid-cols-3 items-start gap-4">
+      <Field label={t("settings.workflow.connection")} htmlFor={`${id}-connection`} help={isAI && !connectionId ? t("settings.workflow.connectionRequired") : undefined}>
+        <NativeSelect id={`${id}-connection`} value={connectionId} required={isAI} disabled={busy}
           aria-describedby={isAI && !connectionId ? `${id}-connection-help` : undefined} onChange={(e) => setConnectionId(e.target.value)}>
-          <option value="">{isAI ? "Choose a connection" : "None"}</option>
+          <option value="">{t(isAI ? "settings.workflow.chooseConnection" : "common.screens.none")}</option>
           {connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
-        </select>
-        {isAI && !connectionId && <span className="field-help" id={`${id}-connection-help`}>Bắt buộc với chế độ AI.</span>}
-      </div>
-      <div className="field"><label className="form-label" htmlFor={`${id}-turns`}>Lượt tối đa</label>
-        <input id={`${id}-turns`} className="form-input" type="number" min={1} max={200} step={1} value={turns} disabled={busy} onChange={(e) => setTurns(e.target.value)} />
-      </div>
-      <div className="field"><label className="form-label" htmlFor={`${id}-repairs`}>Repair tối đa</label>
-        <input id={`${id}-repairs`} className="form-input" type="number" min={0} max={10} step={1} value={repairs} disabled={busy} onChange={(e) => setRepairs(e.target.value)} />
-      </div>
+        </NativeSelect>
+      </Field>
+      <Field label={t("settings.workflow.maxTurns")} htmlFor={`${id}-turns`}>
+        <Input id={`${id}-turns`} type="number" min={1} max={200} step={1} value={turns} disabled={busy} onChange={(e) => setTurns(e.target.value)} />
+      </Field>
+      <Field label={t("settings.workflow.maxRepairs")} htmlFor={`${id}-repairs`}>
+        <Input id={`${id}-repairs`} type="number" min={0} max={10} step={1} value={repairs} disabled={busy} onChange={(e) => setRepairs(e.target.value)} />
+      </Field>
     </div>
-    <div className="section-actions">
-      <button type="submit" className="button primary small" disabled={busy || !valid || !dirty}>Save workflow</button>
-      {busy && <span role="status">Saving…</span>}
+    <div className="flex items-center gap-3">
+      <Button type="submit" size="sm" disabled={busy || !valid || !dirty}>{t("settings.workflow.save")}</Button>
+      {busy && <span role="status" className="text-sm text-muted">{t("common.screens.saving")}</span>}
     </div>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
   </form>;
@@ -101,6 +122,7 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
 
 export function WorkflowSection({ active = true }: { active?: boolean }) {
   const api = useApi();
+  const t = useT();
   const generation = useGeneration();
   const settings = useResource(() => getWorkflowSettings(api), [api, generation]);
   const connections = useResource(() => listAIConnections(api), [api, generation]);
@@ -108,14 +130,11 @@ export function WorkflowSection({ active = true }: { active?: boolean }) {
   // installation is reflected when the user returns without resetting the form.
   const engines = useResource(() => getVoiceEngines(api), [api, generation, active]);
   const error = settings.error ?? connections.error;
-  return <section className="settings-section" id="settings-workflow" aria-labelledby="settings-workflow-title">
-    <div className="settings-section-head"><div>
-      <h2 id="settings-workflow-title">Workflow</h2>
-      <p className="muted">Chế độ mặc định cho video mới và giới hạn mỗi lần chạy AI.</p>
-    </div></div>
+  return <Section icon={Icons.workflow} title={t("settings.workflow.title")}>
+    <p className="text-base text-muted">{t("settings.workflow.description")}</p>
     <ErrorBanner error={error} onRetry={() => { void settings.reload(); void connections.reload(); void engines.reload(); }} />
-    {(settings.loading || connections.loading) && !error && <p role="status">Loading workflow settings…</p>}
+    {(settings.loading || connections.loading) && !error && <LoadingState label={t("settings.workflow.loading")} />}
     {settings.data && connections.data && <WorkflowForm key={`${generation}:${JSON.stringify(settings.data)}`}
       saved={settings.data} connections={connections.data.connections} engines={engines.data?.engines ?? []} enginesFailed={engines.error !== null && engines.error !== undefined} onSaved={settings.setData} />}
-  </section>;
+  </Section>;
 }

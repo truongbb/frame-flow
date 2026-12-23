@@ -4,12 +4,17 @@ import { useApi } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
-import { Modal } from "@/lib/ui/Modal";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { Field } from "@/components/app/Field";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useT } from "@/i18n";
 import { toApiError } from "@/lib/use-resource";
 import { createProject, listProjects } from "./api";
 
 export function CreateProjectDialog({ onClose }: { onClose(): void }) {
+  const t = useT();
   const api = useApi();
   const native = useNative();
   const navigate = useNavigate();
@@ -18,6 +23,8 @@ export function CreateProjectDialog({ onClose }: { onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [duplicate, setDuplicate] = useState(false);
+  // Rendered without a Radix trigger, so remember the invoking control and return focus to it on close.
+  const [returnFocus] = useState(() => document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const fieldErrors = error?.fieldErrors ?? {};
   const nameOk = name.trim().length >= 1 && name.trim().length <= 200;
 
@@ -47,26 +54,39 @@ export function CreateProjectDialog({ onClose }: { onClose(): void }) {
   const rootErrors = fieldErrors["body.root_path"] ?? [];
   const nameErrors = fieldErrors["body.name"] ?? [];
   const generalError = error && !duplicate && rootErrors.length === 0 && nameErrors.length === 0 ? error : null;
-  return <Modal title="New project" eyebrow="A FRESH START" onClose={onClose} busy={busy} className="create-dialog">
-    <form onSubmit={(e) => void submit(e)}>
-      <p className="dialog-intro">Choose a name and a folder. FrameFlow keeps working files and outputs inside it.</p>
-      <label className="form-label" htmlFor="project-name">Name</label>
-      <input id="project-name" className="form-input" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Weekend in Hội An" disabled={busy} aria-invalid={nameErrors.length > 0} />
-      {nameErrors.map((m) => <p key={m} className="field-error">{m}</p>)}
-      <label className="form-label" htmlFor="project-folder">Folder</label>
-      <div className="folder-input">
-        <input id="project-folder" className="form-input" readOnly value={folder} placeholder="No folder chosen" aria-invalid={rootErrors.length > 0} aria-describedby="folder-errors" />
-        <button type="button" className="button secondary" disabled={busy} onClick={() => { void native.pickDirectory().then((p) => { if (p) { setFolder(p); setError(null); setDuplicate(false); } }).catch((e: unknown) => setError(toApiError(e))); }}>Choose folder…</button>
-      </div>
-      <div id="folder-errors">
-        {rootErrors.map((m) => <p key={m} className="field-error">{m}</p>)}
-        {duplicate && <p className="field-error">This folder is already a project <button type="button" className="text-button" onClick={() => void openExisting()}>Open it</button></p>}
-      </div>
-      <ErrorBanner error={generalError} />
-      <div className="dialog-actions">
-        <button type="button" className="button secondary" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="submit" className="button primary" disabled={busy || !nameOk || !folder}>{busy ? "Creating…" : "Create"}</button>
-      </div>
-    </form>
-  </Modal>;
+  function chooseFolder() {
+    void native.pickDirectory().then((p) => { if (p) { setFolder(p); setError(null); setDuplicate(false); } }).catch((e: unknown) => setError(toApiError(e)));
+  }
+  return <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+    <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus?.focus(); }}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+        <DialogHeader>
+          <DialogTitle>{t("projects.create.title")}</DialogTitle>
+          <DialogDescription>{t("projects.create.intro")}</DialogDescription>
+        </DialogHeader>
+        <Field label={t("projects.create.name")} htmlFor="project-name" error={nameErrors}>
+          <Input id="project-name" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("projects.create.namePlaceholder")} disabled={busy} aria-invalid={nameErrors.length > 0} />
+        </Field>
+        <Field label={t("projects.create.folder")} htmlFor="project-folder">
+          <div className="flex items-center gap-2">
+            <Input id="project-folder" readOnly value={folder} placeholder={t("projects.create.folderPlaceholder")} aria-invalid={rootErrors.length > 0} aria-describedby="project-folder-errors" />
+            <Button type="button" variant="outline" className="shrink-0" disabled={busy} onClick={chooseFolder}>{t("common.screens.chooseFolder")}</Button>
+          </div>
+          {/* Field does not give its errors ids, so the folder errors render here where the input can reference them. */}
+          <div id="project-folder-errors" className="flex flex-col gap-1.5">
+            {rootErrors.map((m) => <p key={m} role="alert" className="text-sm text-danger">{m}</p>)}
+            {duplicate && <p role="alert" className="flex flex-wrap items-center gap-1 text-sm text-danger">
+              {t("projects.create.duplicate")}
+              <Button type="button" variant="link" size="sm" className="h-auto px-0" disabled={busy} onClick={() => void openExisting()}>{t("projects.create.openExisting")}</Button>
+            </p>}
+          </div>
+        </Field>
+        <ErrorBanner error={generalError} />
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
+          <Button type="submit" disabled={busy || !nameOk || !folder}>{busy ? t("projects.create.creating") : t("projects.create.create")}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }

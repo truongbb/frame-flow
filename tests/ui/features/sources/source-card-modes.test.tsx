@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { pipelineStages } from "@/features/sources/pipeline-stages";
+import { platformLabel } from "@/features/sources/labels";
+import { attentionLabel } from "@/features/jobs/states";
+import { setActiveLocale, translateIn } from "@/i18n";
 import type { SourceSummaryModel, WorkflowMode } from "@/lib/api/types";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
@@ -21,39 +24,49 @@ const states = (summary: SourceSummaryModel) => pipelineStages(summary).map((s) 
 
 describe("mode pill on the video card", () => {
   it.each([
-    ["manual", "Manual", "tone-neutral", "Code chạy OCR → dịch → voice. Bạn tự duyệt."],
-    ["ai_review", "AI review", "tone-info", "Code làm nháp, AI sửa và kiểm tra, dừng ở preview."],
-    ["ai_auto", "AI auto", "tone-accent", "AI làm từ đầu, dừng ở preview chờ bạn duyệt."],
-  ] as const)("shows %s with its tone and description", (mode, label, tone, help) => {
-    draw(aiSummary(mode));
-    const pill = screen.getByText(label, { selector: ".mode-pill" });
-    expect(pill).toHaveClass("tone-pill", tone);
-    expect(pill).toHaveAccessibleDescription(help);
+    ["manual", "Manual", "neutral", "Code runs OCR → translation → voice. You review it yourself."],
+    ["ai_review", "AI review", "info", "Code drafts, AI edits and checks, and it stops at the preview."],
+    ["ai_auto", "AI auto", "accent", "AI does everything and stops at the preview for your approval."],
+  ] as const)("shows %s with its tone and description", async (mode, label, tone, help) => {
+    const { user } = draw(aiSummary(mode));
+    const pill = document.querySelector('[data-slot="mode"]')!;
+    expect(pill).toHaveTextContent(label);
+    expect(pill).toHaveAttribute("data-tone", tone);
+    await user.hover(pill);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(help);
   });
   it("uses the effective mode when the video follows the default", () => {
     draw(fx.sourceSummary({ workflow_mode: null, effective_workflow_mode: "ai_review" }));
-    expect(screen.getByText("AI review", { selector: ".mode-pill" })).toBeVisible();
+    expect(document.querySelector('[data-slot="mode"]')).toHaveTextContent("AI review");
+  });
+  it("shows the mode help in the language the user switches to", async () => {
+    const { user } = draw(aiSummary("ai_auto"));
+    act(() => setActiveLocale("vi"));
+    await user.hover(document.querySelector('[data-slot="mode"]')!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(translateIn("vi", "settings.workflow.modes.ai_auto.help"));
   });
 });
 
 describe("workflow status pill", () => {
   it("is absent for none", () => {
     draw(aiSummary("ai_auto", { workflow_status: "none" }));
-    expect(document.querySelector(".workflow-status-pill")).toBeNull();
+    expect(document.querySelector('[data-slot="workflow-status"]')).toBeNull();
   });
   it.each([
-    ["ai_running", "AI đang chạy"], ["ai_needs_you", "AI cần bạn"],
-  ] as const)("shows %s", (status, label) => {
+    ["ai_running", "AI running", "info"], ["ai_needs_you", "AI needs you", "warn"],
+  ] as const)("shows %s", (status, label, tone) => {
     draw(aiSummary("ai_auto", { workflow_status: status, ai_run: run() }));
-    expect(screen.getByText(label, { selector: ".workflow-status-pill" })).toBeVisible();
+    const pill = document.querySelector('[data-slot="workflow-status"]');
+    expect(pill).toHaveTextContent(label);
+    expect(pill).toHaveAttribute("data-tone", tone);
   });
-  it("opens the approval view from Chờ duyệt", () => {
+  it("opens the approval view from Awaiting approval", () => {
     draw(aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) }));
-    expect(screen.getByRole("link", { name: "Chờ duyệt" })).toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
+    expect(screen.getByRole("link", { name: "Awaiting approval" })).toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
   });
-  it("links Cần cấu hình AI to Settings → Workflow", () => {
+  it("links AI setup needed to Settings → Workflow", () => {
     draw(aiSummary("ai_auto", { workflow_status: "ai_config_missing" }));
-    expect(screen.getByRole("link", { name: "Cần cấu hình AI" })).toHaveAttribute("href", "/settings?section=workflow");
+    expect(screen.getByRole("link", { name: "AI setup needed" })).toHaveAttribute("href", "/settings?section=workflow");
   });
 });
 
@@ -63,7 +76,7 @@ describe("stage strip with an AI run", () => {
     expect(states(summary)).toEqual(["done", "done", "running", "pending", "pending"]);
     expect(pipelineStages(summary)[2].detail).toContain("AI đang tạo voice · 12/26");
     draw(summary);
-    expect(screen.getByText("AI đang tạo voice · 12/26", { selector: ".ai-run-detail" })).toBeVisible();
+    expect(screen.getByText("AI đang tạo voice · 12/26", { selector: "p" })).toBeVisible();
   });
   it("uses the review frontier job as the running stage when one exists", () => {
     const summary = aiSummary("ai_auto", { ai_run: run(), review: { state: "processing", job_kind: "tts", job_state: "running" } });
@@ -105,13 +118,13 @@ describe("actions in AI modes", () => {
   it("manual keeps Regenerate subtitles and stage start buttons", () => {
     draw(fx.sourceSummary({ active_extraction_status: "complete" }));
     expect(screen.getByRole("button", { name: "Regenerate subtitles" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Yêu cầu AI sửa" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Ask AI to revise" })).toBeNull();
   });
-  it("ai_auto hides rerun buttons and offers one Yêu cầu AI sửa link to the approval view", () => {
+  it("ai_auto hides rerun buttons and offers one Ask AI to revise link to the approval view", () => {
     draw(aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) }));
     expect(screen.queryByRole("button", { name: "Regenerate subtitles" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^(Start|Retry|Review) / })).toBeNull();
-    const links = screen.getAllByRole("link", { name: "Yêu cầu AI sửa" });
+    const links = screen.getAllByRole("link", { name: "Ask AI to revise" });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
   });
@@ -124,7 +137,7 @@ describe("actions in AI modes", () => {
     const api = createMockApi();
     renderWithApi(<SourceCard projectId="p1" summary={aiSummary(mode, { ai_run: run({ state: "completed" }), review: { state: "needs_attention", reasons: ["DEPENDENCIES_STALE"] } })} />, api);
     expect(screen.queryByRole("button", { name: "Restart Translation and Voice" })).toBeNull();
-    expect(screen.getAllByRole("link", { name: "Yêu cầu AI sửa" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Ask AI to revise" })).toHaveLength(1);
     expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
   it("manual still offers the stale-input restart action", () => {
@@ -134,15 +147,66 @@ describe("actions in AI modes", () => {
   it("ai_review also hides rerun buttons", () => {
     draw(aiSummary("ai_review", { ai_run: run({ mode: "ai_review", state: "completed" }) }));
     expect(screen.queryByRole("button", { name: "Regenerate subtitles" })).toBeNull();
-    expect(screen.getAllByRole("link", { name: "Yêu cầu AI sửa" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Ask AI to revise" })).toHaveLength(1);
   });
-  it("hides Yêu cầu AI sửa while the run is active", () => {
+  it("hides Ask AI to revise while the run is active", () => {
     draw(aiSummary("ai_auto", { workflow_status: "ai_running", ai_run: run() }));
-    expect(screen.queryByRole("link", { name: "Yêu cầu AI sửa" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Ask AI to revise" })).toBeNull();
   });
   it("finished stages still open their detail screens", () => {
     draw(aiSummary("ai_auto", { ai_run: run({ state: "completed" }) }));
     const strip = screen.getByRole("list", { name: "Pipeline steps" });
     expect(within(strip).getByRole("button", { name: "Open Subtitles" })).toBeEnabled();
+  });
+});
+
+describe("card copy and tooltips", () => {
+  it("labels the card in Vietnamese", () => {
+    const summary = aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) });
+    renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi(), undefined, { locale: "vi" });
+    expect(screen.getByRole("link", { name: translateIn("vi", "batch.card.workflowStatus.awaiting_approval") }))
+      .toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
+    expect(screen.getByRole("list", { name: translateIn("vi", "batch.stages.label") })).toBeVisible();
+    expect(document.querySelector('[data-slot="card-status"]')).toHaveTextContent(translateIn("vi", "batch.card.setupStatus.needs_setup"));
+  });
+  it("shows an unknown setup or workflow status as received", () => {
+    draw(aiSummary("ai_auto", {
+      setup_status: "archived" as SourceSummaryModel["setup_status"],
+      workflow_status: "ai_paused" as SourceSummaryModel["workflow_status"],
+    }));
+    const card = screen.getByRole("article");
+    expect(card.textContent).not.toContain("batch.card.");
+    expect(document.querySelector('[data-slot="card-status"]')).toHaveTextContent("archived");
+    const workflow = document.querySelector('[data-slot="workflow-status"]');
+    expect(workflow).toHaveTextContent("ai_paused");
+    expect(workflow).toHaveAttribute("data-tone", "neutral");
+  });
+  it("puts the review hint in the review action's tooltip and keeps its name", async () => {
+    // The same summary as library.test.tsx "opens pending subtitle approval…", where the button is enabled and clicked.
+    const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+    const action = screen.getByRole("button", { name: "Review new subtitles" }); // accessible name = IconButton `label`
+    expect(action).toBeEnabled();
+    await user.hover(action);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Review new subtitles");
+    expect(tip).toHaveTextContent("New subtitles are ready. Click to review and approve them.");
+  });
+  it("lists every issue in the issue button's tooltip", async () => {
+    const summary = fx.sourceSummary({ review: { state: "needs_attention", reasons: ["TTS_OVERFLOW", "PROVIDER_OUTCOME_UNKNOWN"], job_kind: "tts", job_state: "waiting_review" } });
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+    const labels = [attentionLabel("TTS_OVERFLOW"), attentionLabel("PROVIDER_OUTCOME_UNKNOWN")];
+    const trigger = screen.getByRole("button", { name: `2 problems: ${labels.join(" ")}` }); // today's name, unchanged
+    await user.hover(trigger);
+    const tip = await screen.findByRole("tooltip");
+    expect(within(tip).getAllByRole("listitem").map((li) => li.textContent)).toEqual(labels);
+  });
+});
+
+describe("platform label", () => {
+  it("shows an unknown platform as received", () => {
+    expect(platformLabel("youtube" as never)).toBe("youtube");
+    expect(platformLabel("toString" as never)).toBe("toString");
+    expect(platformLabel("douyin")).toBe("Douyin");
   });
 });

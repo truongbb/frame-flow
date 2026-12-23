@@ -1,52 +1,81 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMediaUrl } from "@/lib/media-url";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
-import type { SourceSummaryModel } from "@/lib/api/types";
+import type { SetupStatus, SourceSummaryModel } from "@/lib/api/types";
 import { useApi } from "@/lib/api/context";
 import { getSource, startExtraction, startSource } from "./api";
 import { retryJob, renderReady } from "@/features/jobs/api";
 import { RetryDialog } from "@/features/jobs/RetryDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { IconButton } from "@/components/app/IconButton";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { hasMessage, useLocale, useT, type T } from "@/i18n";
+import { formatDurationMs } from "@/i18n/format";
+import { jobStepLabel } from "@/i18n/engine";
 import { toApiError } from "@/lib/use-resource";
 import type { ApiError } from "@/lib/api/errors";
 import { isApiError } from "@/lib/api/errors";
-import { formatDurationMs } from "@/lib/format";
-import { Icon } from "@/lib/ui/Icon";
-import { Tooltip } from "@/lib/ui/Tooltip";
 import { JobActions } from "@/features/jobs/JobActions";
 import { attentionLabel, jobKindLabel } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import type { Tone } from "@/features/jobs/status-tones";
-import { PLATFORM_LABEL } from "./labels";
+import { platformLabel } from "./labels";
 import rednoteLogo from "@/assets/platforms/rednote.svg";
 import bilibiliLogo from "@/assets/platforms/bilibili.svg";
 import douyinLogo from "@/assets/platforms/douyin.svg";
-import { SETUP_STATUS_LABEL } from "./video-setup-model";
 import { aiRunActive, pipelineStages, STAGE_TONE, type StageKey } from "./pipeline-stages";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
 
-const SETUP_TONE: Record<string, Tone> = {
+const SETUP_TONE: Record<SetupStatus, Tone> = {
   downloading: "info", needs_setup: "warn", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
 };
 
 const MODE_TONE: Record<string, Tone> = { manual: "neutral", ai_review: "info", ai_auto: "accent" };
 type WorkflowStatusKey = Exclude<SourceSummaryModel["workflow_status"], "none">;
-const WORKFLOW_STATUS: Record<WorkflowStatusKey, { label: string; tone: Tone }> = {
-  ai_running: { label: "AI đang chạy", tone: "info" },
-  awaiting_approval: { label: "Chờ duyệt", tone: "warn" },
-  ai_needs_you: { label: "AI cần bạn", tone: "warn" },
-  ai_config_missing: { label: "Cần cấu hình AI", tone: "danger" },
+const WORKFLOW_STATUS_TONE: Record<WorkflowStatusKey, Tone> = {
+  ai_running: "info", awaiting_approval: "warn", ai_needs_you: "warn", ai_config_missing: "danger",
 };
+/** A translated `<prefix>.<value>` label; a value the catalogue does not know is shown as received. */
+function statusLabel(t: T, prefix: "batch.card.setupStatus" | "batch.card.workflowStatus", value: string): string {
+  const key = `${prefix}.${value}`;
+  return hasMessage(key) ? t(key) : value;
+}
+const PLATFORM_LOGO = { rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo };
+/** Token classes for a stage button, by tone. */
+const STAGE_TONE_CLASS: Record<Tone, string> = {
+  neutral: "border-border bg-surface text-muted",
+  accent: "border-accent-border bg-accent-tint text-accent-strong",
+  info: "border-info-border bg-info-bg text-info",
+  ok: "border-ok-border bg-ok-bg text-ok",
+  warn: "border-warn-border bg-warn-bg text-warn",
+  danger: "border-danger-border bg-danger-bg text-danger",
+};
+
+/** A tooltip on a non-button trigger (a badge or a wrapper around a button that may be disabled). */
+function Hint({ content, children }: { content: ReactNode; children: ReactNode }) {
+  return <Tooltip>
+    <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <TooltipContent>{content}</TooltipContent>
+  </Tooltip>;
+}
 
 export function SourceCard({ projectId, summary, onChanged }: { projectId: string; summary: SourceSummaryModel; onChanged?(): void | Promise<unknown> }) {
   const api = useApi();
   const navigate = useNavigate();
+  // Subscribing to the locale re-renders the card on a language switch, so getter-based copy
+  // (WORKFLOW_MODES, pipelineStages, attentionLabel) is read again in the new language.
+  const t = useT();
+  const { locale } = useLocale();
   const [pending, setPending] = useState(false);
   const [submittedKey, setSubmittedKey] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -72,14 +101,15 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const aiMode = summary.effective_workflow_mode !== "manual";
   const aiActive = aiRunActive(summary);
   const modeInfo = WORKFLOW_MODES.find((m) => m.value === summary.effective_workflow_mode);
-  const workflowStatus = summary.workflow_status === "none" ? null : WORKFLOW_STATUS[summary.workflow_status];
+  const workflowStatus = summary.workflow_status === "none" ? null
+    : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
   // The Duyệt (approval) screen is the Editor route with an approve view marker.
   const approveTo = `${paths.editor(projectId, source.id)}?view=approve`;
   const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow`
     : summary.workflow_status === "awaiting_approval" || summary.workflow_status === "ai_needs_you" ? approveTo : null;
-  const title = source.title ?? "Video — waiting for download";
+  const title = source.title ?? t("batch.card.waitingTitle");
   const failed = review.state === "failed";
-  const statusText = failed && review.job_kind ? `${jobKindLabel(review.job_kind)} failed` : SETUP_STATUS_LABEL[summary.setup_status];
+  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
   // The review frontier points at the failed job even after a later job (for example a
   // preview render) becomes current. Preserve the server's actionable admission detail.
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
@@ -88,17 +118,18 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       ? frontierDetail : attentionLabel(reason));
   const active = [frontier, live, renderEntry].find((j) => j && ["queued", "running"].includes(j.state));
   const running = !!active;
+  // JobProgress drops the percentage only for an English "Initializing" step; its label is translated here, so decide on the raw step.
+  const activeProgress = active?.state === "running" && !/^Initializing\b/i.test(active.step ?? "") ? active.progress : null;
   const retryable = ["failed", "cancelled"].includes(frontierState ?? "") || outcomeUnknown;
   const downloadRetryable = review.job_kind === "download" && !!review.job_id && retryable;
   const nextStage = stages.find((s) => !["done", "skipped"].includes(s.state));
   const extractionNeedsReview = !!summary.pending_extraction_id;
   const staleInputs = review.reasons.includes("DEPENDENCIES_STALE");
   const vietsubReview = review.reasons.includes("VIETSUB_REVIEW_REQUIRED");
-  const reviewAction = extractionNeedsReview ? "Review new subtitles" : aiMode ? null : staleInputs ? "Restart Translation and Voice" : vietsubReview ? "Review Vietsub" : null;
-  const reviewHint = extractionNeedsReview
-    ? "New subtitles are ready. Click to review and approve them."
-    : vietsubReview ? "Review and edit Vietsub in the Editor, then choose Generate voice."
-      : "Subtitles or settings changed. Click to restart Translation and Voice with the current subtitles.";
+  const reviewAction = extractionNeedsReview ? t("batch.card.reviewNewSubtitles") : aiMode ? null
+    : staleInputs ? t("batch.card.restartTranslation") : vietsubReview ? t("batch.card.reviewVietsub") : null;
+  const reviewHint = extractionNeedsReview ? t("batch.card.newSubtitlesHint")
+    : vietsubReview ? t("batch.card.vietsubHint") : t("batch.card.staleHint");
   const stageDestination = (key: StageKey): string | null => {
     if (key === "download") return paths.setup(projectId, source.id);
     if (key === "extract") return paths.extraction(projectId, source.id);
@@ -115,7 +146,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     try {
       const detail = await getSource(api, projectId, source.id);
       if (!detail.extraction_config?.revision || !detail.source.source_hash) {
-        throw new Error("Save subtitle settings and finish downloading before regenerating subtitles.");
+        throw new Error(t("batch.card.needsSaveFirst"));
       }
       await startExtraction(api, projectId, source.id, detail.extraction_config.revision, detail.source.source_hash);
       setRerunExtractionDialog(false);
@@ -136,12 +167,14 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
         until, start_from: "translate",
       });
-      if (!result.started) throw new Error("Another step needs attention. Open this video's Logs before starting a new run.");
+      if (!result.started) throw new Error(t("batch.card.anotherStepNeedsAttention"));
       setSubmittedKey(summaryKey);
       setStartDialog(null);
       await onChanged?.();
-    } catch (error) { setActionError(toApiError(error)); }
-    finally { inFlight.current = false; setPending(false); }
+    } catch (error) {
+      // Close the start dialog so the error banner under it is visible.
+      setStartDialog(null); setActionError(toApiError(error));
+    } finally { inFlight.current = false; setPending(false); }
   }
   function requestStage(key: StageKey) {
     if (!retryable && ["extract", "translate"].includes(key) && !extractionNeedsReview && !staleInputs) setStartDialog(key);
@@ -172,69 +205,122 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
           until, start_from: key,
         });
-        if (!result.started) throw new Error("Another step needs attention. Open this video's Logs before starting a new run.");
+        if (!result.started) throw new Error(t("batch.card.anotherStepNeedsAttention"));
       }
       setSubmittedKey(summaryKey);
       setStartDialog(null);
       setRetryDialog(false);
       await onChanged?.();
     } catch (error) {
+      setStartDialog(null);
       const converted = toApiError(error);
       if (isApiError(converted, "ACKNOWLEDGEMENT_REQUIRED")) setRetryDialog(true);
       else setActionError(converted);
     } finally { inFlight.current = false; setPending(false); }
   }
-  return <article className="source-card" aria-label={title}>
-    <div className="source-thumb-wrap">
-      <Link className="source-thumb" to={paths.setup(projectId, source.id)} aria-label={`Open ${title}`}>
-        {thumb && !thumbFailed ? <img src={thumb} alt="" onError={() => setThumbFailed(true)} /> : <div className="thumb-placeholder" data-testid="thumb-placeholder"><Icon name="film" size={24} /></div>}
-        {source.duration_ms ? <span className="duration">{formatDurationMs(source.duration_ms)}</span> : null}
+  const stageName = (s: (typeof stages)[number], opensDetail: boolean): string => {
+    if (opensDetail) return t("batch.stages.openStage", { label: s.label });
+    if (aiMode) return s.detail;
+    if (s.key === "download" && s.state === "failed") return t("batch.stages.downloadFailed");
+    if (staleInputs && s.key === nextStage?.key) return t("batch.stages.reviewStage", { label: s.label });
+    if (["done", "skipped"].includes(s.state)) return s.detail;
+    const verb = retryable && s.key === nextStage?.key ? "retryStage" : s.state === "review" ? "reviewStage" : "startStage";
+    return t(`batch.stages.${verb}`, { label: s.label });
+  };
+  const locked = pending || running || awaitingRefresh;
+  const platform = platformLabel(source.platform);
+  return <article className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface" aria-label={title}>
+    <div className="relative">
+      <Link className="relative block aspect-video bg-surface-2" to={paths.setup(projectId, source.id)} aria-label={t("batch.card.open", { title })}>
+        {thumb && !thumbFailed
+          ? <img className="size-full object-cover" src={thumb} alt="" onError={() => setThumbFailed(true)} />
+          : <div className="flex size-full items-center justify-center text-muted" data-testid="thumb-placeholder"><Icons.video aria-hidden="true" className="size-6" /></div>}
+        {source.duration_ms ? <span className="absolute right-2 bottom-2 rounded-sm bg-text-strong/80 px-1.5 py-0.5 text-xs text-surface tabular-nums">{formatDurationMs(source.duration_ms, locale)}</span> : null}
       </Link>
-      <Tooltip align="start" placement="below" className="source-platform-badge" content={PLATFORM_LABEL[source.platform]}>
-        {(id) => <span className={`platform-logo platform-${source.platform}`} role="img" aria-label={PLATFORM_LABEL[source.platform]} aria-describedby={id} tabIndex={0}>
-          {source.platform === "local" ? <Icon name="film" size={18} /> : <img src={{ rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo }[source.platform]} alt="" />}
-        </span>}
-      </Tooltip>
-      {issues.length > 0 && !reviewAction && <Tooltip align="end" placement="below" className={`card-alert ${failed ? "is-failed" : ""}`} content={<ul className="tip-list">{issues.map((i) => <li key={i}>{i}</li>)}</ul>}>
-        {(id) => <button type="button" className="card-alert-button" aria-label={`${issues.length === 1 ? "Problem" : `${issues.length} problems`}: ${issues.join(" ")}`} aria-describedby={id}><Icon name="alert" size={16} /></button>}
-      </Tooltip>}
-    </div>
-    <div className="source-body">
-      <div className="source-meta">
-        <span className={`tone-pill tone-${failed ? "danger" : SETUP_TONE[summary.setup_status] ?? "neutral"}`}>{statusText}</span>
-        {modeInfo && <Tooltip align="start" placement="below" content={modeInfo.help}>
-          {(id) => <span className={`tone-pill mode-pill tone-${MODE_TONE[modeInfo.value] ?? "neutral"}`} aria-describedby={id} tabIndex={0}>{modeInfo.label}</span>}
-        </Tooltip>}
-        {workflowStatus && (statusTo
-          ? <Link className={`tone-pill workflow-status-pill tone-${workflowStatus.tone}`} to={statusTo}>{workflowStatus.label}</Link>
-          : <span className={`tone-pill workflow-status-pill tone-${workflowStatus.tone}`}>{workflowStatus.label}</span>)}
-        {reviewAction && <Tooltip align="start" placement="below" className="source-review-action" content={reviewHint}>
-          {(id) => <button type="button" className="review-action-button" aria-label={reviewAction} aria-describedby={id} disabled={pending || running || awaitingRefresh} onClick={() => extractionNeedsReview ? navigate(paths.extraction(projectId, source.id)) : vietsubReview ? navigate(paths.editor(projectId, source.id)) : setStartDialog("restart")}><Icon name="alert" size={18} /></button>}
-        </Tooltip>}
-      </div>
-      <Link className="source-title" to={paths.setup(projectId, source.id)} title={title}>{title}</Link>
-      <ol className="stage-strip" aria-label="Pipeline steps">
-        {stages.map((s) => { const detail = stageDestination(s.key); const opensDetail = s.state === "done" && !!detail; const disabled = !opensDetail && (aiMode || pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || s.key !== nextStage?.key || (s.key === "render" && !source.batch_id)); const stageLabel = s.key === "download" && s.state === "failed" ? "Download failed" : null; return <li key={s.key} data-state={s.state}><span className="stage-control"><Tooltip content={`${s.detail}${opensDetail ? " · Open details" : !running && s.key === nextStage?.key ? " · Click to continue" : ""}`}>
-          {(id) => <button type="button" className={`stage-dot tone-${STAGE_TONE[s.state]} ${s.state === "running" ? "is-running" : ""} ${!running && s.key === nextStage?.key ? "is-next" : ""}`} disabled={disabled} aria-label={opensDetail ? `Open ${s.label}` : aiMode ? s.detail : stageLabel ?? (staleInputs && s.key === nextStage?.key ? `Review ${s.label}` : ["done", "skipped"].includes(s.state) ? s.detail : `${retryable && s.key === nextStage?.key ? "Retry" : s.state === "review" ? "Review" : "Start"} ${s.label}`)} aria-describedby={id} aria-current={s.key === nextStage?.key ? "step" : undefined} onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}><Icon name={s.icon} size={16} /></button>}
-        </Tooltip>{s.key === "download" && s.state === "failed" && downloadRetryable && <Tooltip className="stage-rerun-anchor stage-retry-anchor" content="Retry download">
-          {(id) => <button type="button" className="stage-rerun" aria-label="Retry Download" aria-describedby={id} disabled={pending || running || awaitingRefresh} onClick={() => void runStage("download")}><Icon name="refresh" size={13} /></button>}
-        </Tooltip>}{!aiMode && s.key === "extract" && s.state === "done" && <Tooltip className="stage-rerun-anchor" content="Regenerate subtitles">
-          {(id) => <button type="button" className="stage-rerun" aria-label="Regenerate subtitles" aria-describedby={id} disabled={pending || running || awaitingRefresh} onClick={() => setRerunExtractionDialog(true)}><Icon name="regenerate" size={13} /></button>}
-        </Tooltip>}</span></li>; })}
-      </ol>
-      {aiActive && summary.ai_run?.detail && <p className="field-help ai-run-detail">{summary.ai_run.detail}</p>}
-      {aiMode && summary.ai_run && !aiActive && <div className="source-actions">
-        <Link className="button secondary small" to={approveTo}>Yêu cầu AI sửa</Link>
+      <Hint content={platform}>
+        <span className="absolute top-2 left-2 inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-muted-strong outline-none focus-visible:ring-2 focus-visible:ring-accent/40" role="img" aria-label={platform} tabIndex={0}>
+          {source.platform === "local" ? <Icons.video aria-hidden="true" className="size-4" /> : <img className="size-4" src={PLATFORM_LOGO[source.platform]} alt="" />}
+        </span>
+      </Hint>
+      {issues.length > 0 && !reviewAction && <div className="absolute top-2 right-2 rounded-md bg-surface">
+        <IconButton
+          icon={Icons.warning}
+          size="sm"
+          className={failed ? "text-danger" : "text-warn"}
+          label={t.plural("batch.card.problems", issues.length, { list: issues.join(" ") })}
+          tooltip={<ul className="flex list-disc flex-col gap-1 pl-4">{issues.map((i) => <li key={i}>{i}</li>)}</ul>}
+        />
       </div>}
-      {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="field-help">Vietsub is ready. <Link className="text-link" to={paths.editor(projectId, source.id)}>Review Vietsub in Editor</Link> before starting Voice.</p>}
-      {running && active && <JobProgress label={active.state === "queued" ? "Queued — waiting for a worker" : active.step || "Processing video"} progress={active.state === "running" ? active.progress : null} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
+    </div>
+    <div className="flex min-w-0 flex-col gap-2 p-3">
+      <div className="flex flex-wrap items-center gap-1.5" data-slot="card-status">
+        <StatusBadge tone={failed ? "danger" : SETUP_TONE[summary.setup_status] ?? "neutral"}>{statusText}</StatusBadge>
+        {modeInfo && <Hint content={modeInfo.help}>
+          <span className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-accent/40" data-slot="mode" data-tone={MODE_TONE[modeInfo.value] ?? "neutral"} tabIndex={0}>
+            <StatusBadge tone={MODE_TONE[modeInfo.value] ?? "neutral"}>{modeInfo.label}</StatusBadge>
+          </span>
+        </Hint>}
+        {workflowStatus && <span className="inline-flex" data-slot="workflow-status" data-tone={workflowStatus.tone}>
+          {statusTo
+            ? <Link className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent/40" to={statusTo}><StatusBadge tone={workflowStatus.tone}>{workflowStatus.label}</StatusBadge></Link>
+            : <StatusBadge tone={workflowStatus.tone}>{workflowStatus.label}</StatusBadge>}
+        </span>}
+        {reviewAction && <IconButton
+          icon={Icons.review}
+          size="sm"
+          className="text-warn"
+          label={reviewAction}
+          tooltip={reviewHint}
+          disabled={locked}
+          onClick={() => extractionNeedsReview ? navigate(paths.extraction(projectId, source.id)) : vietsubReview ? navigate(paths.editor(projectId, source.id)) : setStartDialog("restart")}
+        />}
+      </div>
+      <Link className="truncate text-md font-medium text-text-strong hover:underline" to={paths.setup(projectId, source.id)} title={title}>{title}</Link>
+      <ol className="flex flex-wrap items-center gap-1" aria-label={t("batch.stages.label")}>
+        {stages.map((s) => {
+          const detail = stageDestination(s.key);
+          const opensDetail = s.state === "done" && !!detail;
+          const isNext = s.key === nextStage?.key;
+          const disabled = !opensDetail && (aiMode || pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || !isNext || (s.key === "render" && !source.batch_id));
+          const StageIcon = Icons[s.icon];
+          const hint = `${s.detail}${opensDetail ? t("batch.stages.openDetails") : !running && isNext ? t("batch.stages.clickToContinue") : ""}`;
+          return <li key={s.key} className="flex items-center gap-0.5" data-slot="stage" data-state={s.state}>
+            <Hint content={hint}>
+              <span className="inline-flex rounded-full">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className={cn("rounded-full", STAGE_TONE_CLASS[STAGE_TONE[s.state]], !running && isNext && "ring-2 ring-accent/40")}
+                  disabled={disabled}
+                  aria-label={stageName(s, opensDetail)}
+                  aria-current={isNext ? "step" : undefined}
+                  onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}
+                >
+                  <StageIcon aria-hidden="true" className={cn(s.state === "running" && "motion-safe:animate-pulse")} />
+                </Button>
+              </span>
+            </Hint>
+            {s.key === "download" && s.state === "failed" && downloadRetryable && <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />}
+            {!aiMode && s.key === "extract" && s.state === "done" && <IconButton icon={Icons.regenerate} size="sm" label={t("batch.card.regenerate")} disabled={locked} onClick={() => setRerunExtractionDialog(true)} />}
+          </li>;
+        })}
+      </ol>
+      {aiActive && summary.ai_run?.detail && <p className="text-sm text-muted">{summary.ai_run.detail}</p>}
+      {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline" size="sm"><Link to={approveTo}>{t("batch.card.askAiRevise")}</Link></Button>
+      </div>}
+      {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="text-sm text-muted">
+        {t("batch.card.vietsubReady")} <Link className="text-accent-strong underline-offset-4 hover:underline" to={paths.editor(projectId, source.id)}>{t("batch.card.reviewInEditor")}</Link>
+      </p>}
+      {running && active && <JobProgress label={active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing")} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       {startDialog && <PipelineStartDialog pending={pending} onClose={() => setStartDialog(null)} onStart={(until) => void (startDialog === "restart" ? restartTranslation(until) : runStage(startDialog, false, until))} />}
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
-      <ConfirmDialog open={rerunExtractionDialog} title="Regenerate subtitles?" message="Generate new subtitles from this video? If you edited the current subtitles, you will be asked before replacing them. Translation and Voice must be run again after replacement." confirmLabel="Regenerate subtitles" onCancel={() => setRerunExtractionDialog(false)} onConfirm={() => void rerunExtraction()} pending={pending} />
-      {render && renderState === "completed" ? <div className="source-actions">
-        {render && renderState === "completed" && <button type="button" className="button secondary small" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => undefined)}><Icon name="folder" size={14} />Output</button>}
-      </div> : null}
+      <ConfirmDialog open={rerunExtractionDialog} destructive={false} title={t("batch.card.regenerateTitle")} message={t("batch.card.regenerateMessage")} confirmLabel={t("batch.card.regenerate")} onCancel={() => setRerunExtractionDialog(false)} onConfirm={() => void rerunExtraction()} pending={pending} />
+      {render && renderState === "completed" && <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => undefined)}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
+      </div>}
     </div>
   </article>;
 }

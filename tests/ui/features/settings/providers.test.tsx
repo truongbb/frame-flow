@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
+import { renderWithApi } from "../../support/render-with-api";
 import { fx } from "../../support/fixtures";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { rowsFromResponse, toProviderSettingsPut, validateProviderRows } from "@/features/settings/provider-form";
 import type { ProviderSettingsPut } from "@/lib/api/types";
-import { card, resetStores, settingsApi } from "./settings-support";
+import { LanguageSwitch } from "@/components/app/LanguageSwitch";
+import { SettingsPage } from "@/features/settings/SettingsPage";
+import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
+import { setActiveLocale, translateIn } from "@/i18n";
+import { alertDialogNode, card, holdClosingAlertDialogs, resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
 const ROUTE = "/settings";
@@ -56,7 +61,7 @@ describe("providers settings", () => {
     const { user } = renderApp({ route: ROUTE, api });
     const group = await card("llm-test");
     await user.click(within(group).getByRole("button", { name: "Delete key" }));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Delete the stored key for llm-test?");
     expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(within(dialog).getByRole("button", { name: "Delete key" }));
@@ -93,6 +98,8 @@ describe("providers settings", () => {
     const price = within(group).getByLabelText("Price per 1k_tokens");
     await user.clear(price); await user.type(price, "abc");
     expect(within(group).getByText("Enter a number")).toBeVisible();
+    expect(price).toHaveAttribute("aria-invalid", "true");
+    expect(price).toHaveAccessibleDescription("Enter a number");
     const cap = within(group).getByLabelText("Daily cap (configured monetary unit)");
     await user.clear(cap); await user.type(cap, "-1");
     expect(within(group).getByText("Must be 0 or more")).toBeVisible();
@@ -134,7 +141,7 @@ describe("providers settings", () => {
     const { user } = renderApp({ route: ROUTE, api });
     const group = await card("tts-test");
     await user.click(within(group).getByRole("button", { name: "Remove provider" }));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Remove tts-test? Its stored key is deleted too.");
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.queryByRole("group", { name: "Provider tts-test" })).toBeNull());
@@ -208,6 +215,13 @@ it("shows local readiness without billing or key controls", async () => {
   expect(within(group).getByText("Start Ollama")).toBeVisible();
 });
 
+it("shows an unknown provider role as received instead of crashing", async () => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "future", role: "image_gen" as never })] });
+  renderApp({ route: ROUTE, api });
+  const group = await card("future");
+  expect(within(group).getByText("image_gen")).toBeVisible();
+});
+
 it.each([
   ["vizip_local", "Install the ViZipVoice model in Models"],
   ["vieneu_local", "Install the VieNeu-TTS model in Models"],
@@ -224,4 +238,59 @@ it("shows the Vietnamese voice pace help for the ViZipVoice speed option", async
   renderApp({ route: ROUTE, api });
   const group = await card("voice");
   expect(within(group).getByText(/Vietnamese voice pace/)).toBeVisible();
+});
+
+it("keeps the provider draft when the language changes", async () => {
+  const { user } = renderWithApi(<><LanguageSwitch /><SettingsPage /></>, settingsApi());
+  const model = within(await card("llm-test")).getByLabelText("Model");
+  expect(model).toHaveValue("m1");
+  await user.clear(model); await user.type(model, "gpt-x");
+  await user.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
+  expect(await screen.findByRole("heading", { name: translateIn("vi", "settings.providers.title") })).toBeVisible();
+  // The same input element survives the switch, now labelled in Vietnamese (getAll: other provider cards may have a Model field too).
+  expect(screen.getAllByLabelText(translateIn("vi", "settings.providers.fields.model"))).toContain(model);
+  expect(model).toHaveValue("gpt-x");
+  expect(screen.getByText(translateIn("vi", "common.screens.unsavedChanges"))).toBeVisible(); // `dirty`, ProvidersSection.tsx:108,154
+});
+
+it("formats provider amounts in the active locale", async () => {
+  const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ usage_today: 1.5 })] });
+  renderWithApi(<SettingsPage />, api, undefined, { locale: "vi" });
+  const unit = translateIn("vi", "settings.providers.money");
+  expect(await screen.findByText(translateIn("vi", "settings.providers.usageToday", { amount: "1,5", unit }))).toBeVisible();
+  expect(screen.queryByText(/1\.5/)).toBeNull();
+});
+
+it("shows provider validation messages in the active language", async () => {
+  const { user } = renderWithApi(<SettingsPage />, settingsApi(), undefined, { locale: "vi" });
+  const group = await screen.findByRole("group", { name: translateIn("vi", "settings.providers.group", { id: "llm-test" }) });
+  const price = within(group).getByLabelText(translateIn("vi", "settings.providers.fields.price", { unit: "1k_tokens" }));
+  await user.clear(price); await user.type(price, "abc");
+  expect(within(group).getByText(translateIn("vi", "settings.providers.validation.number"))).toBeVisible();
+  expect(price).toHaveAccessibleDescription(translateIn("vi", "settings.providers.validation.number"));
+  expect(within(group).queryByText("Enter a number")).toBeNull();
+});
+
+it("reads the workflow mode copy in the active language", () => {
+  setActiveLocale("en");
+  try {
+    expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");
+    setActiveLocale("vi");
+    expect(WORKFLOW_MODES[0].help).toBe("Code chạy OCR → dịch → voice. Bạn tự duyệt.");
+  } finally {
+    setActiveLocale("en");
+  }
+});
+
+it("keeps the remove-provider copy while the confirmation closes", async () => {
+  holdClosingAlertDialogs();
+  const { user } = renderApp({ route: ROUTE, api: settingsApi() });
+  const group = await card("tts-test");
+  await user.click(within(group).getByRole("button", { name: "Remove provider" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Provider tts-test" })).toBeNull());
+  const closing = alertDialogNode();
+  expect(closing).toHaveAttribute("data-state", "closed");
+  expect(closing).toHaveTextContent("Remove provider");
+  expect(closing).toHaveTextContent("Remove tts-test? Its stored key is deleted too.");
 });

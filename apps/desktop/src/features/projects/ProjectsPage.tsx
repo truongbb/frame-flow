@@ -4,9 +4,16 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import type { Project } from "@/lib/api/types";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
-import { Icon } from "@/lib/ui/Icon";
 import { WorkspaceIllustration } from "@/lib/ui/WorkspaceIllustration";
 import { paths } from "@/app/paths";
+import { PageHeader } from "@/components/app/PageHeader";
+import { EmptyState } from "@/components/app/EmptyState";
+import { LoadingState } from "@/components/app/LoadingState";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useLocale, useT } from "@/i18n";
 import { listProjects } from "./api";
 import { forgetRecentProject, recentProjectIds } from "./recent";
 import { CreateProjectDialog } from "./CreateProjectDialog";
@@ -15,21 +22,29 @@ import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 
 function ProjectRows({ projects, label, onDeleted }: { projects: Project[]; label: string; onDeleted(id: string): void }) {
-  return <ul className="project-card-grid" aria-label={label}>
-    {projects.map((p) => <li key={p.id}>
-      <div className="project-card-shell">
-        <Link className="project-card" to={paths.project(p.id)} aria-label={`Open ${p.name}`}>
-          <span className="project-card-heading"><span className="folder-tile"><Icon name="folder" /></span><strong>{p.name}</strong></span>
-          <span className="project-card-path" title={p.root_path}>{p.root_path}</span>
-          <span className="project-card-action">Open project<Icon name="arrow" size={16} /></span>
-        </Link>
-        <div className="project-card-actions"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} /></div>
-      </div>
+  const t = useT();
+  return <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-label={label}>
+    {projects.map((p) => <li key={p.id} className="group relative">
+      <Link
+        className="flex h-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors outline-none hover:border-accent-border-strong hover:bg-accent-tint focus-visible:ring-2 focus-visible:ring-accent/40"
+        to={paths.project(p.id)}
+        aria-label={t("projects.list.open", { name: p.name })}
+      >
+        <span className="flex min-w-0 items-center gap-3 pr-8">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-strong"><Icons.folder aria-hidden="true" className="size-4" /></span>
+          <strong className="truncate text-md font-semibold text-text-strong">{p.name}</strong>
+        </span>
+        <span className="truncate text-sm text-muted" title={p.root_path}>{p.root_path}</span>
+        <span className="mt-auto inline-flex items-center gap-1.5 text-sm font-medium text-accent-strong">{t("projects.list.openAction")}<Icons.open aria-hidden="true" className="size-4" /></span>
+      </Link>
+      <div className="absolute top-3 right-3"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} /></div>
     </li>)}
   </ul>;
 }
 
 export function ProjectsPage() {
+  const t = useT();
+  const { locale } = useLocale();
   const [params] = useSearchParams();
   const view = params.get("view");
   const api = useApi();
@@ -70,24 +85,46 @@ export function ProjectsPage() {
   const recent = recentIds.map((id) => byId.get(id)).filter((p): p is Project => !!p && matches(p));
   const recentSet = new Set(recent.map((p) => p.id));
   const rest = projects.filter((p) => view !== "recent" && !recentSet.has(p.id) && matches(p)).sort((a, b) => a.name.localeCompare(b.name));
-  return <>
-    <div className="page-heading">
-      <div><h1>Projects</h1><p>{activity ? `${activity === "downloading" ? "Downloading videos" : "Rendering videos"} — active projects` : "One place for every video, from first frame to final export."}</p></div>
-      <button className="button primary" onClick={() => setCreating(true)}><Icon name="plus" size={18} />New project</button>
-    </div>
+  const onDeleted = (id: string) => { forgetRecentProject(id); void res.reload(); };
+  const showEmpty = projects.length === 0 && !res.loading && !res.error;
+  return <div className="flex flex-col gap-6">
+    <PageHeader
+      title={t("projects.list.title")}
+      description={activity === "downloading" ? t("projects.list.activityDownloading") : activity === "rendering" ? t("projects.list.activityRendering") : t("projects.list.description")}
+      actions={<Button size="lg" onClick={() => setCreating(true)}><Icons.add aria-hidden="true" />{t("projects.list.new")}</Button>}
+    />
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    {activity && projects.length === 0 && !res.loading && !res.error && <div className="empty-state"><h3>{activity === "downloading" ? "No active downloads" : "No active renders"}</h3><p>{activity === "downloading" ? "Projects with queued or running downloads will appear here." : "Projects with queued or running renders will appear here."}</p></div>}
-    {!activity && projects.length === 0 && !res.loading && !res.error && <section className="welcome-panel" aria-labelledby="welcome-title">
-      <div className="welcome-copy"><span className="small-label">MADE FOR YOUR WORKFLOW</span><h2 id="welcome-title">Start with a place<br />for your next idea.</h2>
-        <p>A project keeps your source videos, working files, and outputs together in a folder you own.</p>
-        <button className="text-button" onClick={() => setCreating(true)}>Start a project <Icon name="arrow" size={17} /></button></div>
+    {activity && showEmpty && (activity === "downloading"
+      ? <EmptyState icon={Icons.download} title={t("projects.list.noDownloadsTitle")} description={t("projects.list.noDownloadsText")} />
+      : <EmptyState icon={Icons.render} title={t("projects.list.noRendersTitle")} description={t("projects.list.noRendersText")} />)}
+    {!activity && showEmpty && <section className="flex flex-col items-center gap-6 rounded-lg border border-border bg-surface p-8 md:flex-row md:justify-between" aria-labelledby="welcome-title">
+      <div className="flex max-w-md flex-col items-start gap-3">
+        <span className="text-xs font-semibold tracking-widest text-accent-strong">{t("projects.welcome.eyebrow")}</span>
+        <h2 id="welcome-title" className="text-2xl font-semibold text-text-strong">{t("projects.welcome.title")}</h2>
+        <p className="text-base text-muted">{t("projects.welcome.text")}</p>
+        <Button variant="link" className="px-0" onClick={() => setCreating(true)}>{t("projects.welcome.start")}<Icons.open aria-hidden="true" /></Button>
+      </div>
       <WorkspaceIllustration />
     </section>}
-    {projects.length > 0 && <div className="library-toolbar"><div className="section-title">Project library <span>{projects.length}</span></div>
-      <label className="search-field"><Icon name="search" size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search projects" aria-label="Search projects" /></label></div>}
-    {res.loading && projects.length === 0 && <div className="empty-state" role="status"><span className="loading-indicator" /><h3>Opening your library</h3></div>}
-    {recent.length > 0 && <section className="project-section" aria-labelledby="recent-title"><h2 id="recent-title" className="section-heading">Recent</h2><ProjectRows projects={recent} label="Recent" onDeleted={(id) => { forgetRecentProject(id); void res.reload(); }} /></section>}
-    {rest.length > 0 && <section className="project-section" aria-labelledby="all-title"><h2 id="all-title" className="section-heading">All projects</h2><ProjectRows projects={rest} label="All projects" onDeleted={(id) => { forgetRecentProject(id); void res.reload(); }} /></section>}
+    {projects.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <h2 className="text-lg font-semibold text-text-strong">{t("projects.list.library")}</h2>
+        <StatusBadge tone="neutral">{new Intl.NumberFormat(locale).format(projects.length)}</StatusBadge>
+      </div>
+      <div className="relative w-full max-w-xs">
+        <Icons.search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
+        <Input className="pl-8" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("projects.list.search")} aria-label={t("projects.list.search")} />
+      </div>
+    </div>}
+    {res.loading && projects.length === 0 && <LoadingState label={t("projects.list.loading")} />}
+    {recent.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="recent-title">
+      <h3 id="recent-title" className="text-md font-semibold text-text-strong">{t("projects.list.recent")}</h3>
+      <ProjectRows projects={recent} label={t("projects.list.recent")} onDeleted={onDeleted} />
+    </section>}
+    {rest.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="all-title">
+      <h3 id="all-title" className="text-md font-semibold text-text-strong">{t("projects.list.all")}</h3>
+      <ProjectRows projects={rest} label={t("projects.list.all")} onDeleted={onDeleted} />
+    </section>}
     {creating && <CreateProjectDialog onClose={() => setCreating(false)} />}
-  </>;
+  </div>;
 }

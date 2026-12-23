@@ -13,7 +13,7 @@ describe("presets list", () => {
     const api = createMockApi().on("GET", "/presets", [fx.preset({ id: "pr1", name: "Demo" })]);
     const { user, location } = renderApp({ route: "/presets", api });
     const card = await screen.findByRole("link", { name: "Open preset Demo" });
-    expect(card).toHaveClass("preset-card");
+    expect(card).toHaveAttribute("href", "/presets/pr1");
     expect(screen.queryByRole("link", { name: "Edit Demo" })).not.toBeInTheDocument();
     await user.click(card);
     expect(location()).toBe("/presets/pr1");

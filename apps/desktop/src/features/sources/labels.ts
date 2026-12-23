@@ -1,10 +1,11 @@
-import type { JobState, Platform } from "@/lib/api/types";
+import type { Platform } from "@/lib/api/types";
+import { translate } from "@/i18n";
 
-export const PLATFORM_LABEL: Record<Platform, string> = { bilibili: "Bilibili", douyin: "Douyin", rednote: "RedNote", local: "Local file" };
-export const REVIEW_LABEL: Record<string, string> = { pending: "Waiting", processing: "Processing", ready: "Ready", needs_attention: "Needs attention", failed: "Failed" };
-export function outputLabel(state: JobState | null): string {
-  if (state === null) return "Not rendered";
-  if (state === "completed") return "Rendered";
-  if (state === "failed" || state === "cancelled") return "Render failed";
-  return "Rendering";
+/** Platform brand names are data, not copy; only a local file has a translated name. */
+const PLATFORM_BRAND: Record<Exclude<Platform, "local">, string> = { bilibili: "Bilibili", douyin: "Douyin", rednote: "RedNote" };
+
+/** The platform's display name; a platform the app does not know is shown as received. */
+export function platformLabel(platform: Platform): string {
+  if (platform === "local") return translate("batch.card.localFile");
+  return Object.hasOwn(PLATFORM_BRAND, platform) ? PLATFORM_BRAND[platform] : platform;
 }

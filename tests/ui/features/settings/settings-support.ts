@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import { vi } from "vitest";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
 import type { HealthResponse } from "@/lib/api/types";
@@ -34,3 +35,25 @@ export function settingsApi(): MockApi {
 }
 
 export const card = (providerId: string) => screen.findByRole("group", { name: `Provider ${providerId}` });
+
+/**
+ * jsdom has no CSS animations, so Radix unmounts a closing dialog at once. This reports an exit animation for a closed
+ * alert dialog, which keeps it mounted (as in the app's 200ms fade-out) until `animationend`, so its closing copy can be read.
+ */
+export function holdClosingAlertDialogs() {
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+    const style = real(el, pseudo);
+    if (el.getAttribute("role") !== "alertdialog") return style;
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === "animationName") return el.getAttribute("data-state") === "closed" ? "dialog-exit" : "dialog-enter";
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+}
+
+/** The alert dialog still in the document (open or closing), read without role filtering. */
+export const alertDialogNode = () => document.querySelector<HTMLElement>('[role="alertdialog"]');

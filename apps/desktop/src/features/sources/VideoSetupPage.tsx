@@ -544,9 +544,8 @@ function VideoSetupForSource({ sourceId }: { sourceId: string }) {
     });
     await data.reload();
     setNoteEdit(null);
-    setStartDialog(false);
     setNotice(r.started ? mode !== "manual" ? "Đã bắt đầu: AI sẽ làm và dừng ở preview chờ bạn duyệt." : until === "translated" ? "Started: extract → translate → review Vietsub. Voice waits for you to continue." : "Started: extract → translate → voice → preview." : "This video is already processing.");
-  });
+  }).finally(() => setStartDialog(false)); // A failed start also closes the dialog, so the page's error or conflict banner is visible.
   const changeMode = (next: WorkflowMode | null) => run(async () => {
     await putSourceWorkflow(api, project.id, sourceId, { mode: next, note: noteText || null });
     setNoteEdit(null);

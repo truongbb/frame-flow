@@ -27,6 +27,32 @@ it("rechecks installed models after consent and skips a completed external insta
   expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
 });
 
+it.each([
+  { installed: 1, text: "1 model already installed — ready to use." },
+  { installed: 2, text: "2 models already installed — ready to use." },
+])("says how many models are already installed, with plural forms ($installed)", async ({ installed, text }) => {
+  localStorage.removeItem("frameflow.model-onboarding.v1");
+  const done = Array.from({ length: installed }, (_, i) => fx.model({ model_id: `asr-${i}`, area: "asr", default: true, status: "installed" }));
+  const missing = fx.model({ model_id: "ocr-default", license: "MIT", default: true, status: "not_installed", installed_at: null });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [...done, missing] });
+  renderApp({ route: "/", api, onboarding: true });
+  const dialog = await screen.findByRole("dialog", { name: "Prepare local processing" });
+  // getByText matches the element's whole text. Today's code renders "1 models already installed — ready to use."
+  expect(within(dialog).getByText(text)).toBeVisible();
+});
+
+it("closes the onboarding dialog on Escape and remembers that it was seen", async () => {
+  localStorage.removeItem("frameflow.model-onboarding.v1");
+  const model = fx.model({ model_id: "ocr-default", license: "MIT", default: true, status: "not_installed", installed_at: null });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [model] });
+  const { user } = renderApp({ route: "/", api, onboarding: true });
+  await screen.findByRole("dialog", { name: "Prepare local processing" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Prepare local processing" })).toBeNull());
+  expect(localStorage.getItem("frameflow.model-onboarding.v1")).toBe("seen");
+  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
 it("asks before downloading models and keeps installation visible after navigation", async () => {
   localStorage.removeItem("frameflow.model-onboarding.v1");
   const model = fx.model({ model_id: "ocr-default", area: "ocr", license: "MIT", status: "not_installed", installed_at: null });

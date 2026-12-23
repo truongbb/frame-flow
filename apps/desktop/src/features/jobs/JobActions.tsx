@@ -10,8 +10,11 @@ import { RetryDialog } from "./RetryDialog";
 import { useSyncStore } from "./sync-store";
 import { notify } from "@/lib/ui/notifications";
 import { useJob } from "./sync-context";
-import { Icon } from "@/lib/ui/Icon";
-import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { IconButton } from "@/components/app/IconButton";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 
 export interface JobActionsProps {
   projectId: string; jobId: string; state: JobState;
@@ -27,6 +30,7 @@ const RETRYABLE: ReadonlySet<JobState> = new Set<JobState>(["failed", "cancelled
 
 /** Cancel, retry (with the outcome-unknown acknowledgement) and open folder. Only one request runs at a time. */
 export function JobActions({ projectId, jobId, state, errorCode, outputFolder, onChanged, cancelOnly = false }: JobActionsProps) {
+  const t = useT();
   const api = useApi();
   const native = useNative();
   const stored = useSyncStore((s) => s.jobs[jobId]);
@@ -49,7 +53,7 @@ export function JobActions({ projectId, jobId, state, errorCode, outputFolder, o
       const job = await request();
       if (job.id !== jobId) setResumedJob(job);
       useSyncStore.getState().applyJobSnapshot(job);
-      notify(job.state === "queued" ? "Retry queued. Completed steps will be reused." : "Job updated.");
+      notify(job.state === "queued" ? t("batch.jobs.actions.retryQueued") : t("batch.jobs.actions.updated"));
       onChanged?.(job);
       return "ok";
     } catch (e) {
@@ -79,12 +83,38 @@ export function JobActions({ projectId, jobId, state, errorCode, outputFolder, o
     try { await native.revealInFolder(projectId, outputFolder!); }
     catch (e) { setError(toApiError(typeof e === "string" ? new Error(e) : e)); }
   }
-  return <div className="job-actions">
-    {CANCELLABLE.has(current) && <button type="button" className="button danger icon-only" aria-label="Cancel processing" title="Cancel processing" disabled={pending} onClick={() => setCancelDialog(true)}><Icon name="close" size={16} /></button>}
-    {!cancelOnly && RETRYABLE.has(current) && <button type="button" className="button secondary icon-only" aria-label="Retry failed step" title={pending ? "Queueing…" : "Retry failed step"} disabled={pending} onClick={() => void retry()}><Icon name="refresh" size={16} /></button>}
-    {outputFolder && current === "completed" && <button type="button" className="button secondary small" onClick={() => void openFolder()}>Open folder</button>}
+  // The buttons keep one non-shrinking row; an error goes on its own full-width line below them.
+  return <div className="grid gap-1">
+    <div className="flex shrink-0 items-center gap-1">
+      {CANCELLABLE.has(current) && <IconButton
+        icon={Icons.cancel}
+        label="batch.jobs.actions.cancel"
+        className="text-danger hover:bg-danger-bg hover:text-danger"
+        disabled={pending}
+        onClick={() => setCancelDialog(true)}
+      />}
+      {!cancelOnly && RETRYABLE.has(current) && <IconButton
+        icon={Icons.retry}
+        label="batch.jobs.actions.retry"
+        tooltip={pending ? t("batch.jobs.actions.queueing") : undefined}
+        disabled={pending}
+        onClick={() => void retry()}
+      />}
+      {outputFolder && current === "completed" && <Button type="button" variant="outline" size="sm" onClick={() => void openFolder()}>
+        <Icons.folder aria-hidden="true" />{t("common.screens.openFolder")}
+      </Button>}
+    </div>
     <RetryDialog open={dialog} pending={pending} onClose={() => setDialog(false)} onConfirm={() => void confirmRetry()} />
-    {cancelDialog && <ConfirmDialog title="Cancel processing?" message="This stops the current step and its following steps. Completed work is kept so you can retry later." confirmLabel="Cancel processing" cancelLabel="Keep running" pending={pending} onCancel={() => setCancelDialog(false)} onConfirm={() => void cancel()} />}
+    <ConfirmDialog
+      open={cancelDialog}
+      title={t("batch.jobs.actions.confirmCancelTitle")}
+      message={t("batch.jobs.actions.confirmCancelMessage")}
+      confirmLabel={t("batch.jobs.actions.cancel")}
+      cancelLabel={t("batch.jobs.actions.keepRunning")}
+      pending={pending}
+      onCancel={() => setCancelDialog(false)}
+      onConfirm={() => void cancel()}
+    />
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
   </div>;
 }
