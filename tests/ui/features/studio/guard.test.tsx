@@ -18,7 +18,7 @@ import { createFakeSidecar } from "../../support/fake-sidecar";
 import { fx } from "../../support/fixtures";
 import type { MockApi } from "../../support/mock-api";
 import { fixtureEditorState, fixturePreview } from "../editor/fixtures";
-import { renderStudio, studioApi as baseApi } from "./support";
+import { renderStudio, studioApi as baseApi, writes } from "./support";
 
 // The studio keeps its store to itself. Record each one, so a test can set a draft without going through a panel's UI.
 const created = vi.hoisted(() => ({ stores: [] as unknown[] }));
@@ -121,7 +121,7 @@ describe("leaving the studio", () => {
     await waitFor(() => expect(location()).toBe("/projects/p1"));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });            // the stores are disposed a tick later
     expect(localStorage.getItem("frameflow.editor.draft.s1")).toBeNull();
-    expect(api.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(writes(api)).toEqual([]);
   });
   it("a clean studio navigates without asking", async () => {
     const { user, location } = renderStudio({ api: studioApi(), panel: "subtitles" });
@@ -157,6 +157,7 @@ describe("a save that cannot finish keeps the user in the studio", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(location()).toBe(SUBTITLES);
     expect(studio().saveFailure?.part).toBe("editor");
+    expect(screen.getByText(/^Save stopped at subtitles and layout/)).toBeInTheDocument();
     expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
   });
   it("Save and leave does not write over an unresolved conflict", async () => {

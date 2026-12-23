@@ -27,6 +27,9 @@ export function studioApi(o: {
     .on("GET", "/sources/s1/ai-runs", { runs: [] });
 }
 
+/** The requests that change the video. The stage's subtitle preview is a POST too, sent a moment after typing: not one of them. */
+export const writes = (api: MockApi) => api.calls.filter((c) => c.method !== "GET" && !c.path.endsWith("/preview/ass"));
+
 /** Opens the studio for p1/s1, optionally on one panel (`?panel=`). */
 export function renderStudio(o: { api: MockApi; panel?: StudioPanel; locale?: Locale; native?: NativeBridge }): ReturnType<typeof renderApp> {
   const route = `/projects/p1/sources/s1${o.panel ? `?panel=${o.panel}` : ""}`;

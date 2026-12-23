@@ -24,6 +24,7 @@ import { RegionsPanel } from "./panels/RegionsPanel";
 import { TextStylePanel } from "./panels/TextStylePanel";
 import { SubtitlesPanel } from "./panels/SubtitlesPanel";
 import { AIPanel } from "./panels/AIPanel";
+import { StudioBanners } from "./StudioBanners";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -147,6 +148,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
       <div className="flex min-h-0 flex-1">
         <Rail />
         <div className="flex min-w-0 flex-1 flex-col">
+          <StudioBanners />
           <Stage />
           <StageActions />
           <Timeline />

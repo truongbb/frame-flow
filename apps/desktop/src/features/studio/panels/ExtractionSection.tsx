@@ -42,7 +42,7 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   const { studio } = useStudioContext();
   const detail = useStudio((s) => s.detail);
   const models = useStudio((s) => s.models);
-  const { form, savedRevision, serverErrors, conflict } = useStudio((s) => s.extraction);
+  const { form, savedRevision, serverErrors } = useStudio((s) => s.extraction);
   const dirty = useStudioSelector(selectDirty);
   // Like the panel fieldset: nothing is requested while a save runs, a run action starts or the AI holds the video.
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
@@ -118,12 +118,6 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   return (
     <Section icon={Icons.subtitles} title={t("studio.subtitles.extraction.title")}>
       <p className="text-sm text-muted">{t("studio.subtitles.extraction.help")}</p>
-      {conflict !== null && <div role="alert" className="flex flex-col items-start gap-2 rounded-md border border-warn-border bg-warn-bg px-3 py-2 text-sm text-text-body">
-        <span>{t("studio.subtitles.extraction.conflict", { revision: conflict })}</span>
-        <Button type="button" variant="outline" size="sm" onClick={() => void studio.getState().reloadDiscarding("extraction")}>
-          {t("studio.subtitles.extraction.reload")}
-        </Button>
-      </div>}
       <Field label={t("studio.subtitles.extraction.mode")} htmlFor={ids.mode} error={fieldMessages(errors, "mode")}>
         <select id={ids.mode} className={select} value={form.mode} onChange={(e) => setMode(e.target.value as ExtractionMode)}>
           {MODES.map((m) => <option key={m} value={m}>{t(`studio.subtitles.extraction.modes.${m}` as const)}</option>)}

@@ -7,26 +7,12 @@ import { Toolbar } from "@/components/app/Toolbar";
 import { Icons } from "@/components/app/icons";
 import { useT, type MessageKey } from "@/i18n";
 import type { EditorStoreState } from "@/features/editor/store";
-import { sameDraft, setupErrors } from "@/features/sources/video-setup-model";
-import { validateExtractionForm } from "@/features/sources/extraction-form";
-import { extractionValue, selectCanSave, selectConflict, selectUnsaved, type StudioState } from "./studio-store";
+import { MoreMenu } from "./MoreMenu";
+import { PrimaryActionButton, RetryAction } from "./PrimaryActionButton";
+import { selectCanSave, selectUnsaved, type StudioState } from "./studio-store";
 import { useStudioContext } from "./StudioContext";
-
-/** Why Save is disabled, when the reason is not just "nothing to save" or a save/load in progress. */
-function saveBlocker(s: StudioState, e: EditorStoreState): MessageKey | null {
-  if (s.status !== "ready" || s.saving || e.saving || s.busy || selectCanSave(s, e)) return null;
-  if (selectConflict(s, e)) return "studio.save.conflict";
-  if (!selectUnsaved(s, e) && s.extraction.savedRevision !== null) return null;
-  const { draft, baseline } = s.setup;
-  const mode = s.extraction.form?.mode;
-  if (draft && !sameDraft(draft, baseline)) {
-    const first = setupErrors({ ...draft, extraction_mode: mode ?? draft.extraction_mode })[0];
-    if (first) return first;
-  }
-  const form = s.extraction.form;
-  if (!form) return null;
-  return Object.values(validateExtractionForm(extractionValue(form, s.spec().subtitle_box ?? null), s.models)).flat()[0] ?? null;
-}
+import { saveBlocker } from "./top-bar-state";
+import { usePrimaryAction } from "./use-primary-action";
 
 interface TopBarView { saving: boolean; unsaved: boolean; canSave: boolean; blocker: MessageKey | null; canUndo: boolean; canRedo: boolean }
 
@@ -66,8 +52,9 @@ export function TopBar() {
   const t = useT();
   const { studio, editor } = useStudioContext();
   const { saving, unsaved, canSave, blocker, canUndo, canRedo } = useTopBarView();
+  const { action, running, retry } = usePrimaryAction();
   return (
-    <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3">
+    <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 py-1">
       <span role="status" className="inline-flex min-w-0">
         <StatusBadge tone={saving ? "info" : unsaved ? "warn" : "ok"}>
           {t(saving ? "studio.topbar.saving" : unsaved ? "studio.topbar.unsaved" : "studio.topbar.saved")}
@@ -78,11 +65,13 @@ export function TopBar() {
           disabled={!canUndo} onClick={() => editor.getState().undo()} />
         <IconButton icon={Icons.redo} label="studio.topbar.redo" shortcut="Shift+Mod+Z"
           disabled={!canRedo} onClick={() => editor.getState().redo()} />
-        <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
-          disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />
-        {/* The ⋯ menu and the primary action arrive with the top-bar actions. */}
-        <IconButton icon={Icons.more} label="studio.topbar.more" disabled />
-        <div data-slot="primary-action" />
+        {/* One Save at a time: while it is the primary action, that button takes the icon's place. */}
+        {action.kind !== "save" && <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
+          disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />}
+        <MoreMenu />
+        {running && <PrimaryActionButton action={running} />}
+        {retry && <RetryAction {...retry} />}
+        <PrimaryActionButton action={action} />
       </Toolbar>
     </div>
   );
