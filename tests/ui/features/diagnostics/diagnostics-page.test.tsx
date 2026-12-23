@@ -14,8 +14,7 @@ const desktop = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/desktop", () => desktop);
 const dialog = vi.hoisted(() => ({ open: vi.fn(async () => "/Volumes/Big/models") }));
-// tests/ui has no node_modules, so a bare "@tauri-apps/plugin-dialog" would not resolve from here to the module the app imports.
-vi.mock("../../../../apps/desktop/node_modules/@tauri-apps/plugin-dialog", async (importOriginal) => ({ ...(await importOriginal<object>()), open: dialog.open }));
+vi.mock("@tauri-apps/plugin-dialog", async (importOriginal) => ({ ...(await importOriginal<object>()), open: dialog.open }));
 
 beforeEach(() => {
   vi.clearAllMocks(); // clears calls, keeps the implementations above
