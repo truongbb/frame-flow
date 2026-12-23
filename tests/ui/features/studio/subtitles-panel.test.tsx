@@ -15,6 +15,7 @@ import { createStudioStore } from "@/features/studio/studio-store";
 import { StudioProvider } from "@/features/studio/StudioContext";
 import { SubtitlesPanel } from "@/features/studio/panels/SubtitlesPanel";
 import { Timeline } from "@/features/studio/Timeline";
+import { TopBar } from "@/features/studio/TopBar";
 import type { NormRect } from "@/lib/geometry";
 import type {
   EditorState, ExtractionConfig, ExtractionConfigPut, RenderSpecValue, SetupPut, SourceDetail,
@@ -51,8 +52,8 @@ const lastPut = (api: MockApi) => api.calls.filter((c) => c.method === "PUT" && 
 const startButton = () => screen.getByRole("button", { name: "Start extraction" });
 const saveButton = () => screen.getByRole("button", { name: "Save" });
 
-/** The panel (and optionally the docked timeline) over loaded stores, so a test can move the playhead. */
-async function renderPanel(api: MockApi, o: { timeline?: boolean; native?: NativeBridge } = {}) {
+/** The panel (and optionally the docked timeline and the top bar) over loaded stores, so a test can move the playhead. */
+async function renderPanel(api: MockApi, o: { timeline?: boolean; topBar?: boolean; native?: NativeBridge } = {}) {
   const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1"), sourceId: "s1" });
   const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
   await editor.getState().load();
@@ -60,7 +61,7 @@ async function renderPanel(api: MockApi, o: { timeline?: boolean; native?: Nativ
   const player = { current: null as VideoCanvasHandle | null };
   const value = { api, projectId: "p1", sourceId: "s1", studio, editor, player, panel: "subtitles" as const, setPanel: () => undefined };
   const view = render(<BridgeProvider native={o.native ?? createFakeNative()}><MemoryRouter><StudioProvider value={value}>
-    <SubtitlesPanel />{o.timeline && <Timeline />}
+    {o.topBar && <TopBar />}<SubtitlesPanel />{o.timeline && <Timeline />}
   </StudioProvider></MemoryRouter></BridgeProvider>);
   return { ...view, studio, editor, user: userEvent.setup() };
 }
@@ -177,8 +178,12 @@ describe("subtitles panel: extraction (ported from extraction-setup)", () => {
   });
   it("activates the pending extraction with the expected active extraction and editor revision", async () => {
     const pending = { ...PENDING, job_id: "jw" };
-    const api = panelApi({ source: { active_extraction_id: "e1", editor_revision: 7 }, extraction_config: config(), pending_extraction: pending })
-      .on("POST", "/sources/s1/extractions/e2/activate", { source_video_id: "s1", active_extraction_id: "e2", editor_revision: 8 });
+    const api = panelApi({ source: { active_extraction_id: "e1", editor_revision: 7 }, extraction_config: config(), pending_extraction: pending });
+    api.on("POST", "/sources/s1/extractions/e2/activate", () => {
+      // The activation writes editor revision 8, which the studio waits to show.
+      api.on("GET", "/sources/s1/editor", editorState({ editor_revision: 8, active_extraction_id: "e2", render_spec: specWithBox(REGION) }));
+      return { source_video_id: "s1", active_extraction_id: "e2", editor_revision: 8 };
+    });
     const { user } = renderStudio({ api, panel: "subtitles" });
     const panel = await screen.findByRole("region", { name: "Replacement review" });
     expect(panel).toHaveTextContent("Approve new subtitles");
@@ -305,6 +310,68 @@ describe("subtitles panel", () => {
     renderStudio({ api, panel: "subtitles" });
     expect(await screen.findByText("An extraction is already running")).toBeVisible();
     expect(startButton()).toBeDisabled();
+  });
+  it("keeps the studio busy while Use new subtitles runs: no subtitle edits or Save until the new lines show", async () => {
+    const api = panelApi({ source: { active_extraction_id: "e1", editor_revision: 4 }, extraction_config: config(), pending_extraction: { ...PENDING, job_id: "jw" } });
+    const activation = api.defer("POST", "/sources/s1/extractions/e2/activate");
+    const { user } = renderStudio({ api, panel: "subtitles" });
+    // An extraction setting changed: Save has something to save, and "Use new subtitles" stays available.
+    const fps = await screen.findByLabelText("Sample FPS");
+    await user.clear(fps); await user.type(fps, "3");
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Use new subtitles" }));
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(screen.getByLabelText("Translated text")).toBeDisabled();               // the panel's subtitle editor
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeDisabled();    // the docked timeline
+    api.on("GET", "/sources/s1/editor", editorState({ editor_revision: 5, active_extraction_id: "e2", render_spec: specWithBox(REGION),
+      segments: [fixtureSegment("n1", 0, 0, 1500, "新", "mới")] }));
+    api.on("GET", "/sources/s1", detailWith({ source: { active_extraction_id: "e2", editor_revision: 5 }, extraction_config: config() }));
+    act(() => activation.resolve({ source_video_id: "s1", active_extraction_id: "e2", editor_revision: 5 }));
+    await waitFor(() => expect(screen.getByLabelText("Translated text")).toHaveValue("mới"));
+    expect(screen.getByLabelText("Translated text")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeEnabled();
+    expect(saveButton()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Use new subtitles" })).toBeNull();
+  });
+  it("blocks saving the old lines when the new subtitles cannot be loaded", async () => {
+    // The activation writes editor revision 5, but the editor keeps serving revision 4.
+    const api = panelApi({ source: { active_extraction_id: "e1" }, extraction_config: config(), pending_extraction: { ...PENDING, job_id: "jw" } })
+      .on("POST", "/sources/s1/extractions/e2/activate", { source_video_id: "s1", active_extraction_id: "e2", editor_revision: 5 });
+    const { studio, editor, user } = await renderPanel(api);
+    await user.click(screen.getByRole("button", { name: "Use new subtitles" }));
+    expect(await screen.findByText("Subtitles replaced, but the new lines could not be loaded. Reopen this video to see them.")).toBeVisible();
+    expect(editor.getState().conflict).toEqual({ currentRevision: 5 });
+    expect(studio.getState().busy).toBe(false);
+    studio.getState().dispose();
+  });
+  it("keeps the studio busy while Start extraction runs: no subtitle edits until the job is queued", async () => {
+    const api = panelApi({ extraction_config: config() }).on("GET", "/jobs/jx", fx.jobView({ id: "jx", kind: "extract", state: "queued", revision: 1 }));
+    const request = api.defer("POST", "/sources/s1/extract");
+    const { user } = renderStudio({ api, panel: "subtitles" });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await user.click(startButton());
+    await waitFor(() => expect(screen.getByLabelText("Translated text")).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeDisabled();
+    expect(startButton()).toBeDisabled();
+    act(() => request.resolve({ job_id: "jx", extraction_id: "e2" }));
+    await waitFor(() => expect(screen.getByLabelText("Translated text")).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeEnabled();
+    expect(await screen.findByText("Extraction · Queued")).toBeVisible();
+    expect(startButton()).toBeDisabled();                                            // the queued job is running
+  });
+  it("disables Save while Start extraction runs, even with an unsaved AI note", async () => {
+    const api = panelApi({ extraction_config: config() }).on("GET", "/jobs/jx", fx.jobView({ id: "jx", kind: "extract", state: "queued", revision: 1 }));
+    const request = api.defer("POST", "/sources/s1/extract");
+    const { studio, user } = await renderPanel(api, { topBar: true });
+    act(() => studio.getState().setNote("Keep names"));          // unsaved, but not a draft that blocks Start
+    expect(saveButton()).toBeEnabled();
+    await user.click(startButton());
+    expect(studio.getState().busy).toBe(true);
+    expect(saveButton()).toBeDisabled();
+    act(() => request.resolve({ job_id: "jx", extraction_id: "e2" }));
+    await waitFor(() => expect(studio.getState().busy).toBe(false));
+    expect(saveButton()).toBeEnabled();
+    studio.getState().dispose();
   });
   it("shows Vietnamese copy", async () => {
     renderStudio({ api: panelApi({ extraction_config: config() }), panel: "subtitles", locale: "vi" });

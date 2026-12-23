@@ -286,6 +286,7 @@ export const vi = {
         keep: "Giữ phụ đề hiện tại",
         changed: "Phụ đề đã thay đổi — hãy duyệt lại",
         saveFirst: "Hãy lưu các thay đổi trước khi dùng phụ đề mới.",
+        notLoaded: "Đã thay phụ đề, nhưng chưa tải được các dòng mới. Hãy mở lại video này để xem.",
       },
       current: {
         label: "Phụ đề hiện tại",

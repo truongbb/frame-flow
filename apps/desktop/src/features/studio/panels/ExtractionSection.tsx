@@ -4,7 +4,6 @@ import { jobStateLabel, jobStepLabel } from "@/i18n/engine";
 import { formatBytes } from "@/i18n/format";
 import type { ApiError } from "@/lib/api/errors";
 import type { ExtractionMode, ModelState } from "@/lib/api/types";
-import { toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { fieldMessages } from "@/lib/ui/FieldErrors";
 import { JobProgress } from "@/lib/ui/JobProgress";
@@ -16,9 +15,7 @@ import { Section } from "@/components/app/Section";
 import { Icons } from "@/components/app/icons";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
-import { saveExtractionConfig, startExtraction } from "@/features/sources/api";
 import { needsAsr, needsOcr, validateExtractionForm, withDefaultModels } from "@/features/sources/extraction-form";
-import { stableJson } from "@/features/sources/video-setup-model";
 import { extractionValue, selectDirty } from "../studio-store";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
@@ -42,7 +39,7 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   const t = useT();
   const { locale } = useLocale();
   const id = useId();
-  const { api, projectId, sourceId, studio } = useStudioContext();
+  const { studio } = useStudioContext();
   const detail = useStudio((s) => s.detail);
   const models = useStudio((s) => s.models);
   const { form, savedRevision, serverErrors, conflict } = useStudio((s) => s.extraction);
@@ -50,6 +47,8 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   // Like the panel fieldset: nothing is requested while a save runs, a run action starts or the AI holds the video.
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
   const editorSaving = useEditorState((e) => e.saving);
+  // The studio store's run actions also skip while a video action starts: never offer a click that would be dropped.
+  const videoBusy = useStudio((s) => !!s.video.busy);
   const box = useStudioSpec().subtitle_box ?? null;
   const [startedJob, setStartedJob] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -80,7 +79,7 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   const hashMissing = !source.source_hash;
   const blocked = studioBlocked || editorSaving || action.busy;
   const canStart = !dirty && savedRevision !== null && !hashMissing && !runningExtract && !startedRunning
-    && Object.keys(clientErrors).length === 0 && !blocked;
+    && Object.keys(clientErrors).length === 0 && !blocked && !videoBusy;
   const ocr = needsOcr(form.mode);
   const ids = { mode: `${id}-mode`, fps: `${id}-fps`, gap: `${id}-gap`, ocrModel: `${id}-ocr-model`, asrModel: `${id}-asr-model` };
 
@@ -95,31 +94,14 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
     if (next.asr_model_id !== current.asr_model_id) st.setExtraction("asr_model_id", next.asr_model_id);
   };
   const drawBox = () => studio.getState().setUi({ boxKind: "subtitle", draw: "boxes" });
-  const start = () => action.run(async () => {
+  // The studio is busy for the whole request, so no edit or Save races it (studio-store startExtractionJob).
+  const start = async () => {
     setNotice(null); setError(null);
-    try {
-      let revision = savedRevision!;
-      // As the studio's Start does: a stored area that differs from the subtitle box (a legacy config) is written
-      // first, so the extraction never reads an old area.
-      const baseline = studio.getState().extraction.baseline;
-      if (baseline && needsOcr(baseline.mode) && box && stableJson(baseline.region) !== stableJson(box)) {
-        const saved = await saveExtractionConfig(api, projectId, sourceId, revision, extractionValue(baseline, box));
-        revision = saved.revision;
-        await studio.getState().reloadDetail();
-      }
-      const res = await startExtraction(api, projectId, sourceId, revision, source.source_hash!);
-      setStartedJob(res.job_id);
-    } catch (e) {
-      // ExtractionSetupPage.tsx:118-129
-      const err = toApiError(e);
-      if (err.code === "SOURCE_HASH_MISMATCH" || err.code === "REVISION_CONFLICT") {
-        setNotice(t("studio.subtitles.extraction.changed"));
-        await studio.getState().reloadDetail();
-      } else if (err.code === "MODEL_NOT_INSTALLED") setNotice(t("studio.errors.installModel"));
-      else if (err.code === "SOURCE_NOT_READY") setNotice(t("studio.subtitles.extraction.waitingDownload"));
-      else setError(err);
-    }
-  });
+    const result = await studio.getState().startExtractionJob();
+    if (result.jobId) setStartedJob(result.jobId);
+    if (result.notice) setNotice(t(result.notice));
+    if (result.error) setError(result.error);
+  };
   const modelSelect = (area: "ocr" | "asr", key: "ocr_model_id" | "asr_model_id", htmlFor: string) => {
     const messages = fieldMessages(errors, key);
     return <Field label={t(area === "ocr" ? "studio.subtitles.extraction.ocrModel" : "studio.subtitles.extraction.asrModel")} htmlFor={htmlFor} error={messages}>

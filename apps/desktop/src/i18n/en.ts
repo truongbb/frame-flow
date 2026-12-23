@@ -285,6 +285,7 @@ export const en = {
         keep: "Keep current subtitles",
         changed: "Subtitles changed — review again",
         saveFirst: "Save your changes before using the new subtitles.",
+        notLoaded: "Subtitles replaced, but the new lines could not be loaded. Reopen this video to see them.",
       },
       current: {
         label: "Current subtitles",

@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Icons } from "@/components/app/icons";
 import { isDirty } from "@/features/editor/model";
 import { cancelJob } from "@/features/jobs/api";
-import { activateExtraction } from "@/features/sources/api";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import type { PanelAction } from "./SubtitlesPanel";
 
@@ -15,11 +14,13 @@ import type { PanelAction } from "./SubtitlesPanel";
  *  the current subtitles are active. */
 export function PendingExtraction({ action }: { action: PanelAction }) {
   const t = useT();
-  const { api, projectId, sourceId, studio, editor } = useStudioContext();
+  const { api, projectId, studio } = useStudioContext();
   const detail = useStudio((s) => s.detail);
   // Like the panel fieldset: nothing is requested while a save runs, a run action starts or the AI holds the video.
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
   const editorSaving = useEditorState((e) => e.saving);
+  // The studio store's run actions also skip while a video action starts: never offer a click that would be dropped.
+  const videoBusy = useStudio((s) => !!s.video.busy);
   // The new subtitles reach the studio by re-reading the editor, which keeps an unsaved draft rather than replace it:
   // activating then would leave the old lines on screen against a newer server. So unsaved edits are saved first.
   const editorDirty = useEditorState((e) => !!e.history && isDirty(e.history.present));
@@ -30,13 +31,16 @@ export function PendingExtraction({ action }: { action: PanelAction }) {
   const pending = detail.pending_extraction ?? null;
   const disabled = studioBlocked || editorSaving || action.busy;
 
-  const resolve = (call: () => Promise<unknown>, activates: boolean) => action.run(async () => {
+  // The studio is busy until the editor shows the new lines, so nothing edits or saves the old draft meanwhile.
+  const use = async () => {
     setNotice(null); setError(null);
-    try {
-      await call();
-      // The new subtitles replace the editor's (clean) draft: re-read them, as opening the editor after activation did.
-      if (activates) editor.getState().refreshResources();
-    } catch (e) {
+    const result = await studio.getState().activatePendingExtraction();
+    if (result.notice) setNotice(t(result.notice));
+    if (result.error) setError(result.error);
+  };
+  const keep = (jobId: string) => action.run(async () => {
+    setNotice(null); setError(null);
+    try { await cancelJob(api, projectId, jobId); } catch (e) {
       const err = toApiError(e);
       if (err.code === "REVISION_CONFLICT") setNotice(t("studio.subtitles.pending.changed")); else setError(err);
     }
@@ -53,11 +57,11 @@ export function PendingExtraction({ action }: { action: PanelAction }) {
         <p className="text-sm text-text-body">{t("studio.subtitles.pending.body")}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" disabled={disabled || editorDirty} onClick={() => void resolve(() => activateExtraction(api, projectId, sourceId, pending.id, {
-          expected_active_extraction_id: source.active_extraction_id ?? null, expected_editor_revision: source.editor_revision ?? 1, replace_edited: true,
-        }), true)}>{t("studio.subtitles.pending.use")}</Button>
+        <Button type="button" size="sm" disabled={disabled || videoBusy || editorDirty} onClick={() => void use()}>
+          {t("studio.subtitles.pending.use")}
+        </Button>
         {pending.job_id && <Button type="button" variant="outline" size="sm" disabled={disabled}
-          onClick={() => void resolve(() => cancelJob(api, projectId, pending.job_id!), false)}>{t("studio.subtitles.pending.keep")}</Button>}
+          onClick={() => void keep(pending.job_id!)}>{t("studio.subtitles.pending.keep")}</Button>}
       </div>
       {editorDirty && <p className="text-sm text-text-body">{t("studio.subtitles.pending.saveFirst")}</p>}
     </section>}
