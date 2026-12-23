@@ -539,6 +539,50 @@ export function setLocalization(
   };
 }
 
+/** Which pending parts of a draft belong to it when it moves onto a newer server revision. */
+export interface RebaseKeep {
+  spec: boolean;
+  localization: boolean;
+}
+/** Copies reference_asset_id/reference_artifact_id/reference_sha256/reference_text from `server.voice` onto `settings.voice`. */
+export function withServerReference(
+  settings: LocalizationSettings | null,
+  server: LocalizationSettings | null,
+): LocalizationSettings | null {
+  if (!settings || !server) return settings;
+  const v = server.voice;
+  return {
+    ...settings,
+    voice: {
+      ...settings.voice,
+      reference_asset_id: v.reference_asset_id,
+      reference_artifact_id: v.reference_artifact_id,
+      reference_sha256: v.reference_sha256,
+      reference_text: v.reference_text,
+    },
+  };
+}
+/** Moves a draft onto `server` (same active extraction, newer revision). Segment commands are kept; render_spec and
+ *  localization keep the draft's pending values only where `keep` says this draft owns them, else take the server's. */
+export function rebaseDraft(
+  d: EditorDraft,
+  server: EditorState,
+  keep: RebaseKeep,
+): EditorDraft {
+  const localization_settings = keep.localization
+    ? withServerReference(d.localization_settings, server.localization_settings)
+    : server.localization_settings;
+  return {
+    ...d,
+    base: server,
+    expected_editor_revision: server.editor_revision,
+    expected_active_extraction_id: server.active_extraction_id,
+    render_spec: keep.spec ? d.render_spec : completeRenderSpec(server.render_spec),
+    localization_settings,
+    localization_dirty: !deepEqual(localization_settings, server.localization_settings),
+  };
+}
+
 // --- validation, wire request and persistence ----------------------------------------------------
 
 /** Same keys as the server: `segments[<id or draft id>].<field>`. */

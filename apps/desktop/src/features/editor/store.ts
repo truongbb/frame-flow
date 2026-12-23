@@ -6,8 +6,10 @@ import {
   deepEqual,
   draftFromState,
   isDirty,
+  rebaseDraft,
   validateDraft,
   type EditorDraft,
+  type RebaseKeep,
 } from "./model";
 import { createHistory, record, undo, redo, type History } from "./history";
 import type { EditorPersistence, SaveOutcome } from "./project-persistence";
@@ -57,6 +59,12 @@ export interface EditorStoreState {
   reloadDiscardingDraft(): Promise<void>;
   /** Resolve a layout conflict: keep the draft's layout, or take the server's (edits kept). */
   resolveLayoutConflict(choice: "keep_mine" | "take_server"): void;
+  /** Move the draft and its undo history onto a newer server revision of the same active extraction. */
+  rebaseOnto(server: EditorState, keep: RebaseKeep): "rebased" | "conflict";
+  /** Flag a revision conflict and stash the current draft so it survives a reload. */
+  markConflict(currentRevision: number): void;
+  /** Drop the draft for good: clear both stashes and restart from the loaded server state. */
+  discardDraft(): void;
   copyDraftText(): string;
   refreshResources(): void;
   onJobEvent(e: Pick<JobEvent, "source_video_id" | "state">): void;
@@ -320,6 +328,43 @@ export function createEditorStore({
           layoutConflict: null,
         });
         schedule();
+      },
+      rebaseOnto(server, keep) {
+        const s = get();
+        if (!s.history || !s.derivedResources) return "conflict";
+        if (server.active_extraction_id !== s.history.present.expected_active_extraction_id) {
+          get().markConflict(server.editor_revision);
+          return "conflict";
+        }
+        const move = (d: EditorDraft) => rebaseDraft(d, server, keep);
+        const h = s.history;
+        set({
+          history: { ...h, past: h.past.map(move), present: move(h.present), future: h.future.map(move) },
+          derivedResources: { ...s.derivedResources, editor: server },
+          serverAhead: false,
+          layoutConflict: null,
+        });
+        schedule();
+        return "rebased";
+      },
+      markConflict(currentRevision) {
+        set({ conflict: { currentRevision } });
+        const d = get().history?.present;
+        if (d) p.stash(d);
+      },
+      discardDraft() {
+        const s = get();
+        if (stashTimer) clearTimeout(stashTimer);
+        p.clearStash();
+        p.clearUnsupportedStash();
+        set({
+          ...(s.derivedResources ? { history: createHistory(draftFromState(s.derivedResources.editor)) } : {}),
+          conflict: null,
+          layoutConflict: null,
+          serverAhead: false,
+          unsupportedStash: null,
+          fieldErrors: {},
+        });
       },
       copyDraftText() {
         return (
