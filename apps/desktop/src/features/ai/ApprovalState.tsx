@@ -13,13 +13,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { getSource } from "@/features/sources/api";
 import { useJob } from "@/features/jobs/sync-context";
 import { continueAIRun, getAIRunSummary, listAIRuns, renderFinal } from "./ai-api";
+import { runStateLabel } from "./run-state";
 
 const entryText = (entry: Record<string, unknown>) =>
   Object.values(entry).filter((v) => v !== null && v !== "").map((v) => typeof v === "object" ? JSON.stringify(v) : String(v)).join(" — ");
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
 /** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes (ApprovalPage.tsx). */
-export function ApprovalState({ api, projectId, sourceId }: { api: ApiLike; projectId: string; sourceId: string }) {
+export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
+  api: ApiLike; projectId: string; sourceId: string;
+  /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */
+  onRunStarted?(): void;
+}) {
   const t = useT();
   const noteId = useId();
   const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId]);
@@ -92,6 +97,7 @@ export function ApprovalState({ api, projectId, sourceId }: { api: ApiLike; proj
       void summary.reload();
       void source.reload();
       void runs.reload();
+      onRunStarted?.();
       return translate("studio.approval.continued");
     });
   };
@@ -124,7 +130,7 @@ export function ApprovalState({ api, projectId, sourceId }: { api: ApiLike; proj
               <p className="m-0">{t.plural("studio.approval.cuesTranslated", summary.data.cues_translated)}</p>
               <p className="m-0">{t("studio.approval.voiceChosen", { voice: summary.data.voice_chosen ?? t("studio.approval.voiceNone") })}</p>
             </>}
-        <p className="m-0">{t("studio.approval.run", { state: last.state, step: last.step })}</p>
+        <p className="m-0">{t("studio.approval.run", { state: runStateLabel(t, last.state), step: last.step })}</p>
         {reviews.length > 0 && <ul className="m-0 flex flex-col gap-1 pl-4">{reviews.map((r) => <li key={r.scope}>
           <strong className="font-semibold">{r.scope}</strong>: {r.outcome} <span>{r.summary}</span>
         </li>)}</ul>}

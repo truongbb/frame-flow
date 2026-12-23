@@ -65,6 +65,12 @@ function approvalApi(): MockApi {
 
 const approvalRegion = () => screen.findByRole("region", { name: "Review AI result" });
 
+/** A job of s1 changed state (a run started, paused or finished): the studio re-reads the video. */
+function emitStateChanged(app: ReturnType<typeof renderStudio>) {
+  expect(app.events.sockets.length).toBeGreaterThan(0);
+  act(() => { for (const s of app.events.sockets) s.emit({ project_id: "p1", source_video_id: "s1", event_type: "state_changed", state: "running" }); });
+}
+
 describe("AI panel", () => {
   it("shows the mode picker and an explanation in manual mode", async () => {
     renderStudio({ api: modeApi({ mode: "manual", effective: "manual" }), panel: "ai" });
@@ -102,6 +108,7 @@ describe("AI panel", () => {
     expect(await within(approval).findByText(/Thay đổi của AI: 3 câu/)).toBeVisible();
     expect(within(approval).getByRole("button", { name: "Yêu cầu AI sửa tiếp" })).toBeInTheDocument();
     expect(within(approval).getByLabelText("Ghi chú cho AI")).toBeInTheDocument();
+    expect(within(approval).getByText("Lần chạy: Hoàn tất (completed)")).toBeVisible();
   });
 });
 
@@ -132,7 +139,7 @@ describe("approval state (approval-page.test.tsx)", () => {
       .on("GET", "/sources/s1/ai-runs", { runs: [running] })
       .on("GET", "/ai-runs/run-1", running)
       .on("GET", "/sources/s1/preview", fixturePlayablePreview(editor));
-    renderStudio({ api, panel: "ai" });
+    const app = renderStudio({ api, panel: "ai" });
     // While the AI runs, the panel follows the run; there is nothing to approve yet.
     expect(await screen.findByText("Running", { selector: "strong" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "Review AI result" })).toBeNull();
@@ -146,13 +153,14 @@ describe("approval state (approval-page.test.tsx)", () => {
       .on("GET", "/sources/s1/preview", preview)
       .on("GET", "/ai-runs/run-1/summary", { reviews: [{ scope: "preview", outcome: "pass", summary: "Latest preview verified" }], cues_changed: 7, cues_translated: 7, voice_chosen: "voice.wav" });
 
-    // The studio re-reads the video while the AI holds it, so the approval state appears without navigation.
-    await waitFor(() => expect(screen.getByText(/Run: completed/)).toBeVisible(), { timeout: 6000 });
-    const approval = screen.getByRole("region", { name: "Review AI result" });
+    // The run's job changes state: the studio re-reads the video, so the approval state appears without navigation.
+    emitStateChanged(app);
+    const approval = await approvalRegion();
+    expect(await within(approval).findByText("Run: Completed (completed)")).toBeVisible();   // the run state is translated
     expect(await within(approval).findByText("Latest preview verified")).toBeVisible();
     expect(within(approval).getByTestId("approval-preview")).toHaveAttribute("src", "asset://thumb-finished-preview");
     expect(within(approval).getByRole("button", { name: "Render final" })).toBeEnabled();
-  }, 12000);
+  });
 
   it("continue posts note and reloads the summary", async () => {
     const api = approvalApi();
@@ -212,9 +220,8 @@ describe("approval state (approval-page.test.tsx)", () => {
     // The run finishes; a state change of a job for this video makes the studio re-read it.
     api.on("GET", "/sources/s1", fx.sourceDetail({ source: { id: "s1" }, setup_status: "needs_setup", extraction_config: null, jobs: [],
       workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "awaiting_approval" }));
-    await waitFor(() => expect(app.events.sockets.length).toBeGreaterThan(0));
-    act(() => { for (const s of app.events.sockets) s.emit({ project_id: "p1", source_video_id: "s1", event_type: "state_changed", state: "running" }); });
-    await waitFor(() => expect(screen.queryByText(/AI is running this video/)).not.toBeInTheDocument(), { timeout: 5000 });
+    emitStateChanged(app);
+    await waitFor(() => expect(screen.queryByText(/AI is running this video/)).not.toBeInTheDocument());
     await waitFor(() => expect(editorLoads()).toBeGreaterThan(before));
   });
 
@@ -339,6 +346,65 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
   const runPath = "/ai-runs/run-1";
   const paused = aiRun({ state: "waiting_review", step: "quality_gate", turn_count: 4, repair_count: 1,
     issues: [{ code: "audio_review_unavailable", message: "Listen to the preview." }], changes: [{ tool: "apply_segment_changes", applied_revision: 5 }] });
+  const lockedDetail = (runId: string, mode: WorkflowMode) => fx.sourceDetail({
+    source: { id: "s1" }, setup_status: "processing", extraction_config: null, jobs: [], workflow_mode: mode, effective_workflow_mode: mode,
+    workflow_status: "ai_running", ai_run: { id: runId, mode, state: "running", step: "translate", detail: null, turn_count: 1, max_turns: 40 },
+  });
+
+  it("a run started with Start shows up in the AI run, with Cancel run", async () => {
+    const started = aiRun({ source_id: "s1", mode: "ai_review", state: "running", step: "translate" });
+    const api = modeApi({ mode: "ai_review", effective: "ai_review", box: BOX, setup: "ready_to_start" })
+      .on("GET", `${runPath}/changes`, { changes: [] })
+      .on("GET", runPath, started)
+      .on("POST", "/sources/s1/start", () => {
+        // The engine creates the run with the start; the video's newest run is now this one.
+        api.on("GET", "/sources/s1", lockedDetail("run-1", "ai_review")).on("GET", sourceRuns, { runs: [started] });
+        return { started: true, job_ids: [], ai_run_id: "run-1" };
+      });
+    const { user } = renderStudio({ api, panel: "ai" });
+    const run = await screen.findByRole("region", { name: "AI Workflow" });
+    expect(within(run).queryByRole("button", { name: "Cancel run" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    expect(await within(await screen.findByRole("region", { name: "AI Workflow" })).findByRole("button", { name: "Cancel run" })).toBeEnabled();
+    expect(screen.getByText("Running", { selector: "strong" })).toBeVisible();
+  });
+
+  it("a run continued from the approval state shows up in the AI run, with Cancel run", async () => {
+    const continued = aiRun({ id: "run-2", source_id: "s1", mode: "ai_review", state: "running", step: "translate" });
+    const api = approvalApi()
+      .on("GET", "/ai-runs/run-2", continued)
+      .on("GET", "/ai-runs/run-2/changes", { changes: [] })
+      .on("POST", "/sources/s1/ai-runs/continue", () => {
+        api.on("GET", "/sources/s1", lockedDetail("run-2", "ai_review")).on("GET", sourceRuns, { runs: [continued, finished] });
+        return continued;
+      });
+    const { user } = renderStudio({ api, panel: "ai" });
+    const approval = await approvalRegion();
+    await within(approval).findByText(/AI changed 3 lines/);
+    expect(within(screen.getByRole("region", { name: "AI Workflow" })).queryByRole("button", { name: "Cancel run" })).toBeNull();
+    await user.click(within(approval).getByRole("button", { name: "Ask AI to keep fixing" }));
+    expect(await within(await screen.findByRole("region", { name: "AI Workflow" })).findByRole("button", { name: "Cancel run" })).toBeEnabled();
+    // The video is the AI's again: nothing to approve until the run ends.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Review AI result" })).toBeNull());
+  });
+
+  it("Cancel run stays usable while the AI holds the video", async () => {
+    const running = aiRun({ source_id: "s1", mode: "ai_review", state: "running", step: "translate" });
+    const api = modeApi({ mode: "ai_review", effective: "ai_review", box: BOX })
+      .on("GET", "/sources/s1", lockedDetail("run-1", "ai_review"))
+      .on("GET", sourceRuns, { runs: [running] })
+      .on("GET", runPath, running)
+      .on("GET", `${runPath}/changes`, { changes: [] })
+      .on("POST", `${runPath}/cancel`, { ...running, state: "cancelled" });
+    const { user } = renderStudio({ api, panel: "ai" });
+    const cancel = await screen.findByRole("button", { name: "Cancel run" });
+    expect(screen.getByText(/AI is running this video/)).toBeVisible();      // the studio is locked by the run
+    expect(cancel).toBeEnabled();
+    await user.click(cancel);
+    const dialog = await screen.findByRole("dialog", { name: "Cancel AI run" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel run" }));
+    await waitFor(() => expect(api.calls.find((c) => c.method === "POST" && c.path === `${runPath}/cancel`)).toMatchObject({ projectId: "p1" }));
+  });
 
   it("recovers an existing run and retains a local subtitle edit when its server revision moves", async () => {   // ai-run-panel.test.tsx:72
     const older = fixtureEditorState({ project_id: "p1", source_id: "s1" });

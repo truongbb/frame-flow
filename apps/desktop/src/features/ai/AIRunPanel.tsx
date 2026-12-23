@@ -5,7 +5,7 @@ import type { ApiError } from "@/lib/api/errors";
 import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
-import { hasMessage, useT, type T } from "@/i18n";
+import { useT } from "@/i18n";
 import { Section } from "@/components/app/Section";
 import { Field } from "@/components/app/Field";
 import { FieldPair } from "@/components/app/FieldPair";
@@ -18,16 +18,12 @@ import {
 } from "./ai-api";
 import { AIRunChanges } from "./AIRunChanges";
 import { ReviewGuidance } from "./ReviewGuidance";
+import { runStateLabel } from "./run-state";
 import type { EditorState } from "@/lib/api/types";
 
 const POLL_MS = 1500;
 const TERMINAL = new Set<AIRunState>(["completed", "failed", "cancelled"]);
 const PAUSED = new Set<AIRunState>(["waiting_auth", "waiting_quota", "waiting_review"]);
-/** A run state's label; an unknown state is shown as received. */
-function stateLabel(t: T, state: string): string {
-  const key = `studio.ai.run.states.${state}`;
-  return hasMessage(key) ? t(key) : state;
-}
 const humanize = (value: string) => value.replaceAll("_", " ");
 const settingsLink = "/settings?section=ai-connections";
 const LINK = "text-accent-strong underline-offset-4 hover:underline";
@@ -212,11 +208,11 @@ export function AIRunPanel({
     {run && <>
       {(runs.data?.runs.length ?? 0) > 1 && <Field label={t("studio.ai.run.history")} htmlFor={`${heading}-history`}>
         <select id={`${heading}-history`} className={SELECT} value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
-          {runs.data?.runs.map((r) => <option key={r.id} value={r.id}>{stateLabel(t, r.state)} · {new Date(r.created_at).toLocaleString()}</option>)}
+          {runs.data?.runs.map((r) => <option key={r.id} value={r.id}>{runStateLabel(t, r.state)} · {new Date(r.created_at).toLocaleString()}</option>)}
         </select>
       </Field>}
       <div className="flex flex-col gap-3">
-        <p role="status" className="m-0 text-base"><strong className="font-semibold text-text-strong">{stateLabel(t, run.state)}</strong></p>
+        <p role="status" className="m-0 text-base"><strong className="font-semibold text-text-strong">{runStateLabel(t, run.state)}</strong></p>
         <ReviewGuidance run={run} editorState={editorState} onReviewSubtitles={onReviewDraft} onListenAudio={onListenAudio} />
         {run.state === "waiting_auth" && <p className="m-0 text-sm text-text-body">
           {t("studio.ai.run.waitingAuth")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>

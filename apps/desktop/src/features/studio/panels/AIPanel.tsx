@@ -75,14 +75,18 @@ export function AIPanel() {
   </>;
   return <div className="flex flex-col gap-3">
     {mode !== "manual" && detail.workflow_status === "awaiting_approval" &&
-      <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0"><ApprovalState api={api} projectId={projectId} sourceId={sourceId} /></fieldset>}
+      <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
+        <ApprovalState api={api} projectId={projectId} sourceId={sourceId} onRunStarted={() => void actions.reloadDetail()} />
+      </fieldset>}
     <WorkflowModePicker mode={detail.workflow_mode} effectiveMode={mode} defaultMode={workflowDefaults.data?.default_mode ?? null}
       note={noteEdit ?? detail.workflow_note ?? ""} busy={busy || notDownloaded}
       onModeChange={(m) => void actions.changeMode(m)} onNoteChange={(n) => actions.setNote(n)} action={action} />
     {mode === "manual" && <p className="m-0 text-sm text-muted">{t("studio.ai.manualExplain")}</p>}
     {mode === "ai_auto" && chosenDraft &&
       <AIChosenSettings draft={chosenDraft} detail={detail} busy={busy} onSwitch={() => void actions.changeMode("ai_review")} />}
-    <AIRunPanel api={api} projectId={projectId} sourceId={sourceId} editorRevision={editorRevision} editorState={editorState}
+    {/* AIRunPanel reads the run list once and then follows only its own runs. A run started elsewhere (Start, Ask AI
+        to keep fixing) becomes the video's newest run (ai_run), so keying by it makes the panel pick the run up. */}
+    <AIRunPanel key={detail.ai_run?.id ?? "none"} api={api} projectId={projectId} sourceId={sourceId} editorRevision={editorRevision} editorState={editorState}
       onSourceChange={refreshEditor} draftBlocked={block !== null} draftBlockReason={block ? t(block) : undefined}
       onSaveDraft={canSave ? () => void actions.saveAll() : undefined}
       onReviewDraft={() => setPanel("subtitles")} onListenAudio={() => setPanel("audio")} />
