@@ -57,7 +57,7 @@ export function OverlayInspector({
       </div>
       <OverlaySelect masks={spec.masks} watermarks={spec.watermarks} value={selected}
         onChange={(overlayId) => store.getState().select({ overlayId })} />
-      {mask && <MaskFields mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
+      {mask && <MaskFields key={mask.id} mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
         onChange={(patch) => apply((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => apply((d) => removeMask(d, mask.id))} />}
       {watermark && <WatermarkFields watermark={watermark} disabled={disabled}
         onChange={(patch) => apply((d) => upsertWatermark(d, { ...watermark, ...patch }))}

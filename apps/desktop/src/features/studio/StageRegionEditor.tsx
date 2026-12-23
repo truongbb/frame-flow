@@ -76,9 +76,11 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
   if (!detail) return null;
   const boxes = target === "boxes" ? boxesFromSpec(spec) : [];
 
-  // Delete/Backspace on a selected box reports the rects without it; writeBoxes removes it (the panel shares this path).
+  // RegionEditor reports once per finished draw or move, arrow key or Delete (which removes the selected box; the
+  // panel's remove buttons share writeBoxes). The key is not a "gesture:" one, so only edits within the 1 s window
+  // (a burst of arrow keys) share an undo step; each draw, move or Delete is its own (history.ts:31-35).
   const updateBoxes = (rects: EditableRect[], frameHeight: number) => {
-    if (!blocked) writeBoxes(ctx, rects, frameHeight, "gesture:boxes");
+    if (!blocked) writeBoxes(ctx, rects, frameHeight, "stage:boxes");
   };
 
   const { source } = detail;

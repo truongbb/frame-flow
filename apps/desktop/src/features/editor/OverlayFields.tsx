@@ -13,6 +13,7 @@ import type { ApiLike } from "@/lib/api/api-like";
 import type { CropPreset, Mask, Transform, Watermark } from "@/lib/api/types";
 import type { components } from "@/lib/api/schema";
 import { isApiError } from "@/lib/api/errors";
+import { errorMessage } from "@/i18n/engine";
 import { formatTimecode } from "./SubtitleTimeline";
 
 // The overlay and framing controls shared by the studio's Regions panel and the editor's OverlayInspector. Each one
@@ -217,7 +218,8 @@ export function AddWatermarkButtons({ api, projectId, onAdd }: { api: ApiLike; p
       const a = await api.postForm<components["schemas"]["Artifact"]>(`/projects/${encodeURIComponent(projectId)}/assets`, body, { projectId });
       onAdd({ id: crypto.randomUUID(), kind: "image", image_artifact_id: a.id, rect: { x: 0.75, y: 0.05, width: 0.2, height: 0.15 }, enabled: true, opacity: 1, text: null });
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("studio.regions.uploadFailed"));
+      // A known engine code is shown in the active language; unknown text is shown as received.
+      setError(errorMessage(t, isApiError(e) ? e.code : undefined, e instanceof Error ? e.message : t("studio.regions.uploadFailed")));
     } finally {
       setUploading(false);
     }
@@ -266,11 +268,12 @@ export function RecalculateRegion({ api, projectId, sourceId, onDetected }: {
       }
       onDetected(found.subtitle_box, found.keyframes);
     } catch (e) {
-      // The engine's text is shown as received, except the known "no caption positions" case.
+      // "No caption positions yet" is recognised from the engine's raw text; any other error shows a known engine code
+      // in the active language, and unknown text as received.
       const message = e instanceof Error ? e.message : t("studio.regions.recalculateFailed");
       const ocr = isApiError(e) && (e.status === 404 || e.status === 503) && /caption positions|visible captions|OCR|ocr library/i.test(message);
       setNeedsOcr(ocr);
-      setError(ocr ? t("studio.regions.needsOcr") : message);
+      setError(ocr ? t("studio.regions.needsOcr") : errorMessage(t, isApiError(e) ? e.code : undefined, message));
     } finally {
       setDetecting(false);
     }

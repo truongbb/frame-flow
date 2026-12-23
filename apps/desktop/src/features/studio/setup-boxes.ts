@@ -35,8 +35,8 @@ export function selectLayer(stores: BoxStores, layerId: string | null): void {
  * Writes the boxes the stage editor reports back into the spec being edited (VideoSetupPage.tsx:141-163), through
  * studio.editSpec whichever side owns the spec. A rect with an unknown id is a new box of `ui.boxKind`: a new subtitle
  * box replaces the old one and, as the first box drawn, sizes an untouched font for `frameHeight`; logos and watermarks
- * accumulate. A box whose rect is missing is removed. The new box, if any, becomes the selected one. `key` coalesces
- * the edit in undo; the stage passes its gesture key.
+ * accumulate. A box whose rect is missing is removed. The new box, if any, becomes the selected one. `key` is the undo
+ * coalescing key (StageRegionEditor passes "stage:boxes"); without one the edit is its own undo step.
  */
 export function writeBoxes(stores: BoxStores, rects: EditableRect[], frameHeight: number, key?: string): void {
   const st = stores.studio.getState();
@@ -62,7 +62,8 @@ export function writeBoxes(stores: BoxStores, rects: EditableRect[], frameHeight
   if (made) selectBox(stores, kind === "subtitle" ? SUBTITLE_BOX_ID : made.id);
 }
 
-/** Removes one box (`SetupBox.id`) as one undo step, the way Delete on the stage does, and drops it from the selection. */
+/** Removes one box (`SetupBox.id`) as its own undo step, never merged with another edit, and drops it from the
+ *  selection. Delete on the stage removes a box through `writeBoxes` as well, keyed like the stage's other edits. */
 export function removeBox(stores: BoxStores, id: string): void {
   const rest = boxesFromSpec(stores.studio.getState().spec()).filter((b) => b.id !== id);
   // No rect is new, so no font is sized and the frame height is not read.

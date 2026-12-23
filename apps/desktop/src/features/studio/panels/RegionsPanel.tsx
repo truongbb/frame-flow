@@ -88,7 +88,7 @@ function RegionsForm() {
       <AddMaskButton onAdd={(m) => { edit((d) => upsertMask(d, m)); selectBox(ctx, m.id); }} />
       <OverlaySelect masks={masks} watermarks={watermarks} value={mask || watermark ? layerId : null}
         onChange={(id) => selectLayer(ctx, id)} />
-      {mask && <MaskFields mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
+      {mask && <MaskFields key={mask.id} mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
         onChange={(patch) => edit((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => removeBox(ctx, mask.id)} />}
       <RecalculateRegion api={api} projectId={projectId} sourceId={sourceId}
         onDetected={(box, keyframes) => edit((d) => applySubtitleRegion(d, box, keyframes))} />

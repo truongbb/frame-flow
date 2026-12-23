@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { BridgeProvider } from "@/app/providers";
+import { setActiveLocale } from "@/i18n/store";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
@@ -28,6 +29,7 @@ const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.12 };
 const withBox = () => ({ editor: { render_spec: linkSubtitleMask({ ...structuredClone(DEFAULT_RENDER_SPEC), subtitle_box: BOX }, () => "cover") } });
 
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
+afterEach(() => { vi.useRealTimers(); });
 
 function drag(el: Element, from: [number, number], to: [number, number]) {
   fireEvent.pointerDown(el, { clientX: from[0], clientY: from[1], pointerId: 1, button: 0 });
@@ -36,7 +38,8 @@ function drag(el: Element, from: [number, number], to: [number, number]) {
 }
 
 /** The top bar, stage and Regions panel over loaded stores, so a test can read the spec being edited. */
-async function renderPanel(api: MockApi) {
+async function renderPanel(api: MockApi, locale: "en" | "vi" = "en") {
+  setActiveLocale(locale);
   const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1"), sourceId: "s1" });
   const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
   await editor.getState().load();
@@ -126,6 +129,21 @@ describe("regions panel", () => {
     expect(spec().watermarks!.map((w) => w.id)).toEqual([b]);
     expect(studio.getState().ui.selectedBoxId).toBeNull();
     expect(editor.getState().selection.overlayId).toBeNull();
+  });
+
+  it("undoes separate stage edits one at a time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T08:00:00Z"));
+    const { editor, spec, user } = await renderPanel(studioApi({ preview: "playable" }));
+    await screen.findByLabelText("Video preview");
+    await user.click(screen.getByRole("button", { name: "Draw logo box" }));
+    const el = await surface();
+    drag(el, [50, 25], [250, 100]);
+    vi.setSystemTime(new Date("2026-12-23T08:00:02Z"));                                  // past the 1 s coalescing window
+    drag(el, [600, 25], [800, 100]);
+    expect(spec().masks).toHaveLength(2);
+    act(() => editor.getState().undo());
+    expect(spec().masks).toEqual([expect.objectContaining({ rect: { x: 0.05, y: 0.05, width: 0.2, height: 0.15 } })]);
   });
 
   it("undoes panel removals one at a time", async () => {
@@ -278,6 +296,33 @@ describe("regions panel", () => {
     expect(screen.getByText(/AI tự chọn vùng phụ đề/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Vẽ khung phụ đề" })).toBeNull();
     expect(screen.queryByLabelText("Cỡ khung hình")).toBeNull();
+  });
+
+  it("shows engine errors in the active language", async () => {
+    const api = studioApi()
+      .fail("POST", "/projects/p1/assets", { status: 422, code: "VALIDATION_FAILED", message: "Unsupported image." })
+      .fail("GET", "/sources/s1/subtitle-region", { status: 409, code: "ARTIFACT_MISSING", message: "OCR artifact missing." });
+    const { user } = await renderPanel(api, "vi");
+    await user.upload(screen.getByLabelText("Thêm watermark ảnh"), new File(["image"], "mark.png", { type: "image/png" }));
+    expect(await screen.findByText("Một số giá trị không hợp lệ. Hãy kiểm tra và thử lại.")).toBeVisible();
+    expect(screen.queryByText("Unsupported image.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Tính lại vùng sub" }));
+    expect(await screen.findByText("Thiếu một tệp mà bước này cần trong thư mục dự án.")).toBeVisible();
+    expect(screen.queryByText("OCR artifact missing.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Mở Phụ đề" })).toBeNull();               // 409 is not the "no caption positions" case
+  });
+
+  it("clears a mask's fill error when another mask is selected", async () => {
+    const { user } = await renderPanel(studioApi());
+    await user.click(screen.getByRole("button", { name: "Add mask" }));
+    await user.click(screen.getByRole("button", { name: "Add mask" }));
+    const masks = within(screen.getByRole("region", { name: "Masks" }));
+    await user.selectOptions(masks.getByLabelText("Mode"), "solid");
+    fireEvent.change(masks.getByLabelText("Fill color"), { target: { value: "red" } });
+    expect(masks.getByRole("alert")).toHaveTextContent("Use #RRGGBBAA");
+    await user.selectOptions(masks.getByLabelText("Selected overlay"), masks.getByRole("option", { name: "Mask 1" }));
+    await user.selectOptions(masks.getByLabelText("Mode"), "solid");
+    expect(masks.queryByRole("alert")).toBeNull();
   });
 
   it("shows the box form in Vietnamese", async () => {
