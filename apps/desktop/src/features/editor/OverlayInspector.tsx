@@ -24,12 +24,15 @@ export function OverlayInspector({
   api,
   projectId,
   sourceId,
+  disabled = false,
   onModeChange,
 }: {
   store: StoreApi<EditorStoreState>;
   api: ApiLike;
   projectId: string;
   sourceId?: string;
+  /** The page's lock (the AI holds the video). Its fieldset disables the form controls, but not the sliders. */
+  disabled?: boolean;
   onModeChange(mode: StageMode): void;
 }) {
   const t = useT();
@@ -56,10 +59,10 @@ export function OverlayInspector({
         onChange={(overlayId) => store.getState().select({ overlayId })} />
       {mask && <MaskFields mask={mask} isSubtitleCover={mask.id === spec.subtitle_box_mask_id}
         onChange={(patch) => apply((d) => upsertMask(d, { ...mask, ...patch }))} onRemove={() => apply((d) => removeMask(d, mask.id))} />}
-      {watermark && <WatermarkFields watermark={watermark}
+      {watermark && <WatermarkFields watermark={watermark} disabled={disabled}
         onChange={(patch) => apply((d) => upsertWatermark(d, { ...watermark, ...patch }))}
         onRemove={() => apply((d) => removeWatermark(d, watermark.id))} />}
-      <TransformFields transform={spec.transform} durationMs={draft.base.duration_ms ?? null}
+      <TransformFields transform={spec.transform} durationMs={draft.base.duration_ms ?? null} disabled={disabled}
         onChange={(patch, key) => {
           apply((d) => updateTransform(d, patch), key);
           // A custom crop is set on the source frame.

@@ -181,6 +181,19 @@ describe("regions panel", () => {
     expect(spec().transform.speed).toBe(0.75);
   });
 
+  it.each(["saving", "busy", "AI running"] as const)("disables the sliders while %s, like the panel's other controls", async (blocker) => {
+    const { studio, user } = await renderPanel(studioApi());
+    await user.click(screen.getByRole("button", { name: "Add text" }));
+    const sliders = () => [screen.getByRole("slider", { name: "Opacity" }), screen.getByRole("slider", { name: "Video speed" })];
+    for (const slider of sliders()) expect(slider).not.toHaveAttribute("data-disabled");
+    act(() => {
+      if (blocker === "saving") studio.setState({ saving: true });
+      else if (blocker === "busy") studio.setState({ busy: true });
+      else studio.setState({ detail: { ...studio.getState().detail!, workflow_status: "ai_running" } });
+    });
+    for (const slider of sliders()) expect(slider).toHaveAttribute("data-disabled");
+  });
+
   describe("recalculate subtitle region", () => {
     const region = { x: 0.05, y: 0.67, width: 0.9, height: 0.08 };
 
