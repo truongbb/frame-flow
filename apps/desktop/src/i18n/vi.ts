@@ -276,7 +276,7 @@ export const vi = {
       duration: "Thời lượng {duration}",
       attempt: "Lần thử {n} · {state} · {time} · {duration}",
       runLog: "Nhật ký chạy",
-      errorsOnly: "Chỉ lỗi",
+      errorsOnly: "Cảnh báo và lỗi",
       help: "Mới nhất ở trên. Nhật ký chi tiết được ghi cho các lần chạy bắt đầu từ phiên bản ứng dụng này; các lần chạy cũ hơn vẫn giữ lịch sử các bước.",
       truncated: "Đang hiển thị lịch sử và bản ghi nhật ký gần đây.",
       logRegion: "Nhật ký chạy (cuộn được)",

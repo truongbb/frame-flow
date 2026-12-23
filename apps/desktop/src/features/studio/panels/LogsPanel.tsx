@@ -64,6 +64,7 @@ function JobRun({ job }: { job: JobView }) {
               duration: duration(attempt.started_at, attempt.finished_at, locale),
             })}
             {attempt.error_code ? ` · ${errorMessage(t, attempt.error_code, attempt.error_code)}` : null}
+            {attempt.error_code && hasMessage(`errors.${attempt.error_code}`) ? <code className="ml-1 font-mono opacity-70">{attempt.error_code}</code> : null}
           </p>
         ))}
       </div>
@@ -95,6 +96,7 @@ export function LogsPanel() {
   const logs = useResource(() => getSourceLogs(api, projectId, sourceId), [api, generation, projectId, sourceId]);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [manualReload, setManualReload] = useState(false);
   const autoRefreshId = useId();
   const errorsOnlyId = useId();
   const reload = logs.reload;
@@ -105,6 +107,13 @@ export function LogsPanel() {
     const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") void reload(); }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [autoRefresh, open, logs.loading, logs.data, logs.error, reload]);
+  // Refresh is never `disabled`: that would take keyboard focus away on every auto-refresh. A click while a load is in
+  // flight is ignored; only a manual reload marks the button unavailable.
+  const refresh = () => {
+    if (logs.loading) return;
+    setManualReload(true);
+    void reload().finally(() => setManualReload(false));
+  };
   const entries = logs.data?.entries.filter((entry) => !errorsOnly || PROBLEM_LEVELS.has(entry.level)) ?? [];
 
   return (
@@ -112,7 +121,8 @@ export function LogsPanel() {
       <div className="flex items-center gap-2">
         <Switch id={autoRefreshId} checked={autoRefresh} onCheckedChange={setAutoRefresh} />
         <label htmlFor={autoRefreshId} className="text-sm text-text-strong">{t("studio.logs.autoRefresh")}</label>
-        <IconButton className="ml-auto" icon={Icons.refresh} label="studio.logs.refresh" size="sm" disabled={logs.loading} onClick={() => void reload()} />
+        <IconButton className="ml-auto aria-disabled:opacity-50" icon={Icons.refresh} label="studio.logs.refresh" size="sm"
+          aria-disabled={manualReload || undefined} onClick={refresh} />
       </div>
       <ErrorBanner error={logs.error} />
       {logs.loading && !logs.data ? <p role="status" className="text-sm text-muted-strong">{t("studio.logs.loading")}</p> : null}

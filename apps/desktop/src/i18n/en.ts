@@ -275,7 +275,7 @@ export const en = {
       duration: "Duration {duration}",
       attempt: "Attempt {n} · {state} · {time} · {duration}",
       runLog: "Run log",
-      errorsOnly: "Errors only",
+      errorsOnly: "Warnings and errors",
       help: "Newest first. Detailed logs are recorded for runs started with this app version; older runs keep their step history.",
       truncated: "Showing recent history and log records.",
       logRegion: "Scrollable run log",

@@ -48,7 +48,8 @@ describe("logs panel", () => {
     expect(within(steps).getAllByText("Failed").length).toBeGreaterThan(0);                  // jobs.states.failed
     expect(within(steps).getAllByText("The local voice model failed.", { exact: false })[0]).toBeVisible(); // errors.TTS_LOCAL_FAILED
     expect(within(steps).getByText("Voice failed while loading the model", { exact: false })).toBeVisible();
-    expect(within(steps).getByText("Translating", { exact: false })).toBeVisible();          // steps.translating via jobStepLabel
+    expect(within(steps).getByText("Step: Translating")).toBeVisible();                     // the vi test proves it is translated
+    expect(within(steps).getAllByText("TTS_LOCAL_FAILED")).toHaveLength(2);                  // known codes keep the raw code: job and attempt
     expect(within(steps).getByText(`Duration ${formatDurationMs(60_000, "en")}`, { exact: false })).toBeVisible();
     const updated = steps.querySelector(`time[datetime="${WARN_AT}"]`);
     expect(updated).toHaveTextContent(formatDateTime(WARN_AT, "en"));
@@ -58,8 +59,8 @@ describe("logs panel", () => {
     expect(within(logFrame).getByText("Generating voice · 30%")).toBeVisible();
     expect(within(logFrame).getByText("Warning")).toBeVisible();
     expect(logFrame.querySelector(`time[datetime="${INFO_AT}"]`)).toHaveTextContent(formatDateTime(INFO_AT, "en"));
-    expect(within(logFrame).queryByRole("checkbox", { name: "Errors only" })).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: "Errors only" }));
+    expect(within(logFrame).queryByRole("checkbox", { name: "Warnings and errors" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Warnings and errors" }));
     expect(screen.queryByText("Generating voice · 30%")).toBeNull();
     expect(screen.getByText("NotADirectoryError: model configuration")).toBeVisible();
   });
@@ -99,6 +100,59 @@ describe("logs panel", () => {
     expect(count()).toBe(before + 1);
   });
 
+  it("skips the poll while the document is hidden", async () => {
+    const api = apiForLogs();
+    renderStudio({ api, panel: "logs" });
+    await screen.findByText("NotADirectoryError: model configuration");
+    const count = () => api.calls.filter((c) => c.path === "/sources/s1/logs").length;
+    vi.useFakeTimers();
+    // The interval is (re)armed by an effect; let it re-arm under fake timers before hiding the document.
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-refresh" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-refresh" }));
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    try {
+      const before = count();
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(count()).toBe(before);
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    }
+    expect(document.visibilityState).toBe("visible");
+    const before = count();
+    await act(() => vi.advanceTimersByTimeAsync(3100));
+    expect(count()).toBeGreaterThan(before);
+  });
+
+  it("keeps Refresh focusable while an auto-refresh loads, and marks it unavailable during a manual reload", async () => {
+    const api = apiForLogs();
+    renderStudio({ api, panel: "logs" });
+    await screen.findByText("NotADirectoryError: model configuration");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-refresh" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-refresh" }));
+    refresh.focus();
+    const poll = api.defer("GET", "/sources/s1/logs");
+    await act(() => vi.advanceTimersByTimeAsync(3100));                                      // the poll is now in flight
+    expect(refresh).toBeEnabled();
+    expect(refresh).not.toHaveAttribute("aria-disabled", "true");
+    expect(refresh).toHaveFocus();
+    await act(async () => { poll.resolve(logsPayload()); await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-refresh" }));                    // off: only the manual reload runs
+    const manual = api.defer("GET", "/sources/s1/logs");
+    fireEvent.click(refresh);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(refresh).toHaveAttribute("aria-disabled", "true");
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveFocus();
+    const count = () => api.calls.filter((c) => c.path === "/sources/s1/logs").length;
+    const pending = count();
+    fireEvent.click(refresh);                                                                 // ignored while it loads
+    expect(count()).toBe(pending);
+    await act(async () => { manual.resolve(logsPayload()); await vi.advanceTimersByTimeAsync(0); });
+    expect(refresh).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("formats timestamps with the active locale", async () => {
     renderStudio({ api: apiForLogs(), panel: "logs", locale: "vi" });
     await screen.findByText("NotADirectoryError: model configuration");
@@ -108,6 +162,8 @@ describe("logs panel", () => {
     expect(formatDateTime(INFO_AT, "vi")).not.toBe(formatDateTime(INFO_AT, "en"));
     expect(screen.getAllByText("Mô hình giọng nói cục bộ gặp lỗi.", { exact: false })[0]).toBeVisible();
     expect(screen.getByRole("switch", { name: "Tự làm mới" })).toBeChecked();
+    expect(screen.getByText("Bước: Đang dịch")).toBeVisible();                                // steps.translating via jobStepLabel
+    expect(screen.getByRole("checkbox", { name: "Cảnh báo và lỗi" })).toBeInTheDocument();
   });
 
   it("shows unknown engine text as received", async () => {
@@ -138,6 +194,6 @@ describe("logs panel", () => {
     await screen.findByText("NotADirectoryError: model configuration");
     expect(screen.getByRole("switch", { name: "Auto-refresh" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "Errors only" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Warnings and errors" })).toBeEnabled();
   });
 });
