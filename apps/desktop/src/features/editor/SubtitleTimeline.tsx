@@ -8,7 +8,11 @@ import {
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
 import { deleteSegment, mergeSegments, patchSegment } from "./model";
-import { Icon } from "@/lib/ui/Icon";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { IconButton } from "@/components/app/IconButton";
+import { Icons } from "@/components/app/icons";
+import { hasMessage, useT } from "@/i18n";
 export const ROW_HEIGHT = 112;
 export function virtualRange(
   scrollTop: number,
@@ -56,6 +60,7 @@ export function SubtitleTimeline({
   follow,
   onSeek,
 }: SubtitleTimelineProps): JSX.Element {
+  const t = useT();
   const [state, setState] = useState(store.getState());
   const [scrollTop, setScrollTop] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
@@ -107,34 +112,33 @@ export function SubtitleTimeline({
   const needsConfirmation = (s: typeof segments[number]) => !!s.translated_text?.trim()
     && ["stale", "context_stale"].includes(s.translation_status);
   const confirmTranslations = segments.some(needsConfirmation);
+  const marker = (m: string) => { const key = `studio.timeline.markers.${m}`; return hasMessage(key) ? t(key) : m; };
   return (
     <>
-    <div className="subtitle-review-toolbar">
-      <button type="button" className="button primary small" disabled={state.saving || !segments.some((s) => s.review_status !== "approved" || needsConfirmation(s))}
+    <div className="flex items-center gap-3 border-b border-border px-3 py-1.5">
+      <Button type="button" size="sm" disabled={state.saving || !segments.some((s) => s.review_status !== "approved" || needsConfirmation(s))}
         onClick={() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
-        {confirmTranslations ? "Confirm translations" : "Approve all"}
-      </button>
-      <small>{confirmTranslations ? "Confirm keeps the displayed translations for the current source and settings. Save changes to apply." : "Approve all confirms the subtitle text only. Save changes to apply."}</small>
+        {t(confirmTranslations ? "studio.timeline.confirmTranslations" : "studio.timeline.approveAll")}
+      </Button>
+      <small className="min-w-0 text-xs text-muted">{t(confirmTranslations ? "studio.timeline.confirmHint" : "studio.timeline.approveAllHint")}</small>
     </div>
     <div
       ref={viewport}
       role="grid"
       aria-rowcount={segments.length}
       aria-colcount={3}
-      aria-label="Subtitles"
+      aria-label={t("studio.timeline.grid")}
       tabIndex={0}
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       onKeyDown={key}
-      className="subtitle-timeline"
-      style={{ overflowY: "auto", height: 224 }}
+      className="h-56 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset"
     >
-      <div
-        style={{ height: segments.length * ROW_HEIGHT, position: "relative" }}
-      >
+      <div className="relative" style={{ height: segments.length * ROW_HEIGHT }}>
         {ids.map((id, i) => {
           const s = segments[range.start + i];
           const next = segments[range.start + i + 1];
+          const row = range.start + i + 1;
           const duplicate = next && s.source_text.trim() === next.source_text.trim()
             && (s.translated_text ?? "").trim() === (next.translated_text ?? "").trim();
           const markers = [s.translation_status, s.review_status].filter(
@@ -145,27 +149,21 @@ export function SubtitleTimeline({
               key={id}
               id={`subtitle-${id}`}
               role="row"
-              aria-rowindex={range.start + i + 1}
-              className="subtitle-row"
+              aria-rowindex={row}
               aria-selected={id === selected}
               onClick={() => select(id)}
-              style={{
-                position: "absolute",
-                top: (range.start + i) * ROW_HEIGHT,
-                height: ROW_HEIGHT,
-                left: 0,
-                right: 0,
-                padding: "8px 12px",
-                cursor: "pointer",
-              }}
+              className="absolute inset-x-0 flex cursor-pointer flex-col gap-1 border-b border-border px-3 py-2 hover:bg-surface-2 aria-selected:bg-accent-tint"
+              style={{ top: (range.start + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
             >
-              <div role="gridcell" className="subtitle-row-text">
-                {s.translated_text || <em>{s.source_text}</em>}
+              <div role="gridcell" className="line-clamp-2 min-w-0 text-base text-text-body">
+                {s.translated_text || <em className="text-muted">{s.source_text}</em>}
               </div>
-              <div role="gridcell" className="subtitle-row-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="flex min-w-0 items-center gap-3">
+              <div role="gridcell" className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                 {(["start_ms", "end_ms"] as const).map((field) => <input
-                  key={`${id}:${field}:${s[field]}`} aria-label={`${field === "start_ms" ? "Start" : "End"} subtitle ${range.start + i + 1}`}
+                  key={`${id}:${field}:${s[field]}`} aria-label={t(field === "start_ms" ? "studio.timeline.start" : "studio.timeline.end", { n: row })}
                   defaultValue={formatTimecode(s[field])} disabled={state.saving}
+                  className="h-7 w-24 rounded-md border border-border-strong bg-surface px-2 text-sm tabular-nums outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
                   onBlur={(e) => {
                     const n = parseTimecode(e.currentTarget.value);
                     if (n === null || (field === "start_ms" ? n >= s.end_ms : n <= s.start_ms) || n < 0 || n > (state.history?.present.base.duration_ms ?? Infinity)) {
@@ -173,18 +171,19 @@ export function SubtitleTimeline({
                     }
                     store.getState().apply((d) => patchSegment(d, id, { [field]: n }));
                   }} />)}
-                <button type="button" className="button secondary small" aria-label={`Approve subtitle ${range.start + i + 1}`} title="Approve this subtitle" disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
-                  onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))}><Icon name="check" size={14} /></button>
-                <button type="button" className="button danger small" aria-label={`Delete subtitle ${range.start + i + 1}`} title="Delete subtitle and its voice" disabled={state.saving}
-                  onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }}><Icon name="trash" size={14} /></button>
-                {duplicate && <button type="button" className="button secondary small" disabled={state.saving} title="Keep one reading from this start time through the next line’s end"
-                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>Merge repeat</button>}
+                <IconButton icon={Icons.confirm} size="sm" label={t("studio.timeline.approve", { n: row })} tooltip={t("studio.timeline.approveHint")}
+                  disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
+                  onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))} />
+                <IconButton icon={Icons.delete} size="sm" label={t("studio.timeline.delete", { n: row })} tooltip={t("studio.timeline.deleteHint")}
+                  className="text-danger hover:bg-danger-bg hover:text-danger" disabled={state.saving}
+                  onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }} />
+                {duplicate && <Button type="button" variant="outline" size="sm" disabled={state.saving} title={t("studio.timeline.mergeRepeatHint")}
+                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>{t("studio.timeline.mergeRepeat")}</Button>}
               </div>
-              <div role="gridcell" className="subtitle-row-status">{markers.map((m) => (
-                <span className="chip" key={m} style={{ marginLeft: 6 }}>
-                  {({ pending: "Needs translation", stale: "Translation changed", context_stale: "Context changed", failed: "Failed", needs_review: "Needs review", edited: "Edited", approved: "Approved" } as Record<string, string>)[m] ?? m}
-                </span>
+              <div role="gridcell" className="flex min-w-0 flex-wrap gap-1.5">{markers.map((m) => (
+                <Badge variant="neutral" key={m}>{marker(m)}</Badge>
               ))}</div>
+              </div>
             </div>
           );
         })}

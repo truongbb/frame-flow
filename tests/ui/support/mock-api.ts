@@ -7,6 +7,7 @@ interface Failure { status: number; code: string; message?: string; field_errors
 interface Deferred { promise: Promise<unknown>; resolve(v: unknown): void; reject(e: unknown): void }
 export interface MockCall { method: HttpMethod; path: string; body?: unknown; projectId?: string }
 export interface MockApi extends ApiLike {
+  on(method: HttpMethod, path: string, reply: (body: unknown, opts?: RequestOptions) => unknown): MockApi;
   on(method: HttpMethod, path: string, reply: Reply): MockApi;
   fail(method: HttpMethod, path: string, err: Failure): MockApi;
   defer(method: HttpMethod, path: string): { resolve(v: unknown): void; reject(e: unknown): void };

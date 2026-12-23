@@ -3,7 +3,7 @@ import {
   createEditorStore,
   EditorConflictError,
 } from "@/features/editor/store";
-import { draftFromState, patchSegment } from "@/features/editor/model";
+import { draftFromState, isDirty, patchSegment } from "@/features/editor/model";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import type { JobEvent } from "@/lib/api/types";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
@@ -217,5 +217,73 @@ describe("AI layout change under a dirty draft", () => {
     await store.getState().save();
     expect(p.save).toHaveBeenCalledTimes(1);
     store.getState().dispose();
+  });
+});
+
+describe("rebase, conflict and discard", () => {
+  it("rebaseOnto moves past, present and future onto the server revision", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "một" }));
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "hai" }));
+    store.getState().undo();
+    const server = { ...store.getState().derivedResources!.editor, editor_revision: 5 };
+    expect(store.getState().rebaseOnto(server, { spec: true, localization: true })).toBe("rebased");
+    const h = store.getState().history!;
+    for (const d of [...h.past, h.present, ...h.future]) expect(d.expected_editor_revision).toBe(5);
+    expect(store.getState().derivedResources!.editor.editor_revision).toBe(5);
+    expect(store.getState().serverAhead).toBe(false);
+    store.getState().redo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("hai");
+  });
+  it("rebaseOnto refuses a different active extraction", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "một" }));
+    const server = { ...store.getState().derivedResources!.editor, editor_revision: 5, active_extraction_id: "x2" };
+    expect(store.getState().rebaseOnto(server, { spec: true, localization: true })).toBe("conflict");
+    expect(store.getState().conflict).toEqual({ currentRevision: 5 });
+    expect(store.getState().history!.present.expected_editor_revision).toBe(4);   // draft untouched
+  });
+  it("markConflict sets conflict and stashes the draft", async () => {
+    const { store, p } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "một" }));
+    store.getState().markConflict(7);
+    expect(store.getState().conflict).toEqual({ currentRevision: 7 });
+    expect(p.stash).toHaveBeenLastCalledWith(store.getState().history!.present);
+  });
+  it("discardDraft clears the stash and dispose does not write it back", async () => {
+    const { store, p } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "một" }));
+    store.getState().discardDraft();
+    vi.mocked(p.stash).mockClear();
+    store.getState().dispose();
+    expect(p.clearStash).toHaveBeenCalled();
+    expect(p.stash).not.toHaveBeenCalled();
+    expect(isDirty(store.getState().history!.present)).toBe(false);
+  });
+});
+
+describe("editor store lock", () => {
+  it("ignores edits, undo and redo while locked, and keeps a backward-compatible default", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    expect(store.getState().locked).toBe(false);
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "x" }));
+    store.getState().setLocked(true);
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "y" }));
+    store.getState().undo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("x");
+    store.getState().setLocked(false);
+    store.getState().undo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("một");
+    store.getState().setLocked(true);
+    store.getState().redo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("một");
+    store.getState().setLocked(false);
+    store.getState().redo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("x");
   });
 });

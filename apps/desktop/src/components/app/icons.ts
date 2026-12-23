@@ -1,12 +1,12 @@
 import {
   AudioLines, BrainCircuit, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-  CircleCheck, CircleExclamationPoint, CircleStop, Clapperboard, Clock, CloudDownload, Cookie, Cpu, Crop, Download,
-  Ellipsis, ExternalLink, FileText, Film, FolderOpen, Globe, Image, Info, KeyRound, Languages, Layers, LayoutGrid,
+  CircleCheck, CircleExclamationPoint, CircleStop, Clapperboard, Clock, CloudDownload, Columns2, Cookie, Cpu, Crop, Download,
+  Ellipsis, EyeOff, ExternalLink, FileText, Film, FolderOpen, Globe, Image, Info, KeyRound, Languages, Layers, LayoutGrid,
   Library, ListChecks, Merge, Mic, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, Plug, Plus, Redo2,
-  RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stethoscope, Sun,
+  RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stamp, Stethoscope, Sun,
   Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, WandSparkles, Wrench, X,
   ArrowRight, AudioWaveform, BookA, CircleQuestionMark, Copy, Eye, FastForward, Gauge, HardDrive, MemoryStick, ScanText,
-  Stamp, Tag, Terminal, Workflow,
+  Tag, Terminal, Workflow,
 } from "lucide-react";
 
 export type { LucideIcon } from "lucide-react";
@@ -96,6 +96,8 @@ export const Icons = {
   review: Eye,
   hardware: MemoryStick,
   runtime: Terminal,
+  compare: Columns2,
+  mask: EyeOff,
 } as const;
 
 export type IconName = keyof typeof Icons;

@@ -6,8 +6,10 @@ import {
   deepEqual,
   draftFromState,
   isDirty,
+  rebaseDraft,
   validateDraft,
   type EditorDraft,
+  type RebaseKeep,
 } from "./model";
 import { createHistory, record, undo, redo, type History } from "./history";
 import type { EditorPersistence, SaveOutcome } from "./project-persistence";
@@ -45,6 +47,9 @@ export interface EditorStoreState {
   serverAhead: boolean;
   restoredFromStash: boolean;
   selection: { segmentId: string | null; overlayId: string | null };
+  /** Set by an outer save sequence (the studio's Save): user edits, undo and redo wait until it ends. */
+  locked: boolean;
+  setLocked(locked: boolean): void;
   load(): Promise<void>;
   apply(fn: (d: EditorDraft) => EditorDraft, key?: string): void;
   undo(): void;
@@ -57,6 +62,12 @@ export interface EditorStoreState {
   reloadDiscardingDraft(): Promise<void>;
   /** Resolve a layout conflict: keep the draft's layout, or take the server's (edits kept). */
   resolveLayoutConflict(choice: "keep_mine" | "take_server"): void;
+  /** Move the draft and its undo history onto a newer server revision of the same active extraction. */
+  rebaseOnto(server: EditorState, keep: RebaseKeep): "rebased" | "conflict";
+  /** Flag a revision conflict and stash the current draft so it survives a reload. */
+  markConflict(currentRevision: number): void;
+  /** Drop the draft for good: clear both stashes and restart from the loaded server state. */
+  discardDraft(): void;
   copyDraftText(): string;
   refreshResources(): void;
   onJobEvent(e: Pick<JobEvent, "source_video_id" | "state">): void;
@@ -160,6 +171,8 @@ export function createEditorStore({
       serverAhead: false,
       restoredFromStash: false,
       selection: { segmentId: null, overlayId: null },
+      locked: false,
+      setLocked(locked) { set({ locked }); },
       async load() {
         const n = ++epoch;
         set({ status: "loading", error: null });
@@ -214,7 +227,7 @@ export function createEditorStore({
       },
       apply(fn, key) {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         const next = fn(s.history.present);
         set({
           history: record(s.history, next, { coalesceKey: key, now: now() }),
@@ -224,13 +237,13 @@ export function createEditorStore({
       },
       undo() {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         set({ history: undo(s.history) });
         schedule();
       },
       redo() {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         set({ history: redo(s.history) });
         schedule();
       },
@@ -314,12 +327,49 @@ export function createEditorStore({
       },
       resolveLayoutConflict(choice) {
         const s = get();
-        if (!s.layoutConflict || !s.history || s.saving) return;
+        if (!s.layoutConflict || !s.history || s.saving || s.locked) return;
         set({
           history: rebaseLayout(s.history, s.layoutConflict.server, choice === "take_server"),
           layoutConflict: null,
         });
         schedule();
+      },
+      rebaseOnto(server, keep) {
+        const s = get();
+        if (!s.history || !s.derivedResources) return "conflict";
+        if (server.active_extraction_id !== s.history.present.expected_active_extraction_id) {
+          get().markConflict(server.editor_revision);
+          return "conflict";
+        }
+        const move = (d: EditorDraft) => rebaseDraft(d, server, keep);
+        const h = s.history;
+        set({
+          history: { ...h, past: h.past.map(move), present: move(h.present), future: h.future.map(move) },
+          derivedResources: { ...s.derivedResources, editor: server },
+          serverAhead: false,
+          layoutConflict: null,
+        });
+        schedule();
+        return "rebased";
+      },
+      markConflict(currentRevision) {
+        set({ conflict: { currentRevision } });
+        const d = get().history?.present;
+        if (d) p.stash(d);
+      },
+      discardDraft() {
+        const s = get();
+        if (stashTimer) clearTimeout(stashTimer);
+        p.clearStash();
+        p.clearUnsupportedStash();
+        set({
+          ...(s.derivedResources ? { history: createHistory(draftFromState(s.derivedResources.editor)) } : {}),
+          conflict: null,
+          layoutConflict: null,
+          serverAhead: false,
+          unsupportedStash: null,
+          fieldErrors: {},
+        });
       },
       copyDraftText() {
         return (

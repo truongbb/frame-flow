@@ -9,6 +9,7 @@ import { ThemeSwitch } from "@/components/app/ThemeSwitch";
 import { StatusBadge } from "@/components/app/StatusBadge";
 import { Section } from "@/components/app/Section";
 import { useTheme } from "@/lib/theme";
+import { LocaleProvider } from "@/i18n";
 import { renderWithLocale } from "../support/render-with-locale";
 
 describe("IconButton", () => {
@@ -30,6 +31,37 @@ describe("IconButton", () => {
   it("uses an already-translated string as-is and stays named when disabled", () => {
     renderWithLocale(<IconButton icon={Icons.close} label="Đóng bảng" disabled />);
     expect(screen.getByRole("button", { name: "Đóng bảng" })).toBeDisabled();
+  });
+  it("shows why an opted-in button is disabled, on hover and on keyboard focus", async () => {
+    const { user } = renderWithLocale(<IconButton icon={Icons.save} label="common.save" disabled disabledReason="Draw the subtitle box first" />);
+    const button = screen.getByRole("button", { name: "Save" });
+    expect(button).toBeDisabled();
+    // A disabled button takes no pointer events or focus, so its wrapper is the tooltip trigger.
+    const trigger = button.parentElement!;
+    await user.hover(trigger);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Draw the subtitle box first");
+    await user.unhover(trigger);
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Draw the subtitle box first");
+  });
+  it("keeps the same button and drops the reason when an opted-in button is enabled", async () => {
+    const view = renderWithLocale(<IconButton icon={Icons.save} label="common.save" disabled disabledReason="Draw the subtitle box first" />);
+    const button = screen.getByRole("button", { name: "Save" });
+    view.rerender(<LocaleProvider initialLocale="en"><IconButton icon={Icons.save} label="common.save" disabledReason={null} /></LocaleProvider>);
+    expect(screen.getByRole("button", { name: "Save" })).toBe(button);
+    expect(button).toBeEnabled();
+    expect(button.parentElement).not.toHaveAttribute("tabindex");
+    await view.user.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Save");
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent("Draw the subtitle box first");
+  });
+  it("keeps today's DOM for a plain disabled button: no wrapper and no tab stop", async () => {
+    const { container, user } = renderWithLocale(<IconButton icon={Icons.close} label="Đóng bảng" disabled />);
+    const button = screen.getByRole("button", { name: "Đóng bảng" });
+    expect(button.parentElement).toBe(container);
+    await user.tab();
+    expect(document.body).toHaveFocus();
   });
   it("renders in Vietnamese when the locale is vi", () => {
     renderWithLocale(<IconButton icon={Icons.more} label="common.more" />, { locale: "vi" });

@@ -1,5 +1,6 @@
 import { isValidNormRect, type NormRect } from "@/lib/geometry";
 import type { ExtractionConfig, ExtractionMode, ModelState } from "@/lib/api/types";
+import type { MessageKey } from "@/i18n";
 
 export interface ExtractionFormValue {
   mode: ExtractionMode; region: NormRect | null; sample_fps: number;
@@ -20,20 +21,21 @@ export function withDefaultModels(v: ExtractionFormValue, models: ModelState[]):
     asr_model_id: v.asr_model_id ?? (needsAsr(v.mode) ? def("asr") : null),
   };
 }
-/** Keys match M3 field_errors without "body.". */
-export function validateExtractionForm(v: ExtractionFormValue, models: ModelState[]): Record<string, string[]> {
-  const e: Record<string, string[]> = {};
+/** Keys match M3 field_errors without "body."; values are message keys that callers translate. */
+export function validateExtractionForm(v: ExtractionFormValue, models: ModelState[]): Record<string, MessageKey[]> {
+  const e: Record<string, MessageKey[]> = {};
   if (needsOcr(v.mode)) {
-    if (!v.region) e.region = ["Draw the subtitle region"];
-    else if (!isValidNormRect(v.region)) e.region = ["The subtitle region must lie inside the frame"];
+    if (!v.region) e.region = ["studio.errors.regionRequired"];
+    else if (!isValidNormRect(v.region)) e.region = ["studio.errors.regionOutside"];
   }
-  if (!(v.sample_fps >= 0.5 && v.sample_fps <= 5)) e.sample_fps = ["Sample FPS must be between 0.5 and 5.0"];
-  if (!Number.isInteger(v.ocr_merge_gap_ms) || v.ocr_merge_gap_ms < 0 || v.ocr_merge_gap_ms > 10_000) e.ocr_merge_gap_ms = ["Enter a whole number from 0 to 10000"];
+  if (!(v.sample_fps >= 0.5 && v.sample_fps <= 5)) e.sample_fps = ["studio.errors.sampleFps"];
+  if (!Number.isInteger(v.ocr_merge_gap_ms) || v.ocr_merge_gap_ms < 0 || v.ocr_merge_gap_ms > 10_000) e.ocr_merge_gap_ms = ["studio.errors.mergeGap"];
   const check = (area: "ocr" | "asr", id: string | null, key: "ocr_model_id" | "asr_model_id") => {
-    if (!id) { e[key] = [`Choose an ${area.toUpperCase()} model`]; return; }
+    const choose: MessageKey = area === "ocr" ? "studio.errors.chooseModelOcr" : "studio.errors.chooseModelAsr";
+    if (!id) { e[key] = [choose]; return; }
     const m = models.find((x) => x.model_id === id);
-    if (!m || m.area !== area) e[key] = [`Choose an ${area.toUpperCase()} model`];
-    else if (m.status !== "installed") e[key] = ["Install the model in Settings first"];
+    if (!m || m.area !== area) e[key] = [choose];
+    else if (m.status !== "installed") e[key] = ["studio.errors.installModel"];
   };
   if (needsOcr(v.mode)) check("ocr", v.ocr_model_id, "ocr_model_id");
   if (needsAsr(v.mode)) check("asr", v.asr_model_id, "asr_model_id");

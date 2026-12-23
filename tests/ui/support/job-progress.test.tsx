@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import { JobProgress } from "@/lib/ui/JobProgress";
+import { setActiveLocale } from "@/i18n";
 
 afterEach(() => vi.useRealTimers());
 
@@ -45,4 +46,13 @@ it("keeps measured translation progress unchanged while only the elapsed clock a
   expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "Waiting for progress");
   expect(screen.queryByText(/33%/)).toBeNull();
+});
+
+it("shows the waiting and elapsed text in Vietnamese", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-16T08:05:10Z"));
+  setActiveLocale("vi");
+  render(<JobProgress label="Voice queued" progress={null} startedAt="2026-12-16T08:00:00Z" />);
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "Đang chờ tiến độ");
+  expect(screen.getByLabelText("Thời gian đã chạy")).toHaveTextContent("Đã chạy 05:10");
 });

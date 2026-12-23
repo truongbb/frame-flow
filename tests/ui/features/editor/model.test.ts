@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   DraftError,
+  completeRenderSpec,
   createSegment,
   deleteSegment,
   draftFromState,
@@ -10,6 +11,7 @@ import {
   migrateDraft,
   patchSegment,
   proposeSplitText,
+  rebaseDraft,
   remapId,
   removeMask,
   serializeDraft,
@@ -21,6 +23,7 @@ import {
   updateTransform,
   upsertMask,
   validateDraft,
+  withServerReference,
 } from "@/features/editor/model";
 import { fixtureEditorState } from "./fixtures";
 
@@ -327,4 +330,33 @@ it.each([
   );
   corrupt(d);
   expect(migrateDraft(d)).toBeNull();
+});
+
+const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };
+it("rebaseDraft keeps segment commands and the owned spec, and takes the server revision", () => {
+  const server0 = fixtureEditorState();
+  let d = patchSegment(draftFromState(server0), "a", { translated_text: "mới" });
+  d = { ...d, render_spec: { ...d.render_spec, subtitle_box: BOX } };
+  const server1 = { ...server0, editor_revision: 5, render_spec: { ...server0.render_spec, subtitle_box: BOX } };
+  const r = rebaseDraft(d, server1, { spec: true, localization: true });
+  expect(r.expected_editor_revision).toBe(5);
+  expect(r.commands).toEqual(d.commands);
+  expect(isDirty(r)).toBe(true);
+  expect(toSaveRequest(r).render_spec.subtitle_box).toEqual(BOX);
+});
+it("rebaseDraft takes the server spec and localization when the draft does not own them", () => {
+  const server0 = fixtureEditorState();
+  const d = updateAudio(draftFromState(server0), { voice_volume: 0.3 });
+  const r = rebaseDraft(d, { ...server0, editor_revision: 5 }, { spec: false, localization: false });
+  expect(r.render_spec.audio).toEqual(completeRenderSpec(server0.render_spec).audio);
+  expect(isDirty(r)).toBe(false);
+});
+it("withServerReference replaces only the reference fields", () => {
+  const base = fixtureEditorState().localization_settings!;
+  const draft = { ...base, voice: { ...base.voice, provider: "f5", reference_artifact_id: null, reference_text: null } };
+  const server = { ...base, voice: { ...base.voice, provider: "vizip", reference_asset_id: "as1", reference_artifact_id: "ar1", reference_sha256: "h", reference_text: "xin chào" } };
+  const r = withServerReference(draft, server)!;
+  expect(r.voice.provider).toBe("f5");
+  expect([r.voice.reference_asset_id, r.voice.reference_artifact_id, r.voice.reference_sha256, r.voice.reference_text]).toEqual(["as1", "ar1", "h", "xin chào"]);
+  expect(withServerReference(null, server)).toBeNull();
 });

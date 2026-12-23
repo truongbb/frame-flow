@@ -385,6 +385,7 @@ export function EditorPage({
           api={api}
           projectId={projectId}
           sourceId={sourceId}
+          disabled={locked}
           onModeChange={setMode}
         />
       )}{" "}

@@ -15,27 +15,41 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
   shortcut?: string;
   /** Extra detail shown under the label in the tooltip (e.g. an issue list); already translated. The accessible name stays `label`. */
   tooltip?: ReactNode;
+  /**
+   * Opt-in: why the button is disabled (e.g. what blocks Save), shown in its tooltip while it is disabled. A disabled
+   * button gets no pointer events or focus, so with this prop the tooltip hangs on a wrapper that is always rendered
+   * (the button never remounts) and is focusable only while the button is disabled. Pass a stable value, `null` when
+   * there is no reason: switching between `undefined` and a value changes the DOM.
+   */
+  disabledReason?: ReactNode;
 };
 
 /** An icon-only button that always carries an accessible name and a tooltip with the same text. */
-export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, ...props }: IconButtonProps) {
+export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, disabledReason, ...props }: IconButtonProps) {
   const t = useT();
   const name = hasMessage(label) ? t(label) : label;
+  const button = (
+    <Button
+      data-slot="icon-button"
+      type="button"
+      variant={variant}
+      size={size === "sm" ? "icon-sm" : "icon"}
+      aria-label={name}
+      aria-pressed={pressed}
+      aria-keyshortcuts={shortcut}
+      {...props}
+    >
+      <Icon aria-hidden="true" />
+    </Button>
+  );
+  const reason = props.disabled && disabledReason != null ? disabledReason : null;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          data-slot="icon-button"
-          type="button"
-          variant={variant}
-          size={size === "sm" ? "icon-sm" : "icon"}
-          aria-label={name}
-          aria-pressed={pressed}
-          aria-keyshortcuts={shortcut}
-          {...props}
-        >
-          <Icon aria-hidden="true" />
-        </Button>
+        {disabledReason === undefined ? button : (
+          <span data-slot="icon-button-trigger" tabIndex={props.disabled ? 0 : undefined}
+            className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/40">{button}</span>
+        )}
       </TooltipTrigger>
       <TooltipContent>
         <span className="inline-flex items-center gap-2">
@@ -43,6 +57,7 @@ export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", 
           {shortcut ? <kbd className="font-sans text-xs opacity-70">{shortcut}</kbd> : null}
         </span>
         {tooltip ? <div className="mt-1 text-xs">{tooltip}</div> : null}
+        {reason ? <div className="mt-1 text-xs">{reason}</div> : null}
       </TooltipContent>
     </Tooltip>
   );

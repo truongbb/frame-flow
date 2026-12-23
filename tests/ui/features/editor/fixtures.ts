@@ -121,3 +121,26 @@ export function fixtureEditorState(
     ...overrides,
   };
 }
+
+/** A preview the studio can play: source playback plus a 1920×1080 identity geometry. */
+export function fixturePlayablePreview(
+  state = fixtureEditorState(),
+): PreviewManifest {
+  return fixturePreview(state, {
+    playback: { artifact_id: "playback", kind: "source", sha256: "a" },
+    geometry: {
+      source_width: 1920,
+      source_height: 1080,
+      crop_x: 0,
+      crop_y: 0,
+      crop_width: 1920,
+      crop_height: 1080,
+      output_width: 1920,
+      output_height: 1080,
+      content_x: 0,
+      content_y: 0,
+      content_width: 1920,
+      content_height: 1080,
+    },
+  });
+}

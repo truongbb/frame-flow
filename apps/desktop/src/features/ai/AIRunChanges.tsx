@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
 import { formatDurationMs, formatUtc } from "@/lib/format";
@@ -6,49 +6,67 @@ import { ConfirmDialog } from "@/lib/ui/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
+import { translate, useT, type MessageKey } from "@/i18n";
+import { Button } from "@/components/ui/button";
 import {
   listAIContentChanges, revertAIContentChange, type AIContentChange, type AIContentRow,
 } from "./ai-api";
+
+type FieldId = "source" | "translated" | "spoken" | "timing" | "voice" | "review" | "translation";
+const FIELDS: FieldId[] = ["source", "translated", "spoken", "timing", "voice", "review", "translation"];
+const ROW_LABEL: Record<"subtitle" | "utterance", Record<"edited" | "added" | "removed", MessageKey>> = {
+  subtitle: { edited: "studio.ai.changes.rows.subtitleEdited", added: "studio.ai.changes.rows.subtitleAdded", removed: "studio.ai.changes.rows.subtitleRemoved" },
+  utterance: { edited: "studio.ai.changes.rows.utteranceEdited", added: "studio.ai.changes.rows.utteranceAdded", removed: "studio.ai.changes.rows.utteranceRemoved" },
+};
 
 function timestamp(ms: number) {
   return `${formatDurationMs(ms)}.${String(ms % 1000).padStart(3, "0")}`;
 }
 
-function displayFields(row: AIContentRow | undefined): Record<string, string> {
+/** A row's compared values. Engine statuses are shown as received (underscores as spaces). */
+function displayFields(row: AIContentRow | undefined): Partial<Record<FieldId, string>> {
   if (!row) return {};
   return {
-    "Source text": row.source_text ?? "",
-    "Translated text": row.translated_text ?? "",
-    "Spoken text": row.spoken_text ?? "",
-    Timing: `${timestamp(row.start_ms)} – ${timestamp(row.end_ms)}`,
-    "Voice enabled": row.voice_enabled ? "Yes" : "No",
-    Review: row.review_status?.replaceAll("_", " ") ?? "",
-    Translation: row.translation_status?.replaceAll("_", " ") ?? "",
+    source: row.source_text ?? "",
+    translated: row.translated_text ?? "",
+    spoken: row.spoken_text ?? "",
+    timing: `${timestamp(row.start_ms)} – ${timestamp(row.end_ms)}`,
+    voice: translate(row.voice_enabled ? "studio.ai.changes.yes" : "studio.ai.changes.no"),
+    review: row.review_status?.replaceAll("_", " ") ?? "",
+    translation: row.translation_status?.replaceAll("_", " ") ?? "",
   };
 }
 
 function ContentDiff({ change }: { change: AIContentChange }) {
+  const t = useT();
   const before = new Map(change.before.map((row) => [row.id, row]));
   const after = new Map(change.after.map((row) => [row.id, row]));
   const ids = new Set([...before.keys(), ...after.keys()]);
+  const unit = change.kind === "segments" ? "subtitle" : "utterance";
   const diffs = [...ids].flatMap((id) => {
     const oldRow = before.get(id);
     const newRow = after.get(id);
     const previous = displayFields(oldRow);
     const next = displayFields(newRow);
-    const fields = [...new Set([...Object.keys(previous), ...Object.keys(next)])]
-      .filter((field) => (previous[field] ?? "") !== (next[field] ?? ""));
-    return fields.length ? [{ id, previous, next, fields, label: oldRow && newRow ? "Edited" : newRow ? "Added" : "Removed" }] : [];
+    const fields = FIELDS.filter((field) => (field in previous || field in next) && (previous[field] ?? "") !== (next[field] ?? ""));
+    const kind = oldRow && newRow ? "edited" : newRow ? "added" : "removed";
+    return fields.length ? [{ id, previous, next, fields, label: ROW_LABEL[unit][kind] }] : [];
   });
 
-  if (!diffs.length) return <p className="muted">No text, timing, voice or status differences.</p>;
-  return <ul className="ai-content-diffs">
-    {diffs.map(({ id, previous, next, fields, label }) => <li key={id}>
-      <p className="muted" title={id}>{label} {change.kind === "segments" ? "subtitle" : "utterance"}</p>
-      <table className="ai-content-diff">
-        <thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-        <tbody>{fields.map((field) => <tr key={field}>
-          <th scope="row">{field}</th><td>{previous[field] || "—"}</td><td>{next[field] || "—"}</td>
+  if (!diffs.length) return <p className="m-0 text-sm text-muted">{t("studio.ai.changes.noDiff")}</p>;
+  return <ul className="m-0 flex list-none flex-col gap-3 p-0">
+    {diffs.map(({ id, previous, next, fields, label }) => <li key={id} className="flex flex-col gap-1">
+      <p className="m-0 text-sm text-muted" title={id}>{t(label)}</p>
+      <table className="w-full table-fixed border-collapse text-sm">
+        <thead><tr className="text-left text-muted">
+          <th scope="col" className="border-b border-border p-1 font-medium">{t("studio.ai.changes.field")}</th>
+          <th scope="col" className="border-b border-border p-1 font-medium">{t("studio.ai.changes.before")}</th>
+          <th scope="col" className="border-b border-border p-1 font-medium">{t("studio.ai.changes.after")}</th>
+        </tr></thead>
+        <tbody>{fields.map((field) => <tr key={field} className="align-top">
+          <th scope="row" className="border-b border-border p-1 text-left font-medium text-muted-strong">{t(`studio.ai.changes.fields.${field}`)}</th>
+          <td className="border-b border-border p-1 break-words">{previous[field] || "—"}</td>
+          <td className="border-b border-border p-1 break-words">{next[field] || "—"}</td>
         </tr>)}</tbody>
       </table>
     </li>)}
@@ -61,17 +79,20 @@ function ChangeCard({ change, canRevert, reverted, onConfirm }: {
   reverted: boolean;
   onConfirm(): void;
 }) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const kind = change.kind === "segments" ? "Subtitles" : "Speech plan";
-  return <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary>{kind} · {change.reverts_command_id ? "Reverted by user" : formatUtc(change.created_at)}</summary>
-    {expanded && <div className="ai-change-card">
-      {change.reason && <p>{change.reason}</p>}
-      {change.evidence_ids.length > 0 && <p className="muted">Evidence · {change.evidence_ids.join(", ")}</p>}
+  const kind = t(change.kind === "segments" ? "studio.ai.changes.kindSubtitles" : "studio.ai.changes.kindSpeech");
+  return <details className="rounded-md border border-border" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary className="cursor-pointer px-2.5 py-1.5 text-sm font-medium text-text">
+      {kind} · {change.reverts_command_id ? t("studio.ai.changes.revertedByUser") : formatUtc(change.created_at)}
+    </summary>
+    {expanded && <div className="flex flex-col gap-2 border-t border-border p-2.5 text-sm text-text-body">
+      {change.reason && <p className="m-0">{change.reason}</p>}
+      {change.evidence_ids.length > 0 && <p className="m-0 text-muted">{t("studio.ai.changes.evidence", { ids: change.evidence_ids.join(", ") })}</p>}
       <ContentDiff change={change} />
-      {reverted && <span className="muted">This change was reverted.</span>}
+      {reverted && <span className="text-muted">{t("studio.ai.changes.reverted")}</span>}
       {canRevert && !reverted && change.actor === "ai" && (change.before.length > 0 || change.after.length > 0) &&
-        <button type="button" className="button secondary small" onClick={onConfirm}>Revert change</button>}
+        <Button type="button" variant="outline" size="sm" className="self-start" onClick={onConfirm}>{t("studio.ai.changes.revert")}</Button>}
     </div>}
   </details>;
 }
@@ -89,6 +110,8 @@ export function AIRunChanges({
   onBusy(busy: boolean): void;
   onSourceChange(): void;
 }) {
+  const t = useT();
+  const headingId = useId();
   const history = useResource(() => listAIContentChanges(api, projectId, runId), [api, projectId, runId, changeCount, runState]);
   const [confirmation, setConfirmation] = useState<AIContentChange | null>(null);
   const [pending, setPending] = useState(false);
@@ -105,7 +128,7 @@ export function AIRunChanges({
       await revertAIContentChange(api, projectId, runId, confirmation.command_id, editorRevision);
       onSourceChange();
       await history.reload();
-      notify("AI change reverted.");
+      notify(translate("studio.ai.changes.revertedToast"));
     } catch (e) {
       setError(toApiError(e));
     } finally {
@@ -115,16 +138,16 @@ export function AIRunChanges({
     }
   }
 
-  return <section className="ai-content-history">
-    <h3>Content changes</h3>
+  return <section className="flex flex-col gap-2" aria-labelledby={headingId}>
+    <h3 id={headingId} className="m-0 text-base font-semibold text-text-strong">{t("studio.ai.changes.title")}</h3>
     <ErrorBanner error={history.error} onRetry={() => void history.reload()} />
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
-    {history.loading && !history.data && <p role="status">Loading content changes…</p>}
-    {history.data && changes.length === 0 && <p className="muted">No saved subtitle or speech changes.</p>}
+    {history.loading && !history.data && <p role="status" className="m-0 text-sm text-muted">{t("studio.ai.changes.loading")}</p>}
+    {history.data && changes.length === 0 && <p className="m-0 text-sm text-muted">{t("studio.ai.changes.empty")}</p>}
     {changes.map((change) => <ChangeCard key={change.command_id} change={change} reverted={reverted.has(change.command_id)}
       canRevert={canRevert && !history.loading && !history.error} onConfirm={() => setConfirmation(change)} />)}
-    {confirmation && (canRevert || pending) && <ConfirmDialog title="Revert AI change" confirmLabel="Revert change" pending={pending}
-      message="Restore the content from before this change? The engine checks that the affected content still matches the saved AI change."
+    {confirmation && (canRevert || pending) && <ConfirmDialog title={t("studio.ai.changes.revertTitle")} confirmLabel={t("studio.ai.changes.revert")}
+      cancelLabel={t("common.cancel")} pending={pending} message={t("studio.ai.changes.revertMessage")}
       onCancel={() => setConfirmation(null)} onConfirm={() => void revert()} />}
   </section>;
 }
