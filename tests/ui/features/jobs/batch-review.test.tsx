@@ -120,6 +120,19 @@ describe("batch review", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retry start" })).toBeNull());
     expect(api.calls.filter((c) => c.path === "/batches/b1").length).toBeGreaterThan(fetchesBefore);
   });
+  it("shows an import rejection's translated reason with the engine's specific cause as detail", async () => {
+    const api = baseApi().on("POST", "/batches/b1/start", { batch_id: "b1", batch_revision: 2, status: "running", started: [], skipped: [] })
+      .on("POST", "/projects/p1/batches", { batch: fx.batchView().batch, items: [fx.intakeItem({ index: 0 }),
+        fx.intakeItem({ index: 1, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "douyin sources are disabled" })] })
+      .on("GET", "/presets", []);
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await user.type(await screen.findByLabelText("Paste links"), "https://www.bilibili.com/video/BV1x\nhttps://www.douyin.com/video/7300000000000000000");
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    const results = await screen.findByRole("region", { name: "Import results" });
+    expect(within(results).getByText("Row 2: That link or file is not a valid video source.")).toBeVisible();
+    expect(within(results).getByText("douyin sources are disabled")).toBeVisible();
+  });
   it.each([
     { name: "one result", response: started("s1"), notice: "Started 1 video." },
     { name: "two results", response: started("s1", "s2"), notice: "Started 2 videos." },

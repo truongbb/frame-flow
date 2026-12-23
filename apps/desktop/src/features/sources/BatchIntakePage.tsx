@@ -23,7 +23,7 @@ import { listPresets } from "@/features/presets/api";
 import { startBatch } from "@/features/jobs/api";
 import { createBatch } from "./api";
 import { toEnvelope, type BatchRouteState } from "./batch-route-state";
-import { intakeOutcomeLabel, parseUrlLines, validateRows, type IntakeRow } from "./intake-rows";
+import { intakeOutcomeDetail, intakeOutcomeLabel, parseUrlLines, validateRows, type IntakeRow } from "./intake-rows";
 
 let nextRow = 0;
 const rowOf = (kind: IntakeRow["kind"], value: string): IntakeRow => ({ id: `row-${++nextRow}`, kind, value, error: null });
@@ -42,13 +42,19 @@ export function BatchIntakePage() {
   const [batchName, setBatchName] = useState("");
   const [paste, setPaste] = useState("");
   const [rows, setRows] = useState<IntakeRow[]>([]);
-  const [serverRowErrors, setServerRowErrors] = useState<Record<string, string>>({});
+  // Per row: the engine's intake item (translated at render) or a field-error text.
+  const [serverRowErrors, setServerRowErrors] = useState<Record<string, IntakeItem | string>>({});
   const [preset, setPreset] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<ApiError | null>(null);
   // Recomputed every render (cheap): validateRows translates through the active locale, so a locale switch re-translates the row messages.
-  const validated = validateRows(rows).map((r) => ({ ...r, error: r.error ?? serverRowErrors[r.id] ?? null }));
+  const validated = validateRows(rows).map((r) => {
+    const server = serverRowErrors[r.id];
+    const serverText = server === undefined ? null : typeof server === "string" ? server : intakeOutcomeLabel(server);
+    const detail = !r.error && server !== undefined && typeof server !== "string" ? intakeOutcomeDetail(server) : null;
+    return { ...r, error: r.error ?? serverText, detail };
+  });
   const blocked = validated.length === 0 || validated.some((r) => r.error);
 
   const addRows = (next: IntakeRow[]) => { setRows((rs) => [...rs, ...next]); setServerRowErrors({}); };
@@ -65,12 +71,13 @@ export function BatchIntakePage() {
     } catch (e) {
       const err = toApiError(e);
       const items = Array.isArray(err.details?.items) ? (err.details!.items as IntakeItem[]) : null;
-      const byRow: Record<string, string> = {};
-      if (items) for (const item of items) { const row = sent[item.index]; if (row) byRow[row.id] = intakeOutcomeLabel(item); }
+      const byRow: Record<string, IntakeItem | string> = {};
+      if (items) for (const item of items) { const row = sent[item.index]; if (row) byRow[row.id] = item; }
+      // The engine repeats each rejected item's English message as a body.inputs.N field error; the item wins.
       for (const [key, messages] of Object.entries(err.fieldErrors)) {
         const m = /^body\.inputs\.(\d+)/.exec(key);
         const row = m ? sent[Number(m[1])] : undefined;
-        if (row) byRow[row.id] = messages.join(" ");
+        if (row && !(row.id in byRow)) byRow[row.id] = messages.join(" ");
       }
       setServerRowErrors(byRow);
       if (Object.keys(byRow).length === 0) setError(err);
@@ -113,7 +120,8 @@ export function BatchIntakePage() {
             <td className="truncate px-3 py-2 text-text" title={r.value}>{r.value}</td>
             <td className="px-3 py-2 text-sm">
               {r.error
-                ? <span className="inline-flex items-start gap-1.5 text-danger"><Icons.error aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span>{r.error}</span></span>
+                ? <span className="inline-flex items-start gap-1.5 text-danger"><Icons.error aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="flex min-w-0 flex-col"><span>{r.error}</span>{r.detail && <span className="text-xs break-words text-muted">{r.detail}</span>}</span></span>
                 : <span className="inline-flex items-center gap-1.5 text-ok"><Icons.success aria-hidden="true" className="size-3.5 shrink-0" /><span>{t("batch.intake.ready")}</span></span>}
             </td>
             <td className="px-3 py-1 text-right">

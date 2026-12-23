@@ -14,7 +14,7 @@ import { toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { fromEnvelope, type BatchRouteState } from "@/features/sources/batch-route-state";
-import { intakeOutcomeLabel } from "@/features/sources/intake-rows";
+import { intakeOutcomeDetail, intakeOutcomeLabel } from "@/features/sources/intake-rows";
 import { startReady } from "@/features/sources/api";
 import { renderReady, startBatch } from "./api";
 import { attentionLabel } from "./states";
@@ -160,7 +160,13 @@ function BatchReviewContent() {
     {status === "error" && engine.error && <ErrorBanner error={"status" in engine.error ? engine.error : toApiError(new Error(engine.error.message))} />}
     {(importIssues.length > 0 || skipped.length > 0) && <Section icon={Icons.info} title={t("batch.review.importResults")}>
       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-base">
-        {importIssues.map((i) => <li key={`i${i.index}`}>{t("batch.review.importRow", { row: i.index + 1, outcome: intakeOutcomeLabel(i) })}</li>)}
+        {importIssues.map((i) => {
+          const detail = intakeOutcomeDetail(i);
+          return <li key={`i${i.index}`} className="flex flex-col">
+            <span>{t("batch.review.importRow", { row: i.index + 1, outcome: intakeOutcomeLabel(i) })}</span>
+            {detail && <span className="text-xs break-words text-muted">{detail}</span>}
+          </li>;
+        })}
         {skipped.map((s) => <li key={`s${s.source_id}`}>{t("batch.review.notStarted", { id: s.source_id, reason: skippedReason(t, s.reason) })}</li>)}
       </ul>
     </Section>}

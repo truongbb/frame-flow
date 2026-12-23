@@ -54,3 +54,13 @@ export function intakeOutcomeLabel(item: IntakeItem): string {
   if (item.error_code && hasMessage(key)) return translate(key);
   return item.message || item.error_code || translate("batch.intake.outcomeRejected");
 }
+/**
+ * The engine's own reason for a rejected item when the label is the translated errors.<CODE> headline and the
+ * engine text says more (e.g. "douyin sources are disabled"), like ErrorBanner's engine detail; otherwise null.
+ */
+export function intakeOutcomeDetail(item: IntakeItem): string | null {
+  if (item.outcome !== "rejected" || !item.error_code || !item.message) return null;
+  const key = `errors.${item.error_code}`;
+  if (!hasMessage(key)) return null;
+  return item.message !== translate(key) && item.message !== item.error_code ? item.message : null;
+}

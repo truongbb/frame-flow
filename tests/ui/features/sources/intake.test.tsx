@@ -70,27 +70,27 @@ describe("batch intake", () => {
     const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", details: { items: [
       fx.intakeItem({ index: 0, outcome: "duplicate", source_id: null, existing_source_id: "s9" }),
       fx.intakeItem({ index: 1, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "Not a video link" }),
-    ] } });
+    ] }, field_errors: { "body.inputs.1": ["Not a video link"] } });
     const { user, location } = renderApp({ route: "/projects/p1/batches/new", api });
     await user.type(await screen.findByLabelText("Paste links"), `${URL1}\nhttps://www.douyin.com/user/x`);
     await user.click(screen.getByRole("button", { name: "Add links" }));
     await user.click(screen.getByRole("button", { name: "Download all" }));
     expect(await within(row(1)).findByText("Already in this project")).toBeVisible();
-    expect(row(2)).toHaveTextContent("That link or file is not a valid video source.");
+    expect(within(row(2)).getByText("That link or file is not a valid video source.")).toBeVisible();
     expect(api.calls.some((c) => c.path.endsWith("/start"))).toBe(false);
     expect(location()).toBe("/projects/p1/batches/new");
   });
-  it("shows a rejected row's reason in Vietnamese from its error code", async () => {
+  it("shows a rejected row's translated reason with the engine's specific cause under it, in Vietnamese", async () => {
     const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", details: { items: [
-      fx.intakeItem({ index: 0, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "Not a video link" }),
-    ] } });
+      fx.intakeItem({ index: 0, outcome: "rejected", source_id: null, error_code: "SOURCE_REFERENCE_INVALID", message: "bilibili sources are disabled" }),
+    ] }, field_errors: { "body.inputs.0": ["bilibili sources are disabled"] } });
     const { user } = renderApp({ route: "/projects/p1/batches/new", api, locale: "vi" });
     await user.type(await screen.findByLabelText(translateIn("vi", "batch.intake.paste")), URL1);
     await user.click(screen.getByRole("button", { name: translateIn("vi", "batch.intake.addLinks") }));
     await user.click(screen.getByRole("button", { name: translateIn("vi", "batch.intake.downloadAll") }));
     const rejected = screen.getByRole("row", { name: translateIn("vi", "batch.intake.rowLabel", { n: 1 }) });
     expect(await within(rejected).findByText(translateIn("vi", "errors.SOURCE_REFERENCE_INVALID"))).toBeVisible();
-    expect(rejected).not.toHaveTextContent("Not a video link");
+    expect(within(rejected).getByText("bilibili sources are disabled")).toBeVisible();
   });
   it("marks the row named by a body.inputs field error", async () => {
     const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", field_errors: { "body.inputs.1.value": ["Too long"] } });
