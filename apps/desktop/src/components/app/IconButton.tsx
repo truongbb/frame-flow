@@ -21,21 +21,28 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
 export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, ...props }: IconButtonProps) {
   const t = useT();
   const name = hasMessage(label) ? t(label) : label;
+  const button = (
+    <Button
+      data-slot="icon-button"
+      type="button"
+      variant={variant}
+      size={size === "sm" ? "icon-sm" : "icon"}
+      aria-label={name}
+      aria-pressed={pressed}
+      aria-keyshortcuts={shortcut}
+      {...props}
+    >
+      <Icon aria-hidden="true" />
+    </Button>
+  );
+  // The tooltip hangs on a wrapper: a disabled button gets no pointer events or focus, so the wrapper is what opens
+  // its tooltip (e.g. why Save is disabled), and it becomes focusable only then. It is always rendered, so the button
+  // keeps its identity (and focus) when it toggles. The accessible name stays on the button.
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          data-slot="icon-button"
-          type="button"
-          variant={variant}
-          size={size === "sm" ? "icon-sm" : "icon"}
-          aria-label={name}
-          aria-pressed={pressed}
-          aria-keyshortcuts={shortcut}
-          {...props}
-        >
-          <Icon aria-hidden="true" />
-        </Button>
+        <span data-slot="icon-button-trigger" tabIndex={props.disabled ? 0 : undefined}
+          className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/40">{button}</span>
       </TooltipTrigger>
       <TooltipContent>
         <span className="inline-flex items-center gap-2">

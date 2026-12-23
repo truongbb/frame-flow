@@ -31,6 +31,19 @@ describe("IconButton", () => {
     renderWithLocale(<IconButton icon={Icons.close} label="Đóng bảng" disabled />);
     expect(screen.getByRole("button", { name: "Đóng bảng" })).toBeDisabled();
   });
+  it("still shows the tooltip of a disabled button on hover and keyboard focus", async () => {
+    const { user } = renderWithLocale(<IconButton icon={Icons.save} label="common.save" disabled tooltip="Draw the subtitle box first" />);
+    const button = screen.getByRole("button", { name: "Save" });
+    expect(button).toBeDisabled();
+    // A disabled button takes no pointer events or focus, so its wrapper is the tooltip trigger.
+    const trigger = button.parentElement!;
+    await user.hover(trigger);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Draw the subtitle box first");
+    await user.unhover(trigger);
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Save");
+  });
   it("renders in Vietnamese when the locale is vi", () => {
     renderWithLocale(<IconButton icon={Icons.more} label="common.more" />, { locale: "vi" });
     expect(screen.getByRole("button")).not.toHaveAccessibleName("More");

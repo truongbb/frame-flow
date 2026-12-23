@@ -32,7 +32,8 @@ export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "edi
       }
       if (locked) return;
       const s = studio.getState();
-      const busy = s.saving || editor.getState().saving;
+      // Like the top bar: no edits while a save or a run action (start, mode, engine) is in progress.
+      const busy = s.saving || s.busy || editor.getState().saving;
       if (mod && key === "s") {
         e.preventDefault();
         if (selectCanSave(s, editor.getState()) && !s.busy) void s.saveAll();

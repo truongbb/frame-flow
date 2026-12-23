@@ -21,10 +21,11 @@ export function Rail() {
   return (
     <div className="flex shrink-0 flex-col border-r border-border bg-surface p-1">
       <Toolbar label={t("studio.rail.label")} orientation="vertical">
-        {STUDIO_PANELS.map((p, i) => (
-          <IconButton key={p} icon={RAIL[p].icon} label={RAIL[p].label} pressed={panel === p} shortcut={String(i + 1)}
-            className={p === "logs" ? "mt-auto" : undefined} onClick={() => setPanel(p)} />
-        ))}
+        {STUDIO_PANELS.map((p, i) => {
+          const button = <IconButton key={p} icon={RAIL[p].icon} label={RAIL[p].label} pressed={panel === p} shortcut={String(i + 1)}
+            onClick={() => setPanel(p)} />;
+          return p === "logs" ? <div key={p} className="mt-auto">{button}</div> : button;
+        })}
       </Toolbar>
     </div>
   );

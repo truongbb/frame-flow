@@ -39,9 +39,11 @@ export function Studio({ api, projectId, sourceId, events }: { api: ApiLike; pro
     }
     const off = events.subscribe((e) => {
       editor.getState().onJobEvent(e);
-      // Any job event for this video can change it: a run ended (VideoSetupPage.tsx:473-478) or an AI run just took
-      // the video over (EditorPage.tsx:104-111).
-      if (e.source_video_id === sourceId) void studio.getState().reloadDetail();
+      // A state change of a job for this video can change the video: a run ended (VideoSetupPage.tsx:473-478) or an AI
+      // run just took it over (EditorPage.tsx:104-111). Progress ticks don't. Before the first load is done, load()
+      // reads the fresh source itself; a reload then would supersede it and leave the studio loading for good.
+      if (e.source_video_id === sourceId && e.event_type === "state_changed" && studio.getState().status === "ready")
+        void studio.getState().reloadDetail();
     });
     return () => {
       off();
@@ -139,7 +141,8 @@ function StudioLayout({ locked }: { locked: boolean }) {
 function PanelContent({ panel }: { panel: StudioPanel }) {
   const { api, projectId, sourceId, editor, player } = useStudioContext();
   const segmentId = useEditorState((e) => e.selection.segmentId);
-  const currentMs = useStudio((s) => s.ui.currentMs);
+  // Only the subtitle inspector follows the playhead; other panels must not re-render on every tick.
+  const currentMs = useStudio((s) => (panel === "subtitles" ? s.ui.currentMs : 0));
   if (panel !== "subtitles") return null;
   return <SubtitleInspector key={segmentId} store={editor} api={api} projectId={projectId} sourceId={sourceId} player={player} currentMs={currentMs} />;
 }

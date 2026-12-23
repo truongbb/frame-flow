@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { paths } from "@/app/paths";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
@@ -64,6 +64,16 @@ describe("studio shell", () => {
     expect(redo).toBeEnabled();
     await user.click(redo);
     expect(screen.getByLabelText("Translated text")).toHaveValue("Đổi");
+  });
+  it("finishes loading when a job event for the video arrives while the video is still loading", async () => {
+    const api = studioApi();
+    const detail = api.defer("GET", "/sources/s1");
+    const { events } = renderStudio({ api, panel: "subtitles" });
+    await waitFor(() => expect(api.calls.some((c) => c.method === "GET" && c.path === "/sources/s1")).toBe(true));
+    await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+    act(() => events.sockets[0].emit({ source_video_id: "s1", event_type: "state_changed", state: "running" }));
+    await act(async () => { detail.resolve(fx.sourceDetail({ source: { id: "s1" }, setup_status: "needs_setup", extraction_config: null })); });
+    expect(await screen.findByRole("button", { name: "Subtitles" })).toHaveAttribute("aria-pressed", "true");
   });
   it("paths.source builds the studio URL", () => {
     expect(paths.source("p 1", "s/1")).toBe("/projects/p%201/sources/s%2F1");
