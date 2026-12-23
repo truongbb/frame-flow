@@ -77,11 +77,10 @@ describe("studio stage", () => {
     expect(screen.getByLabelText("Video preview")).toBe(video);
     expect(video.isConnected).toBe(true);
   });
-  // Enable once Task 7 adds the Regions panel's "Draw subtitle box"; until then the store-driven test below covers it.
-  it.skip("draw mode over a playable preview keeps the video mounted and returns to playback", async () => {
+  it("draw mode over a playable preview keeps the video mounted and returns to playback", async () => {
     const { user } = renderStudio({ api: studioApi({ preview: "playable" }), panel: "regions" });
     const video = await screen.findByLabelText("Video preview");
-    await user.click(screen.getByRole("button", { name: "Draw subtitle box" }));       // Task 7's control; sets ui.draw = "boxes"
+    await user.click(screen.getByRole("button", { name: "Draw subtitle box" }));       // the Regions panel's control; sets ui.draw = "boxes"
     expect(screen.getByTestId("region-surface")).toBeInTheDocument();
     expect(video.isConnected).toBe(true);
     expect(video.closest("[hidden]")).not.toBeNull();

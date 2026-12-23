@@ -18,7 +18,6 @@ export const LEGACY_UNTRANSLATED = [
   "src/features/editor/ApproximationNotice.tsx",
   "src/features/editor/AudioInspector.tsx",
   "src/features/editor/EditorPage.tsx",
-  "src/features/editor/OverlayInspector.tsx",
   "src/features/editor/SubtitleInspector.tsx",
   "src/features/editor/preview/SubtitleLayer.tsx",
   "src/features/jobs/BatchReviewPage.tsx",

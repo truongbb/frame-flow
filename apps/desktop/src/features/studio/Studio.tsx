@@ -19,6 +19,7 @@ import { useStudioShortcuts } from "./use-studio-shortcuts";
 import { Stage } from "./Stage";
 import { StageActions } from "./StageActions";
 import { Timeline } from "./Timeline";
+import { RegionsPanel } from "./panels/RegionsPanel";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -157,6 +158,7 @@ function PanelContent({ panel }: { panel: StudioPanel }) {
   const segmentId = useEditorState((e) => e.selection.segmentId);
   // Only the subtitle inspector follows the playhead; other panels must not re-render on every tick.
   const currentMs = useStudio((s) => (panel === "subtitles" ? s.ui.currentMs : 0));
+  if (panel === "regions") return <RegionsPanel />;
   if (panel !== "subtitles") return null;
   return <SubtitleInspector key={segmentId} store={editor} api={api} projectId={projectId} sourceId={sourceId} player={player} currentMs={currentMs} />;
 }
