@@ -591,7 +591,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
             if (a.code === "SOURCE_HASH_MISMATCH" || a.code === "REVISION_CONFLICT") { result.notice = "studio.subtitles.extraction.changed"; reload = true; }
             else if (a.code === "MODEL_NOT_INSTALLED") result.notice = "studio.errors.installModel";
             else if (a.code === "SOURCE_NOT_READY") result.notice = "studio.subtitles.extraction.waitingDownload";
-            else { result.error = a; if (reload) await fetchDetail(); throw err; }
+            else result.error = a; // the panel shows it; studio.error would show it a second time
           }
           if (reload) await fetchDetail();
         }).then(() => result);
@@ -613,7 +613,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
             }));
           } catch (err) {
             const a = toApiError(err);
-            if (a.code !== "REVISION_CONFLICT") { result.error = a; throw err; }
+            if (a.code !== "REVISION_CONFLICT") { result.error = a; return; } // shown by the panel, as above
             result.notice = "studio.subtitles.pending.changed";
             await fetchDetail();
             return;
