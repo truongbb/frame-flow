@@ -12,7 +12,7 @@ import { LanguageSwitch } from "@/components/app/LanguageSwitch";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { setActiveLocale, translateIn } from "@/i18n";
-import { card, resetStores, settingsApi } from "./settings-support";
+import { alertDialogNode, card, holdClosingAlertDialogs, resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
 const ROUTE = "/settings";
@@ -266,8 +266,24 @@ it("shows provider validation messages in the active language", async () => {
 
 it("reads the workflow mode copy in the active language", () => {
   setActiveLocale("en");
-  expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");
-  setActiveLocale("vi");
-  expect(WORKFLOW_MODES[0].help).toBe("Code chạy OCR → dịch → voice. Bạn tự duyệt.");
-  setActiveLocale("en");
+  try {
+    expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");
+    setActiveLocale("vi");
+    expect(WORKFLOW_MODES[0].help).toBe("Code chạy OCR → dịch → voice. Bạn tự duyệt.");
+  } finally {
+    setActiveLocale("en");
+  }
+});
+
+it("keeps the remove-provider copy while the confirmation closes", async () => {
+  holdClosingAlertDialogs();
+  const { user } = renderApp({ route: ROUTE, api: settingsApi() });
+  const group = await card("tts-test");
+  await user.click(within(group).getByRole("button", { name: "Remove provider" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Provider tts-test" })).toBeNull());
+  const closing = alertDialogNode();
+  expect(closing).toHaveAttribute("data-state", "closed");
+  expect(closing).toHaveTextContent("Remove provider");
+  expect(closing).toHaveTextContent("Remove tts-test? Its stored key is deleted too.");
 });

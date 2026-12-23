@@ -212,7 +212,7 @@ export const vi = {
         number: "Nhập một số",
         nonNegative: "Phải từ 0 trở lên",
       },
-      removeMessage: "Gỡ {id}? Khóa đã lưu của nó cũng bị xóa. Thay đổi có hiệu lực khi bạn lưu cài đặt nhà cung cấp.",
+      removeMessage: "Gỡ {id}? Khóa đã lưu cũng sẽ bị xóa. Thay đổi có hiệu lực khi bạn lưu cài đặt nhà cung cấp.",
     },
     aiConnections: {
       title: "Kết nối AI",
@@ -243,7 +243,7 @@ export const vi = {
       },
       capabilityState: {
         supported: "Hỗ trợ",
-        unavailable: "Không có",
+        unavailable: "Không hỗ trợ",
         unverified: "Chưa xác minh",
       },
       fields: {
@@ -292,7 +292,7 @@ export const vi = {
       voiceEngine: "Engine giọng",
       engineReady: "Sẵn sàng",
       engineMissing: "Chưa cài",
-      openModels: "Mở Models",
+      openModels: "Mở Mô hình",
       enginesFailed: "Không tải được trạng thái engine giọng. Bạn vẫn có thể chọn và lưu.",
       connection: "Kết nối AI",
       chooseConnection: "Chọn một kết nối",
