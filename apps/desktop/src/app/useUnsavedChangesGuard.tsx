@@ -9,6 +9,9 @@ export interface UnsavedChangesGuardOptions {
   discard(): void;
 }
 
+/** Thrown by `save()` when leaving must wait for the user. The dialog stays open (same intent) and shows `message`. */
+export class LeaveBlockedError extends Error { override name = "LeaveBlockedError"; }
+
 /**
  * Guards unsaved drafts against leaving the page (a pathname change; search/hash-only changes such
  * as `?panel=` never block) and against closing the window. Render the returned `dialog`.
@@ -16,7 +19,8 @@ export interface UnsavedChangesGuardOptions {
  * Window close: clean → the close goes through (Tauri's wrapper destroys the window). Dirty → the
  * close is prevented and the dialog asks; "close" choices end with `native.destroyWindow()`, which
  * does not emit another close-requested event, so no re-entry guard is needed.
- * If `save()` rejects, the dialog closes and the user stays (the page shows its own error).
+ * If `save()` rejects, the dialog closes and the user stays (the page shows its own error). If it
+ * rejects with a `LeaveBlockedError`, the dialog stays open and shows that error's message.
  * A close requested while a save is running is held and carried out once that save succeeds.
  * A close requested while the leave dialog is open takes precedence: Save/Discard then close the
  * window instead of navigating.
@@ -31,6 +35,7 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
   // Which wording the dialog last opened with; kept after it closes so the text does not flip during the exit animation.
   const [lastIntent, setLastIntent] = useState<"leave" | "close">("leave");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const savingRef = useRef(false);
   const closeQueuedRef = useRef(false);
   const dirtyRef = useRef(dirty);
@@ -58,6 +63,7 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
   const intent = closeAsked ? "close" : leaving ? "leave" : lastIntent;
 
   const finish = async () => {
+    setError(null);
     if (closeAsked) {
       setCloseAsked(false);
       if (leaving) blocker.reset?.();
@@ -67,19 +73,28 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
     if (leaving) { setLastIntent("leave"); blocker.proceed?.(); }
   };
   const stay = () => {
+    setError(null);
     if (leaving) { setLastIntent("leave"); blocker.reset?.(); }
     setCloseAsked(false);
   };
   const onSaveAndLeave = async () => {
     setSaving(true);
+    setError(null);
     savingRef.current = true;
     closeQueuedRef.current = false;
     try {
       await save();
-    } catch {
+    } catch (e) {
+      const closeQueued = closeQueuedRef.current;
       savingRef.current = false;
       closeQueuedRef.current = false;
       setSaving(false);
+      if (e instanceof LeaveBlockedError) {
+        setError(e.message);
+        // A close requested during the save now needs the user's answer too: ask it in the same dialog.
+        if (closeQueued) { setCloseAsked(true); setLastIntent("close"); }
+        return;
+      }
       stay();
       return;
     }
@@ -99,6 +114,7 @@ export function useUnsavedChangesGuard({ dirty, save, discard }: UnsavedChangesG
       open={open}
       saving={saving}
       intent={intent}
+      error={error}
       onSaveAndLeave={() => { void onSaveAndLeave(); }}
       onDiscard={onDiscard}
       onStay={stay}

@@ -15,6 +15,7 @@ import { StudioCrumbs } from "./StudioCrumbs";
 import { TopBar } from "./TopBar";
 import { Rail } from "./Rail";
 import { useStudioShortcuts } from "./use-studio-shortcuts";
+import { useStudioGuard } from "./use-studio-guard";
 import { Stage } from "./Stage";
 import { StageActions } from "./StageActions";
 import { Timeline } from "./Timeline";
@@ -100,6 +101,7 @@ function StudioScreen() {
   const loaded = useStore(editor, (e) => !!e.history?.present && !!e.derivedResources?.preview);
   const locked = useStore(studio, (s) => s.detail?.workflow_status === "ai_running");
   useStudioShortcuts(ctx, locked);
+  const guard = useStudioGuard(ctx);
   // Track the job a video action queued, so the studio store sees it end and refreshes the editor.
   const videoJobId = useStore(studio, (s) => s.video.jobId);
   useJob(videoJobId);
@@ -127,7 +129,7 @@ function StudioScreen() {
   } else {
     body = <StudioLayout locked={locked} />;
   }
-  return <><StudioCrumbs />{body}</>;
+  return <><StudioCrumbs />{body}{guard.dialog}</>;
 }
 
 function StudioLayout({ locked }: { locked: boolean }) {

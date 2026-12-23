@@ -1127,6 +1127,7 @@ export const en = {
     save: {
       saved: "Changes saved.",
       referenceWaiting: "Changes saved. Add the clip's transcript to save the reference voice.",
+      referenceTranscriptRequired: "Your other changes are saved. The reference clip is not: add what it says (its transcript), or choose Discard to drop it.",
       conflict: "The video changed elsewhere. Reload it before saving again.",
       invalid: "Some subtitles have invalid fields.",
       notLoaded: "The video is still loading. Try again in a moment.",

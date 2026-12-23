@@ -336,6 +336,7 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
     </Routes>, api);
     await user.type(await screen.findByLabelText("Note for the AI"), "chỉ cho video 1");
     await user.click(screen.getByRole("button", { name: "Video tiếp" }));
+    await user.click(await screen.findByRole("button", { name: "Discard" }));                    // the unsaved-changes guard asks first
     await waitFor(() => expect(screen.getByLabelText("Note for the AI")).toHaveValue("ghi chú của video 2"));
     expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
   });

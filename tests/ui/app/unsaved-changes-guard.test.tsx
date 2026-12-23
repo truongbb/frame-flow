@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { Link, RouterProvider, createMemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "@/app/providers";
-import { useUnsavedChangesGuard } from "@/app/useUnsavedChangesGuard";
+import { LeaveBlockedError, useUnsavedChangesGuard } from "@/app/useUnsavedChangesGuard";
 import { LocaleProvider } from "@/i18n";
 import { createFakeNative } from "../support/fake-native";
 
@@ -123,6 +123,61 @@ describe("window close", () => {
     await s.user.click(await screen.findByRole("button", { name: "Save and close" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(s.native.destroyWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe("a save that must wait for the user", () => {
+  it("a save that throws LeaveBlockedError keeps the dialog open with its message and stays", async () => {
+    const s = setup({ save: vi.fn(() => Promise.reject(new LeaveBlockedError("Add the transcript first."))) });
+    await s.user.click(screen.getByRole("link", { name: "Leave" }));
+    await s.user.click(await screen.findByRole("button", { name: "Save and leave" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Add the transcript first.");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(s.router.state.location.pathname).toBe("/studio");
+    await s.user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("Other page")).toBeVisible();
+    expect(s.discard).toHaveBeenCalledTimes(1);
+  });
+  it("a blocked Save and close keeps the window open and the close wording", async () => {
+    const s = setup({ save: vi.fn(() => Promise.reject(new LeaveBlockedError("Add the transcript first."))) });
+    const e = await s.close();
+    expect(e.preventDefault).toHaveBeenCalled();
+    await s.user.click(await screen.findByRole("button", { name: "Save and close" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Add the transcript first.");
+    expect(s.native.destroyWindow).not.toHaveBeenCalled();
+    await s.user.click(screen.getByRole("button", { name: "Stay" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();                                          // the message is cleared with the dialog
+    await s.close();
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("a window close queued during a blocked Save and leave switches the dialog to closing", async () => {
+    let rejectSave!: (e: Error) => void;
+    const s = setup({ save: vi.fn(() => new Promise<void>((_, reject) => { rejectSave = reject; })) });
+    await s.user.click(screen.getByRole("link", { name: "Leave" }));
+    await s.user.click(await screen.findByRole("button", { name: "Save and leave" }));
+    expect((await s.close()).preventDefault).toHaveBeenCalled();
+    await act(async () => { rejectSave(new LeaveBlockedError("Add the transcript first.")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Add the transcript first.");
+    expect(s.native.destroyWindow).not.toHaveBeenCalled();
+    await s.user.click(screen.getByRole("button", { name: "Discard and close" }));
+    await waitFor(() => expect(s.native.destroyWindow).toHaveBeenCalledTimes(1));
+    expect(s.router.state.location.pathname).toBe("/studio");
+  });
+  it("clears the message when a new save starts", async () => {
+    const save = vi.fn(() => Promise.resolve());
+    save.mockRejectedValueOnce(new LeaveBlockedError("Add the transcript first."));
+    let resolveSave!: () => void;
+    save.mockImplementationOnce(() => new Promise<void>((r) => { resolveSave = r; }));
+    const s = setup({ save });
+    await s.user.click(screen.getByRole("link", { name: "Leave" }));
+    await s.user.click(await screen.findByRole("button", { name: "Save and leave" }));
+    await screen.findByRole("alert");
+    await s.user.click(screen.getByRole("button", { name: "Save and leave" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => { resolveSave(); });
+    expect(await screen.findByText("Other page")).toBeVisible();
   });
 });
 

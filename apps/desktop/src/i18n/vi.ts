@@ -1128,6 +1128,7 @@ export const vi = {
     save: {
       saved: "Đã lưu các thay đổi.",
       referenceWaiting: "Đã lưu các thay đổi. Hãy thêm lời thoại của đoạn giọng mẫu để lưu giọng mẫu.",
+      referenceTranscriptRequired: "Các thay đổi khác đã được lưu. Đoạn giọng mẫu thì chưa: hãy nhập lời thoại của nó, hoặc chọn Bỏ thay đổi để bỏ nó.",
       conflict: "Video đã được thay đổi ở nơi khác. Hãy tải lại trước khi lưu tiếp.",
       invalid: "Một số phụ đề có trường không hợp lệ.",
       notLoaded: "Video vẫn đang tải. Hãy thử lại sau giây lát.",
