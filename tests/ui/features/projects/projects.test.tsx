@@ -8,6 +8,7 @@ import { fx } from "../../support/fixtures";
 import { recentProjectIds, recordRecentProject } from "@/features/projects/recent";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
+import { translateIn } from "@/i18n";
 
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); });
 
@@ -22,6 +23,16 @@ describe("projects", () => {
     expect(within(screen.getByRole("list", { name: "All projects" })).getByText("Alpha")).toBeVisible();
     expect(within(recent).getByRole("link", { name: "Open Beta" })).toHaveAttribute("href", "/projects/p2");
     await waitFor(() => expect(recentProjectIds()).toEqual(["p2"]));
+  });
+  it("renders the projects screen in Vietnamese", async () => {
+    renderApp({ route: "/", api: createMockApi().on("GET", "/projects", [fx.project()]), locale: "vi" });
+    expect(await screen.findByRole("heading", { level: 1, name: translateIn("vi", "projects.list.title") })).toBeVisible();
+    expect(screen.getByRole("button", { name: translateIn("vi", "projects.list.new") })).toBeVisible();
+  });
+  it("keeps a long project path on one line with the full path in its title", async () => {
+    const long = "/Users/x/" + "very-long-folder/".repeat(12) + "Alpha";
+    renderApp({ route: "/", api: createMockApi().on("GET", "/projects", [fx.project({ root_path: long })]) });
+    expect(await screen.findByTitle(long)).toHaveClass("truncate");
   });
   it("keeps recent projects while switching from a filtered activity result to the full library", async () => {
     recordRecentProject("p1", "2026-12-11T09:00:00.000Z");
@@ -67,6 +78,15 @@ describe("projects", () => {
     await waitFor(() => expect(location()).toBe("/projects/p9"));
     await waitFor(() => expect(recentProjectIds()[0]).toBe("p9"));
   });
+  it("returns focus to New project when the create dialog is dismissed", async () => {
+    const { user } = renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []) });
+    const trigger = await screen.findByRole("button", { name: "New project" });
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "New project" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
   it("shows the root_path field error for PROJECT_ROOT_INVALID", async () => {
     const api = createMockApi().on("GET", "/projects", []).fail("POST", "/projects", { status: 422, code: "PROJECT_ROOT_INVALID", field_errors: { "body.root_path": ["The directory is not writable."] } });
     const native = createFakeNative({ pickDirectory: () => Promise.resolve("/ro") });
@@ -77,6 +97,7 @@ describe("projects", () => {
     await user.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByText("The directory is not writable.")).toBeVisible();
     expect(screen.getByLabelText("Folder")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Folder")).toHaveAccessibleDescription("The directory is not writable.");
     expect(screen.getByRole("dialog")).toBeVisible();
   });
   it("offers to open the existing project on DUPLICATE_PROJECT_ROOT", async () => {
