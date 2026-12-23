@@ -254,6 +254,16 @@ it("formats provider amounts in the active locale", async () => {
   expect(screen.queryByText(/1\.5/)).toBeNull();
 });
 
+it("shows provider validation messages in the active language", async () => {
+  const { user } = renderWithApi(<SettingsPage />, settingsApi(), undefined, { locale: "vi" });
+  const group = await screen.findByRole("group", { name: translateIn("vi", "settings.providers.group", { id: "llm-test" }) });
+  const price = within(group).getByLabelText(translateIn("vi", "settings.providers.fields.price", { unit: "1k_tokens" }));
+  await user.clear(price); await user.type(price, "abc");
+  expect(within(group).getByText(translateIn("vi", "settings.providers.validation.number"))).toBeVisible();
+  expect(price).toHaveAccessibleDescription(translateIn("vi", "settings.providers.validation.number"));
+  expect(within(group).queryByText("Enter a number")).toBeNull();
+});
+
 it("reads the workflow mode copy in the active language", () => {
   setActiveLocale("en");
   expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");

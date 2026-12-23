@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { ProviderSettingsPut, ProviderSettingsResponse, ProviderSettingsView } from "@/lib/api/types";
 
 /** One editable provider. Numbers are kept as the text the user typed. A stored key is never part of a row. */
@@ -42,20 +43,20 @@ export function toProviderSettingsPut(rows: ProviderRow[]): ProviderSettingsPut 
 function amountError(text: string): string | null {
   if (text.trim() === "") return null;
   const n = Number(text.trim());
-  if (!Number.isFinite(n)) return "Enter a number";
-  return n < 0 ? "Must be 0 or more" : null;
+  if (!Number.isFinite(n)) return translate("settings.providers.validation.number");
+  return n < 0 ? translate("settings.providers.validation.nonNegative") : null;
 }
 
-/** Client-side checks keyed like M4's field_errors ("providers.<i>.<field>"). */
+/** Client-side checks keyed like M4's field_errors ("providers.<i>.<field>"); messages are in the active locale. */
 export function validateProviderRows(rows: ProviderRow[]): Record<string, string> {
   const errors: Record<string, string> = {};
   const seen = new Set<string>();
   rows.forEach((r, i) => {
     const id = r.provider_id.trim();
-    if (!PROVIDER_ID.test(id)) errors[`providers.${i}.provider_id`] = "Use 1–40 lowercase letters, digits, - or _, starting with a letter or digit";
-    else if (seen.has(id)) errors[`providers.${i}.provider_id`] = "Provider ID must be unique";
+    if (!PROVIDER_ID.test(id)) errors[`providers.${i}.provider_id`] = translate("settings.providers.validation.providerId");
+    else if (seen.has(id)) errors[`providers.${i}.provider_id`] = translate("settings.providers.validation.providerIdUnique");
     seen.add(id);
-    if (r.adapter.trim() === "") errors[`providers.${i}.adapter`] = "Enter an adapter";
+    if (r.adapter.trim() === "") errors[`providers.${i}.adapter`] = translate("settings.providers.validation.adapter");
     for (const field of ["unit_price", "daily_cap"] as const) {
       const message = amountError(r[field]);
       if (message) errors[`providers.${i}.${field}`] = message;

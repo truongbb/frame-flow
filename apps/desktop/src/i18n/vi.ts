@@ -205,6 +205,13 @@ export const vi = {
       fixFields: "Sửa các trường được đánh dấu để lưu",
       save: "Lưu cài đặt nhà cung cấp",
       savedToast: "Đã lưu cài đặt nhà cung cấp.",
+      validation: {
+        providerId: "Dùng 1–40 chữ thường, chữ số, - hoặc _, bắt đầu bằng chữ cái hoặc chữ số",
+        providerIdUnique: "Mã nhà cung cấp không được trùng",
+        adapter: "Nhập adapter",
+        number: "Nhập một số",
+        nonNegative: "Phải từ 0 trở lên",
+      },
       removeMessage: "Gỡ {id}? Khóa đã lưu của nó cũng bị xóa. Thay đổi có hiệu lực khi bạn lưu cài đặt nhà cung cấp.",
     },
     aiConnections: {

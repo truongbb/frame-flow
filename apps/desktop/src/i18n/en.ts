@@ -204,6 +204,13 @@ export const en = {
       fixFields: "Fix the highlighted fields to save",
       save: "Save provider settings",
       savedToast: "Provider settings saved.",
+      validation: {
+        providerId: "Use 1–40 lowercase letters, digits, - or _, starting with a letter or digit",
+        providerIdUnique: "Provider ID must be unique",
+        adapter: "Enter an adapter",
+        number: "Enter a number",
+        nonNegative: "Must be 0 or more",
+      },
       removeMessage: "Remove {id}? Its stored key is deleted too. The change applies when you save provider settings.",
     },
     aiConnections: {
