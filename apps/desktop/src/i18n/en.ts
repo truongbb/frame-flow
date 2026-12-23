@@ -135,6 +135,28 @@ export const en = {
     },
   },
   studio: {
+    loading: "Loading video…",
+    topbar: {
+      label: "Video actions",
+      backToProject: "Back to project",
+      backToBatch: "Back to batch",
+      saved: "Saved",
+      unsaved: "Unsaved changes",
+      saving: "Saving…",
+      undo: "Undo",
+      redo: "Redo",
+      save: "Save",
+      more: "More actions",
+    },
+    rail: {
+      label: "Studio panels",
+      regions: "Regions & masks",
+      text: "Text style",
+      subtitles: "Subtitles",
+      audio: "Audio & voice",
+      ai: "AI",
+      logs: "Logs",
+    },
     errors: {
       boxRequired: "Draw the subtitle box over the original subtitles (needed to read them).",
       boxTooSmall: "The subtitle box is too small.",

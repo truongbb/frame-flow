@@ -136,6 +136,28 @@ export const vi = {
     },
   },
   studio: {
+    loading: "Đang tải video…",
+    topbar: {
+      label: "Thao tác video",
+      backToProject: "Quay lại dự án",
+      backToBatch: "Quay lại lô",
+      saved: "Đã lưu",
+      unsaved: "Có thay đổi chưa lưu",
+      saving: "Đang lưu…",
+      undo: "Hoàn tác",
+      redo: "Làm lại",
+      save: "Lưu",
+      more: "Thao tác khác",
+    },
+    rail: {
+      label: "Bảng của studio",
+      regions: "Vùng & che",
+      text: "Kiểu chữ",
+      subtitles: "Phụ đề",
+      audio: "Âm thanh & giọng",
+      ai: "AI",
+      logs: "Nhật ký",
+    },
     errors: {
       boxRequired: "Hãy vẽ khung phụ đề lên phụ đề gốc (cần để đọc chúng).",
       boxTooSmall: "Khung phụ đề quá nhỏ.",
