@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -24,15 +24,23 @@ export interface ConfirmDialogProps {
 /**
  * A controlled confirmation for destructive actions. The confirm button only calls `onConfirm`, so
  * the parent decides when to close. While `pending`, both buttons are disabled and Escape, the
- * overlay and Cancel do nothing; otherwise they call `onCancel`.
+ * overlay and Cancel do nothing; otherwise they call `onCancel`. On close, focus returns to the element
+ * that had it when the dialog opened.
  */
 export function ConfirmDialog({
   open, title, message, confirmLabel, cancelLabel, pending = false, destructive = true, onConfirm, onCancel, children,
 }: ConfirmDialogProps) {
   const t = useT();
+  // There is no trigger, so return focus to whatever opened the dialog.
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next && !pending) onCancel(); }}>
-      <AlertDialogContent data-slot="confirm-dialog" onEscapeKeyDown={(event) => { if (pending) event.preventDefault(); }}>
+      <AlertDialogContent
+        data-slot="confirm-dialog"
+        onEscapeKeyDown={(event) => { if (pending) event.preventDefault(); }}
+        onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
+        onCloseAutoFocus={(event) => { event.preventDefault(); opener.current?.focus(); }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{message}</AlertDialogDescription>

@@ -83,7 +83,7 @@ export function JobActions({ projectId, jobId, state, errorCode, outputFolder, o
     try { await native.revealInFolder(projectId, outputFolder!); }
     catch (e) { setError(toApiError(typeof e === "string" ? new Error(e) : e)); }
   }
-  return <div className="flex items-center gap-1">
+  return <div className="flex shrink-0 items-center gap-1">
     {CANCELLABLE.has(current) && <IconButton
       icon={Icons.cancel}
       label="batch.jobs.actions.cancel"
