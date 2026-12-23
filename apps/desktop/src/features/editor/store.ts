@@ -47,6 +47,9 @@ export interface EditorStoreState {
   serverAhead: boolean;
   restoredFromStash: boolean;
   selection: { segmentId: string | null; overlayId: string | null };
+  /** Set by an outer save sequence (the studio's Save): user edits, undo and redo wait until it ends. */
+  locked: boolean;
+  setLocked(locked: boolean): void;
   load(): Promise<void>;
   apply(fn: (d: EditorDraft) => EditorDraft, key?: string): void;
   undo(): void;
@@ -168,6 +171,8 @@ export function createEditorStore({
       serverAhead: false,
       restoredFromStash: false,
       selection: { segmentId: null, overlayId: null },
+      locked: false,
+      setLocked(locked) { set({ locked }); },
       async load() {
         const n = ++epoch;
         set({ status: "loading", error: null });
@@ -222,7 +227,7 @@ export function createEditorStore({
       },
       apply(fn, key) {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         const next = fn(s.history.present);
         set({
           history: record(s.history, next, { coalesceKey: key, now: now() }),
@@ -232,13 +237,13 @@ export function createEditorStore({
       },
       undo() {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         set({ history: undo(s.history) });
         schedule();
       },
       redo() {
         const s = get();
-        if (s.saving || !s.history || s.unsupportedStash) return;
+        if (s.saving || s.locked || !s.history || s.unsupportedStash) return;
         set({ history: redo(s.history) });
         schedule();
       },
@@ -322,7 +327,7 @@ export function createEditorStore({
       },
       resolveLayoutConflict(choice) {
         const s = get();
-        if (!s.layoutConflict || !s.history || s.saving) return;
+        if (!s.layoutConflict || !s.history || s.saving || s.locked) return;
         set({
           history: rebaseLayout(s.history, s.layoutConflict.server, choice === "take_server"),
           layoutConflict: null,

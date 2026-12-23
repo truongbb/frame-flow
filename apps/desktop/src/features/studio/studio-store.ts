@@ -4,7 +4,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, SourceStartResponse, WorkflowMode } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -136,7 +136,7 @@ export function selectConflict(s: StudioState, e: EditorStoreState): boolean {
   return s.setup.conflict || s.extraction.conflict !== null || !!e.conflict || !!e.layoutConflict || !!e.unsupportedStash;
 }
 export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
-  if (s.status !== "ready" || s.saving || s.busy || e.saving || selectConflict(s, e)) return false;
+  if (s.status !== "ready" || s.saving || s.busy || s.video.busy || e.saving || selectConflict(s, e)) return false;
   const valid = extractionValid(s, e);
   if (!selectUnsaved(s, e) && !(s.extraction.savedRevision === null && valid)) return false;
   const { draft } = s.setup;
@@ -338,6 +338,11 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
 
     async function runSave(): Promise<SaveAllResult> {
       set({ saving: true, saveFailure: null });
+      // An undo or edit of the box mid-sequence would save a box that differs from the OCR area just written.
+      ed().setLocked(true);
+      try { return await saveSequence(); } finally { ed().setLocked(false); }
+    }
+    async function saveSequence(): Promise<SaveAllResult> {
       const fail = (part: SavePart, e: unknown): SaveAllResult => {
         set({ saveFailure: { part, message: typeof e === "string" ? e : failureText(e) } });
         return { ok: false, part };
@@ -363,7 +368,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       queued: MessageKey | null,
       fallback: MessageKey,
     ) {
-      if (get().video.busy) return;
+      // Video actions save the editor draft and send its revision: never while the studio Save runs.
+      if (get().video.busy || get().saving) return;
       patchVideo({ busy: kind, notice: null, error: null });
       try {
         const r = await call(api, editor, p, s);
@@ -449,8 +455,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
 
       saveAll() {
         if (saveRun) return saveRun;
-        // A Start, mode change or engine switch is writing: a Save now would race its revisions.
-        if (running) return Promise.resolve({ ok: false, part: "setup", busy: true });
+        // A Start, mode or engine change, or a video action is writing: a Save now would race its revisions.
+        if (running || get().video.busy) return Promise.resolve({ ok: false, busy: true });
         saveRun = runSave().finally(() => { saveRun = null; set({ saving: false }); });
         return saveRun;
       },
@@ -485,15 +491,16 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           const detail = st.detail;
           if (!detail) return;
           if (noteChanged(st)) await putSourceWorkflow(api, p, s, { mode: detail.workflow_mode, note: st.noteEdit || null });
-          let configRevision = detail.extraction_config?.revision ?? null;
           // The OCR area is the subtitle box. A legacy config whose stored area differs is not a change (no Save is
-          // asked for), but the pipeline must not extract from the old area: write the box first.
-          const config = detail.extraction_config;
+          // asked for), but the pipeline must not extract from the old area: write the box first. The check reads the
+          // adopted extraction baseline, which a successful write updates even when the start below fails.
+          const { baseline, savedRevision } = get().extraction;
+          let configRevision = savedRevision;
+          let wroteConfig = false;
           const box = draftBox(get(), ed());
-          if (config && OCR_MODES.has(config.mode) && box && stableJson(config.region ?? null) !== stableJson(box)) {
-            const value = extractionValue(get().extraction.form ?? withDefaultModels(formFromConfig(config), get().models), box);
+          if (baseline && savedRevision !== null && OCR_MODES.has(baseline.mode) && box && stableJson(baseline.region) !== stableJson(box)) {
             let saved: ExtractionConfig;
-            try { saved = await saveExtractionConfig(api, p, s, config.revision, value); } catch (err) {
+            try { saved = await saveExtractionConfig(api, p, s, savedRevision, extractionValue(baseline, box)); } catch (err) {
               const a = toApiError(err);
               if (a.code !== "REVISION_CONFLICT") throw err;
               patchExtraction({ conflict: typeof a.details?.current_revision === "number" ? a.details.current_revision : -1 });
@@ -502,12 +509,20 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
             const adopted = withDefaultModels(formFromConfig(saved), get().models);
             patchExtraction({ form: adopted, baseline: adopted, savedRevision: saved.revision });
             configRevision = saved.revision;
+            wroteConfig = true;
           }
-          const r = await startSource(api, p, s, {
-            expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
-            expected_extraction_config_revision: configRevision,
-            until,
-          });
+          let r: SourceStartResponse;
+          try {
+            r = await startSource(api, p, s, {
+              expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
+              expected_extraction_config_revision: configRevision,
+              until,
+            });
+          } catch (err) {
+            // Keep the detail in step with the config just written: the next Save's setup PUT sends its revision.
+            if (wroteConfig) await get().reloadDetail();
+            throw err;
+          }
           await fetchDetail();
           set({ noteEdit: null });
           if (!r.started) { notify(translate("studio.start.alreadyRunning"), "warning"); return; }

@@ -445,7 +445,7 @@ describe("studio store: follow-up rules", () => {
     const starting = studio.getState().startPipeline("preview_rendered");
     await waitFor(() => expect(studio.getState().busy).toBe(true));
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);
-    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "setup", busy: true });
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, busy: true });
     expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
     expect(studio.getState().saving).toBe(false);
     expect(studio.getState().saveFailure).toBeNull();
@@ -489,6 +489,113 @@ describe("studio store: follow-up rules", () => {
     const { studio } = await loadStudio(api);
     await studio.getState().startPipeline("preview_rendered");
     expect(api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["POST /sources/s1/start"]);
+  });
+});
+
+describe("studio store: fix round 2", () => {
+  const OTHER = { x: 0.2, y: 0.1, width: 0.5, height: 0.1 };
+  /** A legacy source: an OCR config at revision 3 whose stored area differs from the subtitle box. */
+  function legacy() {
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX } };
+    const config = (revision: number, region: typeof BOX) => extractionConfig({ revision, mode: "ocr", region, ocr_model_id: "rapidocr-v1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: config(3, OTHER) }) });
+    return { state, config, api };
+  }
+  const writes = (api: MockApi) => api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
+
+  it("a Start retried after the start POST failed does not rewrite the area and sends the new config revision", async () => {
+    const { config, api } = legacy();
+    api.on("PUT", "/sources/s1/extraction-config", (b) => {
+      api.on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: config(4, BOX) }));
+      return extractionConfig({ ...(b as object), revision: 4 });
+    }).fail("POST", "/sources/s1/start", { status: 500, code: "INTERNAL_ERROR" });
+    const { studio } = await loadStudio(api);
+    await studio.getState().startPipeline("preview_rendered");
+    expect(studio.getState().error?.code).toBe("INTERNAL_ERROR");
+    api.on("POST", "/sources/s1/start", { started: true, job_ids: [] });
+    await studio.getState().startPipeline("preview_rendered");
+    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config", "POST /sources/s1/start", "POST /sources/s1/start"]);
+    expect(api.calls.filter((c) => c.path === "/sources/s1/start").at(-1)!.body).toMatchObject({ expected_extraction_config_revision: 4 });
+    expect(studio.getState().extraction.conflict).toBeNull();
+  });
+  it("a conflict on Start's area write flags the extraction and sends no start", async () => {
+    const { api } = legacy();
+    api.fail("PUT", "/sources/s1/extraction-config", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 5 } });
+    const { studio } = await loadStudio(api);
+    await studio.getState().startPipeline("preview_rendered");
+    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config"]);
+    expect(studio.getState().extraction.conflict).toBe(5);
+    expect(studio.getState().setup.conflict).toBe(false);
+  });
+  it("another error on Start's area write is shown and sends no start", async () => {
+    const { api } = legacy();
+    api.fail("PUT", "/sources/s1/extraction-config", { status: 500, code: "INTERNAL_ERROR" });
+    const { studio } = await loadStudio(api);
+    await studio.getState().startPipeline("preview_rendered");
+    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config"]);
+    expect(studio.getState().error?.code).toBe("INTERNAL_ERROR");
+    expect(studio.getState().extraction.conflict).toBeNull();
+  });
+  it("blocks editor undo, redo and edits while the studio save runs", async () => {
+    const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: OLD } };
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models: [fx.model()],
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: OLD, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    const extraction = api.defer("PUT", "/sources/s1/extraction-config");
+    const { studio, editor } = await loadStudio(api);
+    studio.getState().editSpec((s) => ({ ...s, subtitle_box: BOX }));
+    const saving = studio.getState().saveAll();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/extraction-config")).toBe(true));
+    expect(editor.getState().locked).toBe(true);
+    editor.getState().undo();
+    editor.getState().apply((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_box: OLD } }));
+    expect(editor.getState().history!.present.render_spec.subtitle_box).toEqual(BOX);
+    const sent = api.calls.find((c) => c.path === "/sources/s1/extraction-config")!.body as object;
+    extraction.resolve(extractionConfig({ ...sent, revision: 2 }));
+    await expect(saving).resolves.toEqual({ ok: true, referenceWaiting: false });
+    expect((api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/editor")!.body as EditorSaveRequest).render_spec.subtitle_box).toEqual(BOX);
+    expect(editor.getState().locked).toBe(false);
+  });
+  it("keeps video actions and Save apart", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("POST", "/sources/s1/preview-render", { job_id: "job-1" });
+    const put = api.defer("PUT", "/sources/s1/editor");
+    const { studio, editor } = await loadStudio(api);
+    editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+    const saving = studio.getState().saveAll();
+    await studio.getState().renderPreview();
+    await studio.getState().exportFull();
+    expect(api.calls.some((c) => c.path === "/sources/s1/preview-render" || c.path === "/sources/s1/render")).toBe(false);
+    put.resolve({ state: { ...state, editor_revision: 5 }, id_map: {} });
+    await expect(saving).resolves.toMatchObject({ ok: true });
+
+    const render = api.defer("POST", "/sources/s1/preview-render");
+    const previewing = studio.getState().renderPreview();
+    await waitFor(() => expect(studio.getState().video.busy).toBe("preview"));
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, busy: true });
+    render.resolve({ job_id: "job-2" });
+    await previewing;
+    expect(studio.getState().video.jobId).toBe("job-2");
+  });
+  it("ignores a voice-engine change made while the save writes the engine", async () => {
+    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+    const engine = api.defer("PUT", "/sources/s1/voice-engine");
+    const { studio } = await loadStudio(api);
+    await studio.getState().setEngine("f5");
+    const saving = studio.getState().saveAll();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/voice-engine")).toBe(true));
+    await studio.getState().setEngine("vieneu");
+    expect(studio.getState().engineEdit).toBe("f5");
+    engine.resolve({ voice_engine: "f5", effective_voice_engine: "f5" });
+    await saving;
+    expect(studio.getState().engineEdit).toBeUndefined();
   });
 });
 

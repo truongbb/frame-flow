@@ -93,7 +93,8 @@ export function specOf(
 export type SavePart = "setup" | "reference" | "extraction" | "editor";
 
 /** A failure carries only the part; its message is in the studio's `saveFailure`. `busy`: nothing was saved because
- *  another studio action (Start, a mode or engine change) was writing; there is no `saveFailure` then. */
+ *  another studio action (Start, a mode or engine change, a video action) was writing; there is no `saveFailure` then. */
 export type SaveAllResult =
   | { ok: true; referenceWaiting: boolean }
-  | { ok: false; part: SavePart; busy?: true };
+  | { ok: false; part: SavePart }
+  | { ok: false; busy: true };

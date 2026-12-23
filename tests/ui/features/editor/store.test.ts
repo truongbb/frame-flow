@@ -265,3 +265,25 @@ describe("rebase, conflict and discard", () => {
     expect(isDirty(store.getState().history!.present)).toBe(false);
   });
 });
+
+describe("editor store lock", () => {
+  it("ignores edits, undo and redo while locked, and keeps a backward-compatible default", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    expect(store.getState().locked).toBe(false);
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "x" }));
+    store.getState().setLocked(true);
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "y" }));
+    store.getState().undo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("x");
+    store.getState().setLocked(false);
+    store.getState().undo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("một");
+    store.getState().setLocked(true);
+    store.getState().redo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("một");
+    store.getState().setLocked(false);
+    store.getState().redo();
+    expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("x");
+  });
+});
