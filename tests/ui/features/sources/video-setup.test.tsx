@@ -284,14 +284,14 @@ describe("video setup route", () => {
       })
       .on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
     const app = renderApp({ route: ROUTE, api });
-    const select = await screen.findByLabelText("Engine giọng");
+    const select = await screen.findByLabelText("Voice engine");
     expect(screen.queryByLabelText("Voice provider")).not.toBeInTheDocument();
     expect(select).toHaveValue("");
-    expect(screen.getByRole("option", { name: "Theo Settings (ViZipVoice)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Follow Settings (ViZipVoice)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save setup" })).toBeDisabled();
     await app.user.selectOptions(select, "VieNeu-TTS");
-    expect(await screen.findByText("Chưa cài")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Mở Models" })).toHaveAttribute("href", "/settings?section=models");
+    expect(await screen.findByText("Not installed")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/settings?section=models");
     expect(api.calls.some((c) => c.path === "/sources/s1/voice-engine")).toBe(false);
     await app.user.click(screen.getByRole("button", { name: "Save setup" }));
     await screen.findAllByText("Setup saved.");
@@ -309,7 +309,7 @@ describe("video setup route", () => {
         return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings ?? null };
       });
     const app = renderApp({ route: ROUTE, api });
-    await screen.findByLabelText("Engine giọng");
+    await screen.findByLabelText("Voice engine");
     fireEvent.change(screen.getByLabelText("Subtitle size (px)"), { target: { value: "72" } });
     await app.user.click(screen.getByRole("button", { name: "Save setup" }));
     await screen.findAllByText("Setup saved.");

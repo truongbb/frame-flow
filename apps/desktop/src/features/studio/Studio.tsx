@@ -23,6 +23,7 @@ import { LogsPanel } from "./panels/LogsPanel";
 import { RegionsPanel } from "./panels/RegionsPanel";
 import { TextStylePanel } from "./panels/TextStylePanel";
 import { SubtitlesPanel } from "./panels/SubtitlesPanel";
+import { AudioPanel } from "./panels/AudioPanel";
 import { AIPanel } from "./panels/AIPanel";
 import { StudioBanners } from "./StudioBanners";
 
@@ -172,5 +173,6 @@ function PanelContent({ panel }: { panel: StudioPanel }) {
   if (panel === "regions") return <RegionsPanel />;
   if (panel === "text") return <TextStylePanel />;
   if (panel === "subtitles") return <SubtitlesPanel />;
+  if (panel === "audio") return <AudioPanel />;
   return null;
 }

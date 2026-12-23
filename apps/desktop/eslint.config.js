@@ -10,14 +10,12 @@ import frameflow from "./eslint/frameflow-ui.js";
 export const LEGACY_UNTRANSLATED = [
   "src/features/ai/ApprovalPage.tsx",
   "src/features/editor/ApproximationNotice.tsx",
-  "src/features/editor/AudioInspector.tsx",
   "src/features/editor/EditorPage.tsx",
   "src/features/editor/preview/SubtitleLayer.tsx",
   "src/features/sources/ExtractionSetupPage.tsx",
   "src/features/sources/SourceLayout.tsx",
   "src/features/sources/SourceLogsPage.tsx",
   "src/features/sources/VideoSetupPage.tsx",
-  "src/features/sources/VoiceEngineField.tsx",
   "src/lib/ui/Modal.tsx",
 ];
 

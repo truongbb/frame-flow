@@ -51,11 +51,11 @@ describe("video setup by workflow mode", () => {
       .fail("GET", "/voice-engines", { status: 500, code: "INTERNAL", message: "probe failed" })
       .on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
     const { user } = renderApp({ route: ROUTE, api });
-    const select = await screen.findByLabelText("Engine giọng");
+    const select = await screen.findByLabelText("Voice engine", { selector: "select" });
     expect(select).toBeEnabled();
     expect(select).not.toHaveAttribute("aria-describedby");
-    expect(screen.queryByText("Sẵn sàng")).not.toBeInTheDocument();
-    expect(screen.queryByText("Chưa cài")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not installed")).not.toBeInTheDocument();
     await user.selectOptions(select, "vieneu");
     await waitFor(() => expect(api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine")?.body).toEqual({ voice_engine: "vieneu" }));
   });
@@ -80,7 +80,7 @@ describe("video setup by workflow mode", () => {
     const api = withCloneVoice(modeApi({ mode: "ai_auto", effective: "ai_auto", box: null }))
       .on("PUT", "/sources/s1/voice-engine", { voice_engine: "f5", effective_voice_engine: "f5" });
     const app = renderApp({ route: ROUTE, api });
-    const select = await screen.findByLabelText("Engine giọng");
+    const select = await screen.findByLabelText("Voice engine", { selector: "select" });
     await app.user.selectOptions(select, "F5");
     await waitFor(() => expect(api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine")?.body).toEqual({ voice_engine: "f5" }));
   });
@@ -122,7 +122,7 @@ describe("video setup by workflow mode", () => {
     api.on("GET", "/sources/s1/editor", editor)
       .on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
     const { user } = renderApp({ route: ROUTE, api });
-    await user.selectOptions(await screen.findByLabelText("Engine giọng"), "vieneu");
+    await user.selectOptions(await screen.findByLabelText("Voice engine", { selector: "select" }), "vieneu");
     await waitFor(() => expect(api.calls.some((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine")).toBe(true));
     expect(screen.getByText("“Giọng Demo”")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bắt đầu" })).toBeEnabled();
@@ -160,7 +160,7 @@ describe("video setup by workflow mode", () => {
     const api = withCloneVoice(modeApi({ mode: "ai_review", effective: "ai_review", box: BOX }));
     renderApp({ route: ROUTE, api });
     const group = (await screen.findByText("Giọng")).closest("details")!;
-    expect(within(group).getByLabelText("Engine giọng")).toBeInTheDocument();
+    expect(within(group).getByLabelText("Voice engine", { selector: "select" })).toBeInTheDocument();
   });
   it("keeps the provider select for an Azure voice", async () => {
     const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null,
@@ -169,7 +169,7 @@ describe("video setup by workflow mode", () => {
     const api = modeApi({ mode: null, effective: "manual", box: BOX }).on("GET", "/sources/s1/editor", editor);
     renderApp({ route: ROUTE, api });
     expect(await screen.findByLabelText("Voice provider")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Engine giọng")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Voice engine", { selector: "select" })).not.toBeInTheDocument();
   });
   it("Bắt đầu is off while the AI is running this video", async () => {
     const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: null, setup: "ready_to_start" });

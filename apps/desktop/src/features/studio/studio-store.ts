@@ -4,7 +4,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, SourceStartResponse, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -13,7 +13,7 @@ import { useSyncStore } from "@/features/jobs/sync-store";
 import { listModels } from "@/features/settings/api";
 import {
   getEditorState, getSource, putSourceVoiceEngine, putSourceWorkflow, saveExtractionConfig, saveSetup, startSource,
-  uploadSourceVoiceReference, type VoiceEngine, activateExtraction, startExtraction,
+  uploadSourceVoiceReference, type VoiceEngine, activateExtraction, startExtraction, clearSourceVoiceReference,
 } from "@/features/sources/api";
 import {
   applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
@@ -51,7 +51,8 @@ export interface StudioState {
   saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
   ui: { stageMode: StageMode; draw: DrawTarget | null; boxKind: SetupBoxKind; selectedBoxId: string | null;
         currentMs: number; timelineVisible: boolean; follow: boolean };
-  video: { jobId: string | null; busy: VideoBusy | null; notice: string | null; error: string | null };
+  /** `voiceJobId`: the last job Generate voice or Rebuild voice track queued; `jobId`: the last one of any video action. */
+  video: { jobId: string | null; voiceJobId: string | null; busy: VideoBusy | null; notice: string | null; error: string | null };
   load(): Promise<void>; reloadDetail(): Promise<void>;
   owner(): SpecOwner; spec(): DraftRenderSpec; localization(): LocalizationSettings | null;
   editSpec(fn: (s: DraftRenderSpec) => DraftRenderSpec, key?: string): void;
@@ -68,6 +69,10 @@ export interface StudioState {
   /** The Subtitles panel's Start and "Use new subtitles", run like Start: the studio is busy until each settles. */
   startExtractionJob(): Promise<ExtractionRequestResult>;
   activatePendingExtraction(): Promise<ExtractionRequestResult>;
+  /** The Audio panel's immediate reference voice writes, run like Start. They resolve to the error the panel shows, if any;
+   *  a revision conflict is flagged on the setup instead. */
+  saveReferenceNow(): Promise<ApiError | null>;
+  clearReference(): Promise<ApiError | null>;
   /** Stops following the editor store and job updates. */
   dispose(): void;
 }
@@ -128,10 +133,13 @@ function extractionValid(s: StudioState, e: EditorStoreState): boolean {
   return !!form && Object.keys(validateExtractionForm(extractionValue(form, draftBox(s, e)), s.models)).length === 0;
 }
 
+/** Unsaved drafts that a video action does not save itself: it saves only the editor draft. */
+export function selectDirtyOutsideEditor(s: StudioState, e: EditorStoreState): boolean {
+  return pendingSetup(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e);
+}
 /** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it (VideoSetupPage.tsx:493, 626). */
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
-  return pendingSetup(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e)
-    || (!!e.history && isDirty(e.history.present));
+  return selectDirtyOutsideEditor(s, e) || (!!e.history && isDirty(e.history.present));
 }
 /** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
 export function selectUnsaved(s: StudioState, e: EditorStoreState): boolean {
@@ -385,6 +393,35 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       });
     }
 
+    /** Writes the reference voice at once, then carries every draft onto the revision that wrote, as Save's sync does. */
+    async function writeReference(write: (revision: number) => Promise<VoiceReferenceResponse>): Promise<ApiError | null> {
+      let error: ApiError | null = null;
+      await run(async () => {
+        const sent = latestServer(ed())?.editor_revision;
+        if (sent === undefined) return;
+        let wrote: number | null = null;
+        try {
+          wrote = (await write(sent)).editor_revision;
+          const server = await getEditorState(api, p, s);
+          const draft = ed().history?.present;
+          const base = draft && completeRenderSpec(draft.base.render_spec);
+          const specEdited = !!draft && !deepEqual(draft.render_spec, base);
+          // Edits made on another revision or layout than the one just written over must not be moved on silently.
+          const diverged = !!draft && isDirty(draft) && (draft.expected_editor_revision !== sent || server.editor_revision !== wrote
+            || (specEdited && !deepEqual(completeRenderSpec(server.render_spec), base)));
+          if (diverged) ed().markConflict(server.editor_revision);
+          else ed().rebaseOnto(server, { spec: specEdited, localization: !!draft?.localization_dirty });
+        } catch (err) {
+          const a = toApiError(err);
+          if (a.code === "REVISION_CONFLICT") throw err;
+          error = a; // the panel shows it; studio.error would show it a second time
+        } finally {
+          if (wrote !== null) { await get().reloadDetail(); ed().refreshResources(); }
+        }
+      });
+      return error;
+    }
+
     async function videoAction(
       kind: VideoBusy,
       call: (a: ApiLike, st: StoreApi<EditorStoreState>, projectId: string, sourceId: string) => Promise<{ job_id: string }>,
@@ -398,6 +435,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       try {
         const r = await call(api, editor, p, s);
         patchVideo({ jobId: r.job_id, notice: queued ? translate(queued) : null });
+        if (kind === "voice" || kind === "rebuild") patchVideo({ voiceJobId: r.job_id });
       } catch (e) {
         patchVideo({ error: e instanceof Error ? failureText(e) : translate(fallback) });
       } finally { patchVideo({ busy: null }); }
@@ -410,7 +448,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
       saving: false, saveFailure: null, busy: false,
       ui: { stageMode: "output", draw: null, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, follow: true },
-      video: { jobId: null, busy: null, notice: null, error: null },
+      video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
 
       async load() {
         const n = ++detailEpoch;
@@ -636,6 +674,18 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         const engineSwitched = !!ed().derivedResources?.preview.dependencies.voice_track.engine_changed;
         return videoAction("rebuild", engineSwitched ? generateAllVoices : rebuildVoiceTrack, null, "studio.video.voiceFailed");
       },
+      saveReferenceNow() {
+        // VideoSetupPage.tsx:571-583
+        if (!get().reference.file || !get().reference.transcript.trim()) return Promise.resolve(null);
+        return writeReference(async (revision) => {
+          const { file, transcript } = get().reference;
+          const r = await uploadSourceVoiceReference(api, p, s, revision, file!, transcript);
+          set({ reference: NO_REFERENCE });
+          notify(translate("studio.audio.referenceSaved"));
+          return r;
+        });
+      },
+      clearReference: () => writeReference((revision) => clearSourceVoiceReference(api, p, s, revision)),
       dispose() {
         detailEpoch++;
         unsubscribeEditor();
