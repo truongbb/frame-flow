@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useT } from "@/i18n";
 
 function elapsedLabel(startedAt: string | null | undefined, now: number): string {
   const start = startedAt ? Date.parse(startedAt) : NaN;
@@ -10,7 +11,8 @@ function elapsedLabel(startedAt: string | null | undefined, now: number): string
 }
 
 /** Queued/unknown progress is indeterminate; never invent a percentage. */
-export function JobProgress({ label, progress, action, detail = label, startedAt }: { label: string; progress?: number | null; action?: import("react").ReactNode; detail?: string; startedAt?: string | null }) {
+export function JobProgress({ label, progress, action, detail = label, startedAt }: { label: string; progress?: number | null; action?: ReactNode; detail?: string; startedAt?: string | null }) {
+  const t = useT();
   const [now, setNow] = useState(() => Date.now());
   const hasStart = !!startedAt && Number.isFinite(Date.parse(startedAt));
   useEffect(() => {
@@ -25,9 +27,19 @@ export function JobProgress({ label, progress, action, detail = label, startedAt
   const initializing = /^Initializing\b/i.test(message);
   const value = progress == null || !Number.isFinite(progress) || initializing ? null : Math.max(0, Math.min(1, progress));
   const percent = value === null ? "" : `${Math.round(value * 100)}%`;
-  return <div className="job-progress"><div className="progress-with-action">
-    {value === null ? <div className="progress-indeterminate" role="progressbar" aria-label={label} aria-valuetext={initializing ? message : "Waiting for progress"} />
-      : <progress value={value} max={1} aria-label={label} />}{action}</div>
-    {(status || percent || elapsed) && <small className="job-progress-detail">{[status, percent].filter(Boolean).join(" · ")}{(status || percent) && elapsed ? " · " : ""}{elapsed && <span className="job-progress-elapsed" aria-label="Elapsed time">Elapsed {elapsed}</span>}</small>}
+  // `job-progress-detail` is a stable hook for tests (library.test.tsx); the styling is the utilities.
+  return <div className="flex flex-col gap-1 text-sm text-muted-strong">
+    <div className="flex w-full items-center gap-2.5">
+      {value === null
+        ? <div role="progressbar" aria-label={label} aria-valuetext={initializing ? message : t("common.p2.waitingProgress")}
+            className="h-2 w-0 min-w-0 flex-1 rounded-full bg-accent-solid/40 motion-safe:animate-pulse" />
+        : <progress value={value} max={1} aria-label={label}
+            className="h-2 w-0 min-w-0 flex-1 appearance-none overflow-hidden rounded-full border-0 bg-surface-3 [&::-moz-progress-bar]:bg-accent-solid [&::-webkit-progress-bar]:bg-surface-3 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-accent-solid" />}
+      {action}
+    </div>
+    {(status || percent || elapsed) && <small className="job-progress-detail block text-sm/snug tabular-nums wrap-anywhere text-muted-strong">
+      {[status, percent].filter(Boolean).join(" · ")}{(status || percent) && elapsed ? " · " : ""}
+      {elapsed && <span className="whitespace-nowrap" aria-label={t("common.p2.elapsedTime")}>{t("common.p2.elapsed", { time: elapsed })}</span>}
+    </small>}
   </div>;
 }

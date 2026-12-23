@@ -16,6 +16,9 @@ import { StudioCrumbs } from "./StudioCrumbs";
 import { TopBar } from "./TopBar";
 import { Rail } from "./Rail";
 import { useStudioShortcuts } from "./use-studio-shortcuts";
+import { Stage } from "./Stage";
+import { StageActions } from "./StageActions";
+import { Timeline } from "./Timeline";
 
 interface Stores { editor: StoreApi<EditorStoreState>; studio: StoreApi<StudioState> }
 
@@ -134,8 +137,9 @@ function StudioLayout({ locked }: { locked: boolean }) {
       <div className="flex min-h-0 flex-1">
         <Rail />
         <div className="flex min-w-0 flex-1 flex-col">
-          <div data-slot="studio-stage" className="min-h-0 flex-1" />
-          <div data-slot="studio-timeline" className="h-40 shrink-0 border-t border-border" />
+          <Stage />
+          <StageActions />
+          <Timeline />
         </div>
         <section aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l border-border p-3">
           <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">

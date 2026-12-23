@@ -1,0 +1,185 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { BridgeProvider } from "@/app/providers";
+import { useConnectionStore } from "@/lib/connection-store";
+import { useProjectStore } from "@/features/projects/project-store";
+import { useSyncStore } from "@/features/jobs/sync-store";
+import { createEditorStore } from "@/features/editor/store";
+import { createEditorPersistence } from "@/features/editor/project-persistence";
+import type { VideoCanvasHandle } from "@/features/editor/preview/VideoCanvas";
+import { createStudioStore } from "@/features/studio/studio-store";
+import { StudioProvider } from "@/features/studio/StudioContext";
+import { Stage } from "@/features/studio/Stage";
+import { SAMPLE_LINE } from "@/features/sources/video-setup-model";
+import type { MockApi } from "../../support/mock-api";
+import { createFakeNative } from "../../support/fake-native";
+import { fx } from "../../support/fixtures";
+import { stubRect } from "../../setup";
+import { fixtureEditorState } from "../editor/fixtures";
+import { renderStudio, studioApi } from "./support";
+
+const resetStores = () => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); };
+beforeEach(resetStores);
+
+function drag(el: Element, from: [number, number], to: [number, number]) {
+  fireEvent.pointerDown(el, { clientX: from[0], clientY: from[1], pointerId: 1, button: 0 });
+  fireEvent.pointerMove(el, { clientX: to[0], clientY: to[1], pointerId: 1 });
+  fireEvent.pointerUp(el, { clientX: to[0], clientY: to[1], pointerId: 1 });
+}
+
+/** The stage alone over loaded stores, so a test can set `ui.draw` the way the Regions panel's draw buttons do. */
+async function renderStage(api: MockApi) {
+  const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1"), sourceId: "s1" });
+  const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
+  await editor.getState().load();
+  await studio.getState().load();
+  const player = { current: null as VideoCanvasHandle | null };
+  const value = { api, projectId: "p1", sourceId: "s1", studio, editor, player, panel: "regions" as const, setPanel: () => undefined };
+  const view = render(<BridgeProvider native={createFakeNative()}><StudioProvider value={value}><Stage /></StudioProvider></BridgeProvider>);
+  return { ...view, studio, editor, user: userEvent.setup() };
+}
+
+describe("studio stage", () => {
+  it("uses the frame picker and region editor until the preview can play", async () => {
+    renderStudio({ api: studioApi({ preview: "none" }) });
+    expect(await screen.findByTestId("region-surface")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Video preview")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show original frame" })).toBeNull();
+  });
+  it("uses the video canvas once the preview plays, with the source ↔ edited toggle", async () => {
+    const { user } = renderStudio({ api: studioApi({ preview: "playable" }) });
+    await user.click(await screen.findByRole("button", { name: "Show original frame" }));
+    expect(screen.getByRole("button", { name: "Show edited frame" })).toBeInTheDocument();
+  });
+  it("keeps the same video element across panel changes", async () => {
+    const { user } = renderStudio({ api: studioApi({ preview: "playable" }) });
+    const video = await screen.findByLabelText("Video preview");
+    await user.keyboard("3"); await user.keyboard("4"); await user.keyboard("1");
+    expect(screen.getByLabelText("Video preview")).toBe(video);
+    expect(video.isConnected).toBe(true);
+  });
+  // Enable once Task 7 adds the Regions panel's "Draw subtitle box"; until then the store-driven test below covers it.
+  it.skip("draw mode over a playable preview keeps the video mounted and returns to playback", async () => {
+    const { user } = renderStudio({ api: studioApi({ preview: "playable" }), panel: "regions" });
+    const video = await screen.findByLabelText("Video preview");
+    await user.click(screen.getByRole("button", { name: "Draw subtitle box" }));       // Task 7's control; sets ui.draw = "boxes"
+    expect(screen.getByTestId("region-surface")).toBeInTheDocument();
+    expect(video.isConnected).toBe(true);
+    expect(video.closest("[hidden]")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done drawing" }));
+    expect(screen.queryByTestId("region-surface")).toBeNull();
+    expect(screen.getByLabelText("Video preview")).toBe(video);
+    expect(video.closest("[hidden]")).toBeNull();
+  });
+  it("draw mode over a playable preview keeps the video mounted and returns to playback (store-driven)", async () => {
+    const { studio, user } = await renderStage(studioApi({ preview: "playable" }));
+    const video = await screen.findByLabelText("Video preview");
+    act(() => studio.getState().setUi({ draw: "boxes" }));
+    expect(screen.getByTestId("region-surface")).toBeInTheDocument();
+    expect(video.isConnected).toBe(true);
+    expect(video.closest("[hidden]")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done drawing" }));
+    expect(studio.getState().ui.draw).toBeNull();
+    expect(screen.queryByTestId("region-surface")).toBeNull();
+    expect(screen.getByLabelText("Video preview")).toBe(video);
+    expect(video.closest("[hidden]")).toBeNull();
+    studio.getState().dispose();
+  });
+  it("leaves draw mode with Escape", async () => {
+    const { studio, user } = await renderStage(studioApi({ preview: "playable" }));
+    await screen.findByLabelText("Video preview");
+    act(() => studio.getState().setUi({ draw: "boxes" }));
+    expect(screen.getByRole("button", { name: "Done drawing" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(studio.getState().ui.draw).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done drawing" })).toBeNull();
+    studio.getState().dispose();
+  });
+  it("draws the subtitle box through the studio spec: it replaces the old one, sizes an untouched font and shows the sample", async () => {
+    const { studio } = await renderStage(studioApi({ preview: "none" }));
+    const surface = await screen.findByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    drag(surface, [100, 400], [900, 475]);
+    const first = studio.getState().spec();
+    expect(first.subtitle_box).toEqual({ x: 0.1, y: 0.8, width: 0.8, height: 0.15 });
+    expect(first.subtitle_style.font_size_px).toBe(65);                                  // fontSizeForBox(0.15 × 1080)
+    const box = await screen.findByRole("group", { name: "Subtitle box" });
+    expect(within(box).getByText(SAMPLE_LINE)).toBeInTheDocument();
+    drag(surface, [100, 50], [900, 150]);
+    const second = studio.getState().spec();
+    expect(second.subtitle_box).toEqual({ x: 0.1, y: 0.1, width: 0.8, height: 0.2 });
+    expect(second.subtitle_style.font_size_px).toBe(65);                                 // only the first box sets it
+    expect(screen.getAllByRole("group", { name: "Subtitle box" })).toHaveLength(1);
+    studio.getState().dispose();
+  });
+  it("accumulates logo boxes next to the subtitle box", async () => {
+    const { studio } = await renderStage(studioApi({ preview: "none" }));
+    const surface = await screen.findByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    act(() => studio.getState().setUi({ boxKind: "logo" }));
+    drag(surface, [800, 20], [950, 80]);
+    drag(surface, [20, 20], [150, 80]);
+    expect(studio.getState().spec().masks).toHaveLength(2);
+    expect(studio.getState().spec().subtitle_box).toBeNull();
+    studio.getState().dispose();
+  });
+  it("shows the timeline empty-state before subtitles exist and the docked timeline after", async () => {
+    const empty = renderStudio({ api: studioApi({ editor: { segments: [] } }) });
+    expect(await screen.findByText("No subtitles yet")).toBeInTheDocument();
+    await empty.user.click(screen.getByRole("button", { name: "Open Subtitles" }));
+    expect(empty.location()).toBe("/projects/p1/sources/s1?panel=subtitles");
+    empty.unmount();
+    resetStores();                                                                        // the connection store keeps the first api
+    renderStudio({ api: studioApi() });
+    expect(await screen.findByRole("grid", { name: "Subtitles" })).toBeInTheDocument();   // SubtitleTimeline.tsx:124; the default panel is Regions, so this is the timeline
+    expect(screen.queryByText("No subtitles yet")).toBeNull();
+  });
+  it("disables Render preview and Export full video while the draft is dirty", async () => {
+    renderStudio({ api: studioApi({ preview: "playable" }), panel: "subtitles" });
+    const render = await screen.findByRole("button", { name: "Render preview" });
+    const exportFull = screen.getByRole("button", { name: "Export full video" });
+    expect(render).toBeEnabled(); expect(exportFull).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Translated text"), { target: { value: "Đổi" } });
+    expect(render).toBeDisabled(); expect(exportFull).toBeDisabled();
+  });
+  it("disables the video actions while a render job is pending", async () => {
+    const api = studioApi({ preview: "playable", detail: { jobs: [fx.job({ id: "j1", kind: "render", state: "running" })] } });
+    renderStudio({ api });
+    expect(await screen.findByRole("button", { name: "Render preview" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export full video" })).toBeDisabled();
+  });
+  it("groups video controls with preview and exports the full video without a preview gate", async () => {   // port voice-progress.test.tsx:13
+    const api = studioApi({ preview: "none" }).on("POST", "/sources/s1/render", { job_id: "final", snapshot_id: "snap", job_revision: 1 });
+    const { user } = renderStudio({ api });
+    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+    expect(actions.getByRole("button", { name: "Render preview" })).toBeVisible();
+    await user.click(actions.getByRole("button", { name: "Export full video" }));
+    expect(await screen.findByText("Full video export queued.")).toBeVisible();
+    expect(api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/render")?.body)
+      .toEqual({ expected_editor_revision: 4, voice_artifact_ids: null });
+  });
+  it("frame picker labels follow the locale", async () => {
+    renderStudio({ api: studioApi({ preview: "none" }), locale: "vi" });
+    expect(await screen.findByRole("slider", { name: "Thời điểm khung hình" })).toBeInTheDocument();
+    expect(screen.getByText("Chọn khung hình có phụ đề để đặt các khung. Việc này chỉ đổi khung hình xem trước.")).toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "Frame time" })).toBeNull();
+    expect(screen.queryByText(/Choose a frame with visible subtitles/)).toBeNull();
+  });
+  // ported from preview-components.test.tsx:203-224 (ApproximationNotice voice engine)
+  const voiceTrack = (engine_changed: boolean) => {
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    return { dependencies: { ...base.dependencies, voice_track: { state: "current" as const, artifact_id: "track", engine_changed } } };
+  };
+  it("tells the user the voice needs regenerating after an engine change", async () => {
+    renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(true) }) });
+    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+    expect(actions.getByText("Voice needs regenerating")).toBeVisible();
+  });
+  it("stays quiet while the voice engine is unchanged", async () => {
+    renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(false) }) });
+    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
+    expect(actions.getByRole("button", { name: "Render preview" })).toBeInTheDocument();
+    expect(screen.queryByText("Voice needs regenerating")).toBeNull();
+  });
+});

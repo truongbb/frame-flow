@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { isValidNormRect, moveRect, rectFromDrag, resizeRect, toNormalized, type Handle, type NormRect, type Point } from "@/lib/geometry";
+import { cn } from "@/lib/utils";
+import { useT } from "@/i18n";
 
 export interface EditableRect { id: string; rect: NormRect; label: string; tone?: "region" | "mask" | "watermark" }
 export interface RegionEditorProps {
@@ -25,6 +27,17 @@ type Drag =
   | { kind: "resize"; id: string; handle: Handle; start: Point; current: Point; pointerId: number };
 
 const HANDLES: Handle[] = ["nw", "ne", "sw", "se"];
+const HANDLE_CLASS: Partial<Record<Handle, string>> = {
+  nw: "-left-1.5 -top-1.5 cursor-nwse-resize", se: "-right-1.5 -bottom-1.5 cursor-nwse-resize",
+  ne: "-right-1.5 -top-1.5 cursor-nesw-resize", sw: "-left-1.5 -bottom-1.5 cursor-nesw-resize",
+};
+const TONE_CLASS: Record<NonNullable<EditableRect["tone"]>, string> = {
+  region: "border-accent bg-accent/15", mask: "border-danger bg-danger/15", watermark: "border-ok bg-ok/10",
+};
+const RECT = "absolute rounded-sm border-2";
+/** The frame is as wide as its container allows while its height stays within `--region-max-height` (default 420px),
+ *  so the aspect ratio always holds and the boxes line up with the media. A container may set the variable. */
+const surfaceWidth = (ratio: number) => `min(100%, calc(var(--region-max-height, 420px) * ${ratio}))`;
 const STEP = 0.01;
 let fallbackId = 0;
 const pct = (v: number) => `${v * 100}%`;
@@ -41,6 +54,7 @@ function preview(drag: Drag | null, rects: EditableRect[]): { rects: EditableRec
 
 /** Draws, moves and resizes normalized rectangles over a frame. Drags clamp to the frame; zero-area rects never reach onChange. */
 export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChange, createId, maxRects = 1, defaultTone, renderRect }: RegionEditorProps) {
+  const t = useT();
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -61,7 +75,7 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
   function onSurfaceDown(e: ReactPointerEvent) {
     if (e.button !== undefined && e.button !== 0) return;
     const p = point(e);
-    if (rects.length >= maxRects && maxRects !== 1) { onSelect(null); setStatus(`At most ${maxRects} areas`); return; }
+    if (rects.length >= maxRects && maxRects !== 1) { onSelect(null); setStatus(t("common.p2.maxAreas", { n: maxRects })); return; }
     onSelect(null);
     begin(e, { kind: "draw", start: p, current: p, pointerId: e.pointerId });
   }
@@ -76,7 +90,7 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
     setDrag(null);
     const result = preview(final, rects);
     if (final.kind === "draw") {
-      if (!result.draft || !isValidNormRect(result.draft)) { setStatus("Region too small"); return; }
+      if (!result.draft || !isValidNormRect(result.draft)) { setStatus(t("common.p2.regionTooSmall")); return; }
       const id = createId?.() ?? `rect-${++fallbackId}`;
       const created: EditableRect = { id, rect: result.draft, label, tone: defaultTone ?? rects[0]?.tone };
       setStatus("");
@@ -102,28 +116,32 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
   }
 
   const view = preview(drag, rects);
-  return <div className="region-editor">
-    <div ref={surface} className="region-surface" data-testid="region-surface" aria-label={label} role="application"
-      style={{ aspectRatio: `${frame.width} / ${frame.height}` }}
+  return <div className="flex flex-col gap-1.5">
+    <div ref={surface} data-testid="region-surface" aria-label={label} role="application"
+      className="relative mx-auto max-w-full cursor-crosshair touch-none overflow-hidden rounded-md border border-border bg-surface-3 select-none"
+      style={{ aspectRatio: `${frame.width} / ${frame.height}`, width: surfaceWidth(frame.width / frame.height) }}
       onPointerDown={onSurfaceDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)}>
-      {frame.src && frame.kind === "image" && <img src={frame.src} alt="" draggable={false} className="region-media" />}
-      {frame.src && frame.kind === "video" && <video ref={video} src={frame.src} muted playsInline preload="auto" className="region-media" />}
-      {!frame.src && <div className="region-neutral" aria-hidden="true">{frame.width} × {frame.height}</div>}
+      {frame.src && frame.kind === "image" && <img src={frame.src} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-contain" />}
+      {frame.src && frame.kind === "video" && <video ref={video} src={frame.src} muted playsInline preload="auto" className="pointer-events-none absolute inset-0 size-full object-contain" />}
+      {!frame.src && <div className="absolute inset-0 grid place-items-center text-sm text-faint" aria-hidden="true">{frame.width} × {frame.height}</div>}
       {view.rects.map((r) => {
         const selected = r.id === selectedId;
         return <div key={r.id} role="group" aria-label={r.label} tabIndex={0}
-          className={`region-rect tone-${r.tone ?? "region"} ${selected ? "is-selected" : ""}`}
+          className={cn(RECT, TONE_CLASS[r.tone ?? "region"], "cursor-move focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent",
+            "[&_img]:pointer-events-none [&_img]:size-full [&_img]:object-contain",
+            selected && "ring-2 ring-accent/50 ring-offset-2 ring-offset-surface")}
           style={{ left: pct(r.rect.x), top: pct(r.rect.y), width: pct(r.rect.width), height: pct(r.rect.height) }}
           onFocus={() => onSelect(r.id)} onKeyDown={(e) => onKey(e, r)}
           onPointerDown={(e) => { onSelect(r.id); const p = point(e); begin(e, { kind: "move", id: r.id, start: p, current: p, pointerId: e.pointerId }); }}>
           {renderRect?.(r)}
-          <span className="region-label">{r.label}</span>
-          {selected && HANDLES.map((h) => <span key={h} className={`region-handle handle-${h}`} data-handle={h}
+          <span className="pointer-events-none absolute -top-5 left-0 rounded-sm bg-accent-solid px-1 text-xs whitespace-nowrap text-on-accent">{r.label}</span>
+          {selected && HANDLES.map((h) => <span key={h} data-handle={h} className={cn("absolute size-2.5 rounded-sm border-2 border-accent bg-surface", HANDLE_CLASS[h])}
             onPointerDown={(e) => { const p = point(e); begin(e, { kind: "resize", id: r.id, handle: h, start: p, current: p, pointerId: e.pointerId }); }} />)}
         </div>;
       })}
-      {view.draft && <div className="region-rect is-draft" style={{ left: pct(view.draft.x), top: pct(view.draft.y), width: pct(view.draft.width), height: pct(view.draft.height) }} />}
+      {view.draft && <div className={cn(RECT, TONE_CLASS.region, "pointer-events-none border-dashed")}
+        style={{ left: pct(view.draft.x), top: pct(view.draft.y), width: pct(view.draft.width), height: pct(view.draft.height) }} />}
     </div>
-    <p className="region-status" role="status" aria-live="polite">{status}</p>
+    <p className="min-h-4.5 text-sm text-danger" role="status" aria-live="polite">{status}</p>
   </div>;
 }

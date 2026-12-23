@@ -8,6 +8,8 @@ import {
   useState,
 } from "react";
 import { useNative } from "@/app/providers";
+import { useT } from "@/i18n";
+import { Badge } from "@/components/ui/badge";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
 import type { EditorDraft } from "../model";
@@ -54,6 +56,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       createRenderer,
       fillAvailableHeight = false,
     } = props;
+    const t = useT();
     const native = useNative();
     const video = useRef<HTMLVideoElement>(null);
     const voice = useRef<HTMLAudioElement>(null);
@@ -250,8 +253,8 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     );
     if (!layout || !geometry)
       return (
-        <div className="video-canvas">
-          <p className="muted">Preview geometry unavailable.</p>
+        <div className="relative w-full">
+          <p className="text-muted">{t("studio.stage.geometryUnavailable")}</p>
         </div>
       );
     const overlays = {
@@ -269,21 +272,16 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     return (
       <div
         ref={container}
-        className="video-canvas"
-        style={{
-          position: "relative",
-          width: "100%",
-          height: size.height,
-          background: "var(--media-bg)",
-        }}
+        className="relative w-full bg-media"
+        style={{ height: size.height }}
       >
-        {!initialId && <p className="muted">Media missing</p>}
+        {!initialId && <p className="text-muted">{t("studio.stage.mediaMissing")}</p>}
         <video
           ref={bindVideo}
           src={media.url ?? undefined}
           controls
           playsInline
-          aria-label="Video preview"
+          aria-label={t("studio.stage.videoPreview")}
           onError={() => void onError()}
           onTimeUpdate={(e) => {
             const ms = e.currentTarget.currentTime * 1000;
@@ -312,8 +310,8 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
           }}
         />
         {failed && (
-          <p role="alert">
-            This video cannot play in the preview; a proxy is required
+          <p role="alert" className="relative text-danger">
+            {t("studio.stage.needsProxy")}
           </p>
         )}
         {!renderedArtifactId && (
@@ -334,35 +332,32 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
             )}
             {voiceMedia.url && (
               <audio
-                aria-label="Vietnamese voice"
+                aria-label={t("studio.stage.voiceTrack")}
                 ref={voice}
                 src={voiceMedia.url}
               />
             )}{" "}
             {bgMedia.url && (
               <audio
-                aria-label="Background audio"
+                aria-label={t("studio.stage.backgroundAudio")}
                 ref={background}
                 src={bgMedia.url}
               />
             )}{" "}
             {vocalsMedia.url && (
               <audio
-                aria-label="Original vocals"
+                aria-label={t("studio.stage.originalVocals")}
                 ref={vocals}
                 src={vocalsMedia.url}
               />
             )}
             {!manifest.voice_track.artifact_id && (
-              <span
-                className="chip"
-                style={{ position: "absolute", bottom: 4 }}
-              >
-                Voice preview unavailable
-              </span>
+              <Badge variant="neutral" className="absolute bottom-1">
+                {t("studio.stage.voiceUnavailable")}
+              </Badge>
             )}
             {manifest.voice_track.state === "stale" && (
-              <span className="chip">Voice (stale)</span>
+              <Badge variant="warn">{t("studio.stage.voiceStale")}</Badge>
             )}
           </>
         )}
