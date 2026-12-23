@@ -74,17 +74,17 @@ it("uses the selected model and current revision when saving an existing connect
   expect(await screen.findByRole("button", { name: "Save connection" })).toBeDisabled();
 });
 
-it("keeps the delete-key copy while the confirmation closes after the key is deleted", async () => {
+it("keeps the delete-key copy while the confirmation closes after a failed delete", async () => {
+  // A failed delete keeps the card mounted; a successful one bumps the revision, which remounts the card and drops the dialog.
   holdClosingAlertDialogs();
   const saved = connection({ key_present: true });
   const api = settingsApi()
     .on("GET", AI_CONNECTIONS, { connections: [saved] })
-    .on("PUT", `${AI_CONNECTIONS}/${saved.id}/credential`, { ...saved, key_present: false, revision: saved.revision + 1 });
+    .fail("PUT", `${AI_CONNECTIONS}/${saved.id}/credential`, { status: 500, code: "INTERNAL", message: "keychain locked" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
   await user.click(await screen.findByRole("button", { name: "Delete key" }));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete key" }));
-  expect(await screen.findByText("No key")).toBeVisible();
   await waitFor(() => expect(alertDialogNode()).toHaveAttribute("data-state", "closed"));
   const closing = alertDialogNode();
   expect(closing).toHaveTextContent("Delete API key");

@@ -166,6 +166,9 @@ export function ProvidersSection() {
   }
 
   const removing = (confirmRemove ? form.rows[form.keys.indexOf(confirmRemove)] : undefined) ?? null;
+  // The dialog fades out after the row is gone; keep the last id so its message doesn't go blank while it closes.
+  const [shownRemovingId, setShownRemovingId] = useState("");
+  if (removing && removing.provider_id !== shownRemovingId) setShownRemovingId(removing.provider_id);
 
   return <Section icon={Icons.provider} title={t("settings.providers.title")}
     actions={dirty ? <StatusBadge tone="warn">{t("common.screens.unsavedChanges")}</StatusBadge> : undefined}>
@@ -248,7 +251,7 @@ export function ProvidersSection() {
       </div>
     </>}
     <ConfirmDialog open={removing !== null} title={t("settings.providers.remove")}
-      message={removing ? t("settings.providers.removeMessage", { id: removing.provider_id }) : ""} confirmLabel={t("common.screens.remove")}
+      message={t("settings.providers.removeMessage", { id: removing?.provider_id ?? shownRemovingId })} confirmLabel={t("common.screens.remove")}
       onCancel={() => setConfirmRemove(null)} onConfirm={() => { if (confirmRemove) removeRow(confirmRemove); }} />
   </Section>;
 }

@@ -64,6 +64,10 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
   const [busy, setBusy] = useState(false);
   const [models, setModels] = useState<AIModel[] | null>(null);
   const [confirm, setConfirm] = useState<"key" | "connection" | null>(null);
+  // The dialog fades out after `confirm` clears; keep the last kind so its copy doesn't switch while it closes.
+  const [shownConfirm, setShownConfirm] = useState<"key" | "connection">("connection");
+  if (confirm && confirm !== shownConfirm) setShownConfirm(confirm);
+  const confirmKind = confirm ?? shownConfirm;
   const [error, setError] = useState<ApiError | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
@@ -206,9 +210,9 @@ function ConnectionCard({ connection, onSaved, onRemove }: {
     </>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {connection && <ConfirmDialog open={confirm !== null}
-      title={t(confirm === "key" ? "settings.aiConnections.key.deleteTitle" : "settings.aiConnections.removeTitle")}
-      message={confirm === "key" ? t("settings.aiConnections.key.deleteMessage", { label: connection.label }) : t("settings.aiConnections.removeMessage", { label: connection.label })}
-      confirmLabel={t(confirm === "key" ? "settings.aiConnections.key.delete" : "settings.aiConnections.remove")} pending={busy}
+      title={t(confirmKind === "key" ? "settings.aiConnections.key.deleteTitle" : "settings.aiConnections.removeTitle")}
+      message={confirmKind === "key" ? t("settings.aiConnections.key.deleteMessage", { label: connection.label }) : t("settings.aiConnections.removeMessage", { label: connection.label })}
+      confirmLabel={t(confirmKind === "key" ? "settings.aiConnections.key.delete" : "settings.aiConnections.remove")} pending={busy}
       onCancel={() => setConfirm(null)} onConfirm={() => {
         if (confirm === "key") void run(async () => adopt(await updateAICredential(api, connection, null)), true);
         else void run(async () => { await deleteAIConnection(api, connection); onRemove(); });
