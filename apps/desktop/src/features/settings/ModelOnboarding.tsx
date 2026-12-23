@@ -1,16 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useLocale, useT } from "@/i18n";
+import { errorMessage, jobStepLabel } from "@/i18n/engine";
+import { formatBytes } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
 import { JobProgress } from "@/lib/ui/JobProgress";
-import { formatBytes } from "@/lib/format";
 import { getHealth, getProviderSettings, installModel, listModels } from "./api";
 import { useJobEntries, useJobEnds } from "./job-progress";
 import { useModelInstallStore } from "./model-install-store";
 
 const CONSENT_KEY = "frameflow.model-onboarding.v1";
 export function ModelOnboarding() {
+  const t = useT();
+  const { locale } = useLocale();
+  const ackId = useId();
   const api = useApi();
   const generation = useGeneration();
   const res = useResource(() => listModels(api), [api, generation]);
@@ -46,8 +54,8 @@ export function ModelOnboarding() {
   useJobEnds(ids, (id, state) => {
     useModelInstallStore.getState().forget(id);
     void res.reload();
-    if (state === "failed") notify("A model could not be installed. Open Settings → Models to retry.", "error");
-    if (state === "completed") notify("Model installed.");
+    if (state === "failed") notify(t("settings.onboarding.notify.failed"), "error");
+    if (state === "completed") notify(t("settings.onboarding.notify.installed"));
   }, () => void reconcile());
   useEffect(() => {
     if (!active.length) return;
@@ -69,23 +77,43 @@ export function ModelOnboarding() {
         const r = await installModel(api, m.model_id);
         if (r.job_id) useModelInstallStore.getState().track(m.model_id, r.job_id);
       }
-      close(); await res.reload(); notify(missing.length ? "Model installation started. You can continue using the workspace." : "The required models are already installed.");
-    } catch (e) { notify(toApiError(e).message, "error"); }
+      close(); await res.reload(); notify(t(missing.length ? "settings.onboarding.notify.started" : "settings.onboarding.notify.alreadyInstalled"));
+    } catch (e) { const err = toApiError(e); notify(errorMessage(t, err.code, err.message), "error"); }
     finally { setBusy(false); }
   }
   const needsAck = recommended.some((m) => /NC|non.?commercial/i.test(m.license));
+  const open = !dismissed && !!readiness.data?.probes_complete && !res.loading && !providers.loading && !res.error && recommended.length > 0;
+  const installed = models.filter((m) => m.status === "installed").length;
+  const first = active.length > 0 ? entries[active[0]] : undefined;
   return <>
-    {!dismissed && readiness.data?.probes_complete && !res.loading && !providers.loading && !res.error && recommended.length > 0 && <div className="modal-backdrop"><section className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="models-welcome-title">
-      <h2 id="models-welcome-title">Prepare local processing</h2><p>Your installed models and providers have been checked. Only the missing models below will be downloaded.</p>
-      {models.some((m) => m.status === "installed") && <p className="field-help">{models.filter((m) => m.status === "installed").length} models already installed — ready to use.</p>}
-      {providers.data?.providers.filter((p) => p.capabilities.local && p.availability?.available).map((p) => <p key={p.provider_id} className="field-help">{p.provider_id}: ready on this computer.</p>)}
-      <ul className="plain-list">{recommended.map((m) => <li key={m.model_id}>{m.model_id} · {formatBytes(m.size_bytes)} · {m.license}</li>)}</ul>
-      {needsAck && <label className="check-row"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />I accept the listed non-commercial model license restrictions.</label>}
-      <p className="field-help">Local voice cloning also needs a reference audio clip in each video’s Setup. Translation through Ollama needs Ollama running with the selected model.</p>
-      <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={close}>Later</button><button className="button primary" disabled={busy || (needsAck && !ack)} onClick={() => void install()}>{busy ? "Starting installs…" : "Install default models"}</button></div>
-    </section></div>}
-    {active.length > 0 && <aside className="background-progress" aria-label="Model installation"><Link to="/settings?section=models">Installing models ({active.length})</Link>
-      <JobProgress label={entries[active[0]]?.step ?? "Queued for installation"} progress={entries[active[0]]?.state === "running" ? entries[active[0]]?.progress : null} startedAt={entries[active[0]]?.startedAt} />
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) close(); }}>
+      <DialogContent showCloseButton={false} onInteractOutside={(event) => event.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.onboarding.title")}</DialogTitle>
+          <DialogDescription>{t("settings.onboarding.intro")}</DialogDescription>
+        </DialogHeader>
+        {installed > 0 && <p className="text-sm text-muted">{t.plural("settings.onboarding.alreadyInstalled", installed)}</p>}
+        {providers.data?.providers.filter((p) => p.capabilities.local && p.availability?.available).map((p) => <p key={p.provider_id} className="text-sm text-muted">{t("settings.onboarding.providerReady", { provider: p.provider_id })}</p>)}
+        <ul className="flex flex-col gap-1 rounded-lg border border-border bg-surface-2 p-3 text-base text-text">
+          {recommended.map((m) => <li key={m.model_id} className="font-mono">{t("settings.onboarding.item", { model: m.model_id, size: formatBytes(m.size_bytes, locale), license: m.license })}</li>)}
+        </ul>
+        {needsAck && <div className="flex items-start gap-2">
+          <Checkbox id={ackId} className="mt-0.5" checked={ack} disabled={busy} onCheckedChange={(c) => setAck(c === true)} />
+          <label htmlFor={ackId} className="text-base text-text">{t("settings.onboarding.license")}</label>
+        </div>}
+        <p className="text-sm text-muted">{t("settings.onboarding.note")}</p>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>{t("settings.onboarding.later")}</Button>
+          <Button type="button" disabled={busy || (needsAck && !ack)} aria-busy={busy || undefined} onClick={() => void install()}>
+            {busy ? t("settings.onboarding.starting") : t("settings.onboarding.install")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    {active.length > 0 && <aside aria-label={t("settings.onboarding.progressRegion")}
+      className="fixed right-4 bottom-4 z-90 flex w-80 flex-col gap-2 rounded-lg border border-border bg-surface p-4 shadow-md">
+      <Link to="/settings?section=models" className="text-base font-semibold text-accent-strong hover:underline">{t.plural("settings.onboarding.installing", active.length)}</Link>
+      <JobProgress label={first?.step ? jobStepLabel(t, first.step) : t("settings.onboarding.queued")} progress={first?.state === "running" ? first.progress : null} startedAt={first?.startedAt} />
     </aside>}
   </>;
 }

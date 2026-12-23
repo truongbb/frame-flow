@@ -1,52 +1,82 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { Icons } from "@/components/app/icons";
+import { Section } from "@/components/app/Section";
+import { StatusBadge } from "@/components/app/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useLocale, useT, type MessageKey } from "@/i18n";
+import { jobStepLabel } from "@/i18n/engine";
+import { formatBytes, formatUtc } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { ModelState } from "@/lib/api/types";
-import { formatBytes, formatUtc } from "@/lib/format";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
 import type { JobEntry } from "@/features/jobs/sync-store";
 import { installModel, listModels } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 import { useModelInstallStore } from "./model-install-store";
-import { JobProgress } from "@/lib/ui/JobProgress";
 
-const AREAS: { area: ModelState["area"]; label: string; title: string }[] = [
-  { area: "tts", label: "TTS", title: "Voice synthesis (TTS)" },
-  { area: "ocr", label: "OCR", title: "Text recognition (OCR)" },
-  { area: "asr", label: "ASR", title: "Speech recognition (ASR)" },
-  { area: "separation", label: "Separation", title: "Voice / music separation" },
+const AREAS: { area: ModelState["area"]; label: MessageKey; title: MessageKey }[] = [
+  { area: "tts", label: "settings.models.areas.tts.label", title: "settings.models.areas.tts.title" },
+  { area: "ocr", label: "settings.models.areas.ocr.label", title: "settings.models.areas.ocr.title" },
+  { area: "asr", label: "settings.models.areas.asr.label", title: "settings.models.areas.asr.title" },
+  { area: "separation", label: "settings.models.areas.separation.label", title: "settings.models.areas.separation.title" },
 ];
+const STATUS: Record<ModelState["status"], { key: MessageKey; tone: "neutral" | "ok" | "danger" }> = {
+  installed: { key: "settings.models.status.installed", tone: "ok" },
+  corrupt: { key: "settings.models.status.corrupt", tone: "danger" },
+  not_installed: { key: "settings.models.status.not_installed", tone: "neutral" },
+};
+
+/** A status outside the API union is shown as received, in a neutral badge. */
+function statusOf(status: string): { key: MessageKey | null; tone: "neutral" | "ok" | "danger"; raw: string } {
+  return Object.prototype.hasOwnProperty.call(STATUS, status) ? { ...STATUS[status as ModelState["status"]], raw: status } : { key: null, tone: "neutral", raw: status };
+}
 
 function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
   model: ModelState; jobId: string | null; entry: JobEntry | undefined; failed: boolean; busy: boolean; onInstall(): void;
 }) {
+  const t = useT();
+  const { locale } = useLocale();
+  const checkboxId = useId();
   const installing = jobId !== null;
   const nonCommercial = model.area === "tts" && /NC|non.?commercial/i.test(model.license);
   const licenseKey = `frameflow.model-license:${model.model_id}:${model.version}`;
   const [acknowledged, setAcknowledged] = useState(() => localStorage.getItem(licenseKey) === "accepted");
-  return <div role="group" aria-label={`Model ${model.model_id}`} className="model-row">
-    <div className="model-main">
-      <div className="model-title"><strong className="mono">{model.model_id}</strong>{model.default && <span className="chip">Default</span>}</div>
-      <div className="model-meta"><span>{model.backend}</span><span>v{model.version}</span><span>{formatBytes(model.size_bytes)}</span><span>{model.license}</span></div>
-      {installing && <JobProgress label={`${model.model_id} install progress`} progress={entry?.state === "running" ? entry.progress : null} startedAt={entry?.startedAt} />}
-      {installing && <span className="field-help">Installing · {jobStateLabel(entry?.state ?? "queued")}{entry?.step ? ` · ${entry.step}` : ""}</span>}
-      {nonCommercial && <label className="check-row"><input type="checkbox" checked={acknowledged} onChange={(e) => { setAcknowledged(e.target.checked); localStorage.setItem(licenseKey, e.target.checked ? "accepted" : ""); }} />I acknowledge this model is for non-commercial use only ({model.license}).</label>}
-      {failed && !installing && <p className="field-error">Install failed</p>}
+  const status = statusOf(model.status);
+  const installingText = t("settings.models.installing", { state: jobStateLabel(entry?.state ?? "queued"), step: entry?.step ? ` · ${jobStepLabel(t, entry.step)}` : "" });
+  const blocked = busy || (nonCommercial && !acknowledged);
+  return <div role="group" aria-label={t("settings.models.row", { id: model.model_id })} className="flex items-start gap-4 rounded-lg border border-border p-4">
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="font-mono text-base font-semibold text-text-strong">{model.model_id}</strong>
+        {model.default && <StatusBadge tone="accent">{t("common.screens.default")}</StatusBadge>}
+        {!installing && <StatusBadge tone={status.tone}>{status.key ? t(status.key) : status.raw}</StatusBadge>}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
+        <span>{model.backend}</span><span>{t("settings.models.version", { version: model.version })}</span><span>{formatBytes(model.size_bytes, locale)}</span><span>{model.license}</span>
+        {model.status === "installed" && !installing && model.installed_at && <span>{formatUtc(model.installed_at, locale)}</span>}
+      </div>
+      {installing && <JobProgress label={t("settings.models.installProgress", { id: model.model_id })} detail={installingText}
+        progress={entry?.state === "running" ? entry.progress : null} startedAt={entry?.startedAt} />}
+      {nonCommercial && <div className="flex items-start gap-2">
+        <Checkbox id={checkboxId} className="mt-0.5" checked={acknowledged}
+          onCheckedChange={(c) => { const next = c === true; setAcknowledged(next); localStorage.setItem(licenseKey, next ? "accepted" : ""); }} />
+        <label htmlFor={checkboxId} className="text-base text-text">{t("settings.models.license", { license: model.license })}</label>
+      </div>}
+      {failed && !installing && <p className="text-sm text-danger">{t("settings.models.installFailed")}</p>}
     </div>
-    <div className="model-status">
-      {model.status === "installed" && !installing && <><span className="chip chip-ok">Installed</span>{model.installed_at && <span className="muted small">{formatUtc(model.installed_at)}</span>}</>}
-      {model.status === "corrupt" && !installing && <span className="chip chip-bad">Damaged</span>}
-      {model.status === "not_installed" && !installing && <span className="chip">Not installed</span>}
-      {model.status === "not_installed" && !installing && <button type="button" className="button primary small" disabled={busy || (nonCommercial && !acknowledged)} onClick={onInstall}>Install</button>}
-      {model.status === "corrupt" && !installing && <button type="button" className="button secondary small" disabled={busy || (nonCommercial && !acknowledged)} onClick={onInstall}>Reinstall</button>}
-    </div>
+    {!installing && model.status === "not_installed" && <Button type="button" size="sm" disabled={blocked} onClick={onInstall}><Icons.download aria-hidden="true" />{t("settings.models.install")}</Button>}
+    {!installing && model.status === "corrupt" && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={onInstall}><Icons.refresh aria-hidden="true" />{t("settings.models.reinstall")}</Button>}
   </div>;
 }
 
 /** Local models by area. Installs are explicit; progress comes from job events and the list is refetched when a job ends. */
 export function ModelsSection() {
+  const t = useT();
   const api = useApi();
   const generation = useGeneration();
   const res = useResource(() => listModels(api), [api, generation]);
@@ -105,17 +135,16 @@ export function ModelsSection() {
     } catch (e) { setError(toApiError(e)); }
     finally { setBusy(null); }
   }
-  return <section className="settings-section" id="settings-models" aria-labelledby="settings-models-title">
-    <h2 id="settings-models-title">Models</h2>
-    <p className="muted">Recognition, separation and voice models run on this computer. FrameFlow never downloads a model until you install it here.</p>
+  return <Section icon={Icons.models} title={t("settings.models.title")}>
+    <p className="text-base text-muted">{t("settings.models.description")}</p>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
-    {res.data && models.length === 0 && <p className="muted">No models are available for this computer.</p>}
+    {res.data && models.length === 0 && <p className="text-base text-muted">{t("settings.models.empty")}</p>}
     {AREAS.map(({ area, label, title }) => {
       const group = models.filter((m) => m.area === area);
       if (group.length === 0) return null;
-      return <div key={area} role="group" aria-label={`${label} models`} className="model-group">
-        <h3 className="subheading">{title}</h3>
+      return <div key={area} role="group" aria-label={t("settings.models.group", { area: t(label) })} className="flex flex-col gap-2">
+        <h3 className="text-base font-semibold text-text-strong">{t(title)}</h3>
         {group.map((m) => {
           const jobId = jobFor(m);
           return <ModelRow key={`${m.model_id}:${m.version}`} model={m} jobId={jobId} entry={jobId ? entries[jobId] : undefined} failed={failedModels.has(m.model_id)}
@@ -123,5 +152,5 @@ export function ModelsSection() {
         })}
       </div>;
     })}
-  </section>;
+  </Section>;
 }

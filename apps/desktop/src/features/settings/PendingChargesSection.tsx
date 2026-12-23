@@ -1,3 +1,7 @@
+import { Icons } from "@/components/app/icons";
+import { Section } from "@/components/app/Section";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { SourceSummaryModel } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
@@ -29,27 +33,31 @@ async function scanOutcomeUnknown(api: ApiLike, projectId: string): Promise<{ ro
 
 /** Provider requests that may have been billed. Retrying one runs the acknowledgement flow of JobActions. */
 export function PendingChargesSection() {
+  const t = useT();
   const api = useApi();
   const generation = useGeneration();
   const project = useProjectStore((s) => (s.status === "ready" ? s.current : null));
   const projectId = project?.id ?? null;
   const res = useResource(() => (projectId ? scanOutcomeUnknown(api, projectId) : Promise.resolve(null)), [api, projectId, generation]);
-  return <section className="settings-section" id="settings-pending" aria-labelledby="settings-pending-title">
-    <h2 id="settings-pending-title">Requests with unknown outcome</h2>
-    <p className="muted">A translation or voice request was sent but no answer came back, so the provider may have charged for it. Retrying sends it again and may be charged again.</p>
-    {!project && <p className="empty-note">Open a project to review its pending provider requests.</p>}
+  return <Section icon={Icons.pendingCharge} title={t("settings.pending.title")}>
+    <p className="text-base text-muted">{t("settings.pending.description")}</p>
+    {!project && <p className="text-base text-muted">{t("settings.pending.noProject")}</p>}
     {project && <>
       <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-      {res.data && res.data.rows.length === 0 && <p className="empty-note">No requests with an unknown outcome in {project.name}.</p>}
-      {res.data && res.data.rows.length > 0 && <div className="pending-list">
-        {res.data.rows.map((s) => <div key={s.source.id} role="group" aria-label={s.source.source_ref} className="pending-row">
-          <div className="pending-main"><span className="pending-ref">{s.source.source_ref}</span>
-            <span className="muted small">{jobKindLabel(s.review.job_kind)} · Provider request outcome unknown</span></div>
+      {res.data && res.data.rows.length === 0 && <p className="text-base text-muted">{t("settings.pending.empty", { project: project.name })}</p>}
+      {res.data && res.data.rows.length > 0 && <div className="flex flex-col gap-2">
+        {res.data.rows.map((s) => <div key={s.source.id} role="group" aria-label={s.source.source_ref} className="flex flex-col gap-2 rounded-lg border border-border p-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate font-mono text-base text-text-strong">{s.source.source_ref}</span>
+            <span className="text-sm text-muted">{t("settings.pending.kindLine", { kind: jobKindLabel(s.review.job_kind) })}</span>
+          </div>
           <JobActions projectId={project.id} jobId={s.review.job_id!} state={s.review.job_state ?? "waiting_review"} errorCode={REASON} onChanged={() => void res.reload()} />
         </div>)}
       </div>}
-      {res.data?.truncated && <p className="muted small">Only the first {SCAN_LIMIT} videos of this project were checked.</p>}
-      {res.data && <div className="section-actions"><button type="button" className="button secondary small" disabled={res.loading} onClick={() => void res.reload()}>Check again</button></div>}
+      {res.data?.truncated && <p className="text-sm text-muted">{t("settings.pending.truncated", { limit: SCAN_LIMIT })}</p>}
+      {res.data && <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={res.loading} onClick={() => void res.reload()}><Icons.refresh aria-hidden="true" />{t("common.screens.checkAgain")}</Button>
+      </div>}
     </>}
-  </section>;
+  </Section>;
 }
