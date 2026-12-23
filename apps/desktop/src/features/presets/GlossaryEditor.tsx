@@ -1,3 +1,9 @@
+import { IconButton } from "@/components/app/IconButton";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { translate, useT } from "@/i18n";
+
 export interface GlossaryRow { id: string; key: string; value: string }
 let rowId = 0;
 export function rowsFromGlossary(g: Record<string, string> | undefined): GlossaryRow[] {
@@ -12,23 +18,33 @@ export function glossaryRowErrors(rows: GlossaryRow[]): string[] {
   const seen = new Set<string>();
   rows.forEach((r, i) => {
     const key = r.key.trim();
-    if (!key) errors.push(`Row ${i + 1}: enter a Chinese term`);
-    else if (seen.has(key)) errors.push(`Row ${i + 1}: duplicate term ${key}`);
-    if (!r.value.trim()) errors.push(`Row ${i + 1}: enter a Vietnamese term`);
+    const row = i + 1;
+    if (!key) errors.push(translate("presets.validation.glossaryRowKey", { row }));
+    else if (seen.has(key)) errors.push(translate("presets.validation.glossaryRowDuplicate", { row, term: key }));
+    if (!r.value.trim()) errors.push(translate("presets.validation.glossaryRowValue", { row }));
     seen.add(key);
   });
   return errors;
 }
 
 export function GlossaryEditor({ rows, onChange }: { rows: GlossaryRow[]; onChange(rows: GlossaryRow[]): void }) {
+  const t = useT();
   const update = (id: string, patch: Partial<GlossaryRow>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  return <div className="glossary">
-    {rows.length > 0 && <div className="glossary-head"><span>Chinese term</span><span>Vietnamese term</span><span /></div>}
-    {rows.map((r, i) => <div className="glossary-row" key={r.id}>
-      <input className="form-input" aria-label={`Chinese term ${i + 1}`} value={r.key} onChange={(e) => update(r.id, { key: e.target.value })} />
-      <input className="form-input" aria-label={`Vietnamese term ${i + 1}`} value={r.value} onChange={(e) => update(r.id, { value: e.target.value })} />
-      <button type="button" className="button secondary small" onClick={() => onChange(rows.filter((x) => x.id !== r.id))}>Remove</button>
+  return <div data-slot="glossary" className="flex flex-col gap-2">
+    {rows.length > 0 && <div aria-hidden="true" className="grid grid-cols-2 gap-2 pr-10 text-sm font-medium text-muted">
+      <span>{t("presets.glossary.chinese")}</span><span>{t("presets.glossary.vietnamese")}</span>
+    </div>}
+    {rows.map((r, i) => <div className="flex items-center gap-2" key={r.id}>
+      <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+        <Input aria-label={t("presets.glossary.chineseNumber", { n: i + 1 })} value={r.key} onChange={(e) => update(r.id, { key: e.target.value })} />
+        <Input aria-label={t("presets.glossary.vietnameseNumber", { n: i + 1 })} value={r.value} onChange={(e) => update(r.id, { value: e.target.value })} />
+      </div>
+      <IconButton icon={Icons.delete} label={t("presets.glossary.remove", { n: i + 1 })} onClick={() => onChange(rows.filter((x) => x.id !== r.id))} />
     </div>)}
-    <button type="button" className="button secondary small" onClick={() => onChange([...rows, { id: `g${++rowId}`, key: "", value: "" }])}>Add term</button>
+    <div>
+      <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, { id: `g${++rowId}`, key: "", value: "" }])}>
+        <Icons.add aria-hidden="true" />{t("presets.glossary.add")}
+      </Button>
+    </div>
   </div>;
 }

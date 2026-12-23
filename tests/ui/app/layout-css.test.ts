@@ -28,11 +28,4 @@ describe("layout CSS", () => {
     expect(rule(css, "#settings-workflow .workflow-limits")).toMatch(/align-items:\s*start/);
     expect(rule(css, "#settings-workflow .mode-options")).toMatch(/width:\s*100%/);
   });
-  it("keeps the preset editor actions sticky and the form responsive", () => {
-    const css = read("src/app/ui.css");
-    const bar = rule(css, ".preset-editor-bar");
-    expect(bar).toMatch(/position:\s*sticky/);
-    expect(bar).toMatch(/background:\s*var\(--bg\)/);
-    expect(rule(css, ".preset-editor-grid")).toMatch(/grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*\d+px\),\s*1fr\)\)/);
-  });
 });

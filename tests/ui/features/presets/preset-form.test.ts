@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setActiveLocale } from "@/i18n";
 import { newPresetValue, serverFieldErrors, setIn, validateAssetFile, validatePresetValue } from "@/features/presets/preset-form";
 import { fx } from "../../support/fixtures";
 import type { PresetValue } from "@/lib/api/types";
 
 const base = (): PresetValue => ({ ...newPresetValue(), name: "A", extraction_defaults: { ...newPresetValue().extraction_defaults!, mode: "asr" } });
+beforeEach(() => setActiveLocale("en"));
 describe("preset form", () => {
   it("round-trips an unchanged preset value byte-for-byte", () => {
     const v = fx.presetValue();

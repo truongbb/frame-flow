@@ -1,15 +1,25 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Field } from "@/components/app/Field";
+import { NativeSelect } from "@/components/app/NativeSelect";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { useT } from "@/i18n";
 import { useApi } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { listPresetAssets, uploadPresetAsset, usePresetAssetUrl } from "./api";
 import { MAX_REFERENCE_TRANSCRIPT, readTranscriptFile, referenceDraftProblem, validateAssetFile, type ReferenceDraft } from "./preset-form";
 
+/** A native file input styled as an outline button. */
+const FILE_INPUT_CLASS = "block w-full min-w-0 text-sm text-muted file:mr-3 file:h-7 file:cursor-pointer file:rounded-md file:border file:border-border-strong file:bg-surface file:px-2.5 file:text-sm file:font-medium file:text-text hover:file:bg-accent-tint disabled:cursor-not-allowed disabled:opacity-50";
+
 /** Uploads a watermark image or subtitle font to the saved preset and reports the new asset id. */
 export function PresetAssetField({ presetId, kind, label, assetId, onUploaded }: {
   presetId: string | null; kind: "watermark" | "font"; label: string; assetId: string | null | undefined; onUploaded(assetId: string): void;
 }) {
   const api = useApi();
+  const t = useT();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,14 +33,12 @@ export function PresetAssetField({ presetId, kind, label, assetId, onUploaded }:
     finally { setBusy(false); }
   }
   const accept = kind === "watermark" ? "image/png,image/jpeg,image/webp" : ".ttf,.otf,.ttc";
-  return <div className="asset-field">
-    <label htmlFor={id} className="form-label">{label}</label>
-    <input id={id} type="file" accept={accept} disabled={!presetId || busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-    {!presetId && <p className="field-help">Save the preset first to upload files</p>}
-    {assetId && <p className="field-help">Uploaded file in use</p>}
-    {busy && <p className="field-help" role="status">Uploading…</p>}
-    {error && <p className="field-error">{error}</p>}
-  </div>;
+  return <Field label={label} htmlFor={id} error={error ?? undefined}>
+    <input id={id} type="file" accept={accept} className={FILE_INPUT_CLASS} disabled={!presetId || busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+    {!presetId && <p className="text-sm text-muted">{t("presets.assets.saveFirst")}</p>}
+    {assetId && <p className="text-sm text-muted">{t("presets.assets.inUse")}</p>}
+    {busy && <p className="text-sm text-muted" role="status">{t("presets.assets.uploading")}</p>}
+  </Field>;
 }
 
 /** Error text for a failed reference upload (engine field errors first). */
@@ -51,6 +59,7 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
   onBusyChange?(busy: boolean): void;
 }) {
   const api = useApi();
+  const t = useT();
   const id = useId();
   const [busy, setBusyState] = useState(false);
   // The editor remounts this field per preset; a reply for the previous preset must not touch the new one.
@@ -65,14 +74,14 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
     return () => { live.current = false; if (busyRef.current) { busyRef.current = false; onBusyRef.current?.(false); } };
   }, []);
   const setBusy = (value: boolean) => { busyRef.current = value; setBusyState(value); onBusyChange?.(value); };
-  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
   const [uploaded, setUploaded] = useState<{ id: string; label: string }[]>([]);
   const url = usePresetAssetUrl(presetId, assetId ?? null);
-  // Spec §5.4: references outside 3–15 s (older uploads) are marked "cần thay" in the library.
+  // Spec §5.4: references outside 3–15 s (older uploads) are marked "needs replacement" ("cần thay") in the library.
   const assets = useResource(() => presetId ? listPresetAssets(api, presetId).catch(() => []) : Promise.resolve([]), [api, presetId, uploaded.length, assetId]);
   const needsReplacement = new Set((assets.data ?? []).filter((a) => a.kind === "voice_reference" && a.needs_replacement).map((a) => a.id));
-  const base = assetId && !uploaded.some((a) => a.id === assetId) ? [{ id: assetId, label: "Saved reference voice" }, ...uploaded] : uploaded;
-  const choices = base.map((a) => needsReplacement.has(a.id) ? { ...a, label: `${a.label} — cần thay` } : a);
+  const base = assetId && !uploaded.some((a) => a.id === assetId) ? [{ id: assetId, label: t("presets.reference.saved") }, ...uploaded] : uploaded;
+  const choices = base.map((a) => needsReplacement.has(a.id) ? { ...a, label: `${a.label} — ${t("presets.reference.needsReplacementTag")}` } : a);
   const selectedNeedsReplacement = !!assetId && needsReplacement.has(assetId);
   const locked = busy || saving;
   const update = (patch: Partial<ReferenceDraft>) => onDraftChange({ ...draft, ...patch });
@@ -87,7 +96,7 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
       if (!live.current) return;
       setUploaded((a) => [...a, { id: asset.id, label: file.name }]);
       onDraftChange({ file: null, transcript: "", error: null });
-      setPlaybackError(null);
+      setPlaybackFailed(false);
       onUploaded(asset.id);
     } catch (e) {
       if (live.current) update({ error: referenceUploadMessage(e) });
@@ -99,34 +108,44 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
     if ("error" in result) update({ error: result.error });
     else update({ transcript: result.text, error: null });
   }
-  return <div className="asset-field reference-voice-field">
-    <p className="field-help">Upload 3–15 seconds of clear speech and the exact words spoken. Use only voices you have the right to use. The F5 model is licensed for non-commercial use only.</p>
-    <label className="form-label" htmlFor={`${id}-select`}>Selected reference voice</label>
-    <select id={`${id}-select`} className="form-input" value={assetId ?? ""} disabled={locked} onChange={(e) => { setPlaybackError(null); onUploaded(e.target.value); }}>
-      <option value="">No reference voice</option>{choices.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
-    </select>
-    {selectedNeedsReplacement && <p className="field-error" role="alert">Cần thay: giọng mẫu này nằm ngoài giới hạn 3–15 giây, bước tạo giọng sẽ từ chối. Hãy tải lên một đoạn mới.</p>}
-    {url && <audio key={url} controls preload="metadata" src={url} aria-label="Reference voice playback" onError={() => setPlaybackError("This reference voice could not be played. Choose it again or upload it again.")} />}
-    {playbackError && <p className="field-error">{playbackError}</p>}
-    <label className="form-label" htmlFor={`${id}-file`}>Reference audio</label>
-    <input id={`${id}-file`} type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg" disabled={locked} onChange={(e) => { update({ file: e.target.files?.[0] ?? null, error: null }); e.target.value = ""; }} />
-    {draft.file && <p className="field-help">{presetId ? "Ready to upload" : "Uploads when you save the preset"}: {draft.file.name}</p>}
-    <div className="field-label-row">
-      <label className="form-label" htmlFor={`${id}-text`}>Reference transcript</label>
-      <label className="button secondary small file-button">Load from .txt
-        <input type="file" accept=".txt,text/plain" className="visually-hidden" aria-label="Load transcript from .txt" disabled={locked}
-          onChange={(e) => { void loadTranscript(e.target.files?.[0]); e.target.value = ""; }} />
-      </label>
-    </div>
-    <textarea id={`${id}-text`} aria-describedby={`${id}-count`} className="form-input" value={draft.transcript} maxLength={MAX_REFERENCE_TRANSCRIPT} disabled={locked}
-      onChange={(e) => update({ transcript: e.target.value })} />
-    <p id={`${id}-count`} className="char-count">{draft.transcript.length} / {MAX_REFERENCE_TRANSCRIPT} characters maximum</p>
-    <p className="field-help">File TXT dài sẽ lấy {MAX_REFERENCE_TRANSCRIPT} ký tự đầu. Bạn có thể sửa nội dung trước khi lưu.</p>
-    {!presetId && <p className="field-help">The reference voice is uploaded and selected when you save the preset.</p>}
-    <div className="reference-voice-actions">
-      {presetId && <button type="button" className="button secondary small" disabled={locked} onClick={() => void upload()}>{busy ? "Uploading…" : "Upload reference voice"}</button>}
-      {assetId && <button type="button" className="button danger small" disabled={locked} onClick={() => { setPlaybackError(null); onUploaded(""); }}>Remove reference voice</button>}
-    </div>
-    {draft.error && <p className="field-error" role="alert">{draft.error}</p>}
+  const textId = `${id}-text`;
+  return <div data-slot="reference-voice-field" className="flex flex-col gap-4">
+    <p className="text-sm text-muted">{t("presets.reference.help")}</p>
+    <Field label={t("presets.reference.selected")} htmlFor={`${id}-select`}>
+      <NativeSelect id={`${id}-select`} value={assetId ?? ""} disabled={locked} onChange={(e) => { setPlaybackFailed(false); onUploaded(e.target.value); }}>
+        <option value="">{t("presets.reference.none")}</option>{choices.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+      </NativeSelect>
+      {selectedNeedsReplacement && <p className="text-sm text-danger" role="alert">{t("presets.reference.needsReplacement")}</p>}
+      {url && <audio key={url} className="w-full" controls preload="metadata" src={url} aria-label={t("presets.reference.playback")} onError={() => setPlaybackFailed(true)} />}
+      {playbackFailed && <p className="text-sm text-danger">{t("presets.reference.playbackError")}</p>}
+    </Field>
+    <Field label={t("presets.reference.audio")} htmlFor={`${id}-file`}>
+      <input id={`${id}-file`} type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg" className={FILE_INPUT_CLASS} disabled={locked}
+        onChange={(e) => { update({ file: e.target.files?.[0] ?? null, error: null }); e.target.value = ""; }} />
+      {draft.file && <p className="text-sm text-muted">{t(presetId ? "presets.reference.readyToUpload" : "presets.reference.uploadsOnSave", { name: draft.file.name })}</p>}
+    </Field>
+    <Field label={t("presets.reference.transcript")} htmlFor={textId} help={t("presets.reference.longTxt", { max: MAX_REFERENCE_TRANSCRIPT })}>
+      <Textarea id={textId} aria-describedby={`${id}-count ${textId}-help`} value={draft.transcript} maxLength={MAX_REFERENCE_TRANSCRIPT} disabled={locked}
+        onChange={(e) => update({ transcript: e.target.value })} />
+      <div className="flex items-center justify-between gap-2">
+        <p id={`${id}-count`} className="text-sm text-muted tabular-nums">{t("presets.reference.count", { count: draft.transcript.length, max: MAX_REFERENCE_TRANSCRIPT })}</p>
+        <Button asChild variant="outline" size="sm" className="cursor-pointer has-focus-visible:ring-2 has-focus-visible:ring-accent/40">
+          <label>{t("presets.reference.loadTxt")}
+            <input type="file" accept=".txt,text/plain" className="sr-only" aria-label={t("presets.reference.loadTxtLabel")} disabled={locked}
+              onChange={(e) => { void loadTranscript(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+        </Button>
+      </div>
+    </Field>
+    {!presetId && <p className="text-sm text-muted">{t("presets.reference.uploadedOnSave")}</p>}
+    {(presetId || assetId) && <div className="flex flex-wrap gap-2">
+      {presetId && <Button type="button" variant="outline" disabled={locked} onClick={() => void upload()}>
+        <Icons.upload aria-hidden="true" />{busy ? t("presets.assets.uploading") : t("presets.reference.upload")}
+      </Button>}
+      {assetId && <Button type="button" variant="outline" className="text-danger" disabled={locked} onClick={() => { setPlaybackFailed(false); onUploaded(""); }}>
+        <Icons.delete aria-hidden="true" />{t("presets.reference.remove")}
+      </Button>}
+    </div>}
+    {draft.error && <p className="text-sm text-danger" role="alert">{draft.error}</p>}
   </div>;
 }
