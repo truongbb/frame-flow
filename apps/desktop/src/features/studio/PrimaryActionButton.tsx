@@ -100,7 +100,7 @@ function VideoAction({ kind }: { kind: "generateVoice" | "export" }) {
   return <ActionButton icon={kind === "export" ? Icons.export : Icons.voice} label={`studio.primary.${kind}` as const} disabled={blocked} onClick={() => void run()} />;
 }
 
-/** A job's live progress, with Cancel when it has one (VideoSetupPage.tsx:640). */
+/** A job's live progress, with Cancel when it has one. */
 function JobStatus({ jobId, kind, cancellable }: { jobId: string; kind: JobKind; cancellable: boolean }) {
   const t = useT();
   const { projectId, studio, editor } = useStudioContext();

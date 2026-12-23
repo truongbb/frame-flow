@@ -36,7 +36,7 @@ export function Studio({ api, projectId, sourceId, events }: { api: ApiLike; pro
     return { editor, studio: createStudioStore({ api, projectId, sourceId, editor }) };
   }, [api, projectId, sourceId]);
   // The studio store's dispose() is final, and StrictMode runs each effect cleanup once before the real mount. So the
-  // stores are disposed a tick after the cleanup, unless the same stores mount again meanwhile (EditorPage.tsx:136-145).
+  // stores are disposed a tick after the cleanup, unless the same stores mount again meanwhile.
   const pendingDispose = useRef<{ stores: Stores; timer: ReturnType<typeof setTimeout> } | null>(null);
   useEffect(() => {
     const { editor, studio } = stores;
@@ -47,8 +47,8 @@ export function Studio({ api, projectId, sourceId, events }: { api: ApiLike; pro
       void editor.getState().load();
       void studio.getState().load();
     }
-    // A state change of a job for this video can change the video: a run ended (VideoSetupPage.tsx:473-478) or an AI
-    // run just took it over (EditorPage.tsx:104-111). Progress ticks don't. A reload while load() runs would supersede
+    // A state change of a job for this video can change the video: a run ended or an AI
+    // run just took it over. Progress ticks don't. A reload while load() runs would supersede
     // load() and leave the studio loading for good (the store's detail epoch), so such a change waits for the load to
     // finish and then re-reads the video once: load() may have read it before the change.
     let missed = false;
@@ -108,7 +108,7 @@ function StudioScreen() {
   const videoJobId = useStore(studio, (s) => s.video.jobId);
   useJob(videoJobId);
 
-  // While the AI holds the video, re-read it until the lock clears (EditorPage.tsx:92-96)…
+  // While the AI holds the video, re-read it until the lock clears…
   useEffect(() => {
     if (!locked) return;
     // Not while (re)loading: the reload would supersede load() and keep the studio loading.
@@ -140,7 +140,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
   const studioBusy = useStudio((s) => s.saving || s.busy);
   const editorSaving = useEditorState((e) => e.saving);
   // The AI panel mounts on its first visit and then stays mounted, hidden behind other panels, so a run keeps being
-  // followed (EditorPage.tsx:79-84, 395-412). It sits outside the panel fieldset: the AI lock must not disable it.
+  // followed. It sits outside the panel fieldset: the AI lock must not disable it.
   const [visitedAI, setVisitedAI] = useState(panel === "ai");
   if (panel === "ai" && !visitedAI) setVisitedAI(true);
   return (

@@ -6,11 +6,11 @@ import type { StudioContextValue } from "./StudioContext";
 
 /** Targets where a key is typed, not a command: digits there are text, never a panel switch. */
 const TEXT_ENTRY = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
-/** Targets with their own Space behaviour (EditorPage.tsx:169). */
+/** Targets with their own Space behaviour. */
 const INTERACTIVE = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY", "A"];
 
 /**
- * The studio's keyboard map: 1–6 open the panels in rail order, and the editor's keys (EditorPage.tsx:164-196):
+ * The studio's keyboard map: 1–6 open the panels in rail order, and the editor's keys:
  * Cmd/Ctrl+S saves everything, Cmd/Ctrl+Z undoes, Shift+Cmd/Ctrl+Z and Cmd/Ctrl+Y redo, Space plays or pauses,
  * and Delete in the subtitle list removes the selected line. While the AI holds the video, only the panel keys work.
  */

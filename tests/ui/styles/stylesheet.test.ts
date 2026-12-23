@@ -7,9 +7,7 @@ import { describe, expect, it } from "vitest";
 const desktop = process.cwd();
 const entry = resolve(desktop, "src/styles/index.css");
 const LEGACY_ORDER = ["../theme.css", "../styles.css", "../app.css", "../features/sources/library-repair.css",
-  "../app/compact-shell.css", "../features/sources/workspace-repair.css",
-  "../features/sources/extraction-logs.css", "../features/sources/video-setup.css",
-  "../features/editor/editor-inspectors.css", "../features/ai/ai-run.css", "../app/ui.css"];
+  "../app/compact-shell.css", "../app/ui.css"];
 
 /** Bare CSS ids resolve through the package's `exports` (`style` condition); tw-animate-css exports nothing else. */
 function resolveCss(id: string): string {

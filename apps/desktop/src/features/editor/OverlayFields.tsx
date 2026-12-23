@@ -16,8 +16,8 @@ import { isApiError } from "@/lib/api/errors";
 import { errorMessage } from "@/i18n/engine";
 import { formatTimecode } from "./SubtitleTimeline";
 
-// The overlay and framing controls shared by the studio's Regions panel and the editor's OverlayInspector. Each one
-// reports a patch; the caller writes it to whichever draft it edits.
+// The overlay and framing controls of the studio's Regions panel. Each one reports a patch; the caller writes it to
+// whichever draft it edits.
 
 /** A dense native select, styled like the panel's other controls. */
 const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
@@ -34,7 +34,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   </div>;
 }
 
-/** One mask: on/off, blur or solid fill, and its timed areas (OverlayInspector.tsx:212-293). The subtitle cover is
+/** One mask: on/off, blur or solid fill, and its timed areas. The subtitle cover is
  *  removed with its box, so it gets a note instead of Delete. */
 export function MaskFields({ mask, isSubtitleCover, onChange, onRemove }: {
   mask: Mask; isSubtitleCover: boolean; onChange(patch: Partial<Mask>): void; onRemove(): void;
@@ -80,7 +80,7 @@ export function MaskFields({ mask, isSubtitleCover, onChange, onRemove }: {
   </div>;
 }
 
-/** One watermark: its text (or a note for an image), opacity and on/off (OverlayInspector.tsx:295-338). */
+/** One watermark: its text (or a note for an image), opacity and on/off. */
 export function WatermarkFields({ watermark, disabled = false, onChange, onRemove }: {
   watermark: Watermark; disabled?: boolean; onChange(patch: Partial<Watermark>): void; onRemove(): void;
 }) {
@@ -108,7 +108,7 @@ export function WatermarkFields({ watermark, disabled = false, onChange, onRemov
 }
 
 /**
- * Output shape, mirror and speed (OverlayInspector.tsx:339-482). The typed speed and the slider stay in sync; a typed
+ * Output shape, mirror and speed. The typed speed and the slider stay in sync; a typed
  * value out of range is kept in the field and flagged, and nothing is written. `key` coalesces speed edits in undo.
  */
 export function TransformFields({ transform, durationMs = null, disabled = false, onChange }: {
@@ -179,7 +179,7 @@ export function TransformFields({ transform, durationMs = null, disabled = false
   </div>;
 }
 
-/** Picks the mask or watermark to edit (OverlayInspector.tsx:190-211). */
+/** Picks the mask or watermark to edit. */
 export function OverlaySelect({ masks, watermarks, value, onChange }: {
   masks: Mask[]; watermarks: Watermark[]; value: string | null; onChange(id: string | null): void;
 }) {
@@ -202,7 +202,7 @@ export function AddMaskButton({ onAdd }: { onAdd(mask: Mask): void }) {
   })}><Icons.add aria-hidden="true" />{t("studio.regions.addMask")}</Button>;
 }
 
-/** Adds a text watermark, or uploads an image to the project's assets and adds it (OverlayInspector.tsx:90-116, 156-188). */
+/** Adds a text watermark, or uploads an image to the project's assets and adds it. */
 export function AddWatermarkButtons({ api, projectId, onAdd }: { api: ApiLike; projectId: string; onAdd(w: Watermark): void }) {
   const t = useT();
   const file = useRef<HTMLInputElement>(null);
@@ -240,7 +240,7 @@ export function AddWatermarkButtons({ api, projectId, onAdd }: { api: ApiLike; p
 }
 
 /**
- * Moves the subtitle box and its cover to where the original captions sit longest (OverlayInspector.tsx:44-73, 121-133):
+ * Moves the subtitle box and its cover to where the original captions sit longest:
  * the stored region, else a fresh detection. Without caption positions it points to the Subtitles panel, where OCR runs.
  */
 export function RecalculateRegion({ api, projectId, sourceId, onDetected }: {

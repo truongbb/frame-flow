@@ -102,7 +102,7 @@ describe("batch review", () => {
   it("opens source details from the video title", async () => {
     const { user, location } = renderApp({ route: ROUTE, api: baseApi() });
     await user.click(within(await screen.findByRole("article", { name: "s2" })).getByRole("link", { name: "s2" }));
-    await waitFor(() => expect(location()).toBe("/projects/p1/sources/s2/setup"));
+    await waitFor(() => expect(location()).toBe("/projects/p1/sources/s2?panel=regions"));
   });
   it("shows import results and the start error with a retry start button", async () => {
     const api = baseApi().fail("POST", "/batches/b1/start", { status: 409, code: "INVALID_STATE_TRANSITION" })

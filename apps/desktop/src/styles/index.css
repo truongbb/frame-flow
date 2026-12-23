@@ -11,11 +11,6 @@
 @import "../app.css" layer(legacy);
 @import "../features/sources/library-repair.css" layer(legacy);
 @import "../app/compact-shell.css" layer(legacy);
-@import "../features/sources/workspace-repair.css" layer(legacy);
-@import "../features/sources/extraction-logs.css" layer(legacy);
-@import "../features/sources/video-setup.css" layer(legacy);
-@import "../features/editor/editor-inspectors.css" layer(legacy);
-@import "../features/ai/ai-run.css" layer(legacy);
 @import "../app/ui.css" layer(legacy);
 
 @import "tailwindcss/theme.css" layer(theme);

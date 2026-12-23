@@ -11,8 +11,8 @@ import type { EditorState, LocalizationSettings, MusicMode, RenderSpecValue } fr
 import { deepEqual } from "./model";
 import { useMediaUrl } from "./preview/useMediaUrl";
 
-// The audio and voice controls shared by the studio's Audio panel and the editor's AudioInspector. Each one reports a
-// change; the caller writes it to whichever draft it edits.
+// The audio and voice controls of the studio's Audio panel. Each one reports a change; the caller writes it to
+// whichever draft it edits.
 
 type Audio = NonNullable<RenderSpecValue["audio"]>;
 const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";

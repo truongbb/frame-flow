@@ -12,7 +12,7 @@ import { getBatch } from "@/features/jobs/api";
 import { useStudio, useStudioContext } from "./StudioContext";
 
 /**
- * The studio's part of the shell breadcrumb (SourceLayout.tsx:43-49): a back link to the batch or project in the
+ * The studio's part of the shell breadcrumb: a back link to the batch or project in the
  * navigation slot, marked `breadcrumb-parent` so the shell hides its own, then the batch and the video title.
  */
 export function StudioCrumbs() {

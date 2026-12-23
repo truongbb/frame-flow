@@ -14,7 +14,7 @@ import { specOf } from "../save-model";
 import { useStudioContext } from "../StudioContext";
 import { useStudioSpec } from "../use-studio-spec";
 
-/** The background colour a newly enabled subtitle background starts with (VideoSetupPage.tsx:250-251). */
+/** The background colour a newly enabled subtitle background starts with. */
 const DEFAULT_BACKGROUND = "#000000B3";
 
 /**
@@ -38,7 +38,7 @@ function ClampedNumber({ id, value, min, max, step, whole = false, describedBy, 
     onBlur={() => setText(null)} />;
 }
 
-/** Subtitle size, colours, outline and background, plus the sample line on the stage (VideoSetupPage.tsx:240-255). */
+/** Subtitle size, colours, outline and background, plus the sample line on the stage. */
 export function TextStylePanel() {
   const t = useT();
   const { studio } = useStudioContext();

@@ -230,7 +230,7 @@ describe("studio store", () => {
     const boxed = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const state = { ...boxed, render_spec: { ...boxed.render_spec, subtitle_box: BOX } };   // OCR reads inside this box
     const { studio, editor } = await loadStudio(baseApi({ editor: state, preview: fixturePlayablePreview(state), detail: fx.sourceDetail({ extraction_config: null }), models: [fx.model()] }));
-    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);   // ExtractionSetupPage.tsx:95 counted savedRevision===null as dirty
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);   // a config that was never saved is not an edit
     expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);
     const empty = await loadStudio(baseApi({ editor: boxed, preview: fixturePlayablePreview(boxed), detail: fx.sourceDetail({ extraction_config: null }) }));
@@ -264,7 +264,7 @@ describe("studio store", () => {
     expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "" }]);
     expect(storage.getItem(draftStorageKey("s1"))).toBeNull();
   });
-  it("keeps an unsaved setup draft when the detail reloads and follows the server when clean", async () => {   // VideoSetupPage.tsx:479-485
+  it("keeps an unsaved setup draft when the detail reloads and follows the server when clean", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const api = baseApi({ editor: state, preview: fixturePreview(state) });
     const { studio } = await loadStudio(api);
@@ -298,7 +298,7 @@ describe("studio store", () => {
     const { studio, editor } = await loadStudio(api);
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);     // nothing to save yet
     studio.getState().setNote("giữ tên riêng");
-    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);       // Start/AI draft gates unchanged (VideoSetupPage.tsx:493)
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);       // Start/AI draft gates unchanged
     expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);      // badge and guard
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);      // untouched setup/extraction errors do not block it
     await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
@@ -309,7 +309,7 @@ describe("studio store", () => {
     expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
     expect(editor.getState().conflict).toBeNull();
   });
-  it("in ai_auto a voice-engine change is saved at once, as today", async () => {   // VideoSetupPage.tsx:566-570
+  it("in ai_auto a voice-engine change is saved at once, as today", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_auto", effective_workflow_mode: "ai_auto" }) })
       .on("PUT", "/sources/s1/voice-engine", (b) => b);

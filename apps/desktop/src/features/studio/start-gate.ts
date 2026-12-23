@@ -10,7 +10,7 @@ function currentSetupErrors(s: StudioState): MessageKey[] {
   return mode ? setupErrors({ render_spec: s.spec(), localization_settings: null, extraction_mode: mode }) : [];
 }
 
-/** startBlockers for the studio's current drafts (VideoSetupPage.tsx:505-507, 557-562). */
+/** startBlockers for the studio's current drafts. */
 export function currentStartBlockers(s: StudioState): StartBlocker[] {
   const d = s.detail;
   if (!d) return ["notStartable"];

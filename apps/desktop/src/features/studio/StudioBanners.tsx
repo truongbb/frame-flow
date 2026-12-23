@@ -125,7 +125,7 @@ export function StudioBanners() {
         actions={<BannerButton onClick={clearFailure}>{t("studio.banners.dismiss")}</BannerButton>}>
         {t("studio.save.stopped", { part: t(`studio.save.parts.${saveFailure.part}` as const), message: saveFailure.message })}
       </Banner>}
-      {/* Field names and their messages are engine text, shown as received (EditorPage.tsx:234-238). */}
+      {/* Field names and their messages are engine text, shown as received. */}
       {Object.entries(fieldErrors).map(([field, errors]) =>
         <Banner key={field} tone="danger" icon={Icons.error} role="alert">{`${field}: ${errors.join("; ")}`}</Banner>)}
       {/* A failed Start, mode or engine change: nothing else on the page shows it. */}

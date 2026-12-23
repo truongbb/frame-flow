@@ -137,7 +137,7 @@ function extractionValid(s: StudioState, e: EditorStoreState): boolean {
 export function selectDirtyOutsideEditor(s: StudioState, e: EditorStoreState): boolean {
   return pendingSetup(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e);
 }
-/** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it (VideoSetupPage.tsx:493, 626). */
+/** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it. */
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
   return selectDirtyOutsideEditor(s, e) || (!!e.history && isDirty(e.history.present));
 }
@@ -188,7 +188,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
     const extractionBaseline = (detail: SourceDetail) =>
       withDefaultModels(formFromConfig(detail.extraction_config ?? null), get().models);
 
-    /** VideoSetupPage.tsx:479-485 and ExtractionSetupPage.tsx:61-71: a clean slice follows the server, a dirty one keeps
+    /** A clean slice follows the server, a dirty one keeps
      *  its draft. A dirty setup draft keeps only the keys it changed, so its next PUT never writes back stale server values. */
     function adopt() {
       const { detail } = get();
@@ -218,7 +218,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       if (n === detailEpoch) { set({ detail }); adopt(); }
       return detail;
     }
-    /** VideoSetupPage.tsx:506-513: one action at a time; a revision conflict flags the setup, anything else is shown. */
+    /** One action at a time; a revision conflict flags the setup, anything else is shown. */
     async function run(work: () => Promise<void>) {
       // Nor while a video action is starting: it saves the editor draft and sends its revision.
       if (running || get().saving || get().video.busy) return;
@@ -497,7 +497,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       async setEngine(engine) {
         const detail = get().detail;
         if (!detail || get().saving) return;
-        // AI auto has no Save step for it: the choice applies at once (VideoSetupPage.tsx:564-568).
+        // AI auto has no Save step for it: the choice applies at once.
         if (detail.effective_workflow_mode === "ai_auto") {
           await run(async () => { await putSourceVoiceEngine(api, p, s, engine); await fetchDetail(); });
         } else set({ engineEdit: engine });
@@ -535,19 +535,17 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       async reloadDiscarding(part) {
         if (get().saving) return;
         if (part === "setup") {
-          // VideoSetupPage.tsx:560-563, which also reloaded the editor state the setup draft is built on.
+          // Also reloads the editor state the setup draft is built on.
           set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined });
           adoptedEditor = null;
           ed().refreshResources();
         } else {
-          // ExtractionSetupPage.tsx:152
           patchExtraction({ form: null, baseline: null, conflict: null, serverErrors: {} });
           adoptedDetail = null;
         }
         await get().reloadDetail();
       },
       startPipeline(until) {
-        // VideoSetupPage.tsx:538-549
         return run(async () => {
           const st = get();
           const detail = st.detail;
@@ -593,7 +591,6 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         });
       },
       changeMode(mode) {
-        // VideoSetupPage.tsx:550-554
         return run(async () => {
           const st = get();
           const note = st.noteEdit ?? st.detail?.workflow_note ?? "";
@@ -604,7 +601,6 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       },
 
       startExtractionJob() {
-        // ExtractionSetupPage.tsx:119-130
         const result: ExtractionRequestResult = {};
         return run(async () => {
           const st = get();
@@ -635,7 +631,6 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         }).then(() => result);
       },
       activatePendingExtraction() {
-        // ExtractionSetupPage.tsx:131-139
         const result: ExtractionRequestResult = {};
         return run(async () => {
           const detail = get().detail;
@@ -670,12 +665,11 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       exportFull: () => videoAction("export", exportFullVideo, "studio.video.exportQueued", "studio.video.exportFailed"),
       generateVoice: () => videoAction("voice", generateAllVoices, null, "studio.video.voiceFailed"),
       rebuildVoiceTrack() {
-        // A track made with another engine needs new voice, not a rebuild (ApproximationNotice.tsx:67).
+        // A track made with another engine needs new voice, not a rebuild.
         const engineSwitched = !!ed().derivedResources?.preview.dependencies.voice_track.engine_changed;
         return videoAction("rebuild", engineSwitched ? generateAllVoices : rebuildVoiceTrack, null, "studio.video.voiceFailed");
       },
       saveReferenceNow() {
-        // VideoSetupPage.tsx:571-583
         if (!get().reference.file || !get().reference.transcript.trim()) return Promise.resolve(null);
         return writeReference(async (revision) => {
           const { file, transcript } = get().reference;
@@ -697,7 +691,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
   const unsubscribeEditor = editor.subscribe((e, prev) => {
     if (e.derivedResources?.editor !== prev.derivedResources?.editor) adoptServer();
   });
-  // When a job a video action queued ends, the editor resources show its result (ApproximationNotice.tsx:42-46).
+  // When a job a video action queued ends, the editor resources show its result.
   const unsubscribeJobs = useSyncStore.subscribe((sync) => {
     const id = store.getState().video.jobId;
     const state = id ? sync.jobs[id]?.state : undefined;

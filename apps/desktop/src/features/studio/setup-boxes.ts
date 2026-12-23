@@ -32,7 +32,7 @@ export function selectLayer(stores: BoxStores, layerId: string | null): void {
 }
 
 /**
- * Writes the boxes the stage editor reports back into the spec being edited (VideoSetupPage.tsx:141-163), through
+ * Writes the boxes the stage editor reports back into the spec being edited, through
  * studio.editSpec whichever side owns the spec. A rect with an unknown id is a new box of `ui.boxKind`: a new subtitle
  * box replaces the old one and, as the first box drawn, sizes an untouched font for `frameHeight`; logos and watermarks
  * accumulate. A box whose rect is missing is removed. The new box, if any, becomes the selected one. `key` is the undo

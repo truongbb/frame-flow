@@ -21,7 +21,7 @@ import { removeBox, selectBox, selectLayer } from "../setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
-/** Before processing, AI auto picks the regions itself (VideoSetupPage.tsx:178-191). */
+/** Before processing, AI auto picks the regions itself. */
 const AI_PICKS: ReadonlySet<SetupStatus> = new Set(["downloading", "needs_setup", "ready_to_start"]);
 const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
 
@@ -97,7 +97,7 @@ function RegionsForm() {
       <TransformFields transform={spec.transform} durationMs={durationMs} disabled={blocked}
         onChange={(patch, key) => {
           edit((d) => updateTransform(d, patch), key);
-          // A custom crop is set on the source frame (EditorPage's onModeChange).
+          // A custom crop is set on the source frame.
           if (patch.crop_preset !== undefined) studio.getState().setUi({ stageMode: patch.crop_preset === "custom" ? "source" : "output" });
         }} />
     </Section>
@@ -155,7 +155,7 @@ function BoxList({ boxes, label, selectedBoxId, spec }: { boxes: SetupBox[]; lab
   </ul>;
 }
 
-/** How the original subtitles under the box are hidden (VideoSetupPage.tsx:228-230). */
+/** How the original subtitles under the box are hidden. */
 function SubtitleCover({ spec }: { spec: DraftRenderSpec }) {
   const t = useT();
   const id = useId();

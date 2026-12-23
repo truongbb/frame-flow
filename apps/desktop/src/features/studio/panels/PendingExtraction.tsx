@@ -10,7 +10,7 @@ import { cancelJob } from "@/features/jobs/api";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import type { PanelAction } from "./SubtitlesPanel";
 
-/** A finished extraction waiting to replace the current subtitles (ExtractionSetupPage.tsx:130-171), or the note that
+/** A finished extraction waiting to replace the current subtitles, or the note that
  *  the current subtitles are active. */
 export function PendingExtraction({ action }: { action: PanelAction }) {
   const t = useT();

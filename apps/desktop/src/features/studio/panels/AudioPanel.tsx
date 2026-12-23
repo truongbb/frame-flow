@@ -25,7 +25,7 @@ import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 import { ReferenceVoice } from "./ReferenceVoice";
 
 const SELECT = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body disabled:opacity-50";
-/** Jobs that write the video or its voice: a voice action waits for them (EditorPage.tsx:308). */
+/** Jobs that write the video or its voice: a voice action waits for them. */
 const VIDEO_JOB_KINDS = ["render", "preview_render", "tts"];
 /** Which library voice a pending clip came from, so the pick shows for as long as that clip waits. */
 const libraryPicks = new WeakMap<File, string>();
@@ -55,7 +55,7 @@ function Mix() {
   // Sliders are not form controls, so the panel fieldset does not reach them: disabled here in the same states.
   const blocked = useStudioSelector((s, e) => s.saving || s.busy || e.saving || s.detail?.workflow_status === "ai_running");
   // Until the video is processed the audio is never separated yet: the pipeline does that for the mode chosen here
-  // (VideoSetupPage.tsx:261-262), so a missing separation only limits the modes once the editor owns the spec.
+  //, so a missing separation only limits the modes once the editor owns the spec.
   const separation = useStudioSelector((s, e) => {
     const state = e.derivedResources?.editor.dependencies.separation ?? "not_needed";
     return state === "missing" && s.owner() === "setup" ? "not_needed" : state;
@@ -80,7 +80,7 @@ function Voice({ detail }: { detail: SourceDetail }) {
   const voice = settings?.voice;
   const engine = engineEdit === undefined ? detail.voice_engine : engineEdit;
   // Without an override the video follows Settings; while a saved override exists Settings' own engine is only known
-  // from /settings/workflow (VideoSetupPage.tsx:497-498).
+  // from /settings/workflow.
   const settingsEngine = workflow.data?.voice_engine ?? (detail.voice_engine === null ? detail.effective_voice_engine : null);
   const tts = providers.data?.filter((p) => p.role === "tts") ?? [];
   const voices = tts.find((p) => p.provider_id === voice?.provider)?.capabilities.voices ?? [];
@@ -121,7 +121,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
   const [error, setError] = useState<string | null>(null);
   const presets = useResource(() => listPresets(api).catch(() => null), [api]);
 
-  // The library voice the saved reference was copied from, matched by its content (VideoSetupPage.tsx:460-468).
+  // The library voice the saved reference was copied from, matched by its content.
   const saved = settings?.voice;
   const match = useResource(async () => {
     if (!saved?.reference_sha256 || !saved.reference_artifact_id) return null;
@@ -230,7 +230,7 @@ function VoiceTrack({ detail }: { detail: SourceDetail }) {
   </Section>;
 }
 
-/** The followed voice job: its progress while it runs, or why it stopped (EditorPage.tsx:216-221). */
+/** The followed voice job: its progress while it runs, or why it stopped. */
 function VoiceJob({ job, running }: { job: JobEntry | null; running: boolean }) {
   const t = useT();
   if (running) {

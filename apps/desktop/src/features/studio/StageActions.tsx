@@ -8,7 +8,7 @@ import { useJob } from "@/features/jobs/sync-context";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useVideoBlocked } from "./use-video-blocked";
 
-/** Under the stage: the rendered preview's state, Render preview, Export full video and Review video (ApproximationNotice.tsx). */
+/** Under the stage: the rendered preview's state, Render preview, Export full video and Review video. */
 export function StageActions() {
   const t = useT();
   const { projectId, sourceId, studio } = useStudioContext();

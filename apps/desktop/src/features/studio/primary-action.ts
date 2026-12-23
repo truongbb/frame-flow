@@ -10,14 +10,14 @@ export interface PrimaryActionInput {
   workflowStatus: SourceDetail["workflow_status"];
   workflowMode: WorkflowMode;                               // effective_workflow_mode
   reviewReasons: string[];                                  // review.reasons
-  /** review.job_id/job_state when state ∈ failed|cancelled|waiting_review, whatever setup_status is (VideoSetupPage.tsx:498).
-   *  errorCode = "PROVIDER_OUTCOME_UNKNOWN" when review.reasons has it, else current_job?.error_code ?? null (VideoSetupPage.tsx:644). */
+  /** review.job_id/job_state when state ∈ failed|cancelled|waiting_review, whatever setup_status is.
+   *  errorCode = "PROVIDER_OUTCOME_UNKNOWN" when review.reasons has it, else current_job?.error_code ?? null. */
   retryJob: { id: string; state: JobState; errorCode: string | null } | null;
-  /** The active current_job (any kind, cancellable: true; VideoSetupPage.tsx:640), else an active extract|translate|tts|render|preview_render job from jobs. */
+  /** The active current_job (any kind, cancellable: true), else an active extract|translate|tts|render|preview_render job from jobs. */
   activeJob: { id: string; kind: JobKind; state: JobState; cancellable: boolean } | null;
   pendingExtraction: boolean;
   dirty: boolean; conflict: boolean;
-  translationsPresent: boolean;                             // some segment voice_enabled && translated_text?.trim() (EditorPage.tsx:315)
+  translationsPresent: boolean;                             // some segment voice_enabled && translated_text?.trim()
   voiceReady: boolean;                                      // preview.dependencies.voice_track.state === "current"
 }
 
@@ -49,8 +49,8 @@ export function primaryAction(i: PrimaryActionInput): PrimaryAction {
   // 1. Unsaved or conflicted drafts first.
   if (i.conflict) return { kind: "resolveConflict" };
   if (i.dirty) return { kind: "save" };
-  // 3. A queued or running job: the current_job of any kind (download, proxy and separate included, as
-  //    VideoSetupPage.tsx:640 offers today; it arrives cancellable), or a pipeline, voice or render job.
+  // 3. A queued or running job: the current_job of any kind (download, proxy and separate included;
+  //    it arrives cancellable), or a pipeline, voice or render job.
   //    Checked before rule 2 so an active download keeps its Cancel.
   const a = i.activeJob;
   if (a && ACTIVE_JOB_STATES.has(a.state) && (a.cancellable || CANCEL_KINDS.has(a.kind)))
@@ -97,7 +97,7 @@ export function startBlockers(i: { setupStatus: SetupStatus; workflowMode: Workf
 }
 
 function activeJobOf(detail: SourceDetail): PrimaryActionInput["activeJob"] {
-  // current_job is cancelled through JobActions cancelOnly today (VideoSetupPage.tsx:642).
+  // current_job is cancelled through JobActions cancelOnly today.
   const cur = detail.current_job;
   if (cur && ACTIVE_JOB_STATES.has(cur.state)) return { id: cur.id, kind: cur.kind, state: cur.state, cancellable: true };
   // No active current_job: only a pipeline, voice or render job from jobs.

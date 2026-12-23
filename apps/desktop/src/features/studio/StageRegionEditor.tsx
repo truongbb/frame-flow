@@ -57,7 +57,7 @@ function FittedFrame({ children }: { children: ReactNode }) {
 }
 
 /**
- * Draws the setup boxes on a still frame (VideoSetupPage.tsx:141-163) through `writeBoxes`: a new subtitle box replaces
+ * Draws the setup boxes on a still frame through `writeBoxes`: a new subtitle box replaces
  * the old one and sizes an untouched font, logos and watermarks accumulate. The OCR search area is the subtitle box, so
  * `target` "boxes" covers it. Every change goes through studio.editSpec, whichever side owns the spec.
  */

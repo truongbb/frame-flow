@@ -27,13 +27,13 @@ const ENDED = ["completed", "waiting_review", "failed", "cancelled"];
 const MODES: ExtractionMode[] = ["embedded", "ocr", "asr", "hybrid"];
 const select = "h-7 w-full rounded-md border border-border-strong bg-surface px-2 text-sm text-text-body aria-invalid:border-danger disabled:opacity-50";
 
-/** Model ids, backends and versions are engine text and are shown as received (ExtractionSetupPage.tsx:31-34). */
+/** Model ids, backends and versions are engine text and are shown as received. */
 function modelLabel(t: T, m: ModelState, locale: Locale): string {
   const base = t("studio.subtitles.extraction.modelOption", { id: m.model_id, backend: m.backend, version: m.version, size: formatBytes(m.size_bytes, locale) });
   return m.status === "installed" ? base : t("studio.subtitles.extraction.notInstalled", { model: base });
 }
 
-/** How the original subtitles are read, and the extraction job (ExtractionSetupPage.tsx:140-193). The config is saved
+/** How the original subtitles are read, and the extraction job. The config is saved
  *  by the top bar's Save; the OCR area is the subtitle box on the stage, never a region of its own. */
 export function ExtractionSection({ action }: { action: PanelAction }) {
   const t = useT();
@@ -84,7 +84,7 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
   const ids = { mode: `${id}-mode`, fps: `${id}-fps`, gap: `${id}-gap`, ocrModel: `${id}-ocr-model`, asrModel: `${id}-asr-model` };
 
   const setMode = (mode: ExtractionMode) => {
-    // ExtractionSetupPage.tsx:177-180: a mode that needs a model preselects the area's default.
+    // A mode that needs a model preselects the area's default.
     const st = studio.getState();
     const current = st.extraction.form;
     if (!current) return;

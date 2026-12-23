@@ -35,7 +35,7 @@ export interface ReferenceVoiceProps {
   error: string | null;
 }
 
-/** The clip a cloned voice copies: the saved one, a new one from a file or the voice library, and what it says (VideoSetupPage.tsx:296-386). */
+/** The clip a cloned voice copies: the saved one, a new one from a file or the voice library, and what it says. */
 export function ReferenceVoice(p: ReferenceVoiceProps) {
   const t = useT();
   const id = useId();

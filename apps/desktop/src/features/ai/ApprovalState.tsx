@@ -19,7 +19,7 @@ const entryText = (entry: Record<string, unknown>) =>
   Object.values(entry).filter((v) => v !== null && v !== "").map((v) => typeof v === "object" ? JSON.stringify(v) : String(v)).join(" — ");
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
-/** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes (ApprovalPage.tsx). */
+/** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes. */
 export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
   api: ApiLike; projectId: string; sourceId: string;
   /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */

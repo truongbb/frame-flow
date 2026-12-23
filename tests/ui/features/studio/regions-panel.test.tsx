@@ -60,7 +60,7 @@ async function surface() {
 }
 
 describe("regions panel", () => {
-  it("saves the drawn box with the expected revisions in one request", async () => {   // port video-setup.test.tsx:317
+  it("saves the drawn box with the expected revisions in one request", async () => {
     // Save is enabled only while the OCR settings are valid, which needs an installed OCR model.
     const api = studioApi().on("GET", "/models", { models: [fx.model()] }).on("PUT", "/sources/s1/setup", (b: unknown) => {
       const body = b as SetupPut;
@@ -81,14 +81,14 @@ describe("regions panel", () => {
     expect(body.render_spec.masks).toEqual([expect.objectContaining({ id: body.render_spec.subtitle_box_mask_id, mode: "blur" })]);
   });
 
-  it("redrawing the subtitle box replaces it and moves its blur mask", async () => {   // port video-setup.test.tsx:146
+  it("redrawing the subtitle box replaces it and moves its blur mask", async () => {
     const { spec } = await renderPanel(studioApi(withBox()));
     drag(await surface(), [100, 25], [900, 75]);
     expect(spec().subtitle_box).toEqual({ x: 0.1, y: 0.05, width: 0.8, height: 0.1 });
     expect(spec().masks).toEqual([expect.objectContaining({ id: spec().subtitle_box_mask_id, rect: spec().subtitle_box })]);
   });
 
-  it("draws a logo box that becomes a mask and keeps the subtitle box", async () => {   // port video-setup.test.tsx:132
+  it("draws a logo box that becomes a mask and keeps the subtitle box", async () => {
     const { spec, user } = await renderPanel(studioApi(withBox()));
     const draw = screen.getByRole("button", { name: "Draw logo box" });
     await user.click(draw);
@@ -158,7 +158,7 @@ describe("regions panel", () => {
     expect(spec().masks).toHaveLength(1);
   });
 
-  it("keeps watermark creation and editing inside its own compact section", async () => {   // port video-setup.test.tsx:104
+  it("keeps watermark creation and editing inside its own compact section", async () => {
     const { user } = await renderPanel(studioApi(withBox()));
     const boxes = screen.getByRole("region", { name: "Boxes" });
     const watermarks = screen.getByRole("region", { name: "Watermarks" });
@@ -171,7 +171,7 @@ describe("regions panel", () => {
     expect(within(boxes).queryByText(/^Watermark:/)).toBeNull();
   });
 
-  it("uploads an image watermark using the project asset endpoint", async () => {   // port inspector-components.test.tsx:155
+  it("uploads an image watermark using the project asset endpoint", async () => {
     const api = studioApi().on("POST", "/projects/p1/assets", { id: "wm-1", kind: "watermark" });
     const { spec, user } = await renderPanel(api);
     await user.upload(screen.getByLabelText("Add image watermark"), new File(["image"], "mark.png", { type: "image/png" }));
@@ -179,7 +179,7 @@ describe("regions panel", () => {
     await waitFor(() => expect(spec().watermarks?.[0]?.image_artifact_id).toBe("wm-1"));
   });
 
-  it("adds a default mask, switches crop mode and edits mirror/speed", async () => {   // port inspector-components.test.tsx:132
+  it("adds a default mask, switches crop mode and edits mirror/speed", async () => {
     const { spec, studio, user } = await renderPanel(studioApi());
     await user.click(screen.getByRole("button", { name: "Add mask" }));
     expect(spec().masks).toHaveLength(1);
@@ -190,7 +190,7 @@ describe("regions panel", () => {
     expect(spec().transform.mirror).toBe(true);
   });
 
-  it("keeps typed video speed and slider in sync while rejecting out-of-range values", async () => {   // port inspector-components.test.tsx:104
+  it("keeps typed video speed and slider in sync while rejecting out-of-range values", async () => {
     const { spec, user } = await renderPanel(studioApi());
     const framing = within(screen.getByRole("region", { name: "Framing" }));
     const input = framing.getByRole("spinbutton", { name: "Video speed multiplier" });
@@ -234,7 +234,7 @@ describe("regions panel", () => {
   describe("recalculate subtitle region", () => {
     const region = { x: 0.05, y: 0.67, width: 0.9, height: 0.08 };
 
-    it("puts the detected region on the subtitle box and its blur, as an undoable draft edit", async () => {   // port inspector-components.test.tsx:231
+    it("puts the detected region on the subtitle box and its blur, as an undoable draft edit", async () => {
       const api = studioApi({ preview: "playable" }).on("GET", "/sources/s1/subtitle-region", {
         subtitle_box: region,
         keyframes: [{ start_ms: 0, end_ms: 1000, rect: region }],
@@ -249,7 +249,7 @@ describe("regions panel", () => {
       expect(editor.getState().history?.present.render_spec.subtitle_box).not.toEqual(region);
     });
 
-    it("explains when no caption positions were detected and links to Subtitles", async () => {   // port inspector-components.test.tsx:251
+    it("explains when no caption positions were detected and links to Subtitles", async () => {
       const api = studioApi().fail("GET", "/sources/s1/subtitle-region", {
         status: 404, code: "NOT_FOUND", message: "No caption positions were detected for this video.",
       }).fail("POST", "/sources/s1/subtitle-region/detect", {

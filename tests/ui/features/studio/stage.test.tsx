@@ -166,7 +166,7 @@ describe("studio stage", () => {
     expect(await screen.findByRole("button", { name: "Render preview" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Export full video" })).toBeDisabled();
   });
-  it("groups video controls with preview and exports the full video without a preview gate", async () => {   // port voice-progress.test.tsx:13
+  it("groups video controls with preview and exports the full video without a preview gate", async () => {
     const api = studioApi({ preview: "none" }).on("POST", "/sources/s1/render", { job_id: "final", snapshot_id: "snap", job_revision: 1 });
     const { user } = renderStudio({ api });
     const actions = within(await screen.findByRole("group", { name: "Video actions" }));
@@ -183,7 +183,6 @@ describe("studio stage", () => {
     expect(screen.queryByRole("slider", { name: "Frame time" })).toBeNull();
     expect(screen.queryByText(/Choose a frame with visible subtitles/)).toBeNull();
   });
-  // ported from preview-components.test.tsx:203-224 (ApproximationNotice voice engine)
   const voiceTrack = (engine_changed: boolean) => {
     const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     return { dependencies: { ...base.dependencies, voice_track: { state: "current" as const, artifact_id: "track", engine_changed } } };

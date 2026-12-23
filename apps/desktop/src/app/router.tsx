@@ -17,17 +17,12 @@ import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
-import { ExtractionSetupPage } from "@/features/sources/ExtractionSetupPage";
-import { VideoSetupRoute } from "@/features/sources/VideoSetupPage";
-import { SourceLayout } from "@/features/sources/SourceLayout";
-import { SourceLogsPage } from "@/features/sources/SourceLogsPage";
 import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
-import { EditorRoute } from "@/features/editor/EditorPage";
 import { DiagnosticsPage } from "@/features/diagnostics/DiagnosticsPage";
-import { StudioRoute } from "@/features/studio/StudioRoute";
+import { LegacySourceRedirect, StudioRoute } from "@/features/studio/StudioRoute";
 
 /** Static data attached to a route object; `focus` hides the sidebar (focus mode). */
 export interface RouteHandle {
@@ -62,14 +57,12 @@ export function projectChildRoutes(): ReactNode {
       <Route path="batches/new" element={<BatchIntakePage />} />
       <Route path="batches/:batchId" element={<BatchReviewPage />} />
       <Route path="sources/:sourceId" handle={FOCUS}>
-        {/* The studio is the source's index; the old work areas keep their own layout until they are removed. */}
         <Route index element={<StudioRoute />} />
-        <Route element={<SourceLayout />}>
-          <Route path="setup" element={<VideoSetupRoute />} />
-          <Route path="extraction" element={<ExtractionSetupPage />} />
-          <Route path="editor" element={<EditorRoute />} />
-          <Route path="logs" element={<SourceLogsPage />} />
-        </Route>
+        {/* The old pages' addresses, which source cards still link to. */}
+        <Route path="setup" element={<LegacySourceRedirect panel="regions" />} />
+        <Route path="extraction" element={<LegacySourceRedirect panel="subtitles" />} />
+        <Route path="editor" element={<LegacySourceRedirect panel="subtitles" />} />
+        <Route path="logs" element={<LegacySourceRedirect panel="logs" />} />
       </Route>
     </>
   );

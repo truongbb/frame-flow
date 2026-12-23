@@ -5,7 +5,7 @@ import { selectDirty } from "./studio-store";
 import { useEditorState, useStudio } from "./StudioContext";
 import { useStudioSelector } from "./use-studio-spec";
 
-/** Jobs that write the video or its voice: a video action waits for them (EditorPage.tsx:308). */
+/** Jobs that write the video or its voice: a video action waits for them. */
 const VIDEO_JOB_KINDS: JobKind[] = ["render", "preview_render", "tts"];
 const isActive = (state: JobState | null | undefined) => !!state && ACTIVE_JOB_STATES.has(state);
 

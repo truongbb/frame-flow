@@ -15,14 +15,14 @@ import { currentStartBlockers } from "../start-gate";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
-/** Start (AI modes) is off for the same reasons as on Video Setup (VideoSetupPage.tsx:557-561, 626). */
+/** Start (AI modes) is off for the same reasons as on Video Setup. */
 function startDisabled(s: StudioState, e: EditorStoreState): boolean {
   const d = s.detail;
   if (!d) return true;
   return currentStartBlockers(s).length > 0 || selectConflict(s, e) || (d.effective_workflow_mode !== "ai_auto" && selectDirty(s, e));
 }
 
-/** Why the AI run cannot start or resume over the editor draft (EditorPage.tsx:400-405); null when it can. */
+/** Why the AI run cannot start or resume over the editor draft; null when it can. */
 function draftBlock(s: StudioState, e: EditorStoreState): MessageKey | null {
   if (s.saving || e.saving) return "studio.ai.blockedSaving";
   if (selectConflict(s, e) || e.serverAhead) return "studio.ai.blockedConflict";

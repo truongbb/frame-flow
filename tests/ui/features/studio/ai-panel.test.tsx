@@ -49,7 +49,7 @@ const finished = aiRun({
 });
 const awaiting = { workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "awaiting_approval", source: { editor_revision: 7 } } as const;
 
-/** A video whose AI run finished and waits for approval, with a rendered preview (ApprovalPage's approvalApi on the studio). */
+/** A video whose AI run finished and waits for approval, with a rendered preview. */
 function approvalApi(): MockApi {
   const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null });
   const preview = fixturePlayablePreview(editor);

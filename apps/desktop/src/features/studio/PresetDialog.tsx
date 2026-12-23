@@ -19,7 +19,7 @@ export interface PresetDialogProps {
   onClose(): void;
 }
 
-/** Applies a library preset to the drafts, or saves the current setup as a new preset (VideoSetupPage.tsx:390-422). */
+/** Applies a library preset to the drafts, or saves the current setup as a new preset. */
 export function PresetDialog({ mode, locked, onClose }: PresetDialogProps) {
   const t = useT();
   const [pending, setPending] = useState(false);

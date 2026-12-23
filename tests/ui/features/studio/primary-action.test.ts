@@ -26,7 +26,7 @@ describe("primaryAction", () => {
     expect(primaryAction(input({ setupStatus: "downloading" }))).toEqual({ kind: "progress", reason: "downloading", jobId: null }));
   it.each([
     ["download", "downloading"], ["proxy", "processing"], ["separate", "processing"],
-  ] as const)("3 an active current_job of any kind (%s) offers Cancel, like VideoSetupPage.tsx:640", (kind, setup_status) => {
+  ] as const)("3 an active current_job of any kind (%s) offers Cancel", (kind, setup_status) => {
     const d = fx.sourceDetail({ setup_status, current_job: fx.job({ id: `c-${kind}`, kind, state: "running" }) });
     expect(primaryAction(buildPrimaryActionInput(d, null, { dirty: false, conflict: false })))
       .toEqual({ kind: "cancel", jobId: `c-${kind}`, jobKind: kind, cancellable: true });
@@ -54,7 +54,7 @@ describe("primaryAction", () => {
   });
   it("5 failed without a retryable job gives none (Start new pipeline stays in ⋯)", () =>
     expect(primaryAction(input({ setupStatus: "failed" }))).toEqual({ kind: "none" }));
-  it("buildPrimaryActionInput derives retryJob and its error code like VideoSetupPage.tsx:498,644", () => {
+  it("buildPrimaryActionInput derives retryJob and its error code", () => {
     const base: { review: SourceReviewModel } = { review: fx.review({ job_id: "r1", job_state: "cancelled", job_kind: "tts", reasons: [] }) };
     expect(buildPrimaryActionInput(fx.sourceDetail({ ...base, current_job: { id: "r1", error_code: "TTS_FAILED" } }), null, { dirty: false, conflict: false }).retryJob)
       .toEqual({ id: "r1", state: "cancelled", errorCode: "TTS_FAILED" });
@@ -83,7 +83,7 @@ describe("primaryAction", () => {
     expect(primaryAction(input({ setupStatus: "review", translationsPresent: true, voiceReady: true })).kind).toBe("export");
     expect(primaryAction(input({ setupStatus: "done", voiceReady: true })).kind).toBe("openOutput");
   });
-  it("startBlockers says why Start is disabled (VideoSetupPage.tsx:557-561)", () => {
+  it("startBlockers says why Start is disabled", () => {
     expect(startBlockers({ setupStatus: "ready_to_start", workflowMode: "manual", aiRunning: false, referenceMissing: true, referencePending: false, setupErrorCount: 1 }))
       .toEqual(["referenceMissing", "setupIncomplete"]);
     expect(startBlockers({ setupStatus: "needs_setup", workflowMode: "ai_auto", aiRunning: false, referenceMissing: false, referencePending: false, setupErrorCount: 3 })).toEqual([]);
