@@ -1276,6 +1276,7 @@ export const vi = {
       reviewVideo: "Xem lại video",
       renderedPreviewTitle: "Bản preview đã xuất",
       renderedPreviewHelp: "Kết quả chính xác theo thiết lập hiện tại, ở chất lượng preview.",
+      renderedPreviewFailed: "Không tải được bản preview đã xuất.",
       renderedPreviewStale: "Bản này được xuất trước những thay đổi mới nhất. Hãy xuất lại preview để thấy chúng.",
       voiceRegenerate: "Cần tạo lại giọng đọc",
       jobCompleted: "Đã xử lý xong. Bạn có thể xem lại kết quả đã lưu.",

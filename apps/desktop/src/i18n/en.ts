@@ -1275,6 +1275,7 @@ export const en = {
       reviewVideo: "Review video",
       renderedPreviewTitle: "Rendered preview",
       renderedPreviewHelp: "The exact result of your current settings, at preview quality.",
+      renderedPreviewFailed: "Could not load the rendered preview.",
       renderedPreviewStale: "Rendered before your latest changes. Render the preview again to see them.",
       voiceRegenerate: "Voice needs regenerating",
       jobCompleted: "Processing completed. You can review the saved results.",

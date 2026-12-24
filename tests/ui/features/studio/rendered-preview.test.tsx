@@ -6,6 +6,7 @@ import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { useConnectionStore } from "@/lib/connection-store";
 import { fixtureEditorState, fixturePlayablePreview } from "../editor/fixtures";
+import { createFakeNative } from "../../support/fake-native";
 import { renderStudio, studioApi } from "./support";
 
 const player = vi.hoisted(() => ({ seek: vi.fn(), play: vi.fn(), pause: vi.fn(), toggle: vi.fn(), currentMs: () => 0 }));
@@ -22,13 +23,13 @@ beforeEach(() => {
   useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset();
 });
 
-async function openStudio() {
+async function openStudio(native = createFakeNative()) {
   const editor = fixtureEditorState({ source_id: "s1", project_id: "p1" });
   const preview = fixturePlayablePreview(editor);
   preview.dependencies.preview_render = { ...preview.dependencies.preview_render, artifact_id: "art", state: "current" };
   const { user } = renderStudio({
     api: studioApi({ setupStatus: "review" }).on("GET", "/sources/s1/editor", editor).on("GET", "/sources/s1/preview", preview),
-    panel: "text",
+    panel: "text", native,
   });
   await screen.findByTestId("stage-video");
   const open = async () => {
@@ -63,4 +64,21 @@ it("says the preview is out of date when the draft has unsaved edits", async () 
   await user.click(screen.getByRole("button", { name: "Approve all" }));
   expect(await screen.findByText("Unsaved changes")).toBeVisible();
   expect(within(await open()).getByText(/Rendered before your latest changes/)).toBeVisible();
+});
+
+it("says when the preview cannot be loaded, and tries again", async () => {
+  const native = createFakeNative();
+  const load = native.requestMediaUrl;
+  let missing = true;
+  native.requestMediaUrl = (project, artifact) => (missing && artifact === "art" ? Promise.reject(new Error("gone")) : load(project, artifact));
+  const { user, open } = await openStudio(native);
+  const dialog = await open();
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not load the rendered preview.");
+  expect(within(dialog).queryByText("Loading…")).toBeNull();
+  missing = false;
+  await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+  expect(await within(dialog).findByTestId("rendered-preview")).toHaveAttribute("src", "asset://thumb-art");
+  // The file can also fail in the player itself.
+  fireEvent.error(within(dialog).getByTestId("rendered-preview"));
+  expect(await within(dialog).findByRole("alert")).toBeVisible();
 });
