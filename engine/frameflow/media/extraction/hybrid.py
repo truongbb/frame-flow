@@ -1,4 +1,5 @@
-"""Hybrid mode: ASR timing and text, OCR as a per-cue cross-check."""
+"""Hybrid mode: ASR timing and text with OCR as a per-cue cross-check, plus the on-screen
+lines that nobody speaks."""
 
 from __future__ import annotations
 
@@ -33,10 +34,34 @@ def _overlap(a: Cue, b: Cue) -> int:
     return min(a.end_ms, b.end_ms) - max(a.start_ms, b.start_ms)
 
 
+def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
+    """The on-screen line cut to its longest stretch without speech, or None when speech covers it.
+
+    Sampled OCR edges often reach a little into the next spoken cue, and segments must not
+    overlap. A line that is mostly spoken over, or that repeats what is said, adds nothing.
+    """
+    touching = sorted((a for a in asr if _overlap(a, line) > 0), key=lambda a: a.start_ms)
+    if not touching:
+        return line
+    if any(text_similarity(a.text, line.text) >= HYBRID_AGREEMENT_RATIO for a in touching):
+        return None
+    free: list[tuple[int, int]] = []
+    at = line.start_ms
+    for a in touching:
+        free.append((at, a.start_ms))
+        at = max(at, a.end_ms)
+    free.append((at, line.end_ms))
+    start, end = max(free, key=lambda part: part[1] - part[0])
+    if (end - start) * 2 < line.end_ms - line.start_ms:
+        return None
+    return replace(line, start_ms=start, end_ms=end)
+
+
 def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
+    """Cues in time order with one candidate each; ``unmatched_ocr`` lists the lines OCR added."""
     ocr_sorted = sorted(ocr, key=lambda c: (c.start_ms, c.end_ms))
-    cues: list[Cue] = []
-    candidates: list[HybridCandidate] = []
+    rows: list[tuple[Cue, HybridCandidate]] = []
+    matched: list[Cue] = []
     for cue in asr:
         best: Cue | None = None
         best_overlap = 0
@@ -45,18 +70,31 @@ def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
             if overlap > best_overlap:
                 best, best_overlap = o, overlap
         if best is None:
-            candidates.append(HybridCandidate(cue.text, None, None, None, None, None))
-            cues.append(cue)
+            rows.append((cue, HybridCandidate(cue.text, None, None, None, None, None)))
             continue
+        matched.append(best)
         agrees = text_similarity(cue.text, best.text) >= HYBRID_AGREEMENT_RATIO
-        candidates.append(
-            HybridCandidate(
-                cue.text, best.text, best.confidence, best.start_ms, best.end_ms, agrees
+        candidate = HybridCandidate(
+            cue.text, best.text, best.confidence, best.start_ms, best.end_ms, agrees
+        )
+        kept = cue if agrees else replace(cue, flags=(*cue.flags, "hybrid_disagreement"))
+        rows.append((kept, candidate))
+    unmatched: list[Cue] = []
+    for line in ocr_sorted:
+        part = None if line in matched else _unspoken_part(line, asr)
+        if part is None:
+            continue
+        unmatched.append(line)
+        rows.append(
+            (
+                part,
+                HybridCandidate("", line.text, line.confidence, line.start_ms, line.end_ms, None),
             )
         )
-        cues.append(cue if agrees else replace(cue, flags=(*cue.flags, "hybrid_disagreement")))
-    unmatched = tuple(o for o in ocr_sorted if not any(_overlap(a, o) > 0 for a in asr))
-    return HybridMatch(tuple(cues), tuple(candidates), unmatched)
+    rows.sort(key=lambda row: (row[0].start_ms, row[0].end_ms))
+    return HybridMatch(
+        tuple(cue for cue, _ in rows), tuple(candidate for _, candidate in rows), tuple(unmatched)
+    )
 
 
 def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcome:
@@ -78,17 +116,17 @@ def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcom
     label = asr_input_label(env)
     warnings = [*load_warnings, *asr_warnings]
     if not asr_cues:
-        if ocr_outcome.cues:
-            warnings.append("ocr_text_without_speech")
-        return ModeOutcome(
-            "no_content",
-            (),
-            warnings=(*warnings, "no_speech_found"),
-            models=models,
-            asr_input=label,
-            candidates=(),
-            unmatched_ocr=ocr_outcome.cues,
-        )
+        warnings.append("no_speech_found")
+        if not ocr_outcome.cues:
+            return ModeOutcome(
+                "no_content",
+                (),
+                warnings=tuple(warnings),
+                models=models,
+                asr_input=label,
+                candidates=(),
+            )
+        warnings.append("ocr_text_without_speech")
     match = match_hybrid(asr_cues, ocr_outcome.cues)
     if any(c.agrees is False for c in match.candidates):
         warnings.append("hybrid_disagreement")

@@ -175,12 +175,46 @@ def test_hybrid_tie_prefers_earlier_ocr_interval():
     assert m.candidates[0].ocr_text == "乙" and m.cues[0].flags == ("hybrid_disagreement",)
 
 
-def test_hybrid_unmatched_ocr_is_retained_not_duplicated():
+def test_hybrid_adds_on_screen_lines_nobody_speaks():
     asr = [Cue(0, 1000, "甲", 0.9), Cue(3000, 4000, "丙", 0.9)]
-    m = match_hybrid(asr, [Cue(1500, 2500, "乙", 0.9)])
-    assert len(m.cues) == 2 and [c.text for c in m.unmatched_ocr] == ["乙"]
-    assert all(c.ocr_text is None and c.agrees is None for c in m.candidates)
+    m = match_hybrid(asr, [Cue(1500, 2500, "乙", 0.9), Cue(5000, 6000, "丁", 0.4)])
+    assert [(c.start_ms, c.end_ms, c.text) for c in m.cues] == [
+        (0, 1000, "甲"),
+        (1500, 2500, "乙"),
+        (3000, 4000, "丙"),
+        (5000, 6000, "丁"),
+    ]
+    assert [c.text for c in m.unmatched_ocr] == ["乙", "丁"]
+    # One candidate per cue, in the cues' order.
+    assert [(c.asr_text, c.ocr_text, c.agrees) for c in m.candidates] == [
+        ("甲", None, None),
+        ("", "乙", None),
+        ("丙", None, None),
+        ("", "丁", None),
+    ]
     assert all(c.flags == () for c in m.cues)
+
+
+def test_hybrid_trims_an_on_screen_line_that_touches_speech():
+    asr = [Cue(0, 1000, "甲甲", 0.9), Cue(4000, 5000, "丙丙", 0.9)]
+    ocr = [Cue(0, 800, "甲甲", 0.9), Cue(800, 4200, "乙乙", 0.9), Cue(4200, 5000, "丙丙", 0.9)]
+    m = match_hybrid(asr, ocr)
+    assert [(c.start_ms, c.end_ms, c.text) for c in m.cues] == [
+        (0, 1000, "甲甲"),
+        (1000, 4000, "乙乙"),
+        (4000, 5000, "丙丙"),
+    ]
+
+
+def test_hybrid_does_not_repeat_a_line_that_speech_already_has():
+    asr = [Cue(0, 1000, "今天天气很好", 0.9), Cue(1000, 2000, "我们去公园", 0.9)]
+    # Shown longer than it is spoken, and a line that is mostly covered by speech.
+    m = match_hybrid(asr, [Cue(0, 900, "今天天气很好", 0.9), Cue(1100, 6000, "我们去公园", 0.9)])
+    assert [c.text for c in m.cues] == ["今天天气很好", "我们去公园"]
+    m = match_hybrid(
+        [Cue(0, 3000, "甲", 0.9)], [Cue(0, 1800, "甲", 0.9), Cue(1800, 3200, "乙", 0.9)]
+    )
+    assert [c.text for c in m.cues] == ["甲"] and m.unmatched_ocr == ()
 
 
 @pytest.mark.requires_ffmpeg
@@ -225,12 +259,13 @@ def test_hybrid_end_to_end_flags_and_unmatched(ffmpeg_tools, tmp_path):
         )
     )
     assert out.status == "complete" and out.models == (asr.used, ocr.used)
-    assert [c.text for c in out.cues] == ["你好"] and out.candidates[0].agrees is True
+    assert [c.text for c in out.cues] == ["你好", "广告"] and out.candidates[0].agrees is True
+    assert len(out.candidates) == len(out.cues)
     assert [c.text for c in out.unmatched_ocr] == ["广告"] and "unmatched_ocr_text" in out.warnings
 
 
 @pytest.mark.requires_ffmpeg
-def test_hybrid_ocr_text_without_speech_is_no_content(ffmpeg_tools, tmp_path):
+def test_hybrid_without_speech_keeps_the_on_screen_text(ffmpeg_tools, tmp_path):
     clip = make_clip(ffmpeg_tools, tmp_path / "h.mp4", duration_s=1.0)
     out = run_hybrid(
         mode_env(
@@ -244,5 +279,23 @@ def test_hybrid_ocr_text_without_speech_is_no_content(ffmpeg_tools, tmp_path):
             region=BOTTOM,
         )
     )
-    assert out.status == "no_content" and "ocr_text_without_speech" in out.warnings
-    assert [c.text for c in out.unmatched_ocr] == ["字"]
+    assert out.status == "complete" and "ocr_text_without_speech" in out.warnings
+    assert [c.text for c in out.cues] == [c.text for c in out.unmatched_ocr] == ["字"]
+
+
+@pytest.mark.requires_ffmpeg
+def test_hybrid_with_neither_speech_nor_text_is_no_content(ffmpeg_tools, tmp_path):
+    clip = make_clip(ffmpeg_tools, tmp_path / "h.mp4", duration_s=1.0)
+    out = run_hybrid(
+        mode_env(
+            ffmpeg_tools,
+            clip,
+            tmp_path,
+            mode="hybrid",
+            sample_fps=2.0,
+            ocr=FakeOcrBackend([OcrResult("", None)]),
+            asr=FakeAsrBackend([]),
+            region=BOTTOM,
+        )
+    )
+    assert out.status == "no_content" and out.cues == () and "no_speech_found" in out.warnings
