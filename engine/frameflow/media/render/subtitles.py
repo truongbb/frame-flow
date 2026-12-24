@@ -111,12 +111,14 @@ def _gradient_events(
     style: SubtitleStyle,
     *,
     area: tuple[int, int],
+    column: int,
     baseline: tuple[int, int],
     play_res: tuple[int, int],
 ) -> list[str]:
     """The cue's background box once per strip, each clipped to its strip and in its colour.
 
-    ``area`` is the horizontal span the text wraps in; ``baseline`` is (anchor y, vertical third:
+    ``area`` is the horizontal span the text wraps in, ``column`` where its lines sit there
+    (0 left, 1 centre, 2 right); ``baseline`` is (anchor y, vertical third:
     0 bottom, 1 middle, 2 top). The outer strips run to the frame's edge, so an estimate that is
     off still paints the whole box.
     """
@@ -134,9 +136,10 @@ def _gradient_events(
         low = anchor - (total if third == 0 else total // 2 if third == 1 else 0)
         high = low + total
     else:
-        half = (min(room, max(widths)) + 2 * _box_padding(style)) / 2
-        centre = (left + right) / 2
-        low, high = round(centre - half), round(centre + half)
+        pad = _box_padding(style)
+        line = min(room, max(widths))
+        start = left + (0, (room - line) / 2, room - line)[column]
+        low, high = round(start - pad), round(start + line + pad)
     first = [int(style.background_rgba[i : i + 2], 16) for i in (1, 3, 5, 7)]
     last = [int(style.background_end_rgba[i : i + 2], 16) for i in (1, 3, 5, 7)]
     events = []
@@ -252,6 +255,7 @@ def serialize_ass(
                 text,
                 style,
                 area=(ml, width - mr),
+                column=1 if box else (alignment - 1) % 3,
                 baseline=(anchor, 1 if box else row),
                 play_res=play_res,
             )

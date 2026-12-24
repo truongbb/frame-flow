@@ -104,8 +104,11 @@ def project_summary(project_id: str, ctx: ContextDep) -> ProjectSummary:
         str(row[0]) for row in conn.execute("SELECT id FROM batches WHERE project_id=?", (value.id,))
     ]
     phases = [source_phase(conn, s) for b in batches for s in list_sources_by_batch(conn, b)]
-    last_job = conn.execute(
-        "SELECT MAX(updated_at) FROM jobs WHERE project_id=?", (value.id,)
+    activity = conn.execute(
+        "SELECT MAX(at) FROM (SELECT updated_at AS at FROM jobs WHERE project_id=:id "
+        "UNION ALL SELECT updated_at FROM source_videos WHERE project_id=:id "
+        "UNION ALL SELECT created_at FROM batches WHERE project_id=:id)",
+        {"id": value.id},
     ).fetchone()[0]
     return ProjectSummary(
         batch_count=len(batches),
@@ -114,7 +117,7 @@ def project_summary(project_id: str, ctx: ContextDep) -> ProjectSummary:
         running_count=sum(is_running_phase(p) for p in phases),
         attention_count=phases.count("needs_review") + phases.count("awaiting_approval"),
         failed_count=phases.count("failed"),
-        last_activity_at=max(value.updated_at, last_job or value.updated_at),
+        last_activity_at=max(value.updated_at, activity or value.updated_at),
     )
 
 

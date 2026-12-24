@@ -170,3 +170,13 @@ def test_gradient_background_covers_the_frame_from_one_colour_to_the_other(direc
 
 def test_an_end_colour_without_a_background_draws_nothing():
     assert _background_ass(background_end_rgba="#0000FFFF") == _background_ass()
+
+
+@pytest.mark.parametrize(("alignment", "side"), [(1, "left"), (2, "centre"), (3, "right")])
+def test_horizontal_gradient_follows_the_text_alignment(alignment, side):
+    ass = _background_ass(
+        background_rgba="#FF0000FF", background_end_rgba="#0000FFFF", alignment=alignment
+    )
+    clips = [[int(n) for n in m.split(",")] for m in re.findall(r"clip\(([^)]*)\)", ass)]
+    low, high = clips[0][2], clips[-1][0]  # the inner edges of the two outer strips
+    assert {"left": high < 960, "centre": low < 960 < high, "right": low > 960}[side]

@@ -97,6 +97,10 @@ def test_project_summary_counts_batches_and_video_phases(
             json={"name": None, "inputs": [{"kind": "file", "value": str(p)} for p in group]},
         )
         assert created.status_code == 201, created.text
+    # Adding a batch counts as activity before any job exists.
+    added = api_client.get(f"/projects/{project.id}/summary").json()["last_activity_at"]
+    newest = app_db.connection().execute("SELECT MAX(created_at) FROM batches").fetchone()[0]
+    assert added >= newest
     sources = [row[0] for row in app_db.connection().execute("SELECT id FROM source_videos ORDER BY rowid")]
     jobs = [("render", "completed"), ("extract", "running"), ("extract", "waiting_review"), ("translate", "failed")]
     for source_id, (kind, state) in zip(sources, jobs, strict=False):
