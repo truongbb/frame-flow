@@ -148,15 +148,18 @@ export function SubtitleTimeline({
   const needsConfirmation = (s: typeof segments[number]) => !!s.translated_text?.trim()
     && ["stale", "context_stale"].includes(s.translation_status);
   const confirmTranslations = segments.some(needsConfirmation);
+  // Approving confirms the translation: without one there is nothing to approve yet, and it would lock the line for the AI.
+  const canApprove = (s: typeof segments[number]) => !!s.translated_text?.trim() && (s.review_status !== "approved" || needsConfirmation(s));
+  const untranslated = segments.length > 0 && !segments.some((s) => s.translated_text?.trim());
   const marker = (m: string) => { const key = `studio.timeline.markers.${m}`; return hasMessage(key) ? t(key) : m; };
   return (
     <>
     <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-1.5">
-      <Button type="button" size="sm" disabled={state.saving || !segments.some((s) => s.review_status !== "approved" || needsConfirmation(s))}
-        onClick={() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
+      <Button type="button" size="sm" disabled={state.saving || !segments.some(canApprove)}
+        onClick={() => store.getState().apply((d) => d.segments.filter(canApprove).reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
         {t(confirmTranslations ? "studio.timeline.confirmTranslations" : "studio.timeline.approveAll")}
       </Button>
-      <small className="min-w-0 text-xs text-muted">{t(confirmTranslations ? "studio.timeline.confirmHint" : "studio.timeline.approveAllHint")}</small>
+      <small className="min-w-0 text-xs text-muted">{t(untranslated ? "studio.timeline.approveNeedsTranslation" : confirmTranslations ? "studio.timeline.confirmHint" : "studio.timeline.approveAllHint")}</small>
     </div>
     <div
       ref={viewport}
@@ -200,7 +203,7 @@ export function SubtitleTimeline({
                   disabled={state.saving}
                   onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }} />}
                 <IconButton icon={Icons.confirm} size="sm" label={t("studio.timeline.approve", { n: row })} tooltip={t("studio.timeline.approveHint")}
-                  disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
+                  disabled={state.saving || !canApprove(s)} disabledReason={s.translated_text?.trim() ? null : t("studio.timeline.approveNeedsTranslation")}
                   onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))} />
                 <IconButton icon={Icons.delete} variant="destructive" size="sm" label={t("studio.timeline.delete", { n: row })} tooltip={t("studio.timeline.deleteHint")}
                   className="text-danger hover:bg-danger-bg hover:text-danger" disabled={state.saving}

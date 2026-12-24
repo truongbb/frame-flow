@@ -290,7 +290,7 @@ export function SubtitleInspector({
           <label htmlFor={ids.voice} className={label}>{t("studio.subtitles.inspector.voiceEnabled")}</label>
         </div>
         <div className="flex flex-wrap gap-2">
-          {seg.review_status !== "approved" && (
+          {seg.review_status !== "approved" && !!seg.translated_text?.trim() && (
             <Button
               type="button"
               variant="outline"

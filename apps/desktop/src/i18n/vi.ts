@@ -1358,6 +1358,7 @@ export const vi = {
       approveAll: "Duyệt tất cả",
       confirmTranslations: "Xác nhận bản dịch",
       approveAllHint: "Duyệt tất cả chỉ xác nhận nội dung phụ đề. Lưu thay đổi để áp dụng.",
+      approveNeedsTranslation: "Có bản dịch rồi mới duyệt được phụ đề.",
       confirmHint: "Xác nhận giữ các bản dịch đang hiển thị cho nguồn và thiết lập hiện tại. Lưu thay đổi để áp dụng.",
       grid: "Phụ đề",
       start: "Bắt đầu phụ đề {n}",

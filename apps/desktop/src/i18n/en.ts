@@ -1357,6 +1357,7 @@ export const en = {
       approveAll: "Approve all",
       confirmTranslations: "Confirm translations",
       approveAllHint: "Approve all confirms the subtitle text only. Save changes to apply.",
+      approveNeedsTranslation: "Subtitles can be approved once they have a translation.",
       confirmHint: "Confirm keeps the displayed translations for the current source and settings. Save changes to apply.",
       grid: "Subtitles",
       start: "Start subtitle {n}",

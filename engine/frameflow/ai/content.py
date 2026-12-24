@@ -189,21 +189,33 @@ def _command_errors(exc: ValidationError, limit: int = 5) -> str:
     return "; ".join(parts) + (f"; and {more} more" if more > 0 else "")
 
 
-def _only_adds_translation(before: Segment, after: Segment) -> bool:
-    """Whether a change just fills in a translation that was missing.
+def _only_translates(before: Segment, after: Segment) -> bool:
+    return bool((after.translated_text or "").strip()) and all(
+        getattr(before, field) == getattr(after, field)
+        for field in ("source_text", "start_ms", "end_ms", "voice_enabled")
+    )
+
+
+def _ai_translated_locks(conn: sqlite3.Connection, source_id: str) -> dict[str, dict[str, Any]]:
+    """Owner-locked cues that had no translation until an AI change gave them one, by id.
 
     Approving or correcting an extraction locks what the owner saw: the source text, its
-    timing and its voice setting. There was no translation to protect, and without one the
-    run could never finish.
+    timing and its voice setting. The missing translation must not stop the run, so the AI
+    may write it. Its change moves the cue out of "approved", and this history is what keeps
+    the source locked from then on.
     """
-    return (
-        not (before.translated_text or "").strip()
-        and bool((after.translated_text or "").strip())
-        and all(
-            getattr(before, field) == getattr(after, field)
-            for field in ("source_text", "start_ms", "end_ms", "voice_enabled")
-        )
-    )
+    found: dict[str, dict[str, Any]] = {}
+    for (value,) in conn.execute(
+        "SELECT before_value FROM ai_content_revisions "
+        "WHERE source_id=? AND kind='segments' AND actor='ai' ORDER BY rowid",
+        (source_id,),
+    ):
+        for row in json.loads(value):
+            if not (row["translated_text"] or "").strip() and (
+                row["review_status"] == "approved" or row["user_edited_at"] is not None
+            ):
+                found[row["id"]] = row
+    return found
 
 
 def apply_segment_changes(
@@ -242,12 +254,25 @@ def apply_segment_changes(
         # Set at run creation from user-authored text only (runs.user_opts_in), never from
         # the goal, which can carry AI-written issue text.
         allow_user_edits = bool((run.get("checkpoint") or {}).get("allow_user_edits"))
-        locked = {
-            row.id
-            for row in active
-            if (row.user_edited_at is not None and not allow_user_edits)
-            or row.review_status == "approved"
-        }
+        ai_translated = _ai_translated_locks(tx.conn, source.id)
+
+        def is_locked(user_edited_at: str | None, review_status: str) -> bool:
+            return review_status == "approved" or (
+                user_edited_at is not None and not allow_user_edits
+            )
+
+        locked, translatable = set(), set()
+        for row in active:
+            held = is_locked(row.user_edited_at, row.review_status)
+            earlier = ai_translated.get(row.id)
+            if held or (earlier and is_locked(earlier["user_edited_at"], earlier["review_status"])):
+                locked.add(row.id)
+            if not (row.translated_text or "").strip() or (
+                earlier
+                and row.review_status != "approved"
+                and row.user_edited_at == earlier["user_edited_at"]
+            ):
+                translatable.add(row.id)  # nothing of the owner's to overwrite there
         original = {row.id: row for row in active}
         touched = set(result.tombstoned_ids) | {
             row.id
@@ -256,7 +281,7 @@ def apply_segment_changes(
                 getattr(row, field) != getattr(original[row.id], field)
                 for field in ("content_hash", "review_status", "translation_status")
             )
-            and not (row.id in locked and _only_adds_translation(original[row.id], row))
+            and not (row.id in translatable and _only_translates(original[row.id], row))
         }
         if conflicts := sorted(locked & touched):
             # Cite what the model sees in get_source_context: segment ids and raw ordinals.

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { deleteSegment } from "@/features/editor/model";
+import { deleteSegment, patchSegment } from "@/features/editor/model";
 import { createEditorStore } from "@/features/editor/store";
 import {
   ROW_HEIGHT,
@@ -55,6 +55,22 @@ describe("subtitle timeline", () => {
     expect(store.getState().history?.present.segments.map((s) => s.id)).toEqual(["s0", "s2"]);
     store.getState().undo();
     expect(store.getState().history?.present.segments).toHaveLength(3);
+    store.getState().dispose();
+  });
+  it("offers approval only for lines that have a translation", async () => {
+    const store = await storeWith();
+    const lines = () => store.getState().history!.present.segments;
+    act(() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { translated_text: "" }), d)));
+    render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve subtitle 1" })).toBeDisabled();
+    expect(screen.getByText("Subtitles can be approved once they have a translation.")).toBeVisible();
+    act(() => store.getState().apply((d) => patchSegment(d, "s1", { translated_text: "Xin chào" })));
+    expect(screen.getByRole("button", { name: "Approve subtitle 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve subtitle 2" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Approve all" }));
+    expect(lines().filter((s) => s.review_status === "approved").map((s) => s.id)).toEqual(["s1"]);
+    expect(screen.getByRole("button", { name: "Approve all" })).toBeDisabled();
     store.getState().dispose();
   });
   it("confirms displayed stale translations when approving all", async () => {

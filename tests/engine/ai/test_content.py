@@ -331,7 +331,7 @@ def test_allow_user_edits_opt_in(run_context, source_with_active_set, project):
 
 @pytest.mark.parametrize("lock", ["approved", "user_edited"])
 def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
-    run_context, source_with_active_set, lock
+    run_context, source_with_active_set, project, lock
 ):
     """Approving (or correcting) an extraction before it is translated must not stop the run."""
     ctx, create = run_context
@@ -339,13 +339,15 @@ def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
     column = "review_status='approved'" if lock == "approved" else "user_edited_at=updated_at"
     with ctx.db.transaction() as tx:
         tx.conn.execute(f"UPDATE segments SET {column} WHERE id=?", (cue.id,))
-    create(src)
+    view = create(src)
     run = runs.claim(ctx.db)
 
     def change(command_id, *commands):
-        return content.apply_segment_changes(
+        applied = content.apply_segment_changes(
             ctx, run, [dict(c) for c in commands], "Translate", [], command_id
         )
+        run["expected_editor_revision"] = applied["applied_revision"]
+        return applied
 
     patch = {"op": "patch", "id": cue.id, "translated_text": "Xin chào"}
     for n, blocked in enumerate(
@@ -369,6 +371,31 @@ def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
     )
     # The owner has not seen this translation, so the cue no longer counts as approved.
     assert after.review_status == "edited"
+
+    # The source stays locked afterwards, while the AI can still improve its own translation.
+    for n, blocked in enumerate(
+        (
+            {"op": "patch", "id": cue.id, "source_text": "Khác"},
+            {"op": "patch", "id": cue.id, "end_ms": cue.end_ms - 100},
+            {"op": "delete", "id": cue.id},
+        )
+    ):
+        with pytest.raises(InvalidStateTransition):
+            change(f"still-blocked-{n}", blocked)
+    change("improve", {**patch, "translated_text": "Chào bạn"})
+
+    # A later run keeps both rules, until the owner approves the translation.
+    runs.cancel_run(ctx, project.id, view.id)
+    view = create(get_source_video(ctx.db.connection(), src.id))
+    run = runs.claim(ctx.db)
+    with pytest.raises(InvalidStateTransition):
+        change("next-run", {"op": "delete", "id": cue.id})
+    change("next-run-improve", {**patch, "translated_text": "Chào các bạn"})
+    runs.cancel_run(ctx, project.id, view.id)
+    create(_user_edit(ctx, project, src, cue.id, review_status="approved"))
+    run = runs.claim(ctx.db)
+    with pytest.raises(InvalidStateTransition):
+        change("after-approval", {**patch, "translated_text": "Xin chào nhé"})
 
 
 def test_ai_cannot_replace_a_translation_the_user_approved(
