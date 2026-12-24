@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { ApiError } from "@/lib/api/errors";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { StudioRoute } from "@/features/studio/StudioRoute";
@@ -24,7 +25,7 @@ beforeEach(() => { localStorage.clear(); resetStores(); });
 
 const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.12 };
 
-/** The studio's engine for s1 as an AI panel sees it: the video's workflow mode and note, Settings' default mode, no AI connections. */
+/** The studio's engine for s1 as an AI panel sees it: the video's workflow mode and note, Settings' default mode, and one AI connection. */
 function modeApi(o: { mode: WorkflowMode | null; effective: WorkflowMode; box?: typeof BOX | null; aiRun?: boolean; note?: string | null;
   setup?: SetupStatus; defaultMode?: WorkflowMode; detail?: DeepPartial<SourceDetail> }): MockApi {
   const api = studioApi({
@@ -37,8 +38,8 @@ function modeApi(o: { mode: WorkflowMode | null; effective: WorkflowMode; box?: 
     },
   });
   return api
-    .on("GET", AI_CONNECTIONS, { connections: [] })
-    .on("GET", "/settings/workflow", { default_mode: o.defaultMode ?? "manual", ai_connection_id: null, max_turns: 40, max_repairs: 5 })
+    .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })
+    .on("GET", "/settings/workflow", { default_mode: o.defaultMode ?? "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 })
     .on("PUT", "/sources/s1/workflow", (b: unknown) => ({ mode: (b as SourceWorkflowPut).mode, effective_mode: o.effective, note: (b as SourceWorkflowPut).note }));
 }
 
@@ -319,15 +320,28 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
   });
 
   it.each([
-    ["no connection is chosen", null, {}, "No AI connection is chosen for the workflow."],
-    ["the connection has no key", "c1", {}, "This connection has no saved API key."],
-    ["the connection cannot call tools", "c1", { key_present: true, capabilities: { tools: false } }, "The connection probe could not use tool calls."],
-  ])("says when %s", async (_, chosen, over, text) => {
-    const api = modeApi({ mode: "ai_review", effective: "ai_review", box: BOX })
+    ["no connection is chosen", null, {}, "No AI connection is chosen for the workflow.", true],
+    ["the connection has no key", "c1", {}, "This connection has no saved API key.", false],
+    ["the connection cannot call tools", "c1", { key_present: true, capabilities: { tools: false } }, "The connection probe could not use tool calls.", true],
+  ])("says when %s, and Start agrees", async (_, chosen, over, text, blocked) => {
+    const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, setup: "ready_to_start" })
       .on("GET", AI_CONNECTIONS, { connections: [connection({ id: "c1", ...over })] })
       .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: chosen, max_turns: 40, max_repairs: 5 });
     renderStudio({ api, panel: "ai" });
     expect(await screen.findByText(text)).toBeVisible();
+    const start = screen.getByRole("button", { name: "Start processing" });
+    await waitFor(() => { if (blocked) expect(start).toBeDisabled(); else expect(start).toBeEnabled(); });
+  });
+
+  it("shows a failure to read the workflow settings, with a retry", async () => {
+    const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX })
+      .on("GET", "/settings/workflow", () => { throw new ApiError("Settings are unreadable", { status: 500, code: "INTERNAL_ERROR" }); });
+    const { user } = renderStudio({ api, panel: "ai" });
+    const block = await screen.findByRole("region", { name: "Processing mode" });
+    const retry = await within(block).findByRole("button", { name: /retry|try again/i });
+    api.on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 });
+    await user.click(retry);
+    expect(await within(block).findByText("Up to 40 turns and 5 repairs")).toBeVisible();
   });
 
   it("names the Settings default when the video does not override it", async () => {

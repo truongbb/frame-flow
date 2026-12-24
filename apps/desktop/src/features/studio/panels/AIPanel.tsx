@@ -47,7 +47,7 @@ export function AIPanel() {
       note={noteEdit ?? detail.workflow_note ?? ""} busy={busy || notDownloaded}
       onModeChange={(m) => void actions.changeMode(m)} onNoteChange={(n) => actions.setNote(n)}>
       {mode === "manual" ? <p className="m-0 text-sm text-muted">{t("studio.ai.manualExplain")}</p>
-        : workflowDefaults.data && <WorkflowConnection api={api} settings={workflowDefaults.data} />}
+        : <WorkflowConnection api={api} />}
       {/* AIRunPanel reads the run list once and then follows only its own runs. A run started elsewhere (Start, Ask AI
           to keep fixing) becomes the video's newest run (ai_run), so keying by it makes the panel pick the run up. */}
       <AIRunPanel key={detail.ai_run?.id ?? "none"} api={api} projectId={projectId} sourceId={sourceId} editorRevision={editorRevision} editorState={editorState}
