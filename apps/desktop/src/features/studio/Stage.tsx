@@ -56,7 +56,7 @@ export function Stage() {
   const showCanvas = playable && draw === null;
   const flipMode = () => studio.getState().setUi({ stageMode: stageMode === "output" ? "source" : "output" });
   return (
-    <section aria-label={t("studio.stage.label")} className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden bg-surface-2 p-3">
+    <section aria-label={t("studio.stage.label")} className="flex min-h-72 flex-1 flex-col gap-2 overflow-hidden bg-surface-2 p-3">
       {(showCanvas || draw !== null) && <div className="flex shrink-0 items-center justify-end gap-2">
         {showCanvas && <IconButton icon={Icons.compare} variant="outline" size="sm"
           label={stageMode === "output" ? "studio.stage.showSource" : "studio.stage.showEdited"} onClick={flipMode} />}

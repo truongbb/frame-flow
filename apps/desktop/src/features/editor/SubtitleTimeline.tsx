@@ -115,7 +115,7 @@ export function SubtitleTimeline({
   const marker = (m: string) => { const key = `studio.timeline.markers.${m}`; return hasMessage(key) ? t(key) : m; };
   return (
     <>
-    <div className="flex items-center gap-3 border-b border-border px-3 py-1.5">
+    <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-1.5">
       <Button type="button" size="sm" disabled={state.saving || !segments.some((s) => s.review_status !== "approved" || needsConfirmation(s))}
         onClick={() => store.getState().apply((d) => d.segments.reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
         {t(confirmTranslations ? "studio.timeline.confirmTranslations" : "studio.timeline.approveAll")}
@@ -132,7 +132,7 @@ export function SubtitleTimeline({
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       onKeyDown={key}
-      className="h-56 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset"
+      className="h-56 min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset"
     >
       <div className="relative" style={{ height: segments.length * ROW_HEIGHT }}>
         {ids.map((id, i) => {

@@ -148,7 +148,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <Rail />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <StudioBanners />
           <Stage />
           <StageActions />

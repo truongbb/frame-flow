@@ -13,6 +13,7 @@ const INTERACTIVE = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY", "A"];
  * The studio's keyboard map: 1–6 open the panels in rail order, and the editor's keys:
  * Cmd/Ctrl+S saves everything, Cmd/Ctrl+Z undoes, Shift+Cmd/Ctrl+Z and Cmd/Ctrl+Y redo, Space plays or pauses,
  * and Delete in the subtitle list removes the selected line. While the AI holds the video, only the panel keys work.
+ * An open dialog keeps its keys to itself.
  */
 export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "editor" | "player" | "setPanel">, locked: boolean): void {
   const latest = useRef({ ...ctx, locked });
@@ -21,6 +22,7 @@ export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "edi
     const onKey = (e: KeyboardEvent) => {
       const { studio, editor, player, setPanel, locked } = latest.current;
       const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[role="dialog"], [role="alertdialog"]')) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       const index = /^[1-6]$/.test(e.key) ? Number(e.key) - 1 : -1;

@@ -8,12 +8,14 @@ import { Icons } from "@/components/app/icons";
 import { useJob } from "@/features/jobs/sync-context";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { RenderedPreviewDialog } from "./RenderedPreviewDialog";
+import { selectDirty } from "./studio-store";
+import { useStudioSelector } from "./use-studio-spec";
 import { useVideoBlocked } from "./use-video-blocked";
 
 /** Under the stage: the rendered preview's state, Render preview, Export full video and Review video. */
 export function StageActions() {
   const t = useT();
-  const { projectId, sourceId, studio } = useStudioContext();
+  const { projectId, sourceId, studio, player } = useStudioContext();
   const previewDep = useEditorState((e) => e.derivedResources?.preview.dependencies.preview_render);
   // `engine_changed`: the saved voice was made with another engine than the video now uses.
   const engineChanged = useEditorState((e) => !!e.derivedResources?.preview.dependencies.voice_track?.engine_changed);
@@ -23,6 +25,8 @@ export function StageActions() {
   // The AI panel plays the preview only while it asks for approval (AIPanel.tsx); otherwise it opens here.
   const approving = useStudio((s) => s.detail?.effective_workflow_mode !== "manual" && s.detail?.workflow_status === "awaiting_approval");
   const [reviewing, setReviewing] = useState(false);
+  // The engine compares the preview with the saved video only; edits still in the draft make it out of date too.
+  const dirty = useStudioSelector(selectDirty);
 
   const previewState = previewDep?.state ?? "none";
   const stateKey = `studio.stage.previewStates.${previewState}`;
@@ -43,7 +47,7 @@ export function StageActions() {
           ? <Button asChild variant="outline">
               <Link to={paths.source(projectId, sourceId, "ai")}><Icons.approve aria-hidden="true" />{t("studio.stage.reviewVideo")}</Link>
             </Button>
-          : <Button type="button" variant="outline" onClick={() => setReviewing(true)}>
+          : <Button type="button" variant="outline" onClick={() => { player.current?.pause(); setReviewing(true); }}>
               <Icons.approve aria-hidden="true" />{t("studio.stage.reviewVideo")}
             </Button>)}
         <Button type="button" variant="outline" disabled={disabled} onClick={() => void studio.getState().renderPreview()}>
@@ -54,7 +58,7 @@ export function StageActions() {
         </Button>
       </div>
       {reviewing && previewDep?.artifact_id && <RenderedPreviewDialog projectId={projectId} artifactId={previewDep.artifact_id}
-        stale={previewDep.state !== "current"} onClose={() => setReviewing(false)} />}
+        stale={dirty || previewDep.state !== "current"} onClose={() => setReviewing(false)} />}
     </div>
   );
 }
