@@ -196,26 +196,39 @@ def _only_translates(before: Segment, after: Segment) -> bool:
     )
 
 
-def _ai_translated_locks(conn: sqlite3.Connection, source_id: str) -> dict[str, dict[str, Any]]:
-    """Owner-locked cues that had no translation until an AI change gave them one, by id.
+def _ai_translated_locks(
+    conn: sqlite3.Connection, source_id: str, active: list[Segment]
+) -> dict[str, dict[str, Any]]:
+    """The owner-locked, untranslated form of each cue whose translation is still the AI's.
 
     Approving or correcting an extraction locks what the owner saw: the source text, its
     timing and its voice setting. The missing translation must not stop the run, so the AI
     may write it. Its change moves the cue out of "approved", and this history is what keeps
-    the source locked from then on.
+    the source locked from then on. It ends when anyone else changes the cue: from there the
+    cue's own state says what is locked.
     """
-    found: dict[str, dict[str, Any]] = {}
-    for (value,) in conn.execute(
-        "SELECT before_value FROM ai_content_revisions "
-        "WHERE source_id=? AND kind='segments' AND actor='ai' ORDER BY rowid",
+    found: dict[str, tuple[dict[str, Any], str]] = {}
+    for before, after in conn.execute(
+        "SELECT before_value, after_value FROM ai_content_revisions "
+        "WHERE source_id=? AND kind='segments' ORDER BY rowid",
         (source_id,),
     ):
-        for row in json.loads(value):
-            if not (row["translated_text"] or "").strip() and (
+        written = {row["id"]: row["content_hash"] for row in json.loads(after)}
+        for row in json.loads(before):
+            earlier = found.pop(row["id"], None)
+            if row["id"] not in written:
+                continue
+            if earlier and earlier[1] == row["content_hash"]:
+                found[row["id"]] = (earlier[0], written[row["id"]])
+            elif not (row["translated_text"] or "").strip() and (
                 row["review_status"] == "approved" or row["user_edited_at"] is not None
             ):
-                found[row["id"]] = row
-    return found
+                found[row["id"]] = (row, written[row["id"]])
+    return {
+        row.id: found[row.id][0]
+        for row in active
+        if row.id in found and found[row.id][1] == row.content_hash
+    }
 
 
 def apply_segment_changes(
@@ -254,7 +267,7 @@ def apply_segment_changes(
         # Set at run creation from user-authored text only (runs.user_opts_in), never from
         # the goal, which can carry AI-written issue text.
         allow_user_edits = bool((run.get("checkpoint") or {}).get("allow_user_edits"))
-        ai_translated = _ai_translated_locks(tx.conn, source.id)
+        ai_translated = _ai_translated_locks(tx.conn, source.id, active)
 
         def is_locked(user_edited_at: str | None, review_status: str) -> bool:
             return review_status == "approved" or (
@@ -268,9 +281,7 @@ def apply_segment_changes(
             if held or (earlier and is_locked(earlier["user_edited_at"], earlier["review_status"])):
                 locked.add(row.id)
             if not (row.translated_text or "").strip() or (
-                earlier
-                and row.review_status != "approved"
-                and row.user_edited_at == earlier["user_edited_at"]
+                earlier and row.review_status != "approved"
             ):
                 translatable.add(row.id)  # nothing of the owner's to overwrite there
         original = {row.id: row for row in active}

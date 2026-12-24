@@ -398,6 +398,36 @@ def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
         change("after-approval", {**patch, "translated_text": "Xin chào nhé"})
 
 
+@pytest.mark.parametrize("lock", ["approved", "user_edited"])
+def test_an_owner_edit_takes_over_the_translation_the_ai_filled_in(
+    run_context, source_with_active_set, project, lock
+):
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    column = "review_status='approved'" if lock == "approved" else "user_edited_at=updated_at"
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(f"UPDATE segments SET {column} WHERE id=?", (cue.id,))
+    view = create(src)
+
+    def patch(command_id, **fields):
+        command = {"op": "patch", "id": cue.id, **fields}
+        run = runs.claim(ctx.db)
+        return content.apply_segment_changes(ctx, run, [command], "Translate", [], command_id)
+
+    patch("fill", translated_text="Xin chào")
+    runs.cancel_run(ctx, project.id, view.id)
+    view = create(_user_edit(ctx, project, src, cue.id, translated_text="Chào bạn"))
+    with pytest.raises(InvalidStateTransition):
+        patch("overwrite", translated_text="Xin chào nhé")
+    runs.cancel_run(ctx, project.id, view.id)
+
+    # The owner's edit replaced what was approved, so the documented opt-in covers the cue again.
+    create(get_source_video(ctx.db.connection(), src.id), goal="Polish tone. allow_user_edits")
+    patch("opt-in", source_text="您好", translated_text="Xin chào nhé")
+    after = list_active_segments(ctx.db.connection(), src.active_extraction_id)[0]
+    assert (after.source_text, after.translated_text) == ("您好", "Xin chào nhé")
+
+
 def test_ai_cannot_replace_a_translation_the_user_approved(
     run_context, source_with_active_set, project
 ):
