@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
@@ -7,16 +7,13 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { useT, type T } from "@/i18n";
 import { engineText } from "@/i18n/engine";
-import { Section } from "@/components/app/Section";
 import { Field } from "@/components/app/Field";
-import { FieldPair } from "@/components/app/FieldPair";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/app/NativeSelect";
-import { Textarea } from "@/components/ui/textarea";
 import {
-  changeAIRun, getAIRun, listAIConnections, listAIRuns, startAIRun, type AIRun, type AIRunState,
+  changeAIRun, getAIRun, listAIRuns, type AIRun, type AIRunState,
 } from "./ai-api";
 import { AIRunChanges } from "./AIRunChanges";
 import { ReviewGuidance } from "./ReviewGuidance";
@@ -67,13 +64,8 @@ export function AIRunPanel({
 }) {
   const t = useT();
   const heading = useId();
-  const connections = useResource(() => listAIConnections(api), [api]);
   const runs = useResource(() => listAIRuns(api, projectId, sourceId), [api, projectId, sourceId]);
-  const [connectionId, setConnectionId] = useState("");
   const [selectedId, setSelectedId] = useState("");
-  const [goal, setGoal] = useState("");
-  const [maxTurns, setMaxTurns] = useState(20);
-  const [maxRepairs, setMaxRepairs] = useState(5);
   const [resumeLimits, setResumeLimits] = useState<Record<string, number>>({});
   const [resumeTimeouts, setResumeTimeouts] = useState<Record<string, number>>({});
   const [resumeRepairs, setResumeRepairs] = useState<Record<string, number>>({});
@@ -98,8 +90,6 @@ export function AIRunPanel({
     && resumeTimeout <= 300 && run?.step !== "tool_unknown" && (run?.step !== "request_unknown" || retryModel);
   const id = active?.id;
   const setRuns = runs.setData;
-  const selectedConnection = connections.data?.connections.find((c) => c.id === connectionId);
-  const connection = selectedConnection ?? connections.data?.connections[0];
   const changeCount = active?.changes.length;
   const activeState = active?.state;
   const observedRunId = active?.id ?? runs.data?.runs[0]?.id;
@@ -156,22 +146,13 @@ export function AIRunPanel({
     }
   }
 
-  function start(e: FormEvent) {
-    e.preventDefault();
-    if (!connection || draftBlocked || active || busy || !runs.data || runs.loading || runs.error) return;
-    const request = {
-      connection_id: connection.id, expected_editor_revision: editorRevision, max_turns: maxTurns, max_repairs: maxRepairs,
-      ...(goal.trim() && { goal: goal.trim() }),
-    };
-    void mutate(() => startAIRun(api, projectId, sourceId, request));
-  }
-
-  return <Section icon={Icons.ai} title={t("studio.ai.run.title")}>
+  // Runs are started from the top bar: until there is one, only a failure to read them is worth showing.
+  if (!run) return runs.error && <ErrorBanner error={runs.error} onRetry={() => void runs.reload()} />;
+  return <section aria-labelledby={`${heading}-title`} className="flex flex-col gap-3 border-t border-border pt-3">
+    <h3 id={`${heading}-title`} className="m-0 text-base font-semibold text-text-strong">{t("studio.ai.run.title")}</h3>
     <ErrorBanner error={runs.error} onRetry={() => void runs.reload()} />
-    <ErrorBanner error={connections.error} onRetry={() => void connections.reload()} />
     <ErrorBanner error={pollError} onDismiss={() => setPollError(null)} />
     <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
-    {(runs.loading || connections.loading) && <p role="status" className="m-0 text-sm text-muted">{t("studio.ai.run.loading")}</p>}
     {draftBlocked && <div className="flex flex-col gap-2 rounded-md border border-warn-border bg-warn-bg p-3 text-sm text-text-body" role="status">
       <p className="m-0">{draftBlockReason ?? t("studio.ai.run.blockedDefault")}</p>
       <div className="flex flex-wrap gap-2">
@@ -179,34 +160,6 @@ export function AIRunPanel({
         {onReviewDraft && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onReviewDraft}>{t("studio.ai.run.reviewDraft")}</Button>}
       </div>
     </div>}
-    {!active && runs.data && connections.data && (connection ? <form className="flex flex-col gap-3" onSubmit={start}>
-      <Field label={t("studio.ai.run.connection")} htmlFor={`${heading}-connection`}>
-        <NativeSelect id={`${heading}-connection`} value={connection.id} disabled={busy} onChange={(e) => setConnectionId(e.target.value)}>
-          {connections.data.connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
-        </NativeSelect>
-      </Field>
-      {!connection.key_present && <p className="m-0 text-sm text-muted">
-        {t("studio.ai.run.noKey")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>
-      </p>}
-      {connection.capabilities.tools === false && <p className="m-0 text-sm text-danger" role="note">{t("studio.ai.run.noTools")}</p>}
-      <Field label={t("studio.ai.run.instructions")} htmlFor={`${heading}-goal`}>
-        <Textarea id={`${heading}-goal`} rows={3} maxLength={3000} value={goal} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
-      </Field>
-      <FieldPair>
-        <Field label={t("studio.ai.run.maxTurns")} htmlFor={`${heading}-turns`}>
-          <Input id={`${heading}-turns`} type="number" min={1} max={200} step={1} required value={Number.isNaN(maxTurns) ? "" : maxTurns} disabled={busy} onChange={(e) => setMaxTurns(e.target.valueAsNumber)} />
-        </Field>
-        <Field label={t("studio.ai.run.maxRepairs")} htmlFor={`${heading}-repairs`}>
-          <Input id={`${heading}-repairs`} type="number" min={0} max={10} step={1} required value={Number.isNaN(maxRepairs) ? "" : maxRepairs} disabled={busy} onChange={(e) => setMaxRepairs(e.target.valueAsNumber)} />
-        </Field>
-      </FieldPair>
-      <p className="m-0 text-sm text-muted">{t("studio.ai.run.disclosure")}</p>
-      <Button type="submit" className="self-start" disabled={busy || draftBlocked || runs.loading || !!runs.error || connections.loading || !!connections.error || connection.capabilities.tools === false}>
-        {busy ? t("studio.ai.run.working") : t("studio.ai.run.start")}
-      </Button>
-    </form> : <p className="m-0 text-sm text-text-body">
-      <Link className={LINK} to={settingsLink}>{t("studio.ai.run.addConnection")}</Link> {t("studio.ai.run.addConnectionTail")}
-    </p>)}
     {run && <>
       {(runs.data?.runs.length ?? 0) > 1 && <Field label={t("studio.ai.run.history")} htmlFor={`${heading}-history`}>
         <NativeSelect id={`${heading}-history`} value={run.id} disabled={busy} onChange={(e) => setSelectedId(e.target.value)}>
@@ -287,5 +240,5 @@ export function AIRunPanel({
         onCancel={() => setConfirmCancel(false)} onConfirm={() => void mutate(() => changeAIRun(api, projectId, run.id, "cancel"))}
       />
     </>}
-  </Section>;
+  </section>;
 }

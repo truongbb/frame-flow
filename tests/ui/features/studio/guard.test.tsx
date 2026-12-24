@@ -259,7 +259,7 @@ describe("workspace navigation", () => {
   it("asks before leaving for another video and starts the next video clean", async () => {
     const second = fixtureEditorState({ project_id: "p1", source_id: "s2" });
     const api = studioApi()
-      .on("GET", "/sources/s2", fx.sourceDetail({ source: { id: "s2", title: "Second video" }, workflow_note: "saved note" }))
+      .on("GET", "/sources/s2", fx.sourceDetail({ source: { id: "s2", title: "Second video" }, effective_workflow_mode: "ai_review", workflow_note: "saved note" }))
       .on("GET", "/sources/s2/editor", second)
       .on("GET", "/sources/s2/preview", fixturePreview(second))
       .on("GET", "/sources/s2/ai-runs", { runs: [] });

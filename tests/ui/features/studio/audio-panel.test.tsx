@@ -325,7 +325,7 @@ describe("audio panel: reference voice", () => {
   it("lets AI auto save a reference beside the engine before starting, without manual setup", async () => {
     const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: null, render_spec: structuredClone(DEFAULT_RENDER_SPEC) } });
     const { user } = renderStudio({ api, panel: "ai" });
-    expect(await screen.findByRole("button", { name: "Start" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Start processing" })).toBeDisabled();
     await openPanel(user, "Audio & voice");
     expect(screen.getByLabelText("Voice engine")).toBeInTheDocument();
     await user.upload(screen.getByLabelText("Reference clip (3–15 s)"), clip());
@@ -337,7 +337,7 @@ describe("audio panel: reference voice", () => {
     expect(form.get("transcript")).toBe("Xin chào");
     expect(calls(api, "PUT", "/sources/s1/setup")).toHaveLength(0);
     await openPanel(user, "AI");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start processing" })).toBeEnabled());
   });
   it("keeps the video's reference visible when changing the AI auto engine", async () => {
     const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({

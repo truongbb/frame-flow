@@ -92,23 +92,11 @@ export interface AIRun {
   usage: Record<string, number>;
 }
 
-interface AIRunInput {
-  connection_id: string;
-  expected_editor_revision: number;
-  max_turns: number;
-  max_repairs: number;
-  goal?: string;
-}
-
 const sourceRunsPath = (sourceId: string) => `/sources/${encodeURIComponent(sourceId)}/ai-runs`;
 const runPath = (id: string) => `/ai-runs/${encodeURIComponent(id)}`;
 
 export function listAIRuns(api: ApiLike, projectId: string, sourceId: string) {
   return api.get<{ runs: AIRun[] }>(sourceRunsPath(sourceId), { projectId });
-}
-
-export function startAIRun(api: ApiLike, projectId: string, sourceId: string, input: AIRunInput) {
-  return api.post<AIRun>(sourceRunsPath(sourceId), input, { projectId });
 }
 
 export function getAIRun(api: ApiLike, projectId: string, id: string, signal?: AbortSignal) {

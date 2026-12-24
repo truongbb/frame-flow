@@ -76,8 +76,9 @@ describe("AI panel", () => {
     renderStudio({ api: modeApi({ mode: "manual", effective: "manual" }), panel: "ai" });
     expect(await screen.findByRole("radio", { name: "Manual" })).toBeChecked();
     expect(screen.getByText("AI is off for this video. Pick an AI mode to let it translate, voice and check the result.")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Note for the AI" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    // Nothing about the AI is set or started here while it is off.
+    expect(screen.queryByRole("textbox", { name: "Note for the AI" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Change in Settings" })).toBeNull();
     expect(screen.queryByRole("region", { name: "AI-chosen settings" })).toBeNull();
   });
 
@@ -233,14 +234,14 @@ describe("approval state (approval-page.test.tsx)", () => {
       jobs: [], workflow_status: "ai_running", ai_run: { id: "run-1", mode: "ai_review", state: "running", step: "x", turn_count: 1, max_turns: 40, detail: null },
     } });
     const app = renderStudio({ api, panel: "ai" });
-    expect(await screen.findByText(/AI is running this video/)).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Pause AI to edit" })).toBeVisible();
     const editorLoads = () => api.calls.filter((c) => c.path === "/sources/s1/editor").length;
     const before = editorLoads();
     // The run finishes; a state change of a job for this video makes the studio re-read it.
     api.on("GET", "/sources/s1", fx.sourceDetail({ source: { id: "s1" }, setup_status: "needs_setup", extraction_config: null, jobs: [],
       workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "awaiting_approval" }));
     emitStateChanged(app);
-    await waitFor(() => expect(screen.queryByText(/AI is running this video/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pause AI to edit" })).not.toBeInTheDocument());
     await waitFor(() => expect(editorLoads()).toBeGreaterThan(before));
   });
 
@@ -267,15 +268,13 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
       workflow_status: "ai_running", ai_run: { id: "r1", mode: "ai_auto", state: "waiting_job", step: "voice", detail: null, turn_count: 3, max_turns: 40 },
     } });
     renderStudio({ api, panel: "ai" });
-    expect(await screen.findByRole("button", { name: "Start" })).toBeDisabled();
-    expect(screen.getByText(/AI is running this video/)).toBeInTheDocument();
-    // The run's progress is in this panel now, not behind a link to the Editor.
-    expect(screen.getByRole("region", { name: "AI Workflow" })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "AI auto" })).toBeChecked();
+    for (const start of screen.queryAllByRole("button", { name: /^Start/ })) expect(start).toBeDisabled();
   });
 
   it("switch to manual control sets ai_review", async () => {
     const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, aiRun: true, note: "giọng nữ trẻ" });
-    const { user } = renderStudio({ api, panel: "ai" });
+    const { user } = renderStudio({ api, panel: "regions" });
     const chosen = await screen.findByRole("region", { name: "AI-chosen settings" });
     expect(within(chosen).queryByText("The AI has not chosen anything yet")).not.toBeInTheDocument();
     await user.click(within(chosen).getByRole("button", { name: "Switch to manual control" }));
@@ -291,7 +290,6 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
     const rail = screen.getByRole("toolbar", { name: "Studio panels" });
     expect(within(rail).getAllByRole("button").slice(0, 4).map((b) => b.getAttribute("aria-label")))
       .toEqual(["Regions & masks", "Text style", "Subtitles", "Audio & voice"]);
-    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
     expect(screen.queryByRole("region", { name: "AI-chosen settings" })).toBeNull();
   });
 
@@ -301,8 +299,35 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
     const radio = await screen.findByRole("radio", { name: "AI review" });
     expect(radio).toBeChecked();
     expect(radio).toHaveAccessibleDescription(WORKFLOW_MODES.find((m) => m.value === "ai_review")!.help);
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Start processing" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "AI-chosen settings" })).toBeNull();
+  });
+
+  it("shows the connection and limits from Settings in the one block, with no Start of its own", async () => {
+    const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, setup: "ready_to_start" })
+      .on("GET", AI_CONNECTIONS, { connections: [connection({ id: "c0", label: "Other" }), connection({ id: "c1", label: "Gemini", model: "gemini-x", key_present: true })] })
+      .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "c1", max_turns: 35, max_repairs: 4 });
+    renderStudio({ api, panel: "ai" });
+    const block = await screen.findByRole("region", { name: "Processing mode" });
+    expect(await within(block).findByText("Gemini · gemini-x")).toBeVisible();
+    expect(within(block).getByText("Up to 35 turns and 4 repairs")).toBeVisible();
+    expect(within(block).getByRole("link", { name: "Change in Settings" })).toHaveAttribute("href", "/settings?section=workflow&show=ai");
+    expect(within(block).getAllByRole("textbox")).toEqual([within(block).getByLabelText("Note for the AI")]);
+    expect(within(block).queryByRole("button", { name: /Start/ })).toBeNull();
+    expect(within(block).queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("region", { name: "AI-chosen settings" })).toBeNull();
+  });
+
+  it.each([
+    ["no connection is chosen", null, {}, "No AI connection is chosen for the workflow."],
+    ["the connection has no key", "c1", {}, "This connection has no saved API key."],
+    ["the connection cannot call tools", "c1", { key_present: true, capabilities: { tools: false } }, "The connection probe could not use tool calls."],
+  ])("says when %s", async (_, chosen, over, text) => {
+    const api = modeApi({ mode: "ai_review", effective: "ai_review", box: BOX })
+      .on("GET", AI_CONNECTIONS, { connections: [connection({ id: "c1", ...over })] })
+      .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: chosen, max_turns: 40, max_repairs: 5 });
+    renderStudio({ api, panel: "ai" });
+    expect(await screen.findByText(text)).toBeVisible();
   });
 
   it("names the Settings default when the video does not override it", async () => {
@@ -330,7 +355,7 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
     const note = await screen.findByLabelText("Note for the AI");
     await user.clear(note);
     await user.type(note, "giọng nữ trẻ");
-    await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
     await screen.findByText(/Started: the AI will work/);
     const put = api.calls.findIndex((c) => c.method === "PUT" && c.path === "/sources/s1/workflow");
     const start = api.calls.findIndex((c) => c.method === "POST" && c.path === "/sources/s1/start");
@@ -395,9 +420,9 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
         return { started: true, job_ids: [], ai_run_id: "run-1" };
       });
     const { user } = renderStudio({ api, panel: "ai" });
-    const run = await screen.findByRole("region", { name: "AI Workflow" });
-    expect(within(run).queryByRole("button", { name: "Cancel run" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Start" }));
+    await screen.findByRole("radio", { name: "AI review" });
+    expect(screen.queryByRole("region", { name: "AI Workflow" })).toBeNull();          // no run yet: nothing to follow
+    await user.click(screen.getByRole("button", { name: "Start processing" }));
     expect(await within(await screen.findByRole("region", { name: "AI Workflow" })).findByRole("button", { name: "Cancel run" })).toBeEnabled();
     expect(screen.getByText("Running", { selector: "strong" })).toBeVisible();
   });
@@ -431,7 +456,7 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
       .on("POST", `${runPath}/cancel`, { ...running, state: "cancelled" });
     const { user } = renderStudio({ api, panel: "ai" });
     const cancel = await screen.findByRole("button", { name: "Cancel run" });
-    expect(screen.getByText(/AI is running this video/)).toBeVisible();      // the studio is locked by the run
+    expect(screen.getByRole("button", { name: "Pause AI to edit" })).toBeVisible();      // the studio is locked by the run
     expect(cancel).toBeEnabled();
     await user.click(cancel);
     const dialog = await screen.findByRole("alertdialog", { name: "Cancel AI run" });

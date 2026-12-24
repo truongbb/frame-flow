@@ -20,12 +20,12 @@ export interface WorkflowModePickerProps {
   busy?: boolean;
   onModeChange(mode: WorkflowMode | null): void;
   onNoteChange(note: string): void;
-  /** The Start button (AI modes) sits at the foot of the block. */
-  action?: ReactNode;
+  /** What belongs to the mode: the AI connection and the AI run. Start is the top bar's. */
+  children?: ReactNode;
 }
 
-/** How this video is processed, a note for the AI, and Start. */
-export function WorkflowModePicker({ mode, effectiveMode, defaultMode, note, busy = false, onModeChange, onNoteChange, action }: WorkflowModePickerProps) {
+/** How this video is processed and, in the AI modes, a note for the AI. */
+export function WorkflowModePicker({ mode, effectiveMode, defaultMode, note, busy = false, onModeChange, onNoteChange, children }: WorkflowModePickerProps) {
   // useT() also re-renders the mode labels when the locale changes (they may read it).
   const t = useT();
   const id = useId();
@@ -48,11 +48,11 @@ export function WorkflowModePicker({ mode, effectiveMode, defaultMode, note, bus
           {t("studio.ai.mode.useDefault")}
         </Button>}
     </div>
-    <Field label={t("studio.ai.note")} htmlFor={`${id}-note`}>
+    {effectiveMode !== "manual" && <Field label={t("studio.ai.note")} htmlFor={`${id}-note`}>
       <Textarea id={`${id}-note`} rows={3} maxLength={WORKFLOW_NOTE_MAX} disabled={busy} value={note}
         placeholder={t("studio.ai.mode.notePlaceholder")} onChange={(e) => onNoteChange(e.target.value)} />
       <span className="self-end text-xs text-muted tabular-nums">{t("studio.ai.mode.noteCount", { count: note.length, max: WORKFLOW_NOTE_MAX })}</span>
-    </Field>
-    {action && <div className="flex flex-wrap items-center justify-end gap-3">{action}</div>}
+    </Field>}
+    {children}
   </Section>;
 }

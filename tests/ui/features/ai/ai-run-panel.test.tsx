@@ -17,21 +17,15 @@ const paused = aiRun({
   changes: [{ tool: "apply_segment_changes", applied_revision: 5 }],
 });
 
-it("starts a scoped run, polls review data, resumes, then cancels", async () => {
+it("polls review data, resumes, then cancels", async () => {
   const api = createMockApi()
     .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })
-    .on("GET", sourceRuns, { runs: [] })
-    .on("POST", sourceRuns, aiRun())
+    .on("GET", sourceRuns, { runs: [aiRun()] })
     .on("GET", runPath, paused)
     .on("POST", `${runPath}/resume`, aiRun({ state: "running", step: "resume" }))
     .on("POST", `${runPath}/cancel`, aiRun({ state: "cancelled" }));
   const refresh = vi.fn();
   const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={refresh} />, api);
-  await user.type(await screen.findByLabelText("Instructions (optional)"), "Review the subtitle timing");
-  await user.click(screen.getByRole("button", { name: "Start AI workflow" }));
-  expect(api.calls.find((c) => c.method === "POST" && c.path === sourceRuns)).toMatchObject({
-    projectId: "proj-1", body: { connection_id: "connection-1", expected_editor_revision: 4, max_turns: 20, max_repairs: 5, goal: "Review the subtitle timing" },
-  });
   const resume = await screen.findByRole("button", { name: "Resume run" }, { timeout: 3500 });
   fireEvent.click(screen.getByText("Technical details"));
   expect(screen.getByText("Listen to the preview.")).toBeVisible();
@@ -47,24 +41,12 @@ it("starts a scoped run, polls review data, resumes, then cancels", async () => 
   expect(api.calls.find((c) => c.path === `${runPath}/cancel`)).toMatchObject({ projectId: "proj-1", method: "POST" });
 });
 
-it("accepts five repairs and validates the same repair range as the API", async () => {
-  const api = createMockApi()
-    .on("GET", AI_CONNECTIONS, { connections: [connection()] })
-    .on("GET", sourceRuns, { runs: [] })
-    .on("POST", sourceRuns, aiRun({ max_repairs: 5 }));
-  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
-  const repairs = await screen.findByLabelText("Maximum repairs");
-  for (const value of ["0", "5", "10"]) {
-    fireEvent.change(repairs, { target: { value } });
-    expect(repairs).toBeValid();
-  }
-  for (const value of ["-1", "11", "2.5", ""]) {
-    fireEvent.change(repairs, { target: { value } });
-    expect(repairs).toBeInvalid();
-  }
-  fireEvent.change(repairs, { target: { value: "5" } });
-  await user.click(screen.getByRole("button", { name: "Start AI workflow" }));
-  expect(api.calls.find((c) => c.method === "POST" && c.path === sourceRuns)?.body).toMatchObject({ max_repairs: 5 });
+it("shows nothing until there is a run", async () => {
+  const api = createMockApi().on("GET", sourceRuns, { runs: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked onSourceChange={vi.fn()} />, api);
+  await vi.waitFor(() => expect(api.calls.some((c) => c.path === sourceRuns)).toBe(true));
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 it("extends an exhausted run in place when resuming", async () => {
