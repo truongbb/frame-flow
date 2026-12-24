@@ -69,8 +69,9 @@ export function TopBar() {
           disabled={!canUndo} onClick={() => editor.getState().undo()} />
         <IconButton icon={Icons.redo} label="studio.topbar.redo" shortcut="Shift+Mod+Z"
           disabled={!canRedo} onClick={() => editor.getState().redo()} />
-        {/* One Save at a time: while it is the primary action, that button takes the icon's place. */}
-        {action.kind !== "save" && <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
+        {/* Save is the primary button while there is something to save. The icon is only for what leaves another
+            primary action in place: a changed AI note, and extraction settings that were never saved. */}
+        {(unsaved || canSave || blocker) && action.kind !== "save" && action.kind !== "resolveConflict" && <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
           disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />}
         <MoreMenu />
         <ExportMenu />

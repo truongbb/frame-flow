@@ -247,7 +247,7 @@ describe("subtitles panel", () => {
     expect(await screen.findByText("OCR search area: the subtitle box")).toBeVisible();
     await user.click(saveButton());
     await waitFor(() => expect(api.calls.some((c) => c.method === "PUT")).toBe(true));
-    await waitFor(() => expect(saveButton()).toBeDisabled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull()); // nothing left to save
     const puts = api.calls.filter((c) => c.method === "PUT");
     expect(puts.map((c) => c.path)).toEqual(["/sources/s1/setup"]);
     const body = puts[0].body as SetupPut;

@@ -206,6 +206,23 @@ def test_hybrid_trims_an_on_screen_line_that_touches_speech():
     ]
 
 
+def test_hybrid_keeps_a_mostly_unspoken_line_that_touches_only_one_cue():
+    m = match_hybrid([Cue(0, 1000, "今天天气很好", 0.9)], [Cue(800, 4200, "乡村日常", 0.9)])
+    assert [(c.start_ms, c.end_ms, c.text) for c in m.cues] == [
+        (0, 1000, "今天天气很好"),
+        (1000, 4200, "乡村日常"),
+    ]
+    # The title is no reading of the speech beside it, so it does not put that cue up for review.
+    assert m.cues[0].flags == () and m.candidates[0].ocr_text is None
+
+
+def test_hybrid_does_not_repeat_a_misheard_line_that_stays_on_screen():
+    m = match_hybrid([Cue(1000, 2000, "我们去工员", 0.9)], [Cue(1000, 6000, "我们去公园", 0.9)])
+    assert [c.text for c in m.cues] == ["我们去工员"]
+    assert m.cues[0].flags == ("hybrid_disagreement",)
+    assert m.candidates[0].ocr_text == "我们去公园"
+
+
 def test_hybrid_does_not_repeat_a_line_that_speech_already_has():
     asr = [Cue(0, 1000, "今天天气很好", 0.9), Cue(1000, 2000, "我们去公园", 0.9)]
     # Shown longer than it is spoken, and a line that is mostly covered by speech.

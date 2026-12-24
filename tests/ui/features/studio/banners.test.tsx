@@ -52,7 +52,7 @@ describe("layout conflict", () => {
   it("a restored stash flags the AI layout change and Save cannot overwrite it silently", async () => {
     const { user, api } = setup();
     const dialog = await screen.findByRole("dialog", { name: "Layout changed" });
-    expect(save()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
     // Taking the server layout keeps the user's cue edit.
     await user.click(within(dialog).getByRole("button", { name: "Use the new layout" }));

@@ -115,8 +115,10 @@ function JobStatus({ jobId, kind, cancellable }: { jobId: string; kind: JobKind;
   }, [ended, studio, editor]);
   const running = job?.state === "running";
   const state = job?.state ?? "queued";
+  // An initializing step has nothing to measure yet; decide on the raw step, since its label is translated.
+  const initializing = /^Initializing\b/i.test(job?.step ?? "");
   return <ProgressRow kind={jobKindLabel(t, kind)} status={running && job.step ? jobStepLabel(t, job.step) : jobStateLabel(t, state)}
-    progress={running ? job.progress : null} startedAt={job?.startedAt}
+    progress={running && !initializing ? job.progress : null} startedAt={job?.startedAt}
     action={cancellable && !ended ? <JobActions projectId={projectId} jobId={jobId} state={state} cancelOnly onChanged={() => void studio.getState().reloadDetail()} /> : undefined} />;
 }
 
@@ -124,9 +126,6 @@ function ProgressRow({ kind, status, progress, startedAt, action }: {
   kind: string; status: string; progress: number | null; startedAt?: string | null; action?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="shrink-0 text-sm text-text-body">{kind}</span>
-      <div className="w-56"><JobProgress label={`${kind} · ${status}`} detail={status} progress={progress} startedAt={startedAt} action={action} /></div>
-    </div>
+    <div className="ms-2 w-88"><JobProgress compact label={`${kind} · ${status}`} progress={progress} startedAt={startedAt} action={action} /></div>
   );
 }

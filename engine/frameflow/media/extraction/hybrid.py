@@ -14,6 +14,8 @@ from frameflow.media.extraction.modes import HybridCandidate, ModeEnv, ModeOutco
 from frameflow.media.extraction.ocr import run_ocr
 
 HYBRID_AGREEMENT_RATIO = 0.8
+# Below agreement, but still the same line read two ways (a misheard or misread one).
+HYBRID_SAME_LINE_RATIO = 0.5
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,7 @@ def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
     touching = sorted((a for a in asr if _overlap(a, line) > 0), key=lambda a: a.start_ms)
     if not touching:
         return line
-    if any(text_similarity(a.text, line.text) >= HYBRID_AGREEMENT_RATIO for a in touching):
+    if any(text_similarity(a.text, line.text) >= HYBRID_SAME_LINE_RATIO for a in touching):
         return None
     free: list[tuple[int, int]] = []
     at = line.start_ms
@@ -52,37 +54,22 @@ def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
         at = max(at, a.end_ms)
     free.append((at, line.end_ms))
     start, end = max(free, key=lambda part: part[1] - part[0])
-    if (end - start) * 2 < line.end_ms - line.start_ms:
+    if (end - start) * 2 <= line.end_ms - line.start_ms:
         return None
     return replace(line, start_ms=start, end_ms=end)
 
 
 def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
     """Cues in time order with one candidate each; ``unmatched_ocr`` lists the lines OCR added."""
-    ocr_sorted = sorted(ocr, key=lambda c: (c.start_ms, c.end_ms))
-    rows: list[tuple[Cue, HybridCandidate]] = []
-    matched: list[Cue] = []
-    for cue in asr:
-        best: Cue | None = None
-        best_overlap = 0
-        for o in ocr_sorted:  # strict ">" keeps the earlier OCR start on ties
-            overlap = _overlap(cue, o)
-            if overlap > best_overlap:
-                best, best_overlap = o, overlap
-        if best is None:
-            rows.append((cue, HybridCandidate(cue.text, None, None, None, None, None)))
-            continue
-        matched.append(best)
-        agrees = text_similarity(cue.text, best.text) >= HYBRID_AGREEMENT_RATIO
-        candidate = HybridCandidate(
-            cue.text, best.text, best.confidence, best.start_ms, best.end_ms, agrees
-        )
-        kept = cue if agrees else replace(cue, flags=(*cue.flags, "hybrid_disagreement"))
-        rows.append((kept, candidate))
+    # A line that stands on its own is no reading of the speech beside it, so only the others
+    # are compared with a spoken cue.
+    spoken: list[Cue] = []
     unmatched: list[Cue] = []
-    for line in ocr_sorted:
-        part = None if line in matched else _unspoken_part(line, asr)
+    rows: list[tuple[Cue, HybridCandidate]] = []
+    for line in sorted(ocr, key=lambda c: (c.start_ms, c.end_ms)):
+        part = _unspoken_part(line, asr)
         if part is None:
+            spoken.append(line)
             continue
         unmatched.append(line)
         rows.append(
@@ -91,6 +78,22 @@ def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
                 HybridCandidate("", line.text, line.confidence, line.start_ms, line.end_ms, None),
             )
         )
+    for cue in asr:
+        best: Cue | None = None
+        best_overlap = 0
+        for o in spoken:  # strict ">" keeps the earlier OCR start on ties
+            overlap = _overlap(cue, o)
+            if overlap > best_overlap:
+                best, best_overlap = o, overlap
+        if best is None:
+            rows.append((cue, HybridCandidate(cue.text, None, None, None, None, None)))
+            continue
+        agrees = text_similarity(cue.text, best.text) >= HYBRID_AGREEMENT_RATIO
+        candidate = HybridCandidate(
+            cue.text, best.text, best.confidence, best.start_ms, best.end_ms, agrees
+        )
+        kept = cue if agrees else replace(cue, flags=(*cue.flags, "hybrid_disagreement"))
+        rows.append((kept, candidate))
     rows.sort(key=lambda row: (row[0].start_ms, row[0].end_ms))
     return HybridMatch(
         tuple(cue for cue, _ in rows), tuple(candidate for _, candidate in rows), tuple(unmatched)

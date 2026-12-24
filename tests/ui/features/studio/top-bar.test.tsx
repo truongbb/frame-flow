@@ -76,12 +76,26 @@ describe("primary action", () => {
     expect((await bar()).getByRole("progressbar", { name: /Download/ })).toBeVisible();
     expect((await bar()).queryByRole("button", { name: "Cancel processing" })).toBeNull();
   });
+  it.each(["en", "vi"] as const)("progress: a step that is still initializing shows no percentage (%s)", async (locale) => {
+    const job = fx.job({ id: "x1", kind: "extract", state: "running", step: "Reading on-screen text" });
+    renderStudio({ api: studioApi({ setupStatus: "processing", detail: { current_job: job, jobs: [job] } }), locale });
+    const live = (job_revision: number, step: string) => act(() => useSyncStore.getState().applyJobEvent(
+      fx.event({ job_id: "x1", job_revision, project_id: "p1", batch_id: null, state: "running", step, progress: 0.4 })));
+    await screen.findByRole("progressbar");
+    live(5, "Reading on-screen text");
+    expect(await screen.findByText(/40%/)).toBeVisible();
+    live(6, "Initializing · Waiting for system resources");
+    expect(screen.queryByText(/40%/)).toBeNull();
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
+  });
   it("cancel: shows the running job's progress and cancels it", async () => {
     const job = fx.job({ id: "x1", kind: "extract", state: "running", step: "Reading on-screen text" });
     const api = studioApi({ setupStatus: "processing", detail: { current_job: job, jobs: [job] } })
       .on("POST", "/jobs/x1/cancel", fx.jobView({ id: "x1", kind: "extract", state: "cancelled", revision: 2 }));
     const { user } = renderStudio({ api });
     expect((await bar()).getByRole("progressbar", { name: "Extraction · Reading on-screen text" })).toBeVisible();
+    // One line of text says what runs; it is not repeated beside the bar.
+    expect((await bar()).getAllByText(/Extraction/)).toHaveLength(1);
     await user.click((await bar()).getByRole("button", { name: "Cancel processing" }));
     const dialog = within(screen.getByRole("alertdialog", { name: "Cancel processing?" }));
     await user.click(dialog.getByRole("button", { name: "Cancel processing" }));
@@ -177,7 +191,7 @@ describe("primary action", () => {
     const start = (await bar()).getByRole("button", { name: "Start processing" });
     await user.click(start);
     await waitFor(() => expect(start).toBeDisabled());
-    expect((await bar()).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect((await bar()).queryByRole("button", { name: "Save" })).toBeNull();
     await act(async () => { pending.reject(Object.assign(new Error("down"))); });
     await waitFor(() => expect(start).toBeEnabled());
   });
