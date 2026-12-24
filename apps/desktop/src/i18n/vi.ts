@@ -1740,6 +1740,7 @@ export const vi = {
         limitsValue: "Tối đa {turns} lượt, sửa {repairs} lần",
         change: "Đổi trong Cài đặt",
         missing: "Chưa chọn kết nối AI cho quy trình.",
+        unreadable: "Không đọc được cài đặt AI nên chưa bắt đầu. Hãy thử lại.",
       },
       run: {
         title: "Quy trình AI",

@@ -7,6 +7,8 @@ import type { EditorState, SetupStatus, SourceDetail } from "@/lib/api/types";
 import { renderApp } from "../../support/render-app";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx, merge, type DeepPartial } from "../../support/fixtures";
+import { AI_CONNECTIONS } from "@/features/ai/ai-api";
+import { connection } from "../ai/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
 
 /** The engine as the studio at `/projects/p1/sources/s1` sees it: project p1, source s1 (editor revision 4) and empty settings lists. */
@@ -24,7 +26,8 @@ export function studioApi(o: {
     .on("GET", "/models", { models: [] })
     .on("GET", "/presets", [])
     .on("GET", "/settings/providers", fx.providers())
-    .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: null, max_turns: 40, max_repairs: 5 })
+    .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 })
+    .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })
     .on("GET", "/voice-engines", { engines: [] })
     .on("GET", "/sources/s1/ai-runs", { runs: [] });
 }

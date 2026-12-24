@@ -333,6 +333,35 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
     await waitFor(() => { if (blocked) expect(start).toBeDisabled(); else expect(start).toBeEnabled(); });
   });
 
+  it("Start reads the AI setup again, and starts nothing while it cannot be read", async () => {
+    const settings = { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 };
+    const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, setup: "ready_to_start" })
+      .on("GET", "/settings/workflow", () => { throw new ApiError("down", { status: 500, code: "INTERNAL_ERROR" }); })
+      .on("POST", "/sources/s1/start", { started: true, job_ids: [], ai_run_id: "r1" });
+    const starts = () => api.calls.filter((c) => c.method === "POST" && c.path === "/sources/s1/start");
+    const { user } = renderStudio({ api, panel: "audio" });
+    const start = await screen.findByRole("button", { name: "Start processing" });
+    await user.click(start);
+    expect(await screen.findByText(/AI settings could not be read/)).toBeInTheDocument();
+    expect(starts()).toHaveLength(0);
+    // The connection was removed in the meantime: still nothing starts, and the button says why.
+    api.on("GET", "/settings/workflow", { ...settings, ai_connection_id: null });
+    await user.click(start);
+    await waitFor(() => expect(start).toBeDisabled());
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("Start works again once the AI setup can be read", async () => {
+    const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX, setup: "ready_to_start" })
+      .on("GET", "/settings/workflow", () => { throw new ApiError("down", { status: 500, code: "INTERNAL_ERROR" }); })
+      .on("POST", "/sources/s1/start", { started: true, job_ids: [], ai_run_id: "r1" });
+    const { user } = renderStudio({ api, panel: "audio" });
+    const start = await screen.findByRole("button", { name: "Start processing" });
+    api.on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 });
+    await user.click(start);
+    await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/sources/s1/start")).toBe(true));
+  });
+
   it("shows a failure to read the workflow settings, with a retry", async () => {
     const api = modeApi({ mode: "ai_auto", effective: "ai_auto", box: BOX })
       .on("GET", "/settings/workflow", () => { throw new ApiError("Settings are unreadable", { status: 500, code: "INTERNAL_ERROR" }); });

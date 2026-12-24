@@ -1739,6 +1739,7 @@ export const en = {
         limitsValue: "Up to {turns} turns and {repairs} repairs",
         change: "Change in Settings",
         missing: "No AI connection is chosen for the workflow.",
+        unreadable: "The AI settings could not be read, so nothing was started. Try again.",
       },
       run: {
         title: "AI Workflow",
