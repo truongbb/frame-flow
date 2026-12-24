@@ -189,6 +189,23 @@ def _command_errors(exc: ValidationError, limit: int = 5) -> str:
     return "; ".join(parts) + (f"; and {more} more" if more > 0 else "")
 
 
+def _only_adds_translation(before: Segment, after: Segment) -> bool:
+    """Whether a change just fills in a translation that was missing.
+
+    Approving or correcting an extraction locks what the owner saw: the source text, its
+    timing and its voice setting. There was no translation to protect, and without one the
+    run could never finish.
+    """
+    return (
+        not (before.translated_text or "").strip()
+        and bool((after.translated_text or "").strip())
+        and all(
+            getattr(before, field) == getattr(after, field)
+            for field in ("source_text", "start_ms", "end_ms", "voice_enabled")
+        )
+    )
+
+
 def apply_segment_changes(
     ctx: AppContext,
     run: dict[str, Any],
@@ -239,6 +256,7 @@ def apply_segment_changes(
                 getattr(row, field) != getattr(original[row.id], field)
                 for field in ("content_hash", "review_status", "translation_status")
             )
+            and not (row.id in locked and _only_adds_translation(original[row.id], row))
         }
         if conflicts := sorted(locked & touched):
             # Cite what the model sees in get_source_context: segment ids and raw ordinals.
@@ -248,8 +266,9 @@ def apply_segment_changes(
                 if row.id in conflicts
             )
             raise InvalidStateTransition(
-                f"Segments {listed} were edited by the user and are locked; "
-                "resend the batch without them (AI changes would overwrite user-edited segments)",
+                f"Segments {listed} were edited by the user or approved, and are locked; "
+                "resend the batch without them (AI changes would overwrite user-edited segments). "
+                "A locked segment without a translation accepts a patch with only translated_text",
                 details={"segment_ids": conflicts},
             )
         revision = source.editor_revision

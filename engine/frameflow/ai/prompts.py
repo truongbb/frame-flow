@@ -4,7 +4,10 @@ BATCH_GUIDANCE = """Work in batches to conserve model turns. The source context 
 active subtitles. Translate or correct the whole subtitle set in ONE apply_segment_changes
 tool call with a commands array, rather than one model request per cue. If the entire set
 cannot fit in the response, use the largest coherent scene batches that fit. Preserve
-user-edited/approved cues. Save the complete speech plan in one save_speech_plan call.
+user-edited/approved cues: never change their source text or timing, merge or delete them.
+When such a cue has no translation yet, it still needs one: patch only its translated_text.
+Typos or repeats in a locked cue do not block the run: translate what it evidently means.
+Save the complete speech plan in one save_speech_plan call.
 After an editor revision changes, prior evidence IDs cannot pass current reviews.
 Refresh representative source frames/audio at the new revision, inspect them on the
 next model turn, and use the NEW evidence IDs for source/translation record_review.

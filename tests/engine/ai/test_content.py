@@ -91,7 +91,9 @@ def test_speech_plan_is_independent_and_stales_with_editor(run_context, source_w
         list_active_segments(ctx.db.connection(), src.active_extraction_id)[0].translated_text
         is None
     )
-    assert content.get_speech_plan(ctx, run)["utterances"] == [{**u, "seed_variant": 0} for u in utterances]
+    assert content.get_speech_plan(ctx, run)["utterances"] == [
+        {**u, "seed_variant": 0} for u in utterances
+    ]
     with ctx.db.transaction() as tx:
         bump_editor_revision(tx, src.id)
     assert content.get_speech_plan(ctx, run)["stale"] is True
@@ -192,7 +194,7 @@ def test_recovery_delivers_committed_tool_receipt_after_lost_checkpoint(
     )
 
 
-def _user_edit(ctx, project, src, cue_id, text):
+def _user_edit(ctx, project, src, cue_id, text=None, **fields):
     from frameflow.api.schemas.editor import EditorSaveRequest
     from frameflow.domain.render import RenderSpecValue
     from frameflow.services.editor.save import save_editor_draft
@@ -205,7 +207,9 @@ def _user_edit(ctx, project, src, cue_id, text):
         request=EditorSaveRequest(
             expected_editor_revision=current.editor_revision,
             expected_active_extraction_id=current.active_extraction_id,
-            commands=[{"op": "patch", "id": cue_id, "source_text": text}],
+            commands=[
+                {"op": "patch", "id": cue_id, **({"source_text": text} if text else {}), **fields}
+            ],
             render_spec=RenderSpecValue(),
         ),
     )
@@ -323,6 +327,70 @@ def test_allow_user_edits_opt_in(run_context, source_with_active_set, project):
         for row in list_active_segments(ctx.db.connection(), src.active_extraction_id)
     }
     assert texts[cue.id] == "AI polish"
+
+
+@pytest.mark.parametrize("lock", ["approved", "user_edited"])
+def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
+    run_context, source_with_active_set, lock
+):
+    """Approving (or correcting) an extraction before it is translated must not stop the run."""
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    column = "review_status='approved'" if lock == "approved" else "user_edited_at=updated_at"
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(f"UPDATE segments SET {column} WHERE id=?", (cue.id,))
+    create(src)
+    run = runs.claim(ctx.db)
+
+    def change(command_id, *commands):
+        return content.apply_segment_changes(
+            ctx, run, [dict(c) for c in commands], "Translate", [], command_id
+        )
+
+    patch = {"op": "patch", "id": cue.id, "translated_text": "Xin chào"}
+    for n, blocked in enumerate(
+        (
+            {**patch, "source_text": "Khác"},
+            {**patch, "end_ms": cue.end_ms - 100},
+            {**patch, "voice_enabled": False},
+            {"op": "patch", "id": cue.id, "translated_text": "  "},
+            {"op": "delete", "id": cue.id},
+        )
+    ):
+        with pytest.raises(InvalidStateTransition, match="translated_text"):
+            change(f"blocked-{n}", blocked)
+    change("fill", patch)
+    after = list_active_segments(ctx.db.connection(), src.active_extraction_id)[0]
+    assert (after.translated_text, after.translation_status) == ("Xin chào", "complete")
+    assert (after.source_text, after.start_ms, after.end_ms) == (
+        cue.source_text,
+        cue.start_ms,
+        cue.end_ms,
+    )
+    # The owner has not seen this translation, so the cue no longer counts as approved.
+    assert after.review_status == "edited"
+
+
+def test_ai_cannot_replace_a_translation_the_user_approved(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    src, cue = source_with_active_set
+    _user_edit(ctx, project, src, cue.id, translated_text="Chào bạn", review_status="approved")
+    with ctx.db.transaction() as tx:  # approval alone locks it, whoever wrote the text
+        tx.conn.execute("UPDATE segments SET user_edited_at=NULL WHERE id=?", (cue.id,))
+    src = get_source_video(ctx.db.connection(), src.id)
+    create(src)
+    run = runs.claim(ctx.db)
+    with pytest.raises(InvalidStateTransition):
+        content.apply_segment_changes(
+            ctx,
+            run,
+            [{"op": "patch", "id": cue.id, "translated_text": "Xin chào"}],
+            "Polish",
+            [],
+            "1",
+        )
 
 
 def _goal(ctx, run_id):
