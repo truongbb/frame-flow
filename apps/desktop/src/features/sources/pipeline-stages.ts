@@ -19,6 +19,8 @@ const KIND_STAGE: Record<string, StageKey> = {
   download: "download", proxy: "download", separate: "extract", extract: "extract", translate: "translate", tts: "tts",
   preview_render: "render", render: "render",
 };
+/** The stage a job of this kind belongs to. */
+export const stageOfKind = (kind: string | null | undefined): StageKey | null => (kind ? KIND_STAGE[kind] ?? null : null);
 const ORDER: StageKey[] = STAGES.map((s) => s.key);
 /** In the AI modes the last stage is the preview the AI stops at; final render is the user's decision. */
 const stageLabel = (key: StageKey, ai: boolean): string =>

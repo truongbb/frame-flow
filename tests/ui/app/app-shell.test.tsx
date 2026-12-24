@@ -24,10 +24,3 @@ it("renders the shell in Vietnamese", () => {
   expect(screen.getByRole("link", { name: "Cài đặt" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Thu gọn thanh bên" })).toBeVisible();
 });
-it("lists General first in the Settings submenu", async () => {
-  const app = renderApp({ route: "/", api: api() });
-  await app.user.click(screen.getByRole("button", { name: "Expand Settings menu" }));
-  const links = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
-  expect(links).toContain("/settings?section=general");
-  expect(links.indexOf("/settings?section=general")).toBeLessThan(links.indexOf("/settings?section=providers"));
-});

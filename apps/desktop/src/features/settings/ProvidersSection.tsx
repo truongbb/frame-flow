@@ -4,7 +4,7 @@ import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { Field } from "@/components/app/Field";
 import { FieldPair } from "@/components/app/FieldPair";
 import { IconButton } from "@/components/app/IconButton";
-import { Icons } from "@/components/app/icons";
+import { Icons, type LucideIcon } from "@/components/app/icons";
 import { LoadingState } from "@/components/app/LoadingState";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { Section } from "@/components/app/Section";
@@ -14,15 +14,27 @@ import { Input } from "@/components/ui/input";
 import { useLocale, useT, type Locale, type MessageKey, type T } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
-import type { ProviderSettingsResponse } from "@/lib/api/types";
+import type { ProviderSettingsResponse, ProviderSettingsView } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { deleteProviderKey, getProviderSettings, putProviderKey, putProviderSettings } from "./api";
-import { emptyProviderRow, rowsFromResponse, serverRowErrors, toProviderSettingsPut, validateProviderRows, type ProviderRow } from "./provider-form";
+import { emptyProviderRow, rowsFromResponse, serverRowErrors, toProviderSettingsPut, validateProviderRows, type ProviderDefaults, type ProviderRow } from "./provider-form";
+import { PendingChargesSection } from "./PendingChargesSection";
 
 /** The API has no currency field: amounts are shown in the literal "configured monetary unit" (`settings.providers.money`). */
 const ROLE_LABEL: Record<ProviderRow["role"], MessageKey> = { translation: "settings.providers.roles.translation", tts: "settings.providers.roles.tts" };
+const ROLE_TONE: Record<ProviderRow["role"], { role: "accent" | "info"; adapter: "accent" | "info"; icon: LucideIcon }> = {
+  tts: { role: "accent", adapter: "info", icon: Icons.voice },
+  translation: { role: "info", adapter: "accent", icon: Icons.translate },
+};
+/** Voice first, then translation; a role this UI does not know comes last. */
+const GROUPS: { id: ProviderRow["role"] | "other"; title: MessageKey }[] = [
+  { id: "tts", title: "settings.providers.groups.tts" },
+  { id: "translation", title: "settings.providers.groups.translation" },
+  { id: "other", title: "settings.providers.groups.other" },
+];
+const knownRole = (role: string): role is ProviderRow["role"] => Object.prototype.hasOwnProperty.call(ROLE_LABEL, role);
 const OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434";
 /** A shell command, not UI copy: it stays the same in every language. */
 const ollamaPullCommand = (model: string) => `ollama pull ${model}`;
@@ -79,13 +91,13 @@ function ProviderKeyForm({ providerId, keyPresent, disabled, onKeyState }: { pro
     catch (err) { setConfirm(false); setError(toApiError(err)); }
     finally { setBusy(false); }
   }
-  return <form className="flex flex-col gap-3 border-t border-border pt-4" onSubmit={(e) => void save(e)}>
+  return <form className="flex flex-col gap-3 border-t border-border pt-3" onSubmit={(e) => void save(e)}>
     <Field label={t("settings.providers.key.label", { id: providerId })} htmlFor={id} help={t("settings.providers.key.help")}>
       <div className="flex items-center gap-2">
         <Input id={id} type="password" autoComplete="off" spellCheck={false} value={draft} disabled={busy || disabled} aria-describedby={`${id}-help`}
           placeholder={t(keyPresent ? "settings.providers.key.replacePlaceholder" : "settings.providers.key.pastePlaceholder")} onChange={(e) => setDraft(e.target.value)} />
         <Button type="submit" size="sm" disabled={busy || disabled || draft === ""}>{t("settings.providers.key.save")}</Button>
-        {keyPresent && <Button type="button" variant="outline" size="sm" disabled={busy || disabled} onClick={() => setConfirm(true)}>{t("settings.providers.key.delete")}</Button>}
+        {keyPresent && <IconButton icon={Icons.delete} label="settings.providers.key.delete" variant="destructive" size="sm" disabled={busy || disabled} onClick={() => setConfirm(true)} />}
       </div>
     </Field>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
@@ -106,6 +118,8 @@ export function ProvidersSection() {
   const nextKey = useRef(0);
   const [adopted, setAdopted] = useState<ProviderSettingsResponse | undefined>(undefined);
   const [form, setForm] = useState<FormState>({ rows: [], keys: [] });
+  /** The field being typed in: while it is empty it shows nothing instead of jumping back to its default. */
+  const [typing, setTyping] = useState<string | null>(null);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [serverErrors, setServerErrors] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<ApiError | null>(null);
@@ -124,10 +138,17 @@ export function ProvidersSection() {
 
   const local = validateProviderRows(form.rows);
   const invalid = Object.keys(local).length > 0;
-  const dirty = adopted !== undefined && JSON.stringify(toProviderSettingsPut(form.rows)) !== JSON.stringify(toProviderSettingsPut(rowsFromResponse(adopted)));
+  const capsOf = (row: ProviderRow): ProviderSettingsView["capabilities"] | null => row.view?.capabilities ?? res.data?.adapters?.[row.adapter.trim()] ?? null;
+  const defaultsOf = (row: ProviderRow): ProviderDefaults => {
+    const caps = capsOf(row);
+    return { model: caps?.default_model ?? "", options: caps?.option_defaults ?? {} };
+  };
+  const body = toProviderSettingsPut(form.rows, defaultsOf);
+  const dirty = adopted !== undefined && JSON.stringify(body) !== JSON.stringify(toProviderSettingsPut(rowsFromResponse(adopted), defaultsOf));
 
   function edit(i: number, patch: Partial<ProviderRow>, field: string) {
     setForm((f) => ({ ...f, rows: f.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
+    setTyping(`${form.keys[i]}.${field}`);
     setTouched((t) => new Set(t).add(`${form.keys[i]}.${field}`));
     setServerErrors({});
     setSaved(false);
@@ -138,6 +159,9 @@ export function ProvidersSection() {
     const server = Object.entries(serverErrors).filter(([k]) => k === path || k.startsWith(`${path}.`)).flatMap(([, v]) => v);
     return [...shown, ...server];
   }
+  /** An empty field shows the default the adapter will use, except while the user is typing in it. */
+  const displayed = (i: number, field: string, value: string, fallback: string | undefined) =>
+    value === "" && typing !== `${form.keys[i]}.${field}` ? fallback ?? "" : value;
   function addRow() {
     setForm((f) => ({ rows: [...f.rows, emptyProviderRow()], keys: [...f.keys, `new:${nextKey.current++}`] }));
     setSaved(false);
@@ -155,7 +179,7 @@ export function ProvidersSection() {
     if (invalid || saving) return;
     setSaving(true); setError(null); setSaved(false);
     try {
-      res.setData(await putProviderSettings(api, toProviderSettingsPut(form.rows)));
+      res.setData(await putProviderSettings(api, body));
       setSaved(true);
       notify(t("settings.providers.savedToast"));
     } catch (e) {
@@ -170,88 +194,118 @@ export function ProvidersSection() {
   const [shownRemovingId, setShownRemovingId] = useState("");
   if (removing && removing.provider_id !== shownRemovingId) setShownRemovingId(removing.provider_id);
 
-  return <Section icon={Icons.provider} title={t("settings.providers.title")}
-    actions={dirty ? <StatusBadge tone="warn">{t("common.screens.unsavedChanges")}</StatusBadge> : undefined}>
-    <p className="text-base text-muted">{t("settings.providers.description")}</p>
-    <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    {res.loading && !adopted && <LoadingState label={t("settings.providers.loading")} />}
-    {adopted && form.rows.length === 0 && <p className="text-base text-muted">{t("settings.providers.empty")}</p>}
-    {form.rows.map((row, i) => {
-      const key = form.keys[i];
-      const view = row.view;
-      const caps = view?.capabilities ?? res.data?.adapters?.[row.adapter.trim()] ?? null;
-      const isLocal = caps?.local === true;
-      const needsKey = !isLocal && caps?.requires_key !== false;
-      const unit = view?.billing_unit ?? caps?.billing_unit ?? null;
-      const money = t("settings.providers.money");
-      const name = view ? t("settings.providers.group", { id: view.provider_id }) : t("settings.providers.newGroup", { number: i + 1 });
-      return <div key={key} role="group" aria-label={name} className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <strong className="text-md font-semibold text-text-strong">{view ? view.provider_id : t("settings.providers.newProvider")}</strong>
-          {view && <>
-            <StatusBadge tone="neutral">{Object.prototype.hasOwnProperty.call(ROLE_LABEL, view.role) ? t(ROLE_LABEL[view.role]) : view.role}</StatusBadge>
-            <StatusBadge tone="neutral"><span className="font-mono">{view.adapter}</span></StatusBadge>
-            {needsKey && <StatusBadge tone={view.key_present ? "ok" : "warn"}>{t(view.key_present ? "settings.providers.keySaved" : "settings.providers.noKey")}</StatusBadge>}
-          </>}
-          <div className="ml-auto">
-            <IconButton icon={Icons.delete} label="settings.providers.remove" size="sm" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))} />
-          </div>
-        </div>
-        {!view && <>
-          <FieldPair>
-            <ProviderField label={t("settings.providers.fields.providerId")} help={t("settings.providers.fields.providerIdHelp")} errors={errorsFor(i, "provider_id", row.provider_id)}>
-              {(id, d, invalid) => <Input disabled={saving} id={id} value={row.provider_id} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { provider_id: e.target.value }, "provider_id")} />}
-            </ProviderField>
-            <ProviderField label={t("settings.providers.fields.role")} errors={errorsFor(i, "role", row.role)}>
-              {(id, d, invalid) => <NativeSelect disabled={saving} id={id} value={row.role} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { role: e.target.value as ProviderRow["role"] }, "role")}>
-                <option value="translation">{t(ROLE_LABEL.translation)}</option><option value="tts">{t(ROLE_LABEL.tts)}</option></NativeSelect>}
-            </ProviderField>
-          </FieldPair>
-          <ProviderField label={t("settings.providers.fields.adapter")} help={t("settings.providers.fields.adapterHelp")} errors={errorsFor(i, "adapter", row.adapter)}>
-            {(id, d, invalid) => <Input disabled={saving} id={id} className="font-mono" value={row.adapter} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { adapter: e.target.value, options: {} }, "adapter")} />}
-          </ProviderField>
+  const hasPaid = adopted?.providers.some((p) => p.capabilities?.local !== true) === true;
+
+  function card(row: ProviderRow, i: number) {
+    const key = form.keys[i];
+    const view = row.view;
+    const caps = capsOf(row);
+    const defaults = defaultsOf(row);
+    const isLocal = caps?.local === true;
+    const needsKey = !isLocal && caps?.requires_key !== false;
+    const unit = view?.billing_unit ?? caps?.billing_unit ?? null;
+    const money = t("settings.providers.money");
+    const name = view ? t("settings.providers.group", { id: view.provider_id }) : t("settings.providers.newGroup", { number: i + 1 });
+    const tone = view && knownRole(view.role) ? ROLE_TONE[view.role] : null;
+    const availability = view?.availability;
+    const options = caps?.option_keys ?? [];
+    // Two inputs per row; with an odd number the model takes a row of its own, so no cell stays empty.
+    const oddFields = (1 + options.length + (isLocal ? 0 : 2)) % 2 === 1;
+    return <div key={key} role="group" aria-label={name} className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-md font-semibold text-text-strong">{view ? view.provider_id : t("settings.providers.newProvider")}</strong>
+        {view && <>
+          <StatusBadge tone={tone?.role ?? "neutral"} icon={tone?.icon}>{knownRole(view.role) ? t(ROLE_LABEL[view.role]) : view.role}</StatusBadge>
+          <StatusBadge tone={tone?.adapter ?? "neutral"}><span className="font-mono">{view.adapter}</span></StatusBadge>
+          {needsKey && <StatusBadge tone={view.key_present ? "ok" : "warn"}>{t(view.key_present ? "settings.providers.keySaved" : "settings.providers.noKey")}</StatusBadge>}
         </>}
-        <ProviderField label={t("settings.providers.fields.model")} errors={errorsFor(i, "model", row.model)}>
-          {(id, d, invalid) => <Input disabled={saving} id={id} value={row.model} placeholder={caps?.default_model ?? t("settings.providers.fields.adapterDefault")} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
+        {isLocal && <>
+          <StatusBadge tone="info">{t("settings.providers.local")}</StatusBadge>
+          {availability?.available ? <StatusBadge tone="ok">{t("settings.providers.available")}</StatusBadge>
+            : availability ? <StatusBadge tone="warn">{t("settings.providers.notReady")}</StatusBadge>
+              : <StatusBadge tone="neutral">{t("settings.providers.notChecked")}</StatusBadge>}
+        </>}
+        <div className="ml-auto">
+          <IconButton icon={Icons.delete} label="settings.providers.remove" variant="destructive" size="sm" disabled={saving} onClick={() => (view ? setConfirmRemove(key) : removeRow(key))} />
+        </div>
+      </div>
+      {isLocal && !availability?.available && <div className="flex flex-col items-start gap-1 text-base text-text">
+        {availability?.detail && <p>{availability.detail}</p>}
+        {row.adapter === "ollama_local" && <p>{t("settings.providers.ollamaPull")} <code className="font-mono">{ollamaPullCommand(row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b")}</code></p>}
+        {row.adapter === "f5_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installF5")}</Link>}
+        {row.adapter === "vizip_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installVizip")}</Link>}
+        {row.adapter === "vieneu_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installVieneu")}</Link>}
+      </div>}
+      {!view && <>
+        <FieldPair>
+          <ProviderField label={t("settings.providers.fields.providerId")} help={t("settings.providers.fields.providerIdHelp")} errors={errorsFor(i, "provider_id", row.provider_id)}>
+            {(id, d, invalid) => <Input disabled={saving} id={id} value={row.provider_id} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { provider_id: e.target.value }, "provider_id")} />}
+          </ProviderField>
+          <ProviderField label={t("settings.providers.fields.role")} errors={errorsFor(i, "role", row.role)}>
+            {(id, d, invalid) => <NativeSelect disabled={saving} id={id} value={row.role} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { role: e.target.value as ProviderRow["role"] }, "role")}>
+              <option value="translation">{t(ROLE_LABEL.translation)}</option><option value="tts">{t(ROLE_LABEL.tts)}</option></NativeSelect>}
+          </ProviderField>
+        </FieldPair>
+        <ProviderField label={t("settings.providers.fields.adapter")} help={t("settings.providers.fields.adapterHelp")} errors={errorsFor(i, "adapter", row.adapter)}>
+          {(id, d, invalid) => <Input disabled={saving} id={id} className="font-mono" value={row.adapter} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { adapter: e.target.value, options: {} }, "adapter")} />}
         </ProviderField>
-        {(caps?.option_keys ?? []).map((opt) => <ProviderField key={opt} label={opt} help={optionHelp(t, row.adapter, opt).help} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
-          {(id, d, invalid) => <Input disabled={saving} id={id} placeholder={optionHelp(t, row.adapter, opt).placeholder} inputMode={opt === "speed" ? "decimal" : undefined} value={row.options[opt] ?? ""} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
+      </>}
+      <FieldPair>
+        <div className={oddFields ? "col-span-2" : "contents"}>
+          <ProviderField label={t("settings.providers.fields.model")} errors={errorsFor(i, "model", row.model)}>
+            {(id, d, invalid) => <Input disabled={saving} id={id} value={displayed(i, "model", row.model, defaults.model)} placeholder={defaults.model || t("settings.providers.fields.adapterDefault")} aria-invalid={invalid} aria-describedby={d}
+              onBlur={() => setTyping(null)} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
+          </ProviderField>
+        </div>
+        {options.map((opt) => <ProviderField key={opt} label={opt} help={optionHelp(t, row.adapter, opt).help} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
+          {(id, d, invalid) => <Input disabled={saving} id={id} placeholder={optionHelp(t, row.adapter, opt).placeholder} inputMode={opt === "speed" ? "decimal" : undefined} value={displayed(i, `options.${opt}`, row.options[opt] ?? "", defaults.options[opt])} aria-invalid={invalid} aria-describedby={d}
+            onBlur={() => setTyping(null)} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
         </ProviderField>)}
-        {!isLocal && <FieldPair>
+        {!isLocal && <>
           <ProviderField label={unit ? t("settings.providers.fields.price", { unit }) : t("settings.providers.fields.priceAnyUnit")} help={t("settings.providers.fields.priceHelp", { unit: money })} errors={errorsFor(i, "unit_price", row.unit_price)}>
             {(id, d, invalid) => <Input disabled={saving} id={id} inputMode="decimal" value={row.unit_price} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { unit_price: e.target.value }, "unit_price")} />}
           </ProviderField>
           <ProviderField label={t("settings.providers.fields.dailyCap", { unit: money })} errors={errorsFor(i, "daily_cap", row.daily_cap)}>
             {(id, d, invalid) => <Input disabled={saving} id={id} inputMode="decimal" value={row.daily_cap} aria-invalid={invalid} aria-describedby={d} onChange={(e) => edit(i, { daily_cap: e.target.value }, "daily_cap")} />}
           </ProviderField>
-        </FieldPair>}
-        {isLocal && <div className="flex flex-col items-start gap-2 text-base text-text">
-          <StatusBadge tone="info">{t("settings.providers.local")}</StatusBadge>
-          <p>{view?.availability?.available ? t("settings.providers.available") : view?.availability?.detail ?? t("settings.providers.notChecked")}</p>
-          {!view?.availability?.available && row.adapter === "ollama_local" && <p>{t("settings.providers.ollamaPull")} <code className="font-mono">{ollamaPullCommand(row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b")}</code></p>}
-          {!view?.availability?.available && row.adapter === "f5_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installF5")}</Link>}
-          {!view?.availability?.available && row.adapter === "vizip_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installVizip")}</Link>}
-          {!view?.availability?.available && row.adapter === "vieneu_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installVieneu")}</Link>}
-        </div>}
-        {!isLocal && (view || row.daily_cap.trim() === "") && <div className="flex flex-col gap-2 text-base text-text">
-          {view && <span>{t("settings.providers.usageToday", { amount: formatAmount(view.usage_today, locale), unit: money })}</span>}
-          {row.daily_cap.trim() === "" && <p className="rounded-md border border-warn-border bg-warn-bg px-3 py-2 text-warn" role="note">{t("settings.providers.noCap")}</p>}
-        </div>}
-        {view && needsKey && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} disabled={saving} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
-      </div>;
-    })}
-    {adopted && <>
-      <ErrorBanner error={error} onDismiss={() => setError(null)} />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" variant="outline" disabled={saving} onClick={addRow}><Icons.add aria-hidden="true" />{t("settings.providers.add")}</Button>
-        <span className="flex-1" />
-        {invalid && <span className="text-sm text-danger">{t("settings.providers.fixFields")}</span>}
-        {saved && !dirty && <span className="text-sm text-ok">{t("common.screens.saved")}</span>}
-        <Button type="button" disabled={invalid || saving} onClick={() => void save()}>{saving ? t("common.screens.saving") : t("settings.providers.save")}</Button>
-      </div>
-    </>}
-    <ConfirmDialog open={removing !== null} title={t("settings.providers.remove")}
-      message={t("settings.providers.removeMessage", { id: removing?.provider_id ?? shownRemovingId })} confirmLabel={t("common.screens.remove")}
-      onCancel={() => setConfirmRemove(null)} onConfirm={() => { if (confirmRemove) removeRow(confirmRemove); }} />
-  </Section>;
+        </>}
+      </FieldPair>
+      {!isLocal && (view || row.daily_cap.trim() === "") && <div className="flex flex-col gap-2 text-base text-text">
+        {view && <span>{t("settings.providers.usageToday", { amount: formatAmount(view.usage_today, locale), unit: money })}</span>}
+        {row.daily_cap.trim() === "" && <p className="rounded-md border border-warn-border bg-warn-bg px-3 py-2 text-warn" role="note">{t("settings.providers.noCap")}</p>}
+      </div>}
+      {view && needsKey && <ProviderKeyForm providerId={view.provider_id} keyPresent={view.key_present} disabled={saving} onKeyState={(p) => setKeyPresent(view.provider_id, p)} />}
+    </div>;
+  }
+
+  return <div className="flex flex-col gap-6">
+    <Section icon={Icons.provider} title={t("settings.providers.title")}
+      actions={dirty ? <StatusBadge tone="warn">{t("common.screens.unsavedChanges")}</StatusBadge> : undefined}>
+      <p className="text-base text-muted">{t("settings.providers.description")}</p>
+      <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
+      {res.loading && !adopted && <LoadingState label={t("settings.providers.loading")} />}
+      {adopted && form.rows.length === 0 && <p className="text-base text-muted">{t("settings.providers.empty")}</p>}
+      {/* Rows keep their position in the submitted list (server errors point at it); only the display is grouped. */}
+      {/* One flat list, so a new row that changes role moves between groups without being remounted. */}
+      {GROUPS.flatMap(({ id, title }) => {
+        const cards = form.rows.flatMap((row, i) => ((knownRole(row.role) ? row.role : "other") === id ? [card(row, i)] : []));
+        return cards.length > 0 ? [<h3 key={`group:${id}`} className="text-base font-semibold text-text-strong">{t(title)}</h3>, ...cards] : [];
+      })}
+      {adopted && <>
+        <ErrorBanner error={error} onDismiss={() => setError(null)} />
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" disabled={saving} onClick={addRow}><Icons.add aria-hidden="true" />{t("settings.providers.add")}</Button>
+          <span className="flex-1" />
+          {invalid && <span className="text-sm text-danger">{t("settings.providers.fixFields")}</span>}
+          {saved && !dirty && <span className="text-sm text-ok">{t("common.screens.saved")}</span>}
+          <Button type="button" disabled={invalid || saving} onClick={() => void save()}>{saving ? t("common.screens.saving") : t("settings.providers.save")}</Button>
+        </div>
+      </>}
+      <ConfirmDialog open={removing !== null} title={t("settings.providers.remove")}
+        message={t("settings.providers.removeMessage", { id: removing?.provider_id ?? shownRemovingId })} confirmLabel={t("common.screens.remove")}
+        onCancel={() => setConfirmRemove(null)} onConfirm={() => { if (confirmRemove) removeRow(confirmRemove); }} />
+    </Section>
+    {/* Only a provider that bills can leave a request whose charge is unknown. */}
+    {hasPaid && <PendingChargesSection />}
+  </div>;
 }

@@ -15,6 +15,10 @@ export function listModels(api: ApiLike): Promise<ModelState[]> {
 export function installModel(api: ApiLike, modelId: string): Promise<ModelInstallResponse> {
   return api.post<ModelInstallResponse>(`/models/${enc(modelId)}/install`);
 }
+/** Deletes the model's files. The engine refuses with 409 while a job uses the model. */
+export function uninstallModel(api: ApiLike, modelId: string): Promise<ModelState> {
+  return api.delete<ModelState>(`/models/${enc(modelId)}`);
+}
 
 // M4 provider settings. Stored keys are write-only: responses carry key_present, never the key.
 export function getProviderSettings(api: ApiLike): Promise<ProviderSettingsResponse> {

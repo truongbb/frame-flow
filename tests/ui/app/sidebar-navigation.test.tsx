@@ -31,22 +31,20 @@ describe("sidebar submenu disclosure", () => {
     expect(collapsed).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("lets Settings expand independently and opens the selected section", async () => {
-    const api = createMockApi().on("GET", "/projects", []);
-    const app = renderApp({ route: "/", api });
+  it("leaves the settings sections to the Settings page's own menu", async () => {
+    const app = renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []) });
     const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
-    expect(nav.queryByRole("link", { name: "About" })).toBeNull();
-    await app.user.click(nav.getByRole("button", { name: "Expand Settings menu" }));
-    expect(app.location()).toBe("/");
-    expect(nav.getByRole("link", { name: "Recents" })).toBeVisible();
-    expect(nav.getByRole("link", { name: "AI Connections" })).toBeVisible();
-    await app.user.click(nav.getByRole("link", { name: "About" }));
-    expect(app.location()).toBe("/settings?section=about");
-    expect(nav.getByRole("link", { name: "About" })).toHaveAttribute("aria-current", "page");
-    await app.user.click(nav.getByRole("button", { name: "Collapse Settings menu" }));
-    expect(nav.queryByRole("link", { name: "About" })).toBeNull();
-    expect(app.location()).toBe("/settings?section=about");
+    expect(nav.queryByRole("button", { name: /Settings menu/ })).toBeNull();
     await app.user.click(nav.getByRole("link", { name: "Settings" }));
-    expect(nav.getByRole("link", { name: "Providers" })).toBeVisible();
+    expect(app.location()).toBe("/settings");
+    expect(nav.queryByRole("link", { name: "About" })).toBeNull();
+  });
+
+  it("shows the engine state once, at the foot of the sidebar", () => {
+    renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []) });
+    const states = screen.getAllByRole("status", { name: /^Live updates:/ });
+    expect(states).toHaveLength(1);
+    expect(states[0].closest("aside")).not.toBeNull();
+    expect(screen.queryByText("Local engine connected")).toBeNull();
   });
 });

@@ -1,10 +1,13 @@
 import { screen, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { connection } from "../ai/fixtures";
+import { renderApp } from "../../support/render-app";
 import { renderWithApi } from "../../support/render-with-api";
-import { settingsApi } from "./settings-support";
+import { resetStores, settingsApi } from "./settings-support";
+
+beforeEach(resetStores);
 
 const manual = { default_mode: "manual", ai_connection_id: null, max_turns: 40, max_repairs: 5, voice_engine: "vizip" };
 const eng = (engine: string, status: string, detail: string | null = null) => ({
@@ -21,7 +24,8 @@ it("refreshes engine readiness after visiting Models and keeps unsaved workflow 
   await user.click(screen.getByRole("button", { name: "Workflow" }));
   await user.selectOptions(await screen.findByLabelText("Voice engine"), "vieneu");
   expect(screen.getByText("Not installed")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Models" }));
+  await user.click(screen.getByRole("button", { name: "Providers & models" }));
+  await user.click(screen.getByRole("tab", { name: "Models" }));
   api.on("GET", "/voice-engines", ENGINES);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
   expect(await screen.findByText("Ready")).toBeVisible();
@@ -80,14 +84,14 @@ it("treats a saved connection id that no longer exists as unselected", async () 
   expect(screen.getByRole("button", { name: "Save workflow" })).toBeEnabled();
 });
 
-it("saves manual mode without a connection and disables Save for out-of-range limits", async () => {
+it("shows the AI fields in Manual for show=ai, and disables Save for out-of-range limits", async () => {
   const api = settingsApi()
     .on("GET", "/voice-engines", ENGINES)
     .on("GET", "/settings/workflow", { ...manual, max_turns: 10 })
     .on("GET", AI_CONNECTIONS, { connections: [] })
     .on("PUT", "/settings/workflow", manual);
-  const { user } = renderWithApi(<SettingsPage />, api);
-  await user.click(screen.getByRole("button", { name: "Workflow" }));
+  const { user } = renderApp({ route: "/settings?section=workflow&show=ai", api });
+  expect(await screen.findByLabelText("AI connection")).toBeVisible();
   const turns = await screen.findByLabelText("Max turns");
   const save = screen.getByRole("button", { name: "Save workflow" });
   expect(save).toBeDisabled();
@@ -185,4 +189,36 @@ it("shows the form without an engine status chip while GET /voice-engines is sti
   pending.resolve({ engines: [eng("vizip", "ready"), eng("f5", "ready"), eng("vieneu", "ready")] });
   expect(await screen.findByText("Ready")).toBeVisible();
   expect(select).toHaveAttribute("aria-describedby");
+});
+
+it("hides the AI fields in Manual, keeps their saved values and never lets a hidden value block Save", async () => {
+  const saved = { ...manual, default_mode: "ai_review", ai_connection_id: "c1", max_turns: 25 };
+  const api = settingsApi()
+    .on("GET", "/voice-engines", ENGINES)
+    .on("GET", "/settings/workflow", saved)
+    .on("GET", AI_CONNECTIONS, { connections: [connection({ id: "c1", label: "Gemini" })] })
+    .on("PUT", "/settings/workflow", { ...saved, default_mode: "manual" });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "Workflow" }));
+  const turns = await screen.findByLabelText("Max turns");
+  expect(turns).toHaveAccessibleDescription(/most times one run may call the AI model/);
+  expect(screen.getByLabelText("Max repairs")).toHaveAccessibleDescription(/go back and fix problems/);
+  await user.clear(turns);
+  await user.type(turns, "999");
+  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+  await user.click(screen.getByRole("radio", { name: /Manual/ }));
+  for (const label of ["AI connection", "Max turns", "Max repairs"]) expect(screen.queryByLabelText(label)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save workflow" }));
+  expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ ...saved, default_mode: "manual" });
+});
+
+it("puts the engine status beside the Voice engine label, outside its accessible name", async () => {
+  const api = settingsApi().on("GET", "/voice-engines", ENGINES).on("GET", "/settings/workflow", manual).on("GET", AI_CONNECTIONS, { connections: [] });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "Workflow" }));
+  const label = await screen.findByText("Voice engine", { selector: "label" });
+  const ready = await screen.findByText("Ready");
+  expect(label.parentElement).toContainElement(ready);
+  expect(label).not.toContainElement(ready);
+  expect(screen.getByLabelText("Voice engine")).toHaveAccessibleName("Voice engine");
 });

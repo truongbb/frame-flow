@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useMediaUrl } from "@/lib/media-url";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
@@ -26,12 +26,13 @@ import { JobActions } from "@/features/jobs/JobActions";
 import { attentionLabel, jobKindLabel } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore } from "@/features/jobs/sync-store";
-import type { Tone } from "@/features/jobs/status-tones";
+import { phaseLabel, type Tone } from "@/features/jobs/status-tones";
 import { platformLabel } from "./labels";
 import rednoteLogo from "@/assets/platforms/rednote.svg";
 import bilibiliLogo from "@/assets/platforms/bilibili.svg";
 import douyinLogo from "@/assets/platforms/douyin.svg";
-import { aiRunActive, pipelineStages, STAGE_TONE, type StageKey } from "./pipeline-stages";
+import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } from "./pipeline-stages";
+import { StageRing } from "./StageRing";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
@@ -50,6 +51,8 @@ function statusLabel(t: T, prefix: "batch.card.setupStatus" | "batch.card.workfl
   const key = `${prefix}.${value}`;
   return hasMessage(key) ? t(key) : value;
 }
+/** The logos are white, so each sits on its brand colour. */
+const PLATFORM_CHIP = { rednote: "bg-brand-rednote", bilibili: "bg-brand-bilibili", douyin: "bg-brand-douyin", local: "border border-border bg-surface text-muted-strong" };
 const PLATFORM_LOGO = { rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo };
 /** Token classes for a stage button, by tone. */
 const STAGE_TONE_CLASS: Record<Tone, string> = {
@@ -76,6 +79,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   // (WORKFLOW_MODES, pipelineStages, attentionLabel) is read again in the new language.
   const t = useT();
   const { locale } = useLocale();
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
   const [pending, setPending] = useState(false);
   const [submittedKey, setSubmittedKey] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -105,11 +109,11 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
   // The Duyệt (approval) screen is the Editor route with an approve view marker.
   const approveTo = `${paths.editor(projectId, source.id)}?view=approve`;
-  const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow`
+  const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow&show=ai`
     : summary.workflow_status === "awaiting_approval" || summary.workflow_status === "ai_needs_you" ? approveTo : null;
   const title = source.title ?? t("batch.card.waitingTitle");
   const failed = review.state === "failed";
-  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
+  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : summary.setup_status === "processing" ? phaseLabel(summary.phase) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
   // The review frontier points at the failed job even after a later job (for example a
   // preview render) becomes current. Preserve the server's actionable admission detail.
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
@@ -120,6 +124,9 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const running = !!active;
   // JobProgress drops the percentage only for an English "Initializing" step; its label is translated here, so decide on the raw step.
   const activeProgress = active?.state === "running" && !/^Initializing\b/i.test(active.step ?? "") ? active.progress : null;
+  const activeStage = active ? stageOfKind(active === renderEntry ? "render" : active === frontier ? review.job_kind : currentJob?.kind) : null;
+  const activeLabel = !active ? null : active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing");
+  const activeHint = activeLabel && activeProgress != null ? `${activeLabel} · ${percent.format(activeProgress)}` : activeLabel;
   const retryable = ["failed", "cancelled"].includes(frontierState ?? "") || outcomeUnknown;
   const downloadRetryable = review.job_kind === "download" && !!review.job_id && retryable;
   const nextStage = stages.find((s) => !["done", "skipped"].includes(s.state));
@@ -227,9 +234,18 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     const verb = retryable && s.key === nextStage?.key ? "retryStage" : s.state === "review" ? "reviewStage" : "startStage";
     return t(`batch.stages.${verb}`, { label: s.label });
   };
+  const downloadFailedHere = downloadRetryable && stages[0].state === "failed";
+  const canRegenerate = !aiMode && stages.some((s) => s.key === "extract" && s.state === "done");
   const locked = pending || running || awaitingRefresh;
   const platform = platformLabel(source.platform);
-  return <article className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface" aria-label={title}>
+  /** The title link is the keyboard way in; a click anywhere on the card that is not a control of its own does the same. */
+  function openCard(e: MouseEvent<HTMLElement>) {
+    const target = e.target as HTMLElement;
+    // Dialogs are portalled out of the card, but their clicks still bubble here through React.
+    if (!e.currentTarget.contains(target) || target.closest("a, button, [data-slot=stage]")) return;
+    navigate(paths.setup(projectId, source.id));
+  }
+  return <article className="flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-accent-border-strong" aria-label={title} onClick={openCard}>
     <div className="relative">
       <Link className="relative block aspect-video bg-surface-2" to={paths.setup(projectId, source.id)} aria-label={t("batch.card.open", { title })}>
         {thumb && !thumbFailed
@@ -237,11 +253,18 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           : <div className="flex size-full items-center justify-center text-muted" data-testid="thumb-placeholder"><Icons.video aria-hidden="true" className="size-6" /></div>}
         {source.duration_ms ? <span className="absolute right-2 bottom-2 rounded-sm bg-text-strong/80 px-1.5 py-0.5 text-xs text-surface tabular-nums">{formatDurationMs(source.duration_ms, locale)}</span> : null}
       </Link>
+      <div className="absolute top-2 left-2 flex items-center gap-1.5">
       <Hint content={platform}>
-        <span className="absolute top-2 left-2 inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-muted-strong outline-none focus-visible:ring-2 focus-visible:ring-accent/40" role="img" aria-label={platform} tabIndex={0}>
+        <span className={cn("inline-flex size-7 items-center justify-center rounded-md outline-none", PLATFORM_CHIP[source.platform], "focus-visible:ring-2 focus-visible:ring-accent/40")} role="img" aria-label={platform} tabIndex={0}>
           {source.platform === "local" ? <Icons.video aria-hidden="true" className="size-4" /> : <img className="size-4" src={PLATFORM_LOGO[source.platform]} alt="" />}
         </span>
       </Hint>
+      {modeInfo && <Hint content={modeInfo.help}>
+        <span className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-accent/40" data-slot="mode" data-tone={MODE_TONE[modeInfo.value] ?? "neutral"} tabIndex={0}>
+          <StatusBadge tone={MODE_TONE[modeInfo.value] ?? "neutral"}>{modeInfo.label}</StatusBadge>
+        </span>
+      </Hint>}
+      </div>
       {issues.length > 0 && !reviewAction && <div className="absolute top-2 right-2 rounded-md bg-surface">
         <IconButton
           icon={Icons.warning}
@@ -255,11 +278,6 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     <div className="flex min-w-0 flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-1.5" data-slot="card-status">
         <StatusBadge tone={failed ? "danger" : SETUP_TONE[summary.setup_status] ?? "neutral"}>{statusText}</StatusBadge>
-        {modeInfo && <Hint content={modeInfo.help}>
-          <span className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-accent/40" data-slot="mode" data-tone={MODE_TONE[modeInfo.value] ?? "neutral"} tabIndex={0}>
-            <StatusBadge tone={MODE_TONE[modeInfo.value] ?? "neutral"}>{modeInfo.label}</StatusBadge>
-          </span>
-        </Hint>}
         {workflowStatus && <span className="inline-flex" data-slot="workflow-status" data-tone={workflowStatus.tone}>
           {statusTo
             ? <Link className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent/40" to={statusTo}><StatusBadge tone={workflowStatus.tone}>{workflowStatus.label}</StatusBadge></Link>
@@ -274,35 +292,40 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           disabled={locked}
           onClick={() => extractionNeedsReview ? navigate(paths.extraction(projectId, source.id)) : vietsubReview ? navigate(paths.editor(projectId, source.id)) : setStartDialog("restart")}
         />}
+        {(downloadFailedHere || canRegenerate) && <span className="ml-auto inline-flex">
+          {downloadFailedHere && <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />}
+          {canRegenerate && <IconButton icon={Icons.regenerate} size="sm" label={t("batch.card.regenerate")} disabled={locked} onClick={() => setRerunExtractionDialog(true)} />}
+        </span>}
       </div>
       <Link className="truncate text-md font-medium text-text-strong hover:underline" to={paths.setup(projectId, source.id)} title={title}>{title}</Link>
-      <ol className="flex flex-wrap items-center gap-1" aria-label={t("batch.stages.label")}>
-        {stages.map((s) => {
+      <ol className="flex items-center px-1 py-1.5" aria-label={t("batch.stages.label")}>
+        {stages.map((s, i) => {
           const detail = stageDestination(s.key);
           const opensDetail = s.state === "done" && !!detail;
           const isNext = s.key === nextStage?.key;
           const disabled = !opensDetail && (aiMode || pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || !isNext || (s.key === "render" && !source.batch_id));
           const StageIcon = Icons[s.icon];
-          const hint = `${s.detail}${opensDetail ? t("batch.stages.openDetails") : !running && isNext ? t("batch.stages.clickToContinue") : ""}`;
-          return <li key={s.key} className="flex items-center gap-0.5" data-slot="stage" data-state={s.state}>
+          const inProgress = s.key === activeStage || (!activeStage && s.state === "running");
+          const hint = s.key === activeStage && activeHint ? `${s.label}: ${activeHint}` : `${s.detail}${opensDetail ? t("batch.stages.openDetails") : !running && isNext ? t("batch.stages.clickToContinue") : ""}`;
+          return <li key={s.key} className={cn("flex items-center", i > 0 && "flex-1")} data-slot="stage" data-state={s.state}>
+            {i > 0 && <span aria-hidden="true" className={cn("mx-1.5 h-0.5 flex-1 rounded-full", ["done", "skipped"].includes(stages[i - 1].state) ? "bg-ok-border" : "bg-border")} />}
             <Hint content={hint}>
-              <span className="inline-flex rounded-full">
+              <span className="relative inline-flex rounded-full">
                 <Button
                   type="button"
                   variant="outline"
                   size="icon-sm"
-                  className={cn("rounded-full", STAGE_TONE_CLASS[STAGE_TONE[s.state]], !running && isNext && "ring-2 ring-accent/40")}
+                  className={cn("rounded-full disabled:opacity-100", STAGE_TONE_CLASS[STAGE_TONE[s.state]], !running && isNext && "ring-2 ring-accent/40")}
                   disabled={disabled}
                   aria-label={stageName(s, opensDetail)}
                   aria-current={isNext ? "step" : undefined}
                   onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}
                 >
-                  <StageIcon aria-hidden="true" className={cn(s.state === "running" && "motion-safe:animate-pulse")} />
+                  <StageIcon aria-hidden="true" />
                 </Button>
+                {inProgress && <StageRing label={activeLabel ?? s.detail} value={s.key === activeStage ? activeProgress : null} />}
               </span>
             </Hint>
-            {s.key === "download" && s.state === "failed" && downloadRetryable && <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />}
-            {!aiMode && s.key === "extract" && s.state === "done" && <IconButton icon={Icons.regenerate} size="sm" label={t("batch.card.regenerate")} disabled={locked} onClick={() => setRerunExtractionDialog(true)} />}
           </li>;
         })}
       </ol>
@@ -313,7 +336,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="text-sm text-muted">
         {t("batch.card.vietsubReady")} <Link className="text-accent-strong underline-offset-4 hover:underline" to={paths.editor(projectId, source.id)}>{t("batch.card.reviewInEditor")}</Link>
       </p>}
-      {running && active && <JobProgress label={active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing")} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
+      {running && active && activeLabel && <JobProgress bar={false} label={activeLabel} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       {startDialog && <PipelineStartDialog pending={pending} onClose={() => setStartDialog(null)} onStart={(until) => void (startDialog === "restart" ? restartTranslation(until) : runStage(startDialog, false, until))} />}
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />

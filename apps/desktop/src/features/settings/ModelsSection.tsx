@@ -1,21 +1,22 @@
 import { useEffect, useId, useState } from "react";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { Icons } from "@/components/app/icons";
 import { Section } from "@/components/app/Section";
 import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useLocale, useT, type MessageKey } from "@/i18n";
+import { hasMessage, useLocale, useT, type MessageKey } from "@/i18n";
 import { jobStepLabel } from "@/i18n/engine";
 import { formatBytes, formatUtc } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
-import type { ApiError } from "@/lib/api/errors";
+import { ApiError } from "@/lib/api/errors";
 import type { ModelState } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
 import type { JobEntry } from "@/features/jobs/sync-store";
-import { installModel, listModels } from "./api";
+import { installModel, listModels, uninstallModel } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 import { useModelInstallStore } from "./model-install-store";
 
@@ -36,8 +37,8 @@ function statusOf(status: string): { key: MessageKey | null; tone: "neutral" | "
   return Object.prototype.hasOwnProperty.call(STATUS, status) ? { ...STATUS[status as ModelState["status"]], raw: status } : { key: null, tone: "neutral", raw: status };
 }
 
-function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
-  model: ModelState; jobId: string | null; entry: JobEntry | undefined; failed: boolean; busy: boolean; onInstall(): void;
+function ModelRow({ model, jobId, entry, failed, busy, onInstall, onUninstall }: {
+  model: ModelState; jobId: string | null; entry: JobEntry | undefined; failed: boolean; busy: boolean; onInstall(): void; onUninstall(): void;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -71,6 +72,7 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall }: {
     </div>
     {!installing && model.status === "not_installed" && <Button type="button" size="sm" disabled={blocked} onClick={onInstall}><Icons.download aria-hidden="true" />{t("settings.models.install")}</Button>}
     {!installing && model.status === "corrupt" && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={onInstall}><Icons.refresh aria-hidden="true" />{t("settings.models.reinstall")}</Button>}
+    {!installing && model.status === "installed" && <Button type="button" variant="outline" size="sm" className="text-danger hover:text-danger" disabled={busy} onClick={onUninstall}><Icons.delete aria-hidden="true" />{t("settings.models.uninstall")}</Button>}
   </div>;
 }
 
@@ -85,6 +87,11 @@ export function ModelsSection() {
   const [failedModels, setFailedModels] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [removing, setRemoving] = useState<ModelState | null>(null);
+  // The dialog fades out after `removing` clears; keep the last model so its message doesn't go blank while it closes.
+  const [shownRemoving, setShownRemoving] = useState<ModelState | null>(null);
+  if (removing && removing !== shownRemoving) setShownRemoving(removing);
+  const { locale } = useLocale();
   const models = res.data ?? [];
   const globallyStarted = useModelInstallStore((s) => s.jobs);
 
@@ -135,6 +142,20 @@ export function ModelsSection() {
     } catch (e) { setError(toApiError(e)); }
     finally { setBusy(null); }
   }
+  async function uninstall(model: ModelState) {
+    setBusy(model.model_id); setError(null);
+    try {
+      const next = await uninstallModel(api, model.model_id);
+      res.setData((current) => (current ?? []).map((m) => (m.model_id === next.model_id ? next : m)));
+    } catch (e) {
+      const err = toApiError(e);
+      setError(err.status === 409 ? new ApiError(t("settings.models.uninstallInUse", { id: model.model_id }), { status: 0, code: "INTERNAL_ERROR" }) : err);
+    } finally { setBusy(null); setRemoving(null); }
+  }
+  const areaEffect = (area: string): string => {
+    const key = `settings.models.uninstallEffect.${area}`;
+    return hasMessage(key) ? t(key) : "";
+  };
   return <Section icon={Icons.models} title={t("settings.models.title")}>
     <p className="text-base text-muted">{t("settings.models.description")}</p>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
@@ -148,9 +169,12 @@ export function ModelsSection() {
         {group.map((m) => {
           const jobId = jobFor(m);
           return <ModelRow key={`${m.model_id}:${m.version}`} model={m} jobId={jobId} entry={jobId ? entries[jobId] : undefined} failed={failedModels.has(m.model_id)}
-            busy={busy !== null} onInstall={() => void install(m.model_id)} />;
+            busy={busy !== null} onInstall={() => void install(m.model_id)} onUninstall={() => setRemoving(m)} />;
         })}
       </div>;
     })}
+    <ConfirmDialog open={removing !== null} title={t("settings.models.uninstallTitle")} confirmLabel={t("settings.models.uninstall")} pending={busy !== null}
+      message={shownRemoving ? t("settings.models.uninstallMessage", { id: shownRemoving.model_id, size: formatBytes(shownRemoving.size_bytes, locale), effect: areaEffect(shownRemoving.area) }) : ""}
+      onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) void uninstall(removing); }} />
   </Section>;
 }

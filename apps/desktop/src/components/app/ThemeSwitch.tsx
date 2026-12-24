@@ -14,7 +14,7 @@ const OPTIONS: ReadonlyArray<{ value: ThemeChoice; label: MessageKey; icon: Luci
 // Keyed on aria-checked, not data-state: in the icons variant each item is a TooltipTrigger, whose data-state overwrites the radio's.
 const ITEM = "inline-flex items-center justify-center gap-1.5 rounded-sm text-muted-strong transition outline-none hover:text-text-strong focus-visible:ring-2 focus-visible:ring-accent/40 aria-checked:bg-surface aria-checked:text-accent-strong aria-checked:shadow-sm [&_svg]:size-4 [&_svg]:shrink-0";
 
-/** System / light / dark choice bound to the theme store. `icons` shows icon-only items with tooltips. */
+/** System / light / dark choice bound to the theme store. `icons` shows icon-only items with tooltips; `labeled` fills the row with equal segments. */
 export function ThemeSwitch({ variant = "icons", id, "aria-describedby": describedBy }: { variant?: "icons" | "labeled"; id?: string; "aria-describedby"?: string }) {
   const t = useT();
   const choice = useTheme((s) => s.choice);
@@ -29,7 +29,7 @@ export function ThemeSwitch({ variant = "icons", id, "aria-describedby": describ
       orientation="horizontal"
       value={choice}
       onValueChange={(value) => setChoice(value as ThemeChoice)}
-      className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface-2 p-0.5"
+      className={cn("items-center gap-0.5 rounded-md border border-border bg-surface-2 p-0.5", variant === "labeled" ? "grid w-full grid-cols-3" : "inline-flex")}
     >
       {OPTIONS.map(({ value, label, icon: Icon }) => variant === "icons" ? (
         <Tooltip key={value}>

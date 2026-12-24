@@ -17,6 +17,8 @@ export interface AIConnection extends AIConnectionInput {
   id: string;
   revision: number;
   key_present: boolean;
+  /** A masked form of the stored key (e.g. "sk-K••••3xXA"); null when there is none to show. */
+  key_hint?: string | null;
   capabilities: Partial<Record<AICapability, boolean | null>>;
   probe_status: AIProbeStatus;
   probe_detail?: string | null;
@@ -54,6 +56,12 @@ export function probeAIConnection(api: ApiLike, id: string) {
 
 export function listAIModels(api: ApiLike, id: string) {
   return api.get<{ models: AIModel[] }>(`${connectionPath(id)}/models`);
+}
+
+/** Models of an endpoint that is not saved yet. Only a key typed for this endpoint is sent; a stored key never is. */
+export function listDraftAIModels(api: ApiLike, draft: Pick<AIConnectionInput, "protocol" | "base_url" | "timeout_s">, key: string) {
+  const { protocol, base_url, timeout_s } = draft;
+  return api.post<{ models: AIModel[] }>(`${AI_CONNECTIONS}/models`, { protocol, base_url, timeout_s, ...(key ? { api_key: key } : {}) });
 }
 
 export function deleteAIConnection(api: ApiLike, connection: AIConnection) {

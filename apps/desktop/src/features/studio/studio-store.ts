@@ -1,6 +1,7 @@
 // The studio's store: the setup and extraction drafts next to the editor store, one ordered Save
 // that carries every draft onto each newer server revision, and the actions of today's setup,
 // extraction and editor tabs.
+import { readTimelineSide, type TimelineSide } from "./timeline-side";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
@@ -50,7 +51,7 @@ export interface StudioState {
   engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
   saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
   ui: { stageMode: StageMode; draw: DrawTarget | null; boxKind: SetupBoxKind; selectedBoxId: string | null;
-        currentMs: number; timelineVisible: boolean; follow: boolean };
+        currentMs: number; timelineVisible: boolean; timelineSide: TimelineSide; follow: boolean };
   /** `voiceJobId`: the last job Generate voice or Rebuild voice track queued; `jobId`: the last one of any video action. */
   video: { jobId: string | null; voiceJobId: string | null; busy: VideoBusy | null; notice: string | null; error: string | null };
   load(): Promise<void>; reloadDetail(): Promise<void>;
@@ -447,7 +448,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
       engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
       saving: false, saveFailure: null, busy: false,
-      ui: { stageMode: "output", draw: null, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, follow: true },
+      ui: { stageMode: "output", draw: null, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
       video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
 
       async load() {

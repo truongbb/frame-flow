@@ -14,7 +14,7 @@ import type { MockApi } from "../../support/mock-api";
 import { fx, type DeepPartial } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview } from "../editor/fixtures";
 import { aiRun, connection } from "../ai/fixtures";
-import { renderStudio, studioApi } from "./support";
+import { openExport, renderStudio, studioApi } from "./support";
 
 vi.mock("@/features/editor/preview/VideoCanvas", () => ({ VideoCanvas: () => <div /> }));
 
@@ -168,7 +168,7 @@ describe("approval state (approval-page.test.tsx)", () => {
     preview.dependencies.preview_render = { ...preview.dependencies.preview_render, artifact_id: "manual-preview", state: "current" };
     const api = modeApi({ mode: "manual", effective: "manual", setup: "review" }).on("GET", "/sources/s1/preview", preview);
     const { user } = renderStudio({ api, panel: "audio" });
-    await user.click(await screen.findByRole("button", { name: "Review video" }));
+    await user.click((await openExport(user)).getByRole("menuitem", { name: "Review video" }));
     const dialog = await screen.findByRole("dialog", { name: "Rendered preview" });
     expect(await within(dialog).findByTestId("rendered-preview")).toHaveAttribute("src", "asset://thumb-manual-preview");
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
@@ -177,7 +177,7 @@ describe("approval state (approval-page.test.tsx)", () => {
 
   it("Review video goes to the approval state while the AI result waits for approval", async () => {
     const { user } = renderStudio({ api: approvalApi(), panel: "audio" });
-    await user.click(await screen.findByRole("link", { name: "Review video" }));
+    await user.click((await openExport(user)).getByRole("menuitem", { name: "Review video" }));
     expect(within(await approvalRegion()).getByRole("button", { name: "Render final" })).toBeVisible();
   });
 
@@ -307,8 +307,21 @@ describe("mode, note and Start (video-setup-modes.test.tsx)", () => {
 
   it("names the Settings default when the video does not override it", async () => {
     renderStudio({ api: modeApi({ mode: null, effective: "ai_auto", defaultMode: "ai_auto" }), panel: "ai" });
-    expect(await screen.findByText("Follows the default (AI auto)")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "AI auto" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: "AI auto" })).toBeChecked();
+    expect(screen.getByText("Follows the default (AI auto)", { selector: ":not(option)" })).toBeInTheDocument();
+  });
+
+  it("changes the mode from the top bar, and back to the default", async () => {
+    const api = modeApi({ mode: "manual", effective: "manual", note: "giữ tên" });
+    const { user } = renderStudio({ api, panel: "audio" });
+    const select = await screen.findByRole("combobox", { name: "Processing mode" });
+    expect(select).toHaveValue("manual");
+    const put = () => api.calls.filter((c) => c.method === "PUT" && c.path === "/sources/s1/workflow").at(-1)?.body;
+    await user.selectOptions(select, "ai_auto");
+    await waitFor(() => expect(put()).toEqual({ mode: "ai_auto", note: "giữ tên" }));
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, "");
+    await waitFor(() => expect(put()).toEqual({ mode: null, note: "giữ tên" }));
   });
 
   it("saves an edited AI note before Start", async () => {

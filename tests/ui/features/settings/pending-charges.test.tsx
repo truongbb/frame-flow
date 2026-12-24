@@ -6,7 +6,7 @@ import { useProjectStore } from "@/features/projects/project-store";
 import { resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
-const ROUTE = "/settings?section=pending";
+const ROUTE = "/settings?section=providers";
 const SECTION = "Requests with unknown outcome";
 
 describe("pending provider charges", () => {
@@ -40,6 +40,13 @@ describe("pending provider charges", () => {
     const section = await screen.findByRole("region", { name: SECTION });
     expect(within(section).getByText("Open a project to review its pending provider requests.")).toBeVisible();
     expect(api.calls.some((c) => c.path.includes("/sources"))).toBe(false);
+  });
+
+  it("is not shown when every provider is local", async () => {
+    const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "ollama", capabilities: { local: true, requires_key: false } })] });
+    renderApp({ route: ROUTE, api });
+    expect(await screen.findByRole("group", { name: "Provider ollama" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: SECTION })).toBeNull();
   });
 
   it("checks exactly the first 500 sources and reports truncation", async () => {

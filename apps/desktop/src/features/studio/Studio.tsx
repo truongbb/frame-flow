@@ -17,7 +17,8 @@ import { Rail } from "./Rail";
 import { useStudioShortcuts } from "./use-studio-shortcuts";
 import { useStudioGuard } from "./use-studio-guard";
 import { Stage } from "./Stage";
-import { StageActions } from "./StageActions";
+import { StageStatus } from "./StageStatus";
+import { cn } from "@/lib/utils";
 import { Timeline } from "./Timeline";
 import { LogsPanel } from "./panels/LogsPanel";
 import { RegionsPanel } from "./panels/RegionsPanel";
@@ -139,6 +140,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
   const { panel } = useStudioContext();
   const studioBusy = useStudio((s) => s.saving || s.busy);
   const editorSaving = useEditorState((e) => e.saving);
+  const listBeside = useStudio((s) => s.ui.timelineVisible && s.ui.timelineSide === "right");
   // The AI panel mounts on its first visit and then stays mounted, hidden behind other panels, so a run keeps being
   // followed. It sits outside the panel fieldset: the AI lock must not disable it.
   const [visitedAI, setVisitedAI] = useState(panel === "ai");
@@ -148,13 +150,15 @@ function StudioLayout({ locked }: { locked: boolean }) {
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <Rail />
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <StudioBanners />
-          <Stage />
-          <StageActions />
+        <div className={cn("flex min-w-0 flex-1 flex-col overflow-y-auto", listBeside && "xl:flex-row xl:overflow-hidden")}>
+          <div className={cn("contents", listBeside && "xl:flex xl:min-w-0 xl:flex-1 xl:flex-col xl:overflow-y-auto")}>
+            <StudioBanners />
+            <Stage />
+            <StageStatus />
+          </div>
           <Timeline />
         </div>
-        <section aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l border-border p-3">
+        <section aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l xl:w-88 2xl:w-104 border-border p-3">
           {/* Logs are read-only, so they stay usable while the video is locked or busy. */}
           {panel === "logs" ? <LogsPanel /> : (
             <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">

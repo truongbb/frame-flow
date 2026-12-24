@@ -64,6 +64,7 @@ ANTHROPIC_CAPABILITIES = AdapterCapabilities(
     billing_unit="1k_tokens",
     supports_idempotency_key=False,
     option_keys=["effort"],
+    option_defaults={"effort": DEFAULT_EFFORT},
     default_model=DEFAULT_MODEL,
     voices=[],
     max_segments_per_request=30,

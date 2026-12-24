@@ -1,5 +1,5 @@
 import pytest
-from frameflow.ai.connections import normalize_base_url
+from frameflow.ai.connections import normalize_base_url, request_snapshot
 from frameflow.errors import ValidationFailed
 
 PREFIX = "/settings/ai-connections"
@@ -86,3 +86,50 @@ def test_settings_crud_keeps_key_out_of_state_and_detaches_on_destination_change
 
 def test_settings_require_sidecar_auth(unauthenticated_client):
     assert unauthenticated_client.get(PREFIX).status_code == 401
+
+
+def test_key_hint_masks_the_key_and_follows_the_credential(api_client):
+    view = api_client.post(PREFIX, json={"label": "Demo", "model": "m"}).json()
+    path = f"{PREFIX}/{view['id']}"
+    assert view["key_hint"] is None
+
+    def put_key(key):
+        return api_client.put(f"{path}/credential", json={"api_key": key}).json()["key_hint"]
+
+    assert put_key("sk-K" + "x" * 12 + "3xXA") == "sk-K••••3xXA"
+    assert put_key("short-key-of-19-chr") == "••••"
+    assert put_key("sk-K" + "x" * 12 + "3xXA") == "sk-K••••3xXA"
+    renamed = api_client.put(path, json={"label": "Other", "expected_revision": 4}).json()
+    assert renamed["key_hint"] == "sk-K••••3xXA"
+    moved = api_client.put(
+        path, json={"base_url": "https://other.example/v1beta", "expected_revision": 5}
+    ).json()
+    assert moved["key_hint"] is None and not moved["key_present"]
+    assert put_key("sk-K" + "x" * 12 + "3xXA")
+    assert api_client.delete(f"{path}/credential").json()["key_hint"] is None
+
+
+def test_hint_of_an_older_key_is_filled_when_the_key_is_used(api_client, app_context, app_db):
+    view = api_client.post(PREFIX, json={"label": "Demo", "model": "m"}).json()
+    saved = api_client.put(f"{PREFIX}/{view['id']}/credential", json={"api_key": API_KEY}).json()
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE ai_connections SET key_hint=NULL")
+    listed = api_client.get(PREFIX).json()["connections"][0]
+    assert listed["key_hint"] is None and listed["key_present"]
+    connection, key = request_snapshot(app_context, view["id"], None)
+    assert key == API_KEY and connection.key_hint == "test••••lite"
+    listed = api_client.get(PREFIX).json()["connections"][0]
+    assert listed["key_hint"] == "test••••lite"
+    assert listed["revision"] == saved["revision"]
+
+
+def test_draft_models_route_checks_the_draft(api_client):
+    def post(**body):
+        draft = {"protocol": "openai_chat_completions", "base_url": "https://api.example/v1"}
+        return api_client.post(f"{PREFIX}/models", json=draft | body)
+
+    assert post().status_code == 401 and post().json()["code"] == "PROVIDER_AUTH_FAILED"
+    assert post(base_url="http://example.com/v1").status_code == 422
+    bad = post(api_key="secret with spaces")
+    assert bad.status_code == 422 and "secret with spaces" not in bad.text
+    assert post(extra=1).status_code == 422

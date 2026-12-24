@@ -20,7 +20,7 @@ import { renderReady, startBatch } from "./api";
 import { attentionLabel } from "./states";
 import { useBatch, useSync, useSyncStatus } from "./sync-context";
 import { BatchSources } from "@/features/sources/BatchSources";
-import { batchStatusLabel, batchStatusTone } from "./status-tones";
+import { phaseLabel, phaseTone } from "./status-tones";
 import { PipelineStartDialog, type PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
 import { paths } from "@/app/paths";
@@ -134,25 +134,22 @@ function BatchReviewContent() {
     : t.plural("batch.review.started", startNotice.started, { count: startNotice.started }));
   return <div className="flex flex-col gap-6">
     {startDialog && <PipelineStartDialog pending={busy} onClose={() => setStartDialog(false)} onStart={(until) => void startAllReady(until)} />}
-    <div className="flex flex-col gap-2">
       <PageHeader
         title={batchName}
+        detail={view && <div className="flex flex-wrap items-center gap-2 pt-0.5 text-sm">
+          <StatusBadge tone={phaseTone(view.phase)}>{phaseLabel(view.phase)}</StatusBadge>
+          {view.batch.applied_preset?.name ? <span>{t("batch.review.preset", { name: view.batch.applied_preset.name })}</span> : null}
+        </div>}
         actions={<>
-          {b && <DeleteWorkspaceButton kind="batch" id={batchId} projectId={project.id} name={batchName} onDeleted={() => navigate(paths.project(project.id))} />}
-          <Button type="button" variant="outline" disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>
+          <Button type="button" variant={startableCount > 0 ? "default" : "outline"} disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>
             <Icons.start aria-hidden="true" />{t("batch.review.startAll", { count: number.format(startableCount) })}
           </Button>
-          <Button type="button" disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>
+          <Button type="button" variant={readyCount > 0 ? "default" : "outline"} disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>
             <Icons.render aria-hidden="true" />{t("batch.review.renderAll", { count: number.format(readyCount) })}
           </Button>
+          {b && <DeleteWorkspaceButton kind="batch" id={batchId} projectId={project.id} name={batchName} onDeleted={() => navigate(paths.project(project.id))} />}
         </>}
       />
-      {/* PageHeader's description is text only, so the status badge and preset sit in their own line under it. */}
-      {b && <div className="flex flex-wrap items-center gap-2 text-base text-muted">
-        <StatusBadge tone={batchStatusTone(b.status)}>{batchStatusLabel(b.status)}</StatusBadge>
-        {b.applied_preset?.name ? <span>{t("batch.review.preset", { name: b.applied_preset.name })}</span> : null}
-      </div>}
-    </div>
     {startNotice && <p role="status" className={`rounded-lg border px-4 py-3 text-base text-text ${startNotice.failed ? "border-warn-border bg-warn-bg" : "border-ok-border bg-ok-bg"}`}>{noticeText}</p>}
     <ErrorBanner error={startError}>
       {startError && <div><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void retryStart()}>
@@ -184,10 +181,10 @@ function BatchReviewContent() {
       {b && <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4" aria-label={t("batch.review.progress")}>
         <div className="flex flex-wrap items-center justify-between gap-2 text-base">
           <span className="font-medium text-text-strong">{t("batch.review.pipelineOutcomes")}</span>
-          <span className="text-muted tabular-nums">{t("batch.review.outcomes", { completed: number.format(b.completed_count), failed: number.format(b.failed_count), total: number.format(b.input_count) })}</span>
+          <span className="text-muted tabular-nums">{t("batch.review.outcomes", { completed: number.format(view.rendered_count), failed: number.format(b.failed_count), total: number.format(b.input_count) })}</span>
         </div>
-        <div className="flex h-2 overflow-hidden rounded-sm bg-surface-3" role="progressbar" aria-label={t("batch.review.completion")} aria-valuemin={0} aria-valuemax={Math.max(b.input_count, 1)} aria-valuenow={b.completed_count + b.failed_count}>
-          <span className="h-full bg-ok" style={{ width: `${(b.completed_count / Math.max(b.input_count, 1)) * 100}%` }} />
+        <div className="flex h-2 overflow-hidden rounded-sm bg-surface-3" role="progressbar" aria-label={t("batch.review.completion")} aria-valuemin={0} aria-valuemax={Math.max(b.input_count, 1)} aria-valuenow={view.rendered_count + b.failed_count}>
+          <span className="h-full bg-ok" style={{ width: `${(view.rendered_count / Math.max(b.input_count, 1)) * 100}%` }} />
           <span className="h-full bg-danger" style={{ width: `${(b.failed_count / Math.max(b.input_count, 1)) * 100}%` }} />
         </div>
       </section>}

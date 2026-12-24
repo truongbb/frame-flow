@@ -7,15 +7,29 @@ import io
 import json
 import re
 import wave
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
 import httpx
-from frameflow.ai.connections import get_connection, record_probe, request_snapshot
+from frameflow.ai.connections import (
+    get_connection,
+    normalize_base_url,
+    record_probe,
+    request_snapshot,
+    require_key,
+    validate_api_key,
+)
 from frameflow.ai.contracts import AITurn
 from frameflow.ai.protocols import generation_request, parse_turn
 from frameflow.api.context import AppContext
-from frameflow.api.schemas.ai_connections import AIConnectionView, AIModelView, ProbeStatus
+from frameflow.api.schemas.ai_connections import (
+    AIConnectionView,
+    AIModelsDraft,
+    AIModelView,
+    AIProtocol,
+    ProbeStatus,
+)
 from frameflow.errors import ErrorCode, FrameFlowError, ValidationFailed
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -67,8 +81,15 @@ def _contains_secret(value: object, key: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _DraftEndpoint:
+    protocol: AIProtocol
+    base_url: str
+    timeout_s: float
+
+
 def _request_json(
-    connection: AIConnectionView,
+    connection: AIConnectionView | _DraftEndpoint,
     key: str | None,
     method: str,
     url: str,
@@ -155,6 +176,26 @@ def list_models(
     ctx: AppContext, connection_id: str, *, transport: httpx.BaseTransport | None = None
 ) -> list[AIModelView]:
     connection, key = request_snapshot(ctx, connection_id, None)
+    return _fetch_models(connection, key, transport)
+
+
+def list_draft_models(
+    draft: AIModelsDraft, *, transport: httpx.BaseTransport | None = None
+) -> list[AIModelView]:
+    """Models of an unsaved connection: only the key it carries, never a stored one."""
+    key = draft.api_key.get_secret_value() if draft.api_key is not None else None
+    if key is not None:
+        validate_api_key(key)
+    base_url = normalize_base_url(draft.base_url, draft.protocol)
+    require_key(base_url, key)
+    return _fetch_models(_DraftEndpoint(draft.protocol, base_url, draft.timeout_s), key, transport)
+
+
+def _fetch_models(
+    connection: AIConnectionView | _DraftEndpoint,
+    key: str | None,
+    transport: httpx.BaseTransport | None,
+) -> list[AIModelView]:
     native = connection.protocol == "gemini_native"
     found: dict[str, AIModelView] = {}
     page_token = None

@@ -24,6 +24,7 @@ from frameflow.media.models.catalog import VIZIP_MODEL_ID
 from frameflow.media.tts_local.engine import LocalTtsEngine
 from frameflow.media.tts_local.identity import (
     VIZIP_ADAPTER,
+    VIZIP_DEFAULT_SPEED,
     VIZIP_MAX_CHUNK_CHARS,
     engine_seed,
     validate_vizip_options,
@@ -54,6 +55,7 @@ VIZIP_CAPABILITIES = AdapterCapabilities(
     billing_unit="none",
     supports_idempotency_key=False,
     option_keys=["speed"],
+    option_defaults={"speed": str(VIZIP_DEFAULT_SPEED)},
     default_model=VIZIP_MODEL_ID,
     voices=[VoiceOption(voice_id=REFERENCE_VOICE_ID, label="Reference voice", gender=None)],
     max_segments_per_request=None,

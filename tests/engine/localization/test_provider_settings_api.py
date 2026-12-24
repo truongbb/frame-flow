@@ -64,6 +64,7 @@ def test_settings_include_adapters_before_any_provider_exists(
     assert response.status_code == 200
     assert response.json()["providers"] == []
     assert response.json()["adapters"]["azure_tts"]["option_keys"] == ["region"]
+    assert response.json()["adapters"]["azure_tts"]["option_defaults"] == {}
 
 
 def test_save_preserves_unavailable_providers_and_their_spend_and_key(
@@ -266,3 +267,18 @@ def test_build_reports_unknown_provider_and_wrong_role(app_db, configured_provid
     with pytest.raises(ProviderNotConfigured) as e:
         build_translator_for_config(cfg)
     assert e.value.details["reason"] == "invalid_options"
+
+
+def test_option_defaults_are_the_values_the_adapters_use():
+    from frameflow.media.tts_local.identity import effective_speed, vizip_speed
+    from frameflow.providers.translation_anthropic import ANTHROPIC_CAPABILITIES
+    from frameflow.providers.translation_ollama import OLLAMA_CAPABILITIES
+    from frameflow.providers.tts_f5 import F5_CAPABILITIES
+    from frameflow.providers.tts_vizip import VIZIP_CAPABILITIES
+
+    assert F5_CAPABILITIES.option_defaults == {"speed": "0.65"}
+    assert effective_speed(F5_CAPABILITIES.option_defaults) == effective_speed({})
+    assert VIZIP_CAPABILITIES.option_defaults == {"speed": "1.0"}
+    assert vizip_speed(VIZIP_CAPABILITIES.option_defaults) == vizip_speed({})
+    assert OLLAMA_CAPABILITIES.option_defaults == {"base_url": "http://127.0.0.1:11434"}
+    assert ANTHROPIC_CAPABILITIES.option_defaults == {"effort": "medium"}

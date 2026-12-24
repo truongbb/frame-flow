@@ -169,7 +169,7 @@ describe("video preview composition", () => {
     const p = props();
     p.manifest.voice_track = { engine_changed: false, artifact_id: null, state: "missing" };
     render(bridge(<VideoCanvas {...p} />));
-    expect(screen.getByText("Voice preview unavailable")).toBeVisible();
+    expect(screen.getByText("No voice yet")).toBeVisible();
   });
 });
 

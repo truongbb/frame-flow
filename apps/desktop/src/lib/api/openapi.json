@@ -201,6 +201,17 @@
             "title": "Id",
             "type": "string"
           },
+          "key_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Hint"
+          },
           "key_present": {
             "title": "Key Present",
             "type": "boolean"
@@ -429,6 +440,53 @@
           "label"
         ],
         "title": "AIModelView",
+        "type": "object"
+      },
+      "AIModelsDraft": {
+        "additionalProperties": false,
+        "description": "An unsaved connection whose models are listed; its key is used once and never stored.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "base_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "gemini_native",
+              "openai_chat_completions",
+              "anthropic_messages"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 60,
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Timeout S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "protocol",
+          "base_url"
+        ],
+        "title": "AIModelsDraft",
         "type": "object"
       },
       "AIModelsView": {
@@ -950,6 +1008,13 @@
             ],
             "title": "Max Segments Per Request"
           },
+          "option_defaults": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Option Defaults",
+            "type": "object"
+          },
           "option_keys": {
             "items": {
               "type": "string"
@@ -1439,12 +1504,158 @@
         "title": "BatchCreateResponse",
         "type": "object"
       },
+      "BatchListItem": {
+        "additionalProperties": false,
+        "description": "A batch plus the progress derived from its videos (``status`` stays the stored one).",
+        "properties": {
+          "applied_preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "completed_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "failed_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_count": {
+            "minimum": 0.0,
+            "title": "Input Count",
+            "type": "integer"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "waiting",
+              "downloading",
+              "downloaded",
+              "extracting",
+              "extracted",
+              "translating",
+              "translated",
+              "voicing",
+              "voiced",
+              "previewing",
+              "previewed",
+              "ai_running",
+              "awaiting_approval",
+              "needs_review",
+              "rendering",
+              "completed",
+              "failed"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Id"
+          },
+          "preset_revision": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset Revision"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "rendered_count": {
+            "title": "Rendered Count",
+            "type": "integer"
+          },
+          "revision": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BatchStatus",
+            "default": "created"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "input_count",
+          "created_at",
+          "phase",
+          "rendered_count"
+        ],
+        "title": "BatchListItem",
+        "type": "object"
+      },
       "BatchPage": {
         "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/Batch"
+              "$ref": "#/components/schemas/BatchListItem"
             },
             "title": "Items",
             "type": "array"
@@ -1573,6 +1784,33 @@
           "batch": {
             "$ref": "#/components/schemas/Batch"
           },
+          "phase": {
+            "enum": [
+              "waiting",
+              "downloading",
+              "downloaded",
+              "extracting",
+              "extracted",
+              "translating",
+              "translated",
+              "voicing",
+              "voiced",
+              "previewing",
+              "previewed",
+              "ai_running",
+              "awaiting_approval",
+              "needs_review",
+              "rendering",
+              "completed",
+              "failed"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "rendered_count": {
+            "title": "Rendered Count",
+            "type": "integer"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/BatchSourceItem"
@@ -1583,7 +1821,9 @@
         },
         "required": [
           "batch",
-          "sources"
+          "sources",
+          "phase",
+          "rendered_count"
         ],
         "title": "BatchView",
         "type": "object"
@@ -2436,6 +2676,7 @@
           "CREDENTIAL_UNREADABLE",
           "ASSET_INVALID",
           "MODEL_NOT_INSTALLED",
+          "MODEL_IN_USE",
           "AI_CONFIG_MISSING",
           "MODEL_DOWNLOAD_FAILED",
           "MODEL_CHECKSUM_MISMATCH",
@@ -6260,6 +6501,29 @@
             ],
             "title": "Pending Extraction Id"
           },
+          "phase": {
+            "enum": [
+              "waiting",
+              "downloading",
+              "downloaded",
+              "extracting",
+              "extracted",
+              "translating",
+              "translated",
+              "voicing",
+              "voiced",
+              "previewing",
+              "previewed",
+              "ai_running",
+              "awaiting_approval",
+              "needs_review",
+              "rendering",
+              "completed",
+              "failed"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
           "proxy_artifact_id": {
             "anyOf": [
               {
@@ -6371,6 +6635,7 @@
           "workflow_note",
           "ai_run",
           "workflow_status",
+          "phase",
           "voice_engine",
           "effective_voice_engine",
           "jobs"
@@ -6702,6 +6967,29 @@
             ],
             "title": "Pending Extraction Id"
           },
+          "phase": {
+            "enum": [
+              "waiting",
+              "downloading",
+              "downloaded",
+              "extracting",
+              "extracted",
+              "translating",
+              "translated",
+              "voicing",
+              "voiced",
+              "previewing",
+              "previewed",
+              "ai_running",
+              "awaiting_approval",
+              "needs_review",
+              "rendering",
+              "completed",
+              "failed"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
           "proxy_artifact_id": {
             "anyOf": [
               {
@@ -6813,6 +7101,7 @@
           "workflow_note",
           "ai_run",
           "workflow_status",
+          "phase",
           "voice_engine",
           "effective_voice_engine"
         ],
@@ -10437,6 +10726,109 @@
         ]
       }
     },
+    "/models/{model_id}": {
+      "delete": {
+        "description": "Remove an installed model and its files; 409 MODEL_IN_USE while something may need it.",
+        "operationId": "remove_models__model_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Remove",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
     "/models/{model_id}/install": {
       "post": {
         "operationId": "install_models__model_id__install_post",
@@ -11925,7 +12317,7 @@
     },
     "/projects/{project_id}/batches": {
       "get": {
-        "description": "Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter.",
+        "description": "Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter.\n\n`phase` is derived, so filtering on it computes every matching batch; otherwise only the page's.",
         "operationId": "list_batches_projects__project_id__batches_get",
         "parameters": [
           {
@@ -12006,6 +12398,41 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "waiting",
+                    "downloading",
+                    "downloaded",
+                    "extracting",
+                    "extracted",
+                    "translating",
+                    "translated",
+                    "voicing",
+                    "voiced",
+                    "previewing",
+                    "previewed",
+                    "ai_running",
+                    "awaiting_approval",
+                    "needs_review",
+                    "rendering",
+                    "completed",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
             }
           },
           {
@@ -12670,6 +13097,128 @@
           }
         },
         "summary": "Create Ai Connection",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/ai-connections/models": {
+      "post": {
+        "description": "List the models of a connection that is not saved yet; nothing is stored.",
+        "operationId": "list_draft_ai_models_settings_ai_connections_models_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIModelsDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIModelsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Draft Ai Models",
         "tags": [
           "settings"
         ]

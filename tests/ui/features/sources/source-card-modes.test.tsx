@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, within } from "@testing-library/react";
+import { useLocation } from "react-router";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { pipelineStages } from "@/features/sources/pipeline-stages";
 import { platformLabel } from "@/features/sources/labels";
@@ -66,7 +67,7 @@ describe("workflow status pill", () => {
   });
   it("links AI setup needed to Settings → Workflow", () => {
     draw(aiSummary("ai_auto", { workflow_status: "ai_config_missing" }));
-    expect(screen.getByRole("link", { name: "AI setup needed" })).toHaveAttribute("href", "/settings?section=workflow");
+    expect(screen.getByRole("link", { name: "AI setup needed" })).toHaveAttribute("href", "/settings?section=workflow&show=ai");
   });
 });
 
@@ -208,5 +209,21 @@ describe("platform label", () => {
     expect(platformLabel("youtube" as never)).toBe("youtube");
     expect(platformLabel("toString" as never)).toBe("toString");
     expect(platformLabel("douyin")).toBe("Douyin");
+  });
+});
+
+describe("opening a video from its card", () => {
+  function CurrentPath() { return <output data-testid="current-path">{useLocation().pathname}</output>; }
+  const show = () => renderWithApi(<><SourceCard projectId="p1" summary={aiSummary("manual")} /><CurrentPath /></>, createMockApi());
+  it("opens from any spot that is not a control", async () => {
+    const { user } = show();
+    await user.click(document.querySelector('[data-slot="card-status"]')!);
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/projects/p1/sources/s1");
+  });
+  it("stays on the page when a step is clicked", async () => {
+    const { user } = show();
+    const before = screen.getByTestId("current-path").textContent;
+    await user.click(document.querySelectorAll('[data-slot="stage"]')[4]);
+    expect(screen.getByTestId("current-path").textContent).toBe(before);
   });
 });

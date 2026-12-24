@@ -11,7 +11,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import UUIDStr
 from frameflow.errors import ErrorCode
 from frameflow.media.sources.base import SourceInput
-from frameflow.services.source_view import SetupStatus, SourceReview
+from frameflow.services.source_view import BatchProgress, SetupStatus, SourcePhase, SourceReview
 
 
 class BatchCreate(ApiModel):
@@ -63,9 +63,28 @@ class BatchSourceItem(ApiModel):
 class BatchView(ApiModel):
     batch: Batch
     sources: list[BatchSourceItem]
+    phase: SourcePhase
+    rendered_count: int
+
+
+class BatchListItem(Batch):
+    """A batch plus the progress derived from its videos (``status`` stays the stored one)."""
+
+    phase: SourcePhase
+    rendered_count: int
+
+    @classmethod
+    def of(cls, batch: Batch, progress: BatchProgress) -> BatchListItem:
+        return cls.model_validate(
+            {
+                **{name: getattr(batch, name) for name in Batch.model_fields},
+                "phase": progress.phase,
+                "rendered_count": progress.rendered_count,
+            }
+        )
 
 
 class BatchPage(ApiModel):
-    items: list[Batch]
+    items: list[BatchListItem]
     next_cursor: str | None
     total: int

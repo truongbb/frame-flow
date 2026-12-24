@@ -11,6 +11,7 @@ from frameflow.api.schemas.ai_connections import (
     AIConnectionsView,
     AIConnectionUpdate,
     AIConnectionView,
+    AIModelsDraft,
     AIModelsView,
     Revision,
 )
@@ -30,6 +31,12 @@ def list_ai_connections(ctx: ContextDep) -> AIConnectionsView:
 @router.post("", status_code=201)
 def create_ai_connection(body: AIConnectionCreate, ctx: ContextDep) -> AIConnectionView:
     return connections.create_connection(ctx, body)
+
+
+@router.post("/models")
+def list_draft_ai_models(body: AIModelsDraft) -> AIModelsView:
+    """List the models of a connection that is not saved yet; nothing is stored."""
+    return AIModelsView(models=runtime.list_draft_models(body))
 
 
 @router.put("/{connection_id}")

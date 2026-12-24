@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
 from frameflow.db.repositories.artifacts import get_artifact_by_path
 from frameflow.db.repositories.extractions import (
@@ -35,6 +36,27 @@ WorkflowStatus = Literal[
 ]
 SetupStatus = Literal[
     "downloading", "needs_setup", "ready_to_start", "processing", "review", "done", "failed"
+]
+# How far a video got, least to most advanced (the order the batch roll-up compares by).
+# ``completed`` only ever means a finished final render.
+SourcePhase = Literal[
+    "waiting",
+    "downloading",
+    "downloaded",
+    "extracting",
+    "extracted",
+    "translating",
+    "translated",
+    "voicing",
+    "voiced",
+    "previewing",
+    "previewed",
+    "ai_running",
+    "awaiting_approval",
+    "needs_review",
+    "rendering",
+    "completed",
+    "failed",
 ]
 
 
@@ -165,6 +187,7 @@ class SourceSummary:
     workflow_note: str | None
     ai_run: AIRunSummary | None
     workflow_status: WorkflowStatus
+    phase: SourcePhase
     voice_engine: VoiceEngine | None
     effective_voice_engine: VoiceEngine
 
@@ -373,6 +396,120 @@ def compute_workflow_status(
     return "none"
 
 
+_ACTIVE_PHASES: dict[JobKind, SourcePhase] = {
+    JobKind.download: "downloading",
+    JobKind.proxy: "downloading",
+    JobKind.separate: "extracting",
+    JobKind.extract: "extracting",
+    JobKind.translate: "translating",
+    JobKind.tts: "voicing",
+    JobKind.preview_render: "previewing",
+    JobKind.render: "rendering",
+}
+_DONE_PHASES: dict[JobKind, SourcePhase] = {
+    JobKind.extract: "extracted",
+    JobKind.translate: "translated",
+    JobKind.tts: "voiced",
+    JobKind.preview_render: "previewed",
+    JobKind.render: "completed",
+}
+_PHASES: tuple[SourcePhase, ...] = get_args(SourcePhase)
+_PHASE_ORDER: dict[SourcePhase, int] = {p: i for i, p in enumerate(_PHASES)}
+_RUNNING_PHASES: frozenset[SourcePhase] = frozenset((*_ACTIVE_PHASES.values(), "ai_running"))
+
+
+def _active_phase(jobs: list[Job]) -> SourcePhase | None:
+    """The step working now: a running job wins over a queued one, media prep comes last."""
+    active = [
+        j
+        for j in live_jobs(jobs)
+        if j.state in (JobState.queued, JobState.running) and JobKind(j.kind) in _ACTIVE_PHASES
+    ]
+    if not active:
+        return None
+    job = max(
+        active,
+        key=lambda j: (j.state == JobState.running, j.kind not in _DOWNLOAD_KINDS, _key(j)),
+    )
+    return _ACTIVE_PHASES[JobKind(job.kind)]
+
+
+def compute_source_phase(
+    source: SourceVideo,
+    jobs: list[Job],
+    review: SourceReview,
+    run: AIRunSummary | None,
+    workflow_status: WorkflowStatus,
+) -> SourcePhase:
+    # A created job behind a live predecessor needs no case of its own: that predecessor is
+    # queued/running (it decides) or waits for the user (needs_review).
+    active = _active_phase(jobs)
+    if active is not None:
+        return active
+    if run is not None and run.state in _AI_RUNNING:
+        return "ai_running"
+    if (
+        (run is not None and run.state in _AI_NEEDS_YOU)
+        or any(j.state == JobState.waiting_review for j in jobs)
+        or review.job_state == JobState.cancelled
+    ):
+        return "needs_review"
+    if workflow_status == "awaiting_approval":
+        return "awaiting_approval"
+    if source.source_status == "failed" or review.job_state == JobState.failed:
+        return "failed"
+    done = [j for j in jobs if j.state == JobState.completed and JobKind(j.kind) in _DONE_PHASES]
+    if done:
+        # Jobs of one chain share created_at, so the finishing time orders them.
+        last = max((j.finished_at or j.updated_at, _PHASE_ORDER[_DONE_PHASES[j.kind]]) for j in done)
+        return _PHASES[last[1]]
+    return "downloaded" if source.source_status == "downloaded" else "waiting"
+
+
+def source_phase(conn: sqlite3.Connection, source: SourceVideo) -> SourcePhase:
+    """The phase alone, for lists that do not need the whole summary."""
+    jobs = list_jobs(conn, source_video_id=source.id)
+    run = latest_ai_run(conn, source.id, jobs)
+    mode, _, blocked = get_source_workflow_state(conn, source.id)
+    effective = mode or get_workflow_settings(conn).default_mode
+    return compute_source_phase(
+        source,
+        jobs,
+        compute_source_review(conn, source),
+        run,
+        compute_workflow_status(conn, source, jobs, run, blocked, effective),
+    )
+
+
+@dataclass(frozen=True)
+class BatchProgress:
+    phase: SourcePhase
+    rendered_count: int
+
+
+def batch_progress(source_phases: Iterable[SourcePhase]) -> BatchProgress:
+    """Roll the phases of a batch's videos up into one."""
+    phases = list(source_phases)
+    rendered = phases.count("completed")
+    remaining = [p for p in phases if p != "failed"]
+
+    def least_advanced(values: Iterable[SourcePhase]) -> SourcePhase:
+        return min(values, key=_PHASE_ORDER.__getitem__)
+
+    phase: SourcePhase
+    if not phases:
+        phase = "waiting"
+    elif working := [p for p in phases if p in _RUNNING_PHASES]:
+        phase = least_advanced(working)
+    elif "needs_review" in phases:
+        phase = "needs_review"
+    elif "awaiting_approval" in phases:
+        phase = "awaiting_approval"
+    else:
+        phase = least_advanced(remaining) if remaining else "failed"
+    return BatchProgress(phase, rendered)
+
+
 def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> SourceSummary:
     jobs = list_jobs(conn, source_video_id=source.id)
     extraction = (
@@ -385,6 +522,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     effective = workflow_mode or settings.default_mode
     voice_engine = get_source_voice_engine(conn, source.id)
     ai_run = latest_ai_run(conn, source.id, jobs)
+    workflow_status = compute_workflow_status(conn, source, jobs, ai_run, blocked, effective)
     return SourceSummary(
         source=source,
         review=review,
@@ -400,7 +538,8 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         effective_workflow_mode=effective,
         workflow_note=workflow_note,
         ai_run=ai_run,
-        workflow_status=compute_workflow_status(conn, source, jobs, ai_run, blocked, effective),
+        workflow_status=workflow_status,
+        phase=compute_source_phase(source, jobs, review, ai_run, workflow_status),
         voice_engine=voice_engine,
         effective_voice_engine=voice_engine or settings.voice_engine,
     )

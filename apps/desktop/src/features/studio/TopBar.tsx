@@ -7,6 +7,8 @@ import { Toolbar } from "@/components/app/Toolbar";
 import { Icons } from "@/components/app/icons";
 import { useT, type MessageKey } from "@/i18n";
 import type { EditorStoreState } from "@/features/editor/store";
+import { ExportMenu } from "./ExportMenu";
+import { ModeSelect } from "./ModeSelect";
 import { MoreMenu } from "./MoreMenu";
 import { PrimaryActionButton, RetryAction } from "./PrimaryActionButton";
 import { selectCanSave, selectUnsaved, type StudioState } from "./studio-store";
@@ -47,7 +49,7 @@ function useTopBarView(): TopBarView {
   return useSyncExternalStore(source.subscribe, source.read);
 }
 
-/** The studio's own bar: save state, undo/redo/save, the ⋯ menu and the primary action. */
+/** The studio's own bar: the processing mode; then save state, undo/redo/save, the ⋯ and Export menus and the primary action. */
 export function TopBar() {
   const t = useT();
   const { studio, editor } = useStudioContext();
@@ -55,6 +57,8 @@ export function TopBar() {
   const { action, running, retry } = usePrimaryAction();
   return (
     <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 py-1">
+      <ModeSelect />
+      <div className="flex min-w-0 items-center gap-3">
       <span role="status" className="inline-flex min-w-0">
         <StatusBadge tone={saving ? "info" : unsaved ? "warn" : "ok"}>
           {t(saving ? "studio.topbar.saving" : unsaved ? "studio.topbar.unsaved" : "studio.topbar.saved")}
@@ -69,10 +73,12 @@ export function TopBar() {
         {action.kind !== "save" && <IconButton icon={Icons.save} label="studio.topbar.save" shortcut="Mod+S" disabled={!canSave}
           disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />}
         <MoreMenu />
+        <ExportMenu />
         {running && <PrimaryActionButton action={running} />}
         {retry && <RetryAction {...retry} />}
         <PrimaryActionButton action={action} />
       </Toolbar>
+      </div>
     </div>
   );
 }

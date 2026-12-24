@@ -22,7 +22,8 @@ import { useCurrentProjectName } from "./shell-status";
 
 function engineKey(state: SidecarState): MessageKey {
   switch (state.state) {
-    case "ready": return "shell.engine.connected";
+    // "ready" only reaches this label while the API client is still being set up.
+    case "ready":
     case "starting": return "shell.engine.starting";
     case "incompatible": return "shell.engine.updateNeeded";
     case "shutting_down": return "shell.engine.shuttingDown";
@@ -39,25 +40,15 @@ const SYNC: Record<SyncStatus, [MessageKey, "ok" | "busy" | "bad"]> = {
   stopped: ["shell.sync.stopped", "bad"],
 };
 const TONE = { ok: "ok", busy: "info", bad: "danger" } as const;
+const STATUS_TEXT = { ok: "text-ok", info: "text-info", danger: "text-danger" } as const;
 
-type Group = "projects" | "settings";
+type Group = "projects";
 const NAV: ReadonlyArray<{ to: string; icon: LucideIcon; label: MessageKey; group: Group | null }> = [
   { to: "/", icon: Icons.projects, label: "nav.projects", group: "projects" },
   { to: "/presets", icon: Icons.preset, label: "nav.presets", group: null },
-  { to: "/settings", icon: Icons.settings, label: "nav.settings", group: "settings" },
+  { to: "/settings", icon: Icons.settings, label: "nav.settings", group: null },
 ];
 const PROJECT_VIEWS: ReadonlyArray<[string, MessageKey]> = [["recent", "nav.recents"], ["downloading", "nav.downloading"], ["rendering", "nav.rendering"]];
-const SETTINGS_SECTIONS: ReadonlyArray<[string, MessageKey]> = [
-  ["general", "nav.settingsSections.general"],
-  ["providers", "nav.settingsSections.providers"],
-  ["workflow", "nav.settingsSections.workflow"],
-  ["ai-connections", "nav.settingsSections.aiConnections"],
-  ["cookies", "nav.settingsSections.cookies"],
-  ["tools", "nav.settingsSections.tools"],
-  ["models", "nav.settingsSections.models"],
-  ["pending", "nav.settingsSections.pending"],
-  ["about", "nav.settingsSections.about"],
-];
 
 const HOVER = "hover:bg-accent-tint hover:text-accent-strong";
 const SUBMENU_LINK = cn("flex h-7 min-w-0 items-center truncate rounded-sm px-2 text-sm text-muted-strong", HOVER, "aria-[current=page]:bg-accent-tint aria-[current=page]:font-medium aria-[current=page]:text-accent-strong");
@@ -97,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const projectName = useCurrentProjectName();
   const [syncKey, syncTone] = SYNC[useSyncStatus()];
   const location = useLocation();
-  const [openGroups, setOpenGroups] = useState<Record<Group, boolean>>({ projects: true, settings: location.pathname === "/settings" });
+  const [openGroups, setOpenGroups] = useState<Record<Group, boolean>>({ projects: true });
   const [sidebar, setSidebar] = useState<"expanded" | "collapsed">(() => {
     try { return localStorage.getItem("frameflow.sidebar") === "collapsed" ? "collapsed" : "expanded"; } catch { return "expanded"; }
   });
@@ -130,10 +121,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     : restarting && recoveryAttempts > 0 ? t("shell.engine.restarting", { attempt: recoveryAttempts, max: MAX_ENGINE_RESTARTS })
     : ready ? t(syncKey) : engineText;
   const statusTone = ready ? TONE[syncTone] : starting || reconnecting ? "info" : "danger";
+  const busy = starting || reconnecting;
   const pageLabel = projectPath ? projectName ?? t("shell.project")
     : pathname.startsWith("/settings") ? t("nav.settings")
     : pathname.startsWith("/presets") ? t("nav.presets")
     : t("nav.projects");
+  const spinner = <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />;
+  /** `compact` is the collapsed sidebar: a dot or spinner, with the text for screen readers and as the native tooltip. */
+  const status = (compact: boolean) => engineFailed ? <EngineFailureMenu sidecar={sidecar} /> : (
+    <span role="status" aria-label={t("shell.liveUpdates", { status: statusLabel })} title={statusLabel} className="inline-flex min-w-0">
+      {compact
+        ? <span className={STATUS_TEXT[statusTone]}>{busy ? spinner : <span aria-hidden="true" className="block size-2 rounded-full bg-current" />}</span>
+        : <StatusBadge tone={statusTone}>{busy && spinner}<span className="truncate">{statusLabel}</span></StatusBadge>}
+    </span>
+  );
   const sidebarLabel = expanded ? t("nav.collapseSidebar") : t("nav.expandSidebar");
 
   return (
@@ -148,7 +149,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <IconButton icon={expanded ? Icons.sidebarCollapse : Icons.sidebarExpand} label={sidebarLabel} aria-expanded={expanded}
               onClick={toggleSidebar} className={cn("text-muted-strong", expanded && "ml-auto")} />
           </div>
-          <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+          <nav aria-label={t("nav.main")} className="relative flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
             {NAV.map(({ to, icon: Icon, label, group }) => {
               const text = t(label);
               const open = group !== null && openGroups[group];
@@ -178,22 +179,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                       ))}
                     </div>
                   )}
-                  {expanded && group === "settings" && (
-                    <div id={submenuId} hidden={!open} className={cn("mt-0.5 ml-5 flex-col gap-0.5 border-l border-border pl-2", open ? "flex" : "hidden")}>
-                      {SETTINGS_SECTIONS.map(([section, key]) => (
-                        <Link key={section} to={`/settings?section=${section}`} className={SUBMENU_LINK}
-                          aria-current={pathname === "/settings" && (search === `?section=${section}` || (!search && section === "providers")) ? "page" : undefined}>{t(key)}</Link>
-                      ))}
-                    </div>
-                  )}
                 </div>
               );
             })}
           </nav>
-          <footer title={engineText} className={cn("flex h-10 shrink-0 items-center gap-2 border-t border-border text-sm text-muted", expanded ? "px-4" : "justify-center")}>
-            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", sidecar.state === "ready" ? "bg-ok" : "bg-faint")} />
-            <span className={expanded ? "min-w-0 flex-1 truncate" : "sr-only"}>{engineText}</span>
-            {expanded && <span className="shrink-0 text-xs text-faint">{t("shell.version", { version: "0.1" })}</span>}
+          {/* The engine and live-update state lives here, not in the top bar; focus mode has no sidebar and keeps it in the header. */}
+          <footer className={cn("flex h-10 shrink-0 items-center gap-2 border-t border-border", expanded ? "justify-between px-3" : "justify-center")}>
+            {status(!expanded)}
+            {expanded && ready && <span className="shrink-0 text-xs text-faint">{t("shell.version", { version: "0.1" })}</span>}
           </footer>
         </aside>
       )}
@@ -217,19 +210,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <div className="flex shrink-0 items-center gap-3">
             <ThemeSwitch variant="icons" />
-            {engineFailed ? <EngineFailureMenu sidecar={sidecar} /> : (
-              <span role="status" aria-label={t("shell.liveUpdates", { status: statusLabel })} className="inline-flex">
-                <StatusBadge tone={statusTone}>
-                  {(starting || reconnecting) && <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />}
-                  {statusLabel}
-                </StatusBadge>
-              </span>
-            )}
+            {focus && status(false)}
           </div>
         </header>
         <NavigationSlot.Provider value={navigationSlot}>
           <BreadcrumbSlot.Provider value={breadcrumbSlot}>
-            <main id="main-content" className="m-0 w-full max-w-none min-h-0 flex-1 overflow-auto scrollbar-stable px-6 pt-5 pb-6 text-text-body">{children}</main>
+            {/* `relative`: hidden absolutely positioned inputs must scroll here; otherwise they stretch the whole document. */}
+            <main id="main-content" className="relative m-0 w-full max-w-none min-h-0 flex-1 overflow-auto scrollbar-stable px-6 pt-5 pb-6 text-text-body">{children}</main>
           </BreadcrumbSlot.Provider>
         </NavigationSlot.Provider>
       </div>

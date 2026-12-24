@@ -2,9 +2,9 @@ import {
   AudioLines, BrainCircuit, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
   CircleCheck, CircleExclamationPoint, CircleStop, Clapperboard, Clock, CloudDownload, Columns2, Cookie, Cpu, Crop, Download,
   Ellipsis, EyeOff, ExternalLink, FileText, Film, FolderOpen, Globe, Image, Info, KeyRound, Languages, Layers, LayoutGrid,
-  Library, ListChecks, Merge, Mic, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Pause, Play, Plug, Plus, Redo2,
+  Library, ListChecks, Maximize, Merge, Mic, Monitor, Moon, PanelBottom, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, Play, Plug, PlugZap, Plus, Redo2,
   RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stamp, Stethoscope, Sun,
-  Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, WandSparkles, Wrench, X,
+  Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, VolumeX, WandSparkles, Wrench, X,
   ArrowRight, AudioWaveform, BookA, CircleQuestionMark, Copy, Eye, FastForward, Gauge, HardDrive, MemoryStick, ScanText,
   Tag, Terminal, Workflow,
 } from "lucide-react";
@@ -65,6 +65,7 @@ export const Icons = {
   engine: Cpu,
   models: BrainCircuit,
   provider: Plug,
+  testConnection: PlugZap,
   credentials: KeyRound,
   cookies: Cookie,
   tools: Wrench,
@@ -98,6 +99,10 @@ export const Icons = {
   runtime: Terminal,
   compare: Columns2,
   mask: EyeOff,
+  muted: VolumeX,
+  fullscreen: Maximize,
+  dockRight: PanelRight,
+  dockBottom: PanelBottom,
 } as const;
 
 export type IconName = keyof typeof Icons;

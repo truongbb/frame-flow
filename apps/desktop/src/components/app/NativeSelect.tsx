@@ -13,7 +13,7 @@ export const NativeSelect = forwardRef<HTMLSelectElement, ComponentProps<"select
         ref={ref}
         data-slot="native-select"
         className={cn(
-          "h-8 w-full min-w-0 appearance-none rounded-md border border-border bg-surface py-1 pr-8 pl-3 text-base text-text transition outline-none disabled:cursor-not-allowed disabled:opacity-50",
+          "h-8 w-full min-w-0 appearance-none rounded-md border border-border-strong bg-surface py-1 pr-8 pl-3 text-base text-text transition outline-none disabled:cursor-not-allowed disabled:opacity-50",
           "focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40",
           "aria-invalid:border-danger aria-invalid:ring-danger/30",
           className,

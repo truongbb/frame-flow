@@ -25,10 +25,26 @@ export function emptyProviderRow(): ProviderRow {
 
 function parseAmount(text: string): number | null { return text.trim() === "" ? null : Number(text.trim()); }
 
-/** Exactly the ProviderSettingsItem fields; empty option values are left out. */
-export function toProviderSettingsPut(rows: ProviderRow[]): ProviderSettingsPut {
+/** What the adapter uses for a field that is left empty. */
+export interface ProviderDefaults { model: string; options: Record<string, string> }
+
+/**
+ * Text equal to the default counts as "left empty" unless the server already stored it explicitly, so a field that
+ * merely shows its default is never saved as a choice.
+ */
+function withoutDefaults(row: ProviderRow, defaults: ProviderDefaults): ProviderRow {
+  const implicit = (value: string, stored: string | null | undefined, fallback: string | undefined) => !stored && value.trim() === fallback;
   return {
-    providers: rows.map((r) => ({
+    ...row,
+    model: implicit(row.model, row.view?.model, defaults.model) ? "" : row.model,
+    options: Object.fromEntries(Object.entries(row.options).filter(([k, v]) => !implicit(v, row.view?.options?.[k], defaults.options[k]))),
+  };
+}
+
+/** Exactly the ProviderSettingsItem fields; empty option values are left out. */
+export function toProviderSettingsPut(rows: ProviderRow[], defaultsOf?: (row: ProviderRow) => ProviderDefaults): ProviderSettingsPut {
+  return {
+    providers: rows.map((r) => (defaultsOf ? withoutDefaults(r, defaultsOf(r)) : r)).map((r) => ({
       provider_id: r.provider_id.trim(),
       role: r.role,
       adapter: r.adapter.trim(),

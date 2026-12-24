@@ -143,7 +143,7 @@ def _insert_run(
             source.id,
             connection.id,
             connection.revision,
-            json.dumps(connection.model_dump(mode="json")),
+            json.dumps(connection.model_dump(mode="json", exclude={"key_hint"})),
             source.editor_revision,
             max_turns,
             max_repairs,

@@ -33,6 +33,8 @@ import { PresetAssetField, ReferenceVoiceField, referenceUploadMessage } from ".
 import { completePresetValue, EMPTY_REFERENCE_DRAFT, newPresetValue, referenceDraftProblem, serverFieldErrors, setIn, validatePresetValue, valueOf, type ReferenceDraft } from "./preset-form";
 
 type Draft = ReturnType<typeof completePresetValue>;
+/** Short cards stacked beside a tall one; the last card grows so both columns end together. */
+const STACK = "flex min-w-0 flex-col gap-4 [&>section:last-child]:flex-1";
 const newId = () => crypto.randomUUID();
 const CROP_OPTIONS: CropPreset[] = ["original", "9:16", "16:9", "1:1", "4:5"];
 const EXTRACTION_MODES = ["embedded", "ocr", "asr", "hybrid"] as const;
@@ -262,8 +264,9 @@ export function PresetEditor() {
   const selWm = selWmIndex >= 0 ? watermarks[selWmIndex] : null;
 
   return <div className="flex flex-col gap-4">
-    {/* Sticky so Save / Delete stay reachable however far the form is scrolled. */}
-    <div data-testid="preset-editor-bar" className="sticky top-0 z-10 border-b border-border bg-bg pb-4">
+    {/* Sticky so Save / Delete stay reachable. A sticky box stops at the padding of `main`, so it reaches over that
+        padding (-top-5, pt-5, -mx-6); otherwise the form shows through above and beside it. */}
+    <div data-testid="preset-editor-bar" className="sticky -top-5 z-10 -mx-6 -mt-5 border-b border-border bg-bg px-6 pt-5 pb-4">
       <PageHeader back={back} title={isNew && !savedId ? t("presets.editor.newTitle") : draft.name || t("presets.editor.title")}
         description={revision !== null ? t("presets.editor.revision", { revision }) : undefined}
         actions={<>
@@ -287,12 +290,21 @@ export function PresetEditor() {
     {hasClientErrors && <p className="text-sm text-muted">{t("presets.editor.fixFields")}</p>}
     {saved && <div role="status"><StatusBadge tone="ok" icon={Icons.success}>{t("common.screens.saved")}</StatusBadge></div>}
 
-    <div data-testid="preset-editor-grid" className="grid items-start gap-4 xl:grid-cols-2">
+    <div data-testid="preset-editor-grid" className="grid gap-4 lg:grid-cols-2">
+    <div className={STACK}>
     <Section icon={Icons.name} title={t("presets.sections.name")}>
       <Field label={t("presets.fields.name")} htmlFor={fid("name")}><Input id={fid("name")} maxLength={200} value={draft.name} onChange={(e) => set("name", e.target.value)} /></Field>
       <SectionErrors errors={errors} paths={["name"]} />
     </Section>
-
+    <Section icon={Icons.autoRun} title={t("presets.sections.autoRun")}>
+      <Field label={t("presets.fields.autoRun")} htmlFor={fid("auto-run")}>
+        <NativeSelect id={fid("auto-run")} value={draft.auto_run_until} onChange={(e) => set("auto_run_until", e.target.value)}>
+          {AUTO_RUN_VALUES.map((v) => <option key={v} value={v}>{autoRunLabel(v)}</option>)}
+        </NativeSelect>
+      </Field>
+      <SectionErrors errors={errors} paths={["auto_run_until"]} />
+    </Section>
+    </div>
     <Section icon={Icons.extract} title={t("presets.sections.extraction")}>
       <Field label={t("presets.fields.mode")} htmlFor={fid("mode")}>
         <NativeSelect id={fid("mode")} value={ex.mode} onChange={(e) => set("extraction_defaults.mode", e.target.value)}>
@@ -317,7 +329,6 @@ export function PresetEditor() {
       </FieldPair>
       <SectionErrors errors={errors} paths={["extraction_defaults.mode", "extraction_defaults.sample_fps", "extraction_defaults.ocr_merge_gap_ms", "extraction_defaults.asr_model_id", "extraction_defaults.ocr_model_id"]} />
     </Section>
-
     <Section icon={Icons.image} title={t("presets.sections.sampleFrame")}>
       {project ? <Field label={t("presets.fields.sampleFrame")} htmlFor={fid("sample")} help={t("presets.fields.sampleFrameHelp", { project: project.name })}>
         <NativeSelect id={fid("sample")} aria-describedby={`${fid("sample")}-help`} value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
@@ -334,7 +345,6 @@ export function PresetEditor() {
       {ex.region && <div><Button type="button" variant="outline" size="sm" onClick={() => set("extraction_defaults.region", null)}><Icons.close aria-hidden="true" />{t("presets.fields.clearRegion")}</Button></div>}
       <SectionErrors errors={errors} paths={["extraction_defaults.region"]} />
     </Section>
-
     <Section icon={Icons.region} title={t("presets.sections.masks")}>
       <p className="text-sm text-muted">{t("presets.fields.masksHelp")}</p>
       <FramePicker {...sampleFrameProps}>{(frame) => <RegionEditor label={t("presets.fields.mask")} frame={frame} rects={maskRects} selectedId={maskSel} onSelect={setMaskSel} onChange={updateMasks} maxRects={8} createId={newId} />}</FramePicker>
@@ -357,7 +367,6 @@ export function PresetEditor() {
       </>}
       <SectionErrors errors={errors} paths={["render_spec_defaults.masks"]} />
     </Section>
-
     <Section icon={Icons.watermark} title={t("presets.sections.watermarks")}>
       <p className="text-sm text-muted">{t("presets.fields.watermarksHelp", { width: outW, height: outH })}</p>
       <RegionEditor label={t("presets.fields.watermark")} frame={{ src: null, kind: "image", width: outW, height: outH }} rects={wmRects} selectedId={wmSel} onSelect={setWmSel}
@@ -382,12 +391,11 @@ export function PresetEditor() {
       </>}
       <SectionErrors errors={errors} paths={["render_spec_defaults.watermarks"]} />
     </Section>
-
+    <div className={STACK}>
     <Section icon={Icons.textStyle} title={t("presets.sections.subtitleFont")}>
       <PresetAssetField presetId={savedId} kind="font" label={t("presets.fields.fontFile")} assetId={spec.subtitle_style?.font_artifact_id} onUploaded={(assetId) => set("render_spec_defaults.subtitle_style.font_artifact_id", assetId)} />
       <SectionErrors errors={errors} paths={["render_spec_defaults.subtitle_style"]} />
     </Section>
-
     <Section icon={Icons.crop} title={t("presets.sections.crop")}>
       <Field label={t("presets.fields.crop")} htmlFor={fid("crop")}>
         <NativeSelect id={fid("crop")} value={transform.crop_preset} onChange={(e) => set("render_spec_defaults.transform.crop_preset", e.target.value)}>
@@ -396,7 +404,6 @@ export function PresetEditor() {
       </Field>
       <SectionErrors errors={errors} paths={["render_spec_defaults.transform"]} />
     </Section>
-
     <Section icon={Icons.volume} title={t("presets.sections.audio")}>
       <p className="text-sm text-muted">{t("presets.fields.audioHelp")}</p>
       <FieldPair>
@@ -415,7 +422,7 @@ export function PresetEditor() {
       </FieldPair>
       <SectionErrors errors={errors} paths={["render_spec_defaults.audio"]} />
     </Section>
-
+    </div>
     <Section icon={Icons.voice} title={t("presets.sections.voice")}>
       {providers.data === null && <p className="text-sm text-muted">{t("presets.fields.providersUnavailable")}</p>}
       <Field label={t("presets.fields.ttsProvider")} htmlFor={fid("tts")}>
@@ -438,7 +445,7 @@ export function PresetEditor() {
         key={routeGen} draft={reference} onDraftChange={setReference} saving={saving} onBusyChange={setReferenceUploading} />}
       <SectionErrors errors={errors} paths={["voice"]} />
     </Section>
-
+    <div className={STACK}>
     <Section icon={Icons.translate} title={t("presets.sections.translation")}>
       <FieldPair>
         <Field label={t("presets.fields.translationProvider")} htmlFor={fid("translator")}>
@@ -454,7 +461,6 @@ export function PresetEditor() {
       <GlossaryEditor rows={glossary} onChange={(rows) => { setSaved(false); setGlossary(rows); }} />
       <SectionErrors errors={errors} paths={["translation_profile"]} />
     </Section>
-
     <Section icon={Icons.fitting} title={t("presets.sections.fitting")}>
       <Field label={t("presets.fields.maxSpeed")} htmlFor={fid("speed")}>
         <Input id={fid("speed")} type="number" min={1} max={1.5} step={0.05} value={draft.fitting.max_speed} onChange={(e) => set("fitting.max_speed", Number(e.target.value))} />
@@ -463,7 +469,6 @@ export function PresetEditor() {
       <CheckboxField id={fid("shorten")} label={t("presets.fields.autoShorten")} checked={draft.fitting.auto_shorten} onChange={(c) => set("fitting.auto_shorten", c)} />
       <SectionErrors errors={errors} paths={["fitting"]} />
     </Section>
-
     <Section icon={Icons.separation} title={t("presets.sections.separation")}>
       <Field label={t("presets.fields.separation")} htmlFor={fid("separation")}>
         <NativeSelect id={fid("separation")} value={draft.separation} onChange={(e) => set("separation", e.target.value)}>
@@ -472,15 +477,7 @@ export function PresetEditor() {
       </Field>
       <SectionErrors errors={errors} paths={["separation"]} />
     </Section>
-
-    <Section icon={Icons.autoRun} title={t("presets.sections.autoRun")}>
-      <Field label={t("presets.fields.autoRun")} htmlFor={fid("auto-run")}>
-        <NativeSelect id={fid("auto-run")} value={draft.auto_run_until} onChange={(e) => set("auto_run_until", e.target.value)}>
-          {AUTO_RUN_VALUES.map((v) => <option key={v} value={v}>{autoRunLabel(v)}</option>)}
-        </NativeSelect>
-      </Field>
-      <SectionErrors errors={errors} paths={["auto_run_until"]} />
-    </Section>
+    </div>
     </div>
     <SectionErrors errors={serverErrors} paths={["body"]} />
 

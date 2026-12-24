@@ -20,7 +20,7 @@ const BATCHES = "/projects/p1/batches?limit=20&offset=0";
 
 describe("project batch library", () => {
   it("shows named batches and keeps source cards inside a batch", async () => {
-    const batch = fx.batchView().batch;
+    const batch = fx.batchRow();
     const api = createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [batch], total: 1, next_cursor: null });
     renderApp({ route: "/projects/p1", api });
     expect(await screen.findByRole("link", { name: "Batch 1" })).toHaveAttribute("href", "/projects/p1/batches/b1");
@@ -31,14 +31,14 @@ describe("project batch library", () => {
     expect(api.calls.some((c) => c.path.includes("/sources"))).toBe(false);
   });
   it("pages by number, filters by name and status, and changes rows per page", async () => {
-    const batch = fx.batchView().batch;
+    const batch = fx.batchRow();
     const api = createMockApi().on("GET", "/projects/p1", fx.project())
       .on("GET", BATCHES, { items: [batch], total: 41, next_cursor: "c2" })
       .on("GET", "/projects/p1/batches?limit=20&offset=20", { items: [{ ...batch, id: "b2", name: "Second batch" }], total: 41, next_cursor: "c3" })
       .on("GET", "/projects/p1/batches?limit=20&offset=40", { items: [{ ...batch, id: "b3", name: "Last batch" }], total: 41, next_cursor: null })
       .on("GET", "/projects/p1/batches?limit=20&offset=0&search=Channel", { items: [{ ...batch, name: "Channel A" }], total: 1, next_cursor: null })
-      .on("GET", "/projects/p1/batches?limit=20&offset=0&search=Channel&status=failed", { items: [{ ...batch, name: "Channel B", status: "failed" }], total: 1, next_cursor: null })
-      .on("GET", "/projects/p1/batches?limit=50&offset=0&search=Channel&status=failed", { items: [{ ...batch, name: "Channel B", status: "failed" }], total: 1, next_cursor: null });
+      .on("GET", "/projects/p1/batches?limit=20&offset=0&search=Channel&phase=failed", { items: [{ ...batch, name: "Channel B", phase: "failed" }], total: 1, next_cursor: null })
+      .on("GET", "/projects/p1/batches?limit=50&offset=0&search=Channel&phase=failed", { items: [{ ...batch, name: "Channel B", phase: "failed" }], total: 1, next_cursor: null });
     const { user } = renderApp({ route: "/projects/p1", api });
     await screen.findByText("Batch 1");
     expect(screen.getByText("Page 1 of 3")).toBeVisible();
@@ -62,8 +62,33 @@ describe("project batch library", () => {
     await waitFor(() => expect(api.calls.some((c) => c.path.includes("limit=50&offset=0"))).toBe(true));
     expect(localStorage.getItem("frameflow.pageSize.batches")).toBe("50");
   });
+  it("opens a batch from anywhere on its row except the delete button", async () => {
+    const api = createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [fx.batchRow({ phase: "downloaded" })], total: 1, next_cursor: null });
+    const { user, location } = renderApp({ route: "/projects/p1", api });
+    await user.click(await screen.findByRole("button", { name: "Delete batch Batch 1" }));
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(within(dialog).getByRole("heading"));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(location()).toBe("/projects/p1");
+    await user.click(within(screen.getByRole("table")).getByRole("cell", { name: "Downloaded" }));
+    expect(location()).toBe("/projects/p1/batches/b1");
+  });
+  it("counts rendered videos as done, not videos that only finished a step", async () => {
+    const batch = fx.batchRow({ phase: "translating", input_count: 5, completed_count: 4, rendered_count: 2 });
+    renderApp({ route: "/projects/p1", api: createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [batch], total: 1, next_cursor: null }) });
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByRole("cell", { name: "Translating" })).toBeVisible();
+    expect(table.getByRole("cell", { name: "2" })).toBeVisible();
+    expect(table.queryByRole("cell", { name: "4" })).toBeNull();
+  });
+  it("orders the header actions: new batch, project folder, delete", async () => {
+    renderApp({ route: "/projects/p1", api: createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [], total: 0, next_cursor: null }) });
+    const add = await screen.findByRole("link", { name: "New batch" });
+    const names = [...add.parentElement!.children].map((el) => el.textContent);
+    expect(names).toEqual(["New batch", "Project folder", "Delete project"]);
+  });
   it("shows the library in Vietnamese with localized dates", async () => {
-    const batch = fx.batchView().batch;
+    const batch = fx.batchRow();
     renderApp({ route: "/projects/p1", api: createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [batch], total: 1, next_cursor: null }), locale: "vi" });
     expect(await screen.findByRole("columnheader", { name: translateIn("vi", "library.table.done") })).toBeVisible();
     expect(screen.getByText(formatUtc(batch.created_at, "vi"))).toBeVisible();
@@ -202,14 +227,14 @@ describe("source card", () => {
     expect(api.calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(["/jobs/j1/retry"]);
     expect(screen.getByRole("button", { name: "Start Voice" })).toBeDisabled();
   });
-  it.each(["manual", "ai_auto", "ai_review"] as const)("%s can retry a failed download beside its stage and blocks duplicate clicks", async (mode) => {
+  it.each(["manual", "ai_auto", "ai_review"] as const)("%s can retry a failed download from its status line and blocks duplicate clicks", async (mode) => {
     const job = fx.job({ kind: "download", state: "failed", error_code: "SOURCE_AUTH_REQUIRED" });
     const api = createMockApi();
     const pending = api.defer("POST", "/jobs/j1/retry");
     const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ effective_workflow_mode: mode, setup_status: "failed", source: { source_status: "failed" }, current_job: job, review: { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: job.id, job_kind: "download", job_state: "failed" } })} />, api);
-    const download = screen.getByRole("button", { name: /Download.*[Ff]ailed/ });
+    expect(screen.getByRole("button", { name: /Download.*[Ff]ailed/ })).toBeVisible();
     const retry = screen.getByRole("button", { name: "Retry Download" });
-    expect(retry.closest('[data-slot="stage"]')).toBe(download.closest('[data-slot="stage"]'));
+    expect(retry.closest('[data-slot="card-status"]')).not.toBeNull();
     expect(retry).toBeEnabled();
     await user.dblClick(retry);
     expect(retry).toBeDisabled();
@@ -279,7 +304,7 @@ describe("source card", () => {
     const job = fx.job({ id: "j1", revision: 2, kind: "download", state: "queued", step: "queued" });
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing" } })} />, createMockApi());
     const queued = screen.getByRole("progressbar");
-    expect(queued).not.toHaveAttribute("value");
+    expect(queued).not.toHaveAttribute("aria-valuenow");
     expect(queued).toHaveAccessibleName(/Queued/);
     act(() => useSyncStore.getState().applyJobSnapshot({ ...job, state: "running", step: "Downloading · 1 MiB / 4 MiB · 512 KiB/s", revision: 3 }));
     expect(screen.getByRole("progressbar")).toHaveAccessibleName(/Downloading · 1 MiB/);
@@ -298,18 +323,29 @@ describe("source card", () => {
     // The engine keeps the last measured progress while a step re-initializes.
     act(() => useSyncStore.getState().applyJobEvent(fx.event({ job_id: job.id, job_revision: 3, project_id: "p1", batch_id: null, state: "running", step: "Initializing · Waiting for system resources", progress: 0.4 })));
     const bar = screen.getByRole("progressbar");
-    expect(bar).not.toHaveAttribute("value");
+    expect(bar).not.toHaveAttribute("aria-valuenow");
     expect(bar).toHaveAccessibleName(new RegExp(translateIn("vi", "steps.initializing")));
     expect(screen.queryByText(/40%/)).toBeNull();
   });
   it("shows initialization without a stale percentage and resumes measured progress", () => {
     const job = fx.job({ id: "j1", kind: "tts", state: "running", step: "Initializing · Waiting for system resources", revision: 2 });
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing" } })} />, createMockApi());
-    expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
     expect(screen.getByText(job.step!, { exact: false })).toBeVisible();
     expect(screen.queryByText(/40%/)).toBeNull();
     act(() => useSyncStore.getState().applyJobEvent(fx.event({ job_id: job.id, job_revision: 3, project_id: "p1", batch_id: null, state: "running", step: "Generating voice · 2 / 5 chunks", progress: 0.4 })));
-    expect(screen.getByRole("progressbar")).toHaveAttribute("value", "0.4");
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  });
+  it("draws progress around the running stage's icon and tells it in the tooltip", async () => {
+    const job = fx.job({ id: "j1", kind: "tts", state: "running", step: "Generating voice", revision: 2 });
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "processing", phase: "voicing", active_extraction_status: "complete", current_job: job, review: { state: "processing", job_kind: "tts", job_state: "running", job_revision: 2 } })} />, createMockApi());
+    act(() => useSyncStore.getState().applyJobEvent(fx.event({ job_id: job.id, job_revision: 3, project_id: "p1", batch_id: null, state: "running", step: "Generating voice · 12 / 45 chunks", progress: 0.27 })));
+    const ring = screen.getByRole("progressbar");
+    const stage = ring.closest<HTMLElement>('[data-slot="stage"]')!;
+    const icon = within(stage).getByRole("button", { name: /Voice/ });
+    await user.hover(icon.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/12 \/ 45 chunks · 27%/);
+    expect(screen.getByText("Creating voice")).toBeVisible();
   });
   it("identifies the failed stage and hides unstarted downstream progress", () => {
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "failed", review: { state: "failed", reasons: ["TTS_LOCAL_FAILED"], job_id: "j1", job_kind: "tts", job_state: "failed" }, current_job: fx.job({ id: "proxy1", kind: "preview_render", state: "created" }) })} />, createMockApi());

@@ -45,7 +45,7 @@ describe("workspace deletion", () => {
   it("deletes a batch from the project table and removes its row", async () => {
     let removed = false;
     const api = createMockApi().on("GET", "/projects/p1", fx.project())
-      .on("GET", "/projects/p1/batches?limit=20&offset=0", () => ({ items: removed ? [] : [fx.batchView().batch], total: removed ? 0 : 1, next_cursor: null }))
+      .on("GET", "/projects/p1/batches?limit=20&offset=0", () => ({ items: removed ? [] : [fx.batchRow()], total: removed ? 0 : 1, next_cursor: null }))
       .on("DELETE", "/batches/b1?delete_files=true", () => { removed = true; return { deleted: true, cleanup_pending: false }; });
     const { user } = renderApp({ route: "/projects/p1", api });
     await user.click(await screen.findByRole("button", { name: "Delete batch Batch 1" }));

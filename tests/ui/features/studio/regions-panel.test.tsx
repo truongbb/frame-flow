@@ -333,3 +333,11 @@ describe("regions panel", () => {
     expect(screen.getByRole("button", { name: "Tính lại vùng sub" })).toBeInTheDocument();
   });
 });
+
+it("offers the way back to AI-chosen regions while they are drawn by hand", async () => {
+  const api = studioApi({ setupStatus: "needs_setup", detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } })
+    .on("PUT", "/sources/s1/workflow", { mode: "ai_auto", effective_mode: "ai_auto", note: null });
+  const { user } = renderStudio({ api, panel: "regions" });
+  await user.click(await screen.findByRole("button", { name: "Let AI choose" }));
+  await waitFor(() => expect(api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/workflow")?.body).toEqual({ mode: "ai_auto", note: null }));
+});

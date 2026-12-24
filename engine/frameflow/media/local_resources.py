@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import psutil
 
@@ -232,6 +232,23 @@ class HeavyModelLease:
                 return False
             self._drop_locked()
             return True
+
+    def probe(
+        self, match: Callable[[str], bool], *, timeout_s: float = 2.0
+    ) -> Literal["absent", "idle", "busy"]:
+        """Whether a matching resident model could be dropped right now.
+
+        A load keeps the lock for as long as it takes, so an unanswered probe reads as busy.
+        """
+        if not self._cond.acquire(timeout=timeout_s):
+            return "busy"
+        try:
+            holder = self._holder
+            if holder is None or not match(holder.name):
+                return "absent"
+            return "busy" if holder.in_use else "idle"
+        finally:
+            self._cond.release()
 
     def release_idle(self) -> bool:
         with self._cond:

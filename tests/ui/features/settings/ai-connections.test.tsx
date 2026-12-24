@@ -7,44 +7,164 @@ import { connection } from "../ai/fixtures";
 import { renderWithApi } from "../../support/render-with-api";
 import { alertDialogNode, holdClosingAlertDialogs, settingsApi } from "./settings-support";
 
-it("creates Gemini settings, stores a key separately, and displays probe capabilities", async () => {
+const open = async (user: ReturnType<typeof renderWithApi>["user"]) => user.click(screen.getByRole("button", { name: "AI Connections" }));
+const addFrom = async (user: ReturnType<typeof renderWithApi>["user"], preset: string) => {
+  await user.click(await screen.findByRole("button", { name: "Add connection" }));
+  await user.click(await screen.findByRole("menuitem", { name: preset }));
+  return within(await screen.findByRole("group", { name: "New AI connection" }));
+};
+const enterModel = async (user: ReturnType<typeof renderWithApi>["user"], form: ReturnType<typeof within>, model: string) => {
+  await user.selectOptions(form.getByLabelText("Model"), "Enter another ID…");
+  await user.clear(form.getByLabelText("Model"));
+  await user.type(form.getByLabelText("Model"), model);
+};
+
+it("creates a connection with its key in one step, then displays probe capabilities", async () => {
   const saved = connection();
   const path = `${AI_CONNECTIONS}/${saved.id}`;
-  const withKey = connection({ key_present: true, revision: 2, probe_detail: "Select OpenAI-compatible Chat Completions for this /v1 gateway." });
+  const withKey = connection({ key_present: true, key_hint: "fake••••only", revision: 2 });
   const api = settingsApi()
     .on("GET", AI_CONNECTIONS, { connections: [] })
     .on("POST", AI_CONNECTIONS, saved)
     .on("PUT", `${path}/credential`, withKey)
     .on("POST", `${path}/probe`, { ...withKey, probe_status: "ok", capabilities: { text: true, tools: true, audio: null, image: false } });
   const { user } = renderWithApi(<SettingsPage />, api);
-  await user.click(screen.getByRole("button", { name: "AI Connections" }));
-  await user.click(await screen.findByRole("button", { name: "Add Gemini connection" }));
-  const form = within(screen.getByRole("group", { name: "New AI connection" }));
+  await open(user);
+  const form = await addFrom(user, "Gemini");
   expect(form.getByLabelText("Protocol")).toHaveValue("gemini_native");
   expect(form.getByLabelText("Base URL")).toHaveValue(saved.base_url);
-  await user.type(form.getByLabelText("Model ID"), saved.model);
+  const keyInput = form.getByLabelText("API key");
+  expect(keyInput).toHaveAttribute("type", "password");
+  await user.type(keyInput, "fake-test-only");
+  await enterModel(user, form, saved.model);
   await user.click(form.getByRole("button", { name: "Create connection" }));
+
+  const card = within(await screen.findByRole("group", { name: "Gemini" }));
+  expect(card.getByText("Key saved")).toBeVisible();
+  expect(card.getByText("fake••••only")).toBeVisible();
   expect(api.calls.find((c) => c.method === "POST" && c.path === AI_CONNECTIONS)?.body).toEqual({
     label: "Gemini", provider: "gemini", protocol: "gemini_native", base_url: saved.base_url, model: saved.model, timeout_s: 60,
   });
-
-  const card = () => within(screen.getByRole("group", { name: "Gemini" }));
-  const keyInput = card().getByLabelText("API key");
-  expect(keyInput).toHaveAttribute("type", "password");
-  await user.type(keyInput, "fake-test-only");
-  await user.click(screen.getByRole("button", { name: "Save key" }));
-  expect(await card().findByText("Key saved")).toBeVisible();
-  expect(card().getByLabelText("API key")).toHaveValue("");
   expect(api.calls.find((c) => c.path === `${path}/credential`)?.body).toEqual({ api_key: "fake-test-only", expected_revision: 1 });
   expect(Object.values(localStorage).join(" ")).not.toContain("fake-test-only");
+  expect(document.body.innerHTML).not.toContain("fake-test-only");
 
-  await user.click(screen.getByRole("button", { name: "Check connection" }));
+  // The help and the results stay folded away until a check runs.
+  expect(screen.queryByLabelText("Model capabilities")).toBeNull();
+  await user.click(card.getByRole("button", { name: "Run connection check" }));
   expect(await screen.findByText("Probe passed")).toBeVisible();
+  expect(card.getByRole("button", { name: "Check connection" })).toHaveAttribute("aria-expanded", "true");
   const capabilities = screen.getByLabelText("Model capabilities");
   const state = (name: string) => within(capabilities).getByText(name, { selector: "dt" }).nextElementSibling;
   expect(state("Image input")).toHaveTextContent("Unavailable");
   expect(state("Audio input")).toHaveTextContent("Unverified");
   expect(state("Text")).toHaveTextContent("Supported");
+});
+
+it("keeps the created connection and shows the error when its key cannot be saved", async () => {
+  const saved = connection();
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [] }).on("POST", AI_CONNECTIONS, saved)
+    .fail("PUT", `${AI_CONNECTIONS}/${saved.id}/credential`, { status: 500, code: "INTERNAL_ERROR", message: "keychain locked" });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const form = await addFrom(user, "Gemini");
+  await user.type(form.getByLabelText("API key"), "fake-test-only");
+  await enterModel(user, form, saved.model);
+  await user.click(form.getByRole("button", { name: "Create connection" }));
+  const card = within(await screen.findByRole("group", { name: "Gemini" }));
+  expect(card.getByRole("alert")).toHaveTextContent(translateIn("en", "settings.aiConnections.key.failed"));
+  expect(card.getByText("No API key yet.")).toBeVisible();
+  expect(card.getByRole("button", { name: "Add API key" })).toBeEnabled();
+  expect(screen.queryByRole("group", { name: "New AI connection" })).toBeNull();
+});
+
+it.each([
+  ["Gemini", "Gemini", "gemini_native", "https://generativelanguage.googleapis.com/v1beta"],
+  ["OpenAI", "OpenAI", "openai_chat_completions", "https://api.openai.com/v1"],
+  ["Anthropic", "Anthropic", "anthropic_messages", "https://api.anthropic.com/v1"],
+  ["Other OpenAI-compatible service", "", "openai_chat_completions", ""],
+])("starts a new connection from the %s preset", async (preset, name, protocol, url) => {
+  const { user } = renderWithApi(<SettingsPage />, settingsApi().on("GET", AI_CONNECTIONS, { connections: [] }));
+  await open(user);
+  const form = await addFrom(user, preset);
+  expect(form.getByLabelText("Connection name")).toHaveValue(name);
+  expect(form.getByLabelText("Protocol")).toHaveValue(protocol);
+  expect(form.getByLabelText("Base URL")).toHaveValue(url);
+});
+
+it("swaps a standard address with the protocol in every direction, and leaves a gateway address alone", async () => {
+  const { user } = renderWithApi(<SettingsPage />, settingsApi().on("GET", AI_CONNECTIONS, { connections: [] }));
+  await open(user);
+  const form = await addFrom(user, "Gemini");
+  const url = form.getByLabelText("Base URL");
+  const protocol = (value: string) => user.selectOptions(form.getByLabelText("Protocol"), value);
+  await protocol("anthropic_messages");
+  expect(url).toHaveValue("https://api.anthropic.com/v1");
+  await protocol("openai_chat_completions");
+  expect(url).toHaveValue("https://generativelanguage.googleapis.com/v1beta/openai");
+  await protocol("gemini_native");
+  expect(url).toHaveValue("https://generativelanguage.googleapis.com/v1beta");
+  await user.clear(url);
+  await user.type(url, "https://gateway.test/v1");
+  await protocol("anthropic_messages");
+  expect(url).toHaveValue("https://gateway.test/v1");
+});
+
+it("lists the models of an unsaved connection with the typed key", async () => {
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [] })
+    .on("POST", `${AI_CONNECTIONS}/models`, { models: [{ id: "gpt-a", label: "GPT A" }, { id: "gpt-b", label: "gpt-b" }] });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const form = await addFrom(user, "OpenAI");
+  await user.type(form.getByLabelText("API key"), "fake-test-only");
+  await user.click(form.getByRole("button", { name: "Load the model list" }));
+  await user.selectOptions(await waitFor(() => { form.getByRole("option", { name: "GPT A (gpt-a)" }); return form.getByLabelText("Model"); }), "gpt-b");
+  expect(form.getByLabelText("Model")).toHaveValue("gpt-b");
+  expect(form.getByLabelText("API key")).toHaveValue("fake-test-only"); // still needed to create the connection
+  expect(api.calls.find((c) => c.path === `${AI_CONNECTIONS}/models`)?.body).toEqual({
+    protocol: "openai_chat_completions", base_url: "https://api.openai.com/v1", timeout_s: 60, api_key: "fake-test-only",
+  });
+});
+
+it("never uses the stored key for a changed address", async () => {
+  const saved = connection({ key_present: true });
+  const path = `${AI_CONNECTIONS}/${saved.id}`;
+  const moved = connection({ base_url: "https://gateway.test/v1", revision: 2, key_present: false });
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("POST", `${AI_CONNECTIONS}/models`, { models: [] })
+    .on("PUT", path, moved)
+    .on("PUT", `${path}/credential`, { ...moved, revision: 3, key_present: true });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const card = within(await screen.findByRole("group", { name: "Gemini" }));
+  await user.clear(card.getByLabelText("Base URL"));
+  await user.type(card.getByLabelText("Base URL"), "https://gateway.test/v1");
+  await user.click(card.getByRole("button", { name: "Load the model list" }));
+  expect(await card.findByText(/returned no models/)).toBeVisible();
+  expect(api.calls.some((c) => c.path === `${path}/models`)).toBe(false);
+  expect(api.calls.find((c) => c.path === `${AI_CONNECTIONS}/models`)?.body).toEqual({ protocol: "gemini_native", base_url: "https://gateway.test/v1", timeout_s: 60 });
+  expect(card.getByLabelText("API key")).toHaveAccessibleDescription(/belongs to the old endpoint/);
+  await user.type(card.getByLabelText("API key"), "new-endpoint-key");
+  await user.click(card.getByRole("button", { name: "Save connection" }));
+  await waitFor(() => expect(api.calls.find((c) => c.path === `${path}/credential`)?.body).toEqual({ api_key: "new-endpoint-key", expected_revision: 2 }));
+});
+
+it("replaces the stored key from its row", async () => {
+  const saved = connection({ key_present: true });
+  const path = `${AI_CONNECTIONS}/${saved.id}`;
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("PUT", `${path}/credential`, connection({ key_present: true, key_hint: "sk-K••••3xXA", revision: 2 }));
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const row = await screen.findByRole("group", { name: "API key of this connection" });
+  expect(row).toHaveTextContent("Gemini key••••••••"); // no hint from the engine
+  expect(screen.queryByLabelText("API key")).toBeNull();
+  await user.click(within(row).getByRole("button", { name: "Replace key" }));
+  await user.type(screen.getByLabelText("API key"), "fake-test-only");
+  await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await screen.findByText("sk-K••••3xXA")).toBeVisible();
+  expect(screen.queryByLabelText("API key")).toBeNull();
+  expect(api.calls.find((c) => c.path === `${path}/credential`)?.body).toEqual({ api_key: "fake-test-only", expected_revision: 1 });
 });
 
 it("shows a safe provider hint after a failed probe", async () => {
@@ -54,7 +174,7 @@ it("shows a safe provider hint after a failed probe", async () => {
     .on("POST", `${AI_CONNECTIONS}/${saved.id}/probe`, { ...saved, probe_status: "failed", probe_detail: "Select OpenAI-compatible Chat Completions for this /v1 gateway." });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
-  await user.click(await screen.findByRole("button", { name: "Check connection" }));
+  await user.click(await screen.findByRole("button", { name: "Run connection check" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("OpenAI-compatible Chat Completions");
 });
 
@@ -67,9 +187,12 @@ it("uses the selected model and current revision when saving an existing connect
     .on("PUT", path, connection({ revision: 5, model: "discovered" }));
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
-  await user.click(await screen.findByRole("button", { name: "List models" }));
-  await user.selectOptions(await screen.findByLabelText("Discovered models"), "discovered");
-  expect(screen.getByLabelText("Model ID")).toHaveValue("discovered");
+  const card = within(await screen.findByRole("group", { name: saved.label }));
+  expect(card.getByLabelText("Model")).toHaveValue(saved.model); // the saved model, before any list is loaded
+  await user.click(screen.getByRole("button", { name: "Load the model list" }));
+  await screen.findByRole("option", { name: "Discovered (discovered)" });
+  await user.selectOptions(card.getByLabelText("Model"), "discovered");
+  expect(card.getByLabelText("Model")).toHaveValue("discovered");
   await user.click(screen.getByRole("button", { name: "Save connection" }));
   expect(api.calls.find((c) => c.method === "PUT" && c.path === path)?.body).toMatchObject({ expected_revision: 4, model: "discovered" });
   expect(await screen.findByRole("button", { name: "Save connection" })).toBeDisabled();

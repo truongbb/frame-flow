@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from sqlite3 import Connection, IntegrityError, Row
+from sqlite3 import Error as SqliteError
 from threading import RLock
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -101,6 +102,27 @@ def normalize_model(value: str, protocol: AIProtocol) -> str:
     return value
 
 
+KEY_MASK = "••••"
+
+
+def mask_key(api_key: str) -> str:
+    """Enough of a key to recognise it; short keys show nothing of themselves."""
+    return f"{api_key[:4]}{KEY_MASK}{api_key[-4:]}" if len(api_key) >= 20 else KEY_MASK
+
+
+def validate_api_key(api_key: str) -> None:
+    if not api_key or len(api_key) > 4096 or any(not 33 <= ord(char) <= 126 for char in api_key):
+        raise ValidationFailed("Invalid API key", field_errors={"api_key": ["Invalid API key"]})
+
+
+def require_key(base_url: str, key: str | None) -> None:
+    """Only a server on this machine may be called without a key."""
+    if not key and not is_loopback(urlsplit(base_url).hostname):
+        raise FrameFlowError(
+            ErrorCode.PROVIDER_AUTH_FAILED, "Set the connection API key", status_code=401
+        )
+
+
 def _row(conn: Connection, connection_id: str) -> Row:
     row: Row | None = conn.execute(
         "SELECT * FROM ai_connections WHERE id = ?", (connection_id,)
@@ -121,6 +143,7 @@ def _view(row: Row) -> AIConnectionView:
         timeout_s=row["timeout_s"],
         revision=row["revision"],
         key_present=row["credential_ref"] is not None,
+        key_hint=row["key_hint"] if row["credential_ref"] is not None else None,
         capabilities=json.loads(row["capabilities_json"]),
         probe_status=row["probe_status"],
         probe_detail=row["probe_detail"],
@@ -193,12 +216,12 @@ def update_connection(
             )
             old_ref = row["credential_ref"] if destination_changed else None
             if destination_changed:
-                values["credential_ref"] = None
+                values["credential_ref"] = values["key_hint"] = None
             conn.execute(
                 """UPDATE ai_connections
                    SET label=:label, provider=:provider, protocol=:protocol, base_url=:base_url,
                        model=:model, timeout_s=:timeout_s, credential_ref=:credential_ref,
-                       revision=revision+1, capabilities_json='{}', probe_status='untested',
+                       key_hint=:key_hint, revision=revision+1, capabilities_json='{}', probe_status='untested',
                        probe_detail=NULL,
                        updated_at=:updated_at WHERE id=:id""",
                 values | {"updated_at": format_utc(ctx.clock.now())},
@@ -211,10 +234,8 @@ def update_connection(
 def set_credential(
     ctx: AppContext, connection_id: str, api_key: str | None, expected_revision: int | None = None
 ) -> AIConnectionView:
-    if api_key is not None and (
-        not api_key or len(api_key) > 4096 or any(not 33 <= ord(char) <= 126 for char in api_key)
-    ):
-        raise ValidationFailed("Invalid API key", field_errors={"api_key": ["Invalid API key"]})
+    if api_key is not None:
+        validate_api_key(api_key)
     with _connection_lock:
         new_ref = None
         try:
@@ -235,9 +256,15 @@ def set_credential(
                         ) from None
                 conn.execute(
                     """UPDATE ai_connections
-                       SET credential_ref=?, revision=revision+1, capabilities_json='{}',
+                       SET credential_ref=?, key_hint=?, revision=revision+1,
+                           capabilities_json='{}',
                            probe_status='untested', probe_detail=NULL, updated_at=? WHERE id=?""",
-                    (new_ref, format_utc(ctx.clock.now()), connection_id),
+                    (
+                        new_ref,
+                        mask_key(api_key) if api_key is not None else None,
+                        format_utc(ctx.clock.now()),
+                        connection_id,
+                    ),
                 )
                 view = _view(_row(conn, connection_id))
         except BaseException:
@@ -280,11 +307,31 @@ def request_snapshot(
                 "Unlock the OS keychain or re-enter this API key",
                 status_code=401,
             ) from None
-        if not key and (ref or not is_loopback(urlsplit(connection.base_url).hostname)):
+        if ref and not key:
             raise FrameFlowError(
                 ErrorCode.PROVIDER_AUTH_FAILED, "Set the connection API key", status_code=401
             )
+        require_key(connection.base_url, key)
+        if ref and key and connection.key_hint is None:
+            connection = _remember_hint(ctx, connection, ref, key)
         return connection, key
+
+
+def _remember_hint(
+    ctx: AppContext, connection: AIConnectionView, ref: str, key: str
+) -> AIConnectionView:
+    """Fill in the hint of a key saved before hints existed (no revision bump: nothing changed)."""
+    hint = mask_key(key)
+    if not ctx.db.connection().in_transaction:
+        try:
+            with ctx.db.transaction() as tx:
+                tx.conn.execute(
+                    "UPDATE ai_connections SET key_hint=? WHERE id=? AND credential_ref=?",
+                    (hint, connection.id, ref),
+                )
+        except (FrameFlowError, SqliteError):
+            logger.warning("Could not save the hint of an AI credential")
+    return connection.model_copy(update={"key_hint": hint})
 
 
 def record_probe(

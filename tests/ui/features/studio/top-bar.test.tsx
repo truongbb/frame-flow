@@ -208,7 +208,7 @@ describe("primary action", () => {
   it("none: a video that still needs setup has no primary action", async () => {
     renderStudio({ api: studioApi() });
     const names = (await bar()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(names).toEqual(["Undo", "Redo", "Save", "More actions"]);
+    expect(names).toEqual(["Undo", "Redo", "Save", "More actions", "Export"]);
   });
   it("a note-only AI edit shows Unsaved, enables Save, keeps Start, and Save writes the note", async () => {
     const aiDetail = { setup_status: "ready_to_start", workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } as const;
@@ -311,12 +311,12 @@ describe("more menu", () => {
     expect(menu.getByRole("menuitem", { name: "Apply preset…" })).toHaveAttribute("aria-disabled", "true");
     expect(menu.getByRole("menuitem", { name: "Open output folder" })).not.toHaveAttribute("aria-disabled");
   });
-  it("hides and shows the timeline", async () => {
+  it("hides and shows the subtitle list", async () => {
     const { user } = renderStudio({ api: studioApi() });
     expect(await screen.findByRole("grid", { name: "Subtitles" })).toBeInTheDocument();
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Hide timeline" }));
+    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Hide subtitle list" }));
     expect(screen.queryByRole("grid", { name: "Subtitles" })).toBeNull();
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Show timeline" }));
+    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Show subtitle list" }));
     expect(screen.getByRole("grid", { name: "Subtitles" })).toBeInTheDocument();
   });
 });

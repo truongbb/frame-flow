@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
@@ -19,16 +19,16 @@ import { useLocale, useT } from "@/i18n";
 import { formatUtc } from "@/i18n/format";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { useSyncOptional } from "@/features/jobs/sync-context";
-import { BATCH_STATUSES, batchStatusLabel, batchStatusTone } from "@/features/jobs/status-tones";
+import { PHASES, phaseLabel, phaseTone } from "@/features/jobs/status-tones";
 import { usePageSize } from "@/lib/use-page-size";
 import { listBatches } from "./api";
 import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
 import { forgetRecentProject } from "@/features/projects/recent";
 
-const TH = "px-3 py-2 text-left font-medium text-muted";
-const TH_NUM = "px-3 py-2 text-right font-medium text-muted";
-const TD = "px-3 py-2 align-middle";
-const TD_NUM = "px-3 py-2 text-right align-middle tabular-nums";
+const TH = "px-4 py-2 text-left font-medium text-muted";
+const TH_NUM = "px-4 py-2 text-right font-medium text-muted";
+const TD = "px-4 py-2 align-middle";
+const TD_NUM = "px-4 py-2 text-right align-middle tabular-nums";
 
 export function LibraryPage() {
   const t = useT();
@@ -44,12 +44,12 @@ export function LibraryPage() {
   const engine = useSyncOptional();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("");
+  const [phase, setPhase] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("batches", 20);
   const res = useResource(
-    () => listBatches(api, project.id, { offset: (page - 1) * pageSize, limit: pageSize, search: query, status: status || null }),
-    [api, project.id, generation, page, pageSize, query, status],
+    () => listBatches(api, project.id, { offset: (page - 1) * pageSize, limit: pageSize, search: query, phase: phase || null }),
+    [api, project.id, generation, page, pageSize, query, phase],
   );
   useEffect(() => {
     // Only a changed search resets the page; otherwise this timer would undo a page change made right after mount.
@@ -69,24 +69,28 @@ export function LibraryPage() {
   }, [engine, project.id, reload]);
   const total = res.data?.total ?? 0;
   const items = res.data?.items ?? [];
-  const filtered = query !== "" || status !== "";
+  const filtered = query !== "" || phase !== "";
   const untitled = t("library.table.untitled");
+  /** The name link is the keyboard way in; a click anywhere else on the row does the same. */
+  function openRow(e: MouseEvent<HTMLTableRowElement>, batchId: string) {
+    const target = e.target as HTMLElement;
+    // The confirm dialog is portalled out of the row, but its clicks still bubble here through React.
+    if (!e.currentTarget.contains(target) || target.closest("a, button")) return;
+    navigate(paths.batch(project.id, batchId));
+  }
   return <div className="flex flex-col gap-6">
-    <div className="flex flex-col gap-1">
       <PageHeader
         back={{ to: "/", label: t("library.header.back") }}
         title={project.name}
+        detail={<p className="truncate" title={project.root_path}>{project.root_path}</p>}
         actions={<>
+          <Button asChild><Link to={paths.newBatch(project.id)}><Icons.add aria-hidden="true" />{t("library.header.newBatch")}</Link></Button>
           <Button variant="outline" onClick={() => void native.revealInFolder(project.id, "").catch(() => undefined)}>
             <Icons.folder aria-hidden="true" />{t("library.header.folder")}
           </Button>
           <DeleteWorkspaceButton kind="project" id={project.id} projectId={project.id} name={project.name} onDeleted={() => { forgetRecentProject(project.id); navigate(paths.projects); }} />
-          <Button asChild size="lg"><Link to={paths.newBatch(project.id)}><Icons.add aria-hidden="true" />{t("library.header.newBatch")}</Link></Button>
         </>}
       />
-      {/* PageHeader's description neither truncates nor takes a title, so the folder path sits under it, aligned with the title. */}
-      <p className="truncate pl-11 text-base text-muted" title={project.root_path}>{project.root_path}</p>
-    </div>
     <section className="flex flex-col gap-4" aria-label={t("library.table.title")}>
       <form className="flex flex-wrap items-end gap-3" role="search" aria-label={t("library.filters.find")} onSubmit={(e) => { e.preventDefault(); setQuery(search); setPage(1); }}>
         <div className="min-w-48 flex-1">
@@ -99,18 +103,28 @@ export function LibraryPage() {
         </div>
         <div className="w-48">
           <Field label={t("library.filters.status")} htmlFor={statusId}>
-            <NativeSelect id={statusId} aria-label={t("library.filters.byStatus")} value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <NativeSelect id={statusId} aria-label={t("library.filters.byStatus")} value={phase} onChange={(e) => { setPhase(e.target.value); setPage(1); }}>
               <option value="">{t("library.filters.all")}</option>
-              {BATCH_STATUSES.map((s) => <option key={s} value={s}>{batchStatusLabel(s)}</option>)}
+              {PHASES.map((p) => <option key={p} value={p}>{phaseLabel(p)}</option>)}
             </NativeSelect>
           </Field>
         </div>
         <Button type="button" variant="outline" disabled={!filtered && search === ""}
-          onClick={() => { setSearch(""); setQuery(""); setStatus(""); setPage(1); }}>{t("library.filters.clear")}</Button>
+          onClick={() => { setSearch(""); setQuery(""); setPhase(""); setPage(1); }}>{t("library.filters.clear")}</Button>
       </form>
       <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
       <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-        <table className="w-full border-collapse text-sm">
+        <table className="w-full min-w-2xl table-fixed border-collapse text-sm">
+          {/* The name takes what the fixed columns leave. */}
+          <colgroup>
+            <col />
+            <col className="w-44" />
+            <col className="w-20" />
+            <col className="w-24" />
+            <col className="w-24" />
+            <col className="w-44" />
+            <col className="w-24" />
+          </colgroup>
           <thead className="border-b border-border bg-surface-2">
             <tr>
               <th scope="col" className={TH}>{t("library.table.batch")}</th>
@@ -123,16 +137,16 @@ export function LibraryPage() {
             </tr>
           </thead>
           <tbody>
-            {items.map((b) => <tr key={b.id} className="border-b border-border last:border-b-0 hover:bg-surface-2">
+            {items.map((b) => <tr key={b.id} className="cursor-pointer border-b border-border last:border-b-0 hover:bg-surface-2" onClick={(e) => openRow(e, b.id)}>
               <td className={TD}>
                 <div className="flex min-w-0 flex-col gap-0.5">
-                  <Link className="font-medium text-text-strong hover:text-accent-strong hover:underline" to={paths.batch(project.id, b.id)}>{b.name || untitled}</Link>
+                  <Link className="truncate font-medium text-text-strong hover:text-accent-strong hover:underline" to={paths.batch(project.id, b.id)}>{b.name || untitled}</Link>
                   {b.applied_preset?.name && <small className="text-xs text-muted">{t("library.table.preset", { name: b.applied_preset.name })}</small>}
                 </div>
               </td>
-              <td className={TD}><StatusBadge tone={batchStatusTone(b.status)}>{batchStatusLabel(b.status)}</StatusBadge></td>
+              <td className={TD}><StatusBadge tone={phaseTone(b.phase)}>{phaseLabel(b.phase)}</StatusBadge></td>
               <td className={TD_NUM}>{number.format(b.input_count)}</td>
-              <td className={TD_NUM}>{number.format(b.completed_count)}</td>
+              <td className={TD_NUM}>{number.format(b.rendered_count)}</td>
               <td className={TD_NUM}>{number.format(b.failed_count)}</td>
               <td className={`${TD} whitespace-nowrap text-muted`}>{formatUtc(b.created_at, locale)}</td>
               <td className={`${TD} text-right`}><DeleteWorkspaceButton kind="batch" id={b.id} projectId={project.id} name={b.name || untitled} iconOnly onDeleted={() => { setPage(1); void res.reload(); }} /></td>

@@ -13,7 +13,10 @@ import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/app/IconButton";
 import { Icons } from "@/components/app/icons";
 import { hasMessage, useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 export const ROW_HEIGHT = 112;
+/** Beside the video the list is narrow: the labels take a line of their own under the times. */
+const NARROW_ROW_HEIGHT = 132;
 export function virtualRange(
   scrollTop: number,
   viewportHeight: number,
@@ -53,32 +56,45 @@ export interface SubtitleTimelineProps {
   currentMs: number;
   follow: boolean;
   onSeek(ms: number): void;
+  /** Beside the video (wide windows) the list takes the height it is given instead of its own. */
+  fill?: boolean;
 }
 export function SubtitleTimeline({
   store,
   currentMs,
   follow,
   onSeek,
+  fill = false,
 }: SubtitleTimelineProps): JSX.Element {
   const t = useT();
   const [state, setState] = useState(store.getState());
   const [scrollTop, setScrollTop] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
+  const rowHeight = fill ? NARROW_ROW_HEIGHT : ROW_HEIGHT;
+  const [viewportHeight, setViewportHeight] = useState(280);
+  const hasRows = !!state.history?.present.segments.length;
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !globalThis.ResizeObserver) return;
+    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.height > 0) setViewportHeight(entry.contentRect.height); });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasRows]);
   useEffect(() => store.subscribe(setState), [store]);
   const segments = state.history?.present.segments ?? [];
   const selected = state.selection.segmentId ?? segments[0]?.id ?? null;
   const active = segments.findIndex(
     (s) => currentMs >= s.start_ms && currentMs < s.end_ms,
   );
-  const range = virtualRange(scrollTop, 280, ROW_HEIGHT, segments.length);
+  const range = virtualRange(scrollTop, viewportHeight, rowHeight, segments.length);
   useEffect(() => {
     if (!follow || active < 0 || !viewport.current) return;
-    const top = active * ROW_HEIGHT,
-      bottom = top + ROW_HEIGHT;
+    const top = active * rowHeight,
+      bottom = top + rowHeight;
     if (top < scrollTop) viewport.current.scrollTop = top;
     else if (bottom > scrollTop + viewport.current.clientHeight)
       viewport.current.scrollTop = bottom - viewport.current.clientHeight;
-  }, [follow, active, scrollTop]);
+  }, [follow, active, scrollTop, rowHeight]);
   const select = (id: string) => {
     store.getState().select({ segmentId: id });
     const s = segments.find((x) => x.id === id);
@@ -86,8 +102,8 @@ export function SubtitleTimeline({
     const index = segments.findIndex((s) => s.id === id);
     const view = viewport.current;
     if (view && index >= 0) {
-      const top = index * ROW_HEIGHT;
-      if (top < view.scrollTop || top + ROW_HEIGHT > view.scrollTop + (view.clientHeight || 224)) {
+      const top = index * rowHeight;
+      if (top < view.scrollTop || top + rowHeight > view.scrollTop + (view.clientHeight || 224)) {
         view.scrollTop = top;
         setScrollTop(top);
       }
@@ -132,9 +148,9 @@ export function SubtitleTimeline({
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       onKeyDown={key}
-      className="h-56 min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset"
+      className={cn("h-56 min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset", fill && "xl:h-auto xl:flex-1")}
     >
-      <div className="relative" style={{ height: segments.length * ROW_HEIGHT }}>
+      <div className="relative" style={{ height: segments.length * rowHeight }}>
         {ids.map((id, i) => {
           const s = segments[range.start + i];
           const next = segments[range.start + i + 1];
@@ -153,12 +169,12 @@ export function SubtitleTimeline({
               aria-selected={id === selected}
               onClick={() => select(id)}
               className="absolute inset-x-0 flex cursor-pointer flex-col gap-1 border-b border-border px-3 py-2 hover:bg-surface-2 aria-selected:bg-accent-tint"
-              style={{ top: (range.start + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
+              style={{ top: (range.start + i) * rowHeight, height: rowHeight }}
             >
               <div role="gridcell" className="line-clamp-2 min-w-0 text-base text-text-body">
                 {s.translated_text || <em className="text-muted">{s.source_text}</em>}
               </div>
-              <div className="flex min-w-0 items-center gap-3">
+              <div className={cn("flex min-w-0", fill ? "flex-col gap-1" : "items-center gap-3")}>
               <div role="gridcell" className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                 {(["start_ms", "end_ms"] as const).map((field) => <input
                   key={`${id}:${field}:${s[field]}`} aria-label={t(field === "start_ms" ? "studio.timeline.start" : "studio.timeline.end", { n: row })}
@@ -177,12 +193,12 @@ export function SubtitleTimeline({
                 <IconButton icon={Icons.delete} size="sm" label={t("studio.timeline.delete", { n: row })} tooltip={t("studio.timeline.deleteHint")}
                   className="text-danger hover:bg-danger-bg hover:text-danger" disabled={state.saving}
                   onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }} />
-                {duplicate && <Button type="button" variant="outline" size="sm" disabled={state.saving} title={t("studio.timeline.mergeRepeatHint")}
-                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>{t("studio.timeline.mergeRepeat")}</Button>}
               </div>
-              <div role="gridcell" className="flex min-w-0 flex-wrap gap-1.5">{markers.map((m) => (
-                <Badge variant="neutral" key={m}>{marker(m)}</Badge>
-              ))}</div>
+              <div role="gridcell" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {markers.map((m) => <Badge variant="neutral" key={m}>{marker(m)}</Badge>)}
+                {duplicate && <Button type="button" variant="outline" size="sm" disabled={state.saving} title={t("studio.timeline.mergeRepeatHint")}
+                  onClick={(e) => { e.stopPropagation(); let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>{t("studio.timeline.mergeRepeat")}</Button>}
+              </div>
               </div>
             </div>
           );

@@ -73,6 +73,9 @@
   --color-info: #2f6db0;
   --color-info-bg: #eaf2fb;
   --color-info-border: #cfe0f3;
+  --color-brand-rednote: #ff2442;
+  --color-brand-bilibili: #00a1d6;
+  --color-brand-douyin: #161823;
   --color-media: #17151f;
   --color-scrollbar: #cdc6d8;
   --color-selection: #ded6ec;
@@ -88,6 +91,11 @@
 /* The element is a size container, so its children can use `cqh`. */
 @utility container-size {
   container-type: size;
+}
+
+/* Video cards: as many columns as fit, so a card never grows with the window. */
+@utility grid-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
 }
 
 @utility scrollbar-stable {

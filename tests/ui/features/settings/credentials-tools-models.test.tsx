@@ -270,3 +270,42 @@ it("shows a model status the UI does not know as received instead of failing to 
   renderApp({ route: ROUTE, api: settingsApi().on("GET", "/models", { models: [model] }) });
   expect(within(await group("Model odd")).getByText("downloading")).toBeVisible();
 });
+
+describe("uninstalling a model", () => {
+  const installed = () => fx.model({ model_id: "asr-large", area: "asr", status: "installed" });
+
+  it("names the size and what stops working before it deletes anything", async () => {
+    const api = settingsApi().on("GET", "/models", { models: [installed()] })
+      .on("DELETE", "/models/asr-large", { ...installed(), status: "not_installed", installed_at: null });
+    const { user } = renderApp({ route: ROUTE, api });
+    const row = await group("Model asr-large");
+    await user.click(within(row).getByRole("button", { name: "Uninstall" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Uninstall asr-large and free 1.5 MB? Extracting subtitles from speech with this model stops working until you install it again.");
+    expect(api.calls.some((c) => c.method === "DELETE")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Uninstall" }));
+    expect(await within(row).findByText("Not installed")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Install" })).toBeEnabled();
+  });
+
+  it("says plainly that a model in use was not uninstalled", async () => {
+    const api = settingsApi().on("GET", "/models", { models: [installed()] })
+      .fail("DELETE", "/models/asr-large", { status: 409, code: "MODEL_IN_USE" as never, message: "The model is in use" });
+    const { user } = renderApp({ route: ROUTE, api });
+    const row = await group("Model asr-large");
+    await user.click(within(row).getByRole("button", { name: "Uninstall" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Uninstall" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/asr-large was not uninstalled because it is being installed, or a job or AI run still needs it/);
+    expect(within(row).getByText("Installed")).toBeVisible();
+  });
+});
+
+it("opens the models tab for ?section=models and the providers tab for the retired ?section=pending", async () => {
+  const first = renderApp({ route: ROUTE, api: settingsApi() });
+  expect(await screen.findByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("button", { name: "Providers & models" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: /Unknown outcomes/ })).toBeNull();
+  first.unmount();
+  renderApp({ route: "/settings?section=pending", api: settingsApi() });
+  expect(await screen.findByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+});

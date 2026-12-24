@@ -7,7 +7,7 @@ import { useSyncStore } from "@/features/jobs/sync-store";
 import { useConnectionStore } from "@/lib/connection-store";
 import { fixtureEditorState, fixturePlayablePreview } from "../editor/fixtures";
 import { createFakeNative } from "../../support/fake-native";
-import { renderStudio, studioApi } from "./support";
+import { openExport, renderStudio, studioApi } from "./support";
 
 const player = vi.hoisted(() => ({ seek: vi.fn(), play: vi.fn(), pause: vi.fn(), toggle: vi.fn(), currentMs: () => 0 }));
 vi.mock("@/features/editor/preview/VideoCanvas", () => ({
@@ -33,7 +33,7 @@ async function openStudio(native = createFakeNative()) {
   });
   await screen.findByTestId("stage-video");
   const open = async () => {
-    await user.click(await screen.findByRole("button", { name: "Review video" }));
+    await user.click((await openExport(user)).getByRole("menuitem", { name: "Review video" }));
     return screen.findByRole("dialog", { name: "Rendered preview" });
   };
   return { user, open };

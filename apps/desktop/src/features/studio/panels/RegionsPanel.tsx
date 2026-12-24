@@ -30,7 +30,23 @@ export function RegionsPanel() {
   const detail = useStudio((s) => s.detail);
   if (!detail) return null;
   if (detail.effective_workflow_mode === "ai_auto" && AI_PICKS.has(detail.setup_status)) return <AIChosenRegions detail={detail} />;
-  return <RegionsForm />;
+  return <>
+    {detail.effective_workflow_mode !== "ai_auto" && AI_PICKS.has(detail.setup_status) && <LetAIPick />}
+    <RegionsForm />
+  </>;
+}
+
+/** The way back from drawing the boxes yourself (AIChosenRegions' own button leads here). */
+function LetAIPick() {
+  const t = useT();
+  const { studio } = useStudioContext();
+  const busy = useStudio((s) => s.saving || s.busy || s.video.busy !== null);
+  return <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-accent-border bg-accent-tint px-3 py-2">
+    <p className="text-sm text-text-body">{t("studio.regions.letAIHelp")}</p>
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void studio.getState().changeMode("ai_auto")}>
+      <Icons.ai aria-hidden="true" />{t("studio.regions.letAI")}
+    </Button>
+  </div>;
 }
 
 function AIChosenRegions({ detail }: { detail: SourceDetail }) {

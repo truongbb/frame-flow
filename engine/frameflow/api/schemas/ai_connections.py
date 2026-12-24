@@ -41,6 +41,16 @@ class AIConnectionCredential(BaseModel):
     expected_revision: Revision | None = None
 
 
+class AIModelsDraft(BaseModel):
+    """An unsaved connection whose models are listed; its key is used once and never stored."""
+
+    model_config = ConfigDict(extra="forbid")
+    protocol: AIProtocol
+    base_url: BaseURL
+    api_key: SecretStr | None = None
+    timeout_s: TimeoutSeconds = 60
+
+
 class AIConnectionView(BaseModel):
     id: str
     label: str
@@ -51,6 +61,7 @@ class AIConnectionView(BaseModel):
     timeout_s: float
     revision: int
     key_present: bool
+    key_hint: str | None = None  # masked; null when no key is saved or it is not known yet
     capabilities: dict[str, bool | None]
     probe_status: ProbeStatus
     probe_detail: str | None = None

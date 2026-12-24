@@ -68,6 +68,15 @@ describe("IconButton", () => {
     expect(screen.getByRole("button")).not.toHaveAccessibleName("More");
   });
 });
+it("IconButton has a destructive look for deletes", () => {
+  renderWithLocale(<IconButton icon={Icons.delete} label="Remove" variant="destructive" />);
+  expect(screen.getByRole("button", { name: "Remove" })).toHaveAttribute("data-variant", "destructive");
+});
+it("Field shows an extra beside the label without adding it to the control's name", () => {
+  renderWithLocale(<Field label="Engine" htmlFor="e" labelExtra={<span>{"Ready"}</span>}><input id="e" /></Field>);
+  expect(screen.getByLabelText("Engine")).toHaveAccessibleName("Engine");
+  expect(screen.getByText("Engine").parentElement).toContainElement(screen.getByText("Ready"));
+});
 it("Field puts the label above the control and lists every error", () => {
   renderWithLocale(<Field label="Name" htmlFor="n" error={["Required", "Too short"]}><input id="n" /></Field>);
   expect(screen.getByLabelText("Name")).toBeInTheDocument();

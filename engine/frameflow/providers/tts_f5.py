@@ -21,6 +21,7 @@ from frameflow.media.local_resources import LocalResourcePolicy, local_resources
 from frameflow.media.models.catalog import F5_MODEL_ID
 from frameflow.media.tts_local.engine import F5Engine, LocalTtsEngine
 from frameflow.media.tts_local.identity import (
+    DEFAULT_SPEED,
     F5_ADAPTER,
     MAX_CHUNK_CHARS,
     effective_speed,
@@ -50,6 +51,7 @@ F5_CAPABILITIES = AdapterCapabilities(
     billing_unit="none",
     supports_idempotency_key=False,
     option_keys=["speed"],
+    option_defaults={"speed": str(DEFAULT_SPEED)},
     default_model=F5_MODEL_ID,
     voices=[VoiceOption(voice_id=REFERENCE_VOICE_ID, label="Reference voice", gender=None)],
     max_segments_per_request=None,

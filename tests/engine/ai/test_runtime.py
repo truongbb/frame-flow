@@ -3,8 +3,13 @@ import json
 import httpx
 import pytest
 from frameflow.ai.connections import create_connection, set_credential
-from frameflow.ai.runtime import generate_turn, list_models, probe_connection
-from frameflow.api.schemas.ai_connections import AIConnectionCreate
+from frameflow.ai.runtime import (
+    generate_turn,
+    list_draft_models,
+    list_models,
+    probe_connection,
+)
+from frameflow.api.schemas.ai_connections import AIConnectionCreate, AIModelsDraft
 from frameflow.errors import ErrorCode, FrameFlowError
 
 KEY = "test-credential-123456789"
@@ -364,3 +369,33 @@ def test_probe_failure_exposes_safe_provider_detail(app_context):
     assert probed.probe_detail is not None
     assert "OpenAI-compatible" in probed.probe_detail
     assert KEY not in probed.probe_detail
+
+
+def test_list_draft_models_uses_only_the_draft_key(caplog):
+    seen = []
+
+    def handler(request):
+        seen.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}]})
+
+    draft = AIModelsDraft(
+        protocol="openai_chat_completions", base_url="https://API.example/", api_key=KEY
+    )
+    with caplog.at_level("DEBUG"):
+        models = list_draft_models(draft, transport=httpx.MockTransport(handler))
+    assert [m.id for m in models] == ["a", "b"]
+    assert seen == [("https://api.example/v1/models", f"Bearer {KEY}")]
+    assert KEY not in caplog.text and KEY not in repr(draft)
+
+    local = AIModelsDraft(protocol="openai_chat_completions", base_url="http://127.0.0.1:9/v1")
+    assert list_draft_models(local, transport=httpx.MockTransport(handler))
+    assert seen[-1] == ("http://127.0.0.1:9/v1/models", None)
+
+
+def test_list_draft_models_reports_provider_errors():
+    draft = AIModelsDraft(
+        protocol="gemini_native", base_url="https://api.example", api_key=KEY
+    )
+    with pytest.raises(FrameFlowError) as error:
+        list_draft_models(draft, transport=httpx.MockTransport(lambda _: httpx.Response(401)))
+    assert error.value.code == ErrorCode.PROVIDER_AUTH_FAILED

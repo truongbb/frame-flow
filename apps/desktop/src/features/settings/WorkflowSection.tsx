@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Field } from "@/components/app/Field";
 import { Icons } from "@/components/app/icons";
 import { LoadingState } from "@/components/app/LoadingState";
@@ -44,11 +44,18 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
   const engine = engines.find((e) => e.engine === voiceEngine);
   const engineReady = engine?.status === "ready";
   const isAI = mode !== "manual";
+  // One video can use AI while the default is Manual; its link opens this form with `show=ai`.
+  const [params] = useSearchParams();
+  const showAI = isAI || params.get("show") === "ai";
   const body: WorkflowSettings = {
-    default_mode: mode, ai_connection_id: connectionId || null, max_turns: Number(turns), max_repairs: Number(repairs),
+    default_mode: mode,
+    // Hidden fields keep their saved values, so what was typed before they were hidden is neither saved nor in the way.
+    ...(showAI
+      ? { ai_connection_id: connectionId || null, max_turns: Number(turns), max_repairs: Number(repairs) }
+      : { ai_connection_id: savedConnectionId || null, max_turns: saved.max_turns, max_repairs: saved.max_repairs }),
     voice_engine: voiceEngine,
   };
-  const valid = inRange(turns, 1, 200) && inRange(repairs, 0, 10) && (!isAI || connectionId !== "");
+  const valid = !showAI || inRange(turns, 1, 200) && inRange(repairs, 0, 10) && (!isAI || connectionId !== "");
   const dirty = JSON.stringify(body) !== JSON.stringify({ ...saved, ai_connection_id: savedConnectionId || null });
 
   async function submit(e: FormEvent) {
@@ -65,7 +72,6 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
     }
   }
 
-
   return <form className="flex flex-col gap-5" onSubmit={submit}>
     <div className="flex flex-col gap-2">
       <span className="text-sm font-medium text-text-strong" id={`${id}-mode`}>{t("settings.workflow.defaultMode")}</span>
@@ -80,24 +86,22 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
         </label>)}
       </RadioGroup>
     </div>
-    <Field label={t("settings.workflow.voiceEngine")} htmlFor={`${id}-voice-engine`}>
-      <div className="flex items-center gap-3">
-        <div className="w-60">
-          <NativeSelect id={`${id}-voice-engine`} value={voiceEngine} disabled={busy}
-            aria-describedby={engine ? `${id}-voice-engine-status` : undefined} onChange={(e) => setVoiceEngine(e.target.value as VoiceEngine)}>
-            {VOICE_ENGINE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </NativeSelect>
-        </div>
-        {engine && <span id={`${id}-voice-engine-status`}>
-          <StatusBadge tone={engineReady ? "ok" : "warn"}>{t(engineReady ? "settings.workflow.engineReady" : "settings.workflow.engineMissing")}</StatusBadge>
-        </span>}
-        {engine && !engineReady && <Link className="text-base text-accent-strong underline-offset-4 hover:underline" to="/settings?section=models">{t("settings.workflow.openModels")}</Link>}
-      </div>
+    <Field label={t("settings.workflow.voiceEngine")} htmlFor={`${id}-voice-engine`}
+      labelExtra={engine && <span id={`${id}-voice-engine-status`}>
+        <StatusBadge tone={engineReady ? "ok" : "warn"}>{t(engineReady ? "settings.workflow.engineReady" : "settings.workflow.engineMissing")}</StatusBadge>
+      </span>}>
+      <NativeSelect id={`${id}-voice-engine`} value={voiceEngine} disabled={busy}
+        aria-describedby={engine ? `${id}-voice-engine-status` : undefined} onChange={(e) => setVoiceEngine(e.target.value as VoiceEngine)}>
+        {VOICE_ENGINE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </NativeSelect>
       {enginesFailed && <p className="text-sm text-muted">{t("settings.workflow.enginesFailed")}</p>}
-      {engine && !engineReady && engine.detail && <p className="text-sm text-muted">{engine.detail}</p>}
+      {engine && !engineReady && <p className="text-sm text-muted">
+        {engine.detail && <span>{engine.detail}</span>}{" "}
+        <Link className="text-accent-strong underline-offset-4 hover:underline" to="/settings?section=models">{t("settings.workflow.openModels")}</Link>
+      </p>}
     </Field>
     {/* One row of three fields; each help line sits under its own control, so it never shifts its neighbours. */}
-    <div className="grid grid-cols-3 items-start gap-4">
+    {showAI && <div className="grid grid-cols-3 items-start gap-4">
       <Field label={t("settings.workflow.connection")} htmlFor={`${id}-connection`} help={isAI && !connectionId ? t("settings.workflow.connectionRequired") : undefined}>
         <NativeSelect id={`${id}-connection`} value={connectionId} required={isAI} disabled={busy}
           aria-describedby={isAI && !connectionId ? `${id}-connection-help` : undefined} onChange={(e) => setConnectionId(e.target.value)}>
@@ -105,13 +109,13 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
           {connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
         </NativeSelect>
       </Field>
-      <Field label={t("settings.workflow.maxTurns")} htmlFor={`${id}-turns`}>
-        <Input id={`${id}-turns`} type="number" min={1} max={200} step={1} value={turns} disabled={busy} onChange={(e) => setTurns(e.target.value)} />
+      <Field label={t("settings.workflow.maxTurns")} htmlFor={`${id}-turns`} help={t("settings.workflow.maxTurnsHelp")}>
+        <Input id={`${id}-turns`} type="number" min={1} max={200} step={1} value={turns} disabled={busy} aria-describedby={`${id}-turns-help`} onChange={(e) => setTurns(e.target.value)} />
       </Field>
-      <Field label={t("settings.workflow.maxRepairs")} htmlFor={`${id}-repairs`}>
-        <Input id={`${id}-repairs`} type="number" min={0} max={10} step={1} value={repairs} disabled={busy} onChange={(e) => setRepairs(e.target.value)} />
+      <Field label={t("settings.workflow.maxRepairs")} htmlFor={`${id}-repairs`} help={t("settings.workflow.maxRepairsHelp")}>
+        <Input id={`${id}-repairs`} type="number" min={0} max={10} step={1} value={repairs} disabled={busy} aria-describedby={`${id}-repairs-help`} onChange={(e) => setRepairs(e.target.value)} />
       </Field>
-    </div>
+    </div>}
     <div className="flex items-center gap-3">
       <Button type="submit" size="sm" disabled={busy || !valid || !dirty}>{t("settings.workflow.save")}</Button>
       {busy && <span role="status" className="text-sm text-muted">{t("common.screens.saving")}</span>}

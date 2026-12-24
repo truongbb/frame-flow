@@ -27,6 +27,7 @@ from frameflow.media.models.handler import (
 )
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.sources.services import get_source_services
+from frameflow.services.model_removal import remove_model
 from frameflow.tools.update import (
     active_update_job_id,
     rollback_candidate,
@@ -151,6 +152,12 @@ def install(model_id: str, registry: RegistryDep, response: Response, ctx: Conte
     with registry.db.transaction() as tx:
         job = enqueue_model_install(tx, model_id, registry=registry)
     return ModelInstallResponse(model_id=model_id, status="installing", job_id=job.id)
+
+
+@router.delete("/models/{model_id}", response_model=ModelState, responses=ERROR_RESPONSES)
+def remove(model_id: str, registry: RegistryDep) -> ModelState:
+    """Remove an installed model and its files; 409 MODEL_IN_USE while something may need it."""
+    return remove_model(registry, model_id)
 
 
 def _runtime_state(registry: ModelRegistry, state: ModelState, ctx: ContextDep) -> ModelState:

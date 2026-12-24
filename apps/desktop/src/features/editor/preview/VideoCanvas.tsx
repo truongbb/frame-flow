@@ -6,10 +6,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useNative } from "@/app/providers";
 import { useT } from "@/i18n";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
 import type { EditorDraft } from "../model";
@@ -18,6 +20,7 @@ import { computeStageLayout, type StageMode } from "./geometry";
 import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
 import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
 import { useMediaUrl } from "./useMediaUrl";
+import { PlayerBar } from "./PlayerBar";
 import { AvSync, previewVolume } from "./sync";
 
 export interface VideoCanvasHandle {
@@ -42,6 +45,8 @@ export interface VideoCanvasProps {
   onWatermarkChange(w: components["schemas"]["Watermark"], key: string): void;
   onTime(ms: number): void;
   createRenderer?: CreateSubtitleRenderer;
+  /** Extra controls at the end of the player bar. */
+  barExtra?: ReactNode;
 }
 export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
   function VideoCanvas(props, ref) {
@@ -82,6 +87,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       return () => observer.disconnect();
     }, [fillAvailableHeight]);
     const [positionMs, setPositionMs] = useState(0);
+    const [muted, setMuted] = useState(false);
     const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
     const bindVideo = useCallback((el: HTMLVideoElement | null) => {
       video.current = el;
@@ -187,7 +193,8 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         ? 1
         : draft.render_spec.transform.speed;
       videoEl.preservesPitch = true;
-      videoEl.muted = stemMode;
+      videoEl.muted = stemMode || muted;
+      for (const track of [voice.current, background.current, vocals.current]) if (track) track.muted = muted;
       // A rendered file already contains the mixed voice/music levels. Applying
       // the source gain again would mute its voice when original audio is off.
       videoEl.volume = renderedArtifactId ? 1 : previewVolume(draft.render_spec.audio.original_volume);
@@ -209,6 +216,11 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       draft.render_spec.transform.speed,
       draft.render_spec.audio,
       stemMode,
+      muted,
+      // A track mounts once its address is known, and then needs its level too.
+      voiceMedia.url,
+      bgMedia.url,
+      vocalsMedia.url,
     ]);
     const retried = useRef<string | null>(null);
     const remembered = useRef(0);
@@ -270,7 +282,14 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       onMaskChange: props.onMaskChange,
       onWatermarkChange: props.onWatermarkChange,
     };
+    const seek = (ms: number) => {
+      setPositionMs(ms);
+      onTime(ms);
+      if (video.current) video.current.currentTime = ms / 1000;
+    };
     return (
+      <div className={cn("flex min-w-0 flex-col", fillAvailableHeight && "h-full min-h-0")}>
+      <div className={cn("min-w-0", fillAvailableHeight && "min-h-0 flex-1 overflow-hidden")}>
       <div
         ref={container}
         className="relative w-full bg-media"
@@ -280,7 +299,6 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         <video
           ref={bindVideo}
           src={media.url ?? undefined}
-          controls
           playsInline
           aria-label={t("studio.stage.videoPreview")}
           onError={() => void onError()}
@@ -351,16 +369,20 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
                 src={vocalsMedia.url}
               />
             )}
-            {!manifest.voice_track.artifact_id && (
-              <Badge variant="neutral" className="absolute bottom-1">
-                {t("studio.stage.voiceUnavailable")}
-              </Badge>
-            )}
-            {manifest.voice_track.state === "stale" && (
-              <Badge variant="warn">{t("studio.stage.voiceStale")}</Badge>
-            )}
           </>
         )}
+      </div>
+      </div>
+      <PlayerBar video={videoEl} positionMs={positionMs} durationMs={draft.base.duration_ms ?? null} muted={muted}
+        onSeek={seek} onMute={setMuted} fullscreen={!!renderedArtifactId}>
+        {!renderedArtifactId && !manifest.voice_track.artifact_id && (
+          <Badge variant="neutral" title={t("studio.stage.voiceUnavailableHint")}>{t("studio.stage.voiceUnavailable")}</Badge>
+        )}
+        {!renderedArtifactId && manifest.voice_track.state === "stale" && (
+          <Badge variant="warn">{t("studio.stage.voiceStale")}</Badge>
+        )}
+        {props.barExtra}
+      </PlayerBar>
       </div>
     );
   },

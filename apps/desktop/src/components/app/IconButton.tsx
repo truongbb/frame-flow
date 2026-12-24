@@ -9,7 +9,7 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
   icon: LucideIcon;
   /** A message key, or text that is already translated. */
   label: MessageKey | string;
-  variant?: "ghost" | "outline" | "default";
+  variant?: "ghost" | "outline" | "default" | "destructive";
   size?: "sm" | "md";
   pressed?: boolean;
   /** Keyboard shortcut in ARIA notation (e.g. "Mod+S"); shown in the tooltip and set as aria-keyshortcuts. */

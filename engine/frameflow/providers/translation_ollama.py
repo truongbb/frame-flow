@@ -54,6 +54,7 @@ OLLAMA_CAPABILITIES = AdapterCapabilities(
     billing_unit="none",
     supports_idempotency_key=False,
     option_keys=["base_url"],
+    option_defaults={"base_url": DEFAULT_BASE_URL},
     default_model=DEFAULT_MODEL,
     voices=[],
     max_segments_per_request=30,

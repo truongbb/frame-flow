@@ -14,14 +14,16 @@ import type { VideoCanvasHandle } from "@/features/editor/preview/VideoCanvas";
 import { createStudioStore, type StudioState } from "@/features/studio/studio-store";
 import { StudioProvider } from "@/features/studio/StudioContext";
 import { Stage } from "@/features/studio/Stage";
-import { StageActions } from "@/features/studio/StageActions";
+import { StageStatus } from "@/features/studio/StageStatus";
+import { ExportMenu } from "@/features/studio/ExportMenu";
+import { readTimelineSide } from "@/features/studio/timeline-side";
 import { SAMPLE_LINE } from "@/features/sources/video-setup-model";
 import type { MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
 import { stubRect } from "../../setup";
 import { fixtureEditorState } from "../editor/fixtures";
-import { renderStudio, studioApi } from "./support";
+import { openExport, renderStudio, studioApi } from "./support";
 
 const resetStores = () => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); };
 beforeEach(resetStores);
@@ -32,7 +34,7 @@ function drag(el: Element, from: [number, number], to: [number, number]) {
   fireEvent.pointerUp(el, { clientX: to[0], clientY: to[1], pointerId: 1 });
 }
 
-/** The stage and its actions over loaded stores, so a test can set `ui.draw` the way the Regions panel's draw buttons do. */
+/** The stage, its status strip and the Export menu over loaded stores, so a test can set `ui.draw` the way the Regions panel's draw buttons do. */
 async function renderStage(api: MockApi) {
   const editor = createEditorStore({ persistence: createEditorPersistence(api, "p1", "s1"), sourceId: "s1" });
   const studio = createStudioStore({ api, projectId: "p1", sourceId: "s1", editor });
@@ -41,7 +43,7 @@ async function renderStage(api: MockApi) {
   const player = { current: null as VideoCanvasHandle | null };
   const value = { api, projectId: "p1", sourceId: "s1", studio, editor, player, panel: "regions" as const, setPanel: () => undefined };
   const view = render(<BridgeProvider native={createFakeNative()}><MemoryRouter><StudioProvider value={value}>
-    <Stage /><StageActions />
+    <ExportMenu /><Stage /><StageStatus />
   </StudioProvider></MemoryRouter></BridgeProvider>);
   return { ...view, studio, editor, user: userEvent.setup() };
 }
@@ -63,12 +65,12 @@ describe("studio stage", () => {
     renderStudio({ api: studioApi({ preview: "none" }) });
     expect(await screen.findByTestId("region-surface")).toBeInTheDocument();
     expect(screen.queryByLabelText("Video preview")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Show original frame" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show original" })).toBeNull();
   });
   it("uses the video canvas once the preview plays, with the source ↔ edited toggle", async () => {
     const { user } = renderStudio({ api: studioApi({ preview: "playable" }) });
-    await user.click(await screen.findByRole("button", { name: "Show original frame" }));
-    expect(screen.getByRole("button", { name: "Show edited frame" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Show original" }));
+    expect(screen.getByRole("button", { name: "Show edited" })).toBeInTheDocument();
   });
   it("keeps the same video element across panel changes", async () => {
     const { user } = renderStudio({ api: studioApi({ preview: "playable" }) });
@@ -153,25 +155,28 @@ describe("studio stage", () => {
     expect(screen.queryByText("No subtitles yet")).toBeNull();
   });
   it("disables Render preview and Export full video while the draft is dirty", async () => {
-    renderStudio({ api: studioApi({ preview: "playable" }), panel: "subtitles" });
-    const render = await screen.findByRole("button", { name: "Render preview" });
-    const exportFull = screen.getByRole("button", { name: "Export full video" });
-    expect(render).toBeEnabled(); expect(exportFull).toBeEnabled();
+    const { user } = renderStudio({ api: studioApi({ preview: "playable" }), panel: "subtitles" });
+    const clean = await openExport(user);
+    expect(clean.getByRole("menuitem", { name: "Render preview" })).not.toHaveAttribute("aria-disabled");
+    expect(clean.getByRole("menuitem", { name: "Export full video" })).not.toHaveAttribute("aria-disabled");
+    await user.keyboard("{Escape}");
     fireEvent.change(screen.getByLabelText("Translated text"), { target: { value: "Đổi" } });
-    expect(render).toBeDisabled(); expect(exportFull).toBeDisabled();
+    const dirty = await openExport(user);
+    expect(dirty.getByRole("menuitem", { name: "Render preview" })).toHaveAttribute("aria-disabled", "true");
+    expect(dirty.getByRole("menuitem", { name: "Export full video" })).toHaveAttribute("aria-disabled", "true");
+    expect(dirty.getAllByText("Save your changes first.")).toHaveLength(2);
   });
   it("disables the video actions while a render job is pending", async () => {
     const api = studioApi({ preview: "playable", detail: { jobs: [fx.job({ id: "j1", kind: "render", state: "running" })] } });
-    renderStudio({ api });
-    expect(await screen.findByRole("button", { name: "Render preview" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Export full video" })).toBeDisabled();
+    const { user } = renderStudio({ api });
+    const menu = await openExport(user);
+    expect(menu.getByRole("menuitem", { name: "Render preview" })).toHaveAttribute("aria-disabled", "true");
+    expect(menu.getByRole("menuitem", { name: "Export full video" })).toHaveAttribute("aria-disabled", "true");
   });
-  it("groups video controls with preview and exports the full video without a preview gate", async () => {
+  it("exports the full video from the Export menu without a preview gate", async () => {
     const api = studioApi({ preview: "none" }).on("POST", "/sources/s1/render", { job_id: "final", snapshot_id: "snap", job_revision: 1 });
     const { user } = renderStudio({ api });
-    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
-    expect(actions.getByRole("button", { name: "Render preview" })).toBeVisible();
-    await user.click(actions.getByRole("button", { name: "Export full video" }));
+    await user.click((await openExport(user)).getByRole("menuitem", { name: "Export full video" }));
     expect(await screen.findByText("Full video export queued.")).toBeVisible();
     expect(api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/render")?.body)
       .toEqual({ expected_editor_revision: 4, voice_artifact_ids: null });
@@ -189,13 +194,11 @@ describe("studio stage", () => {
   };
   it("tells the user the voice needs regenerating after an engine change", async () => {
     renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(true) }) });
-    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
-    expect(actions.getByText("Voice needs regenerating")).toBeVisible();
+    expect(await screen.findByText("Voice needs regenerating")).toBeVisible();
   });
   it("stays quiet while the voice engine is unchanged", async () => {
     renderStudio({ api: studioApi({ preview: "playable", editor: voiceTrack(false) }) });
-    const actions = within(await screen.findByRole("group", { name: "Video actions" }));
-    expect(actions.getByRole("button", { name: "Render preview" })).toBeInTheDocument();
+    await screen.findByLabelText("Video preview");
     expect(screen.queryByText("Voice needs regenerating")).toBeNull();
   });
   it.each(BLOCKERS)("stops box edits while %s: no drawing, no new selection", async (blocker) => {
@@ -222,13 +225,40 @@ describe("studio stage", () => {
     studio.getState().dispose();
   });
   it.each(BLOCKERS)("disables Render preview and Export full video while %s", async (blocker) => {
-    const { studio } = await renderStage(studioApi({ preview: "playable" }));
-    const renderButton = await screen.findByRole("button", { name: "Render preview" });
-    expect(renderButton).toBeEnabled();
+    const { studio, user } = await renderStage(studioApi({ preview: "playable" }));
+    const menu = await openExport(user);
+    expect(menu.getByRole("menuitem", { name: "Render preview" })).not.toHaveAttribute("aria-disabled");
     block(studio, blocker);
-    expect(renderButton).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Export full video" })).toBeDisabled();
+    expect(menu.getByRole("menuitem", { name: "Render preview" })).toHaveAttribute("aria-disabled", "true");
+    expect(menu.getByRole("menuitem", { name: "Export full video" })).toHaveAttribute("aria-disabled", "true");
     studio.getState().dispose();
+  });
+  it("keeps the Export menu off until a subtitle is translated", async () => {
+    renderStudio({ api: studioApi({ editor: { segments: [] } }) });
+    expect(await screen.findByRole("button", { name: "Export" })).toBeDisabled();
+  });
+  it("seeks and mutes from the bar under the video", async () => {
+    const { studio, user } = await renderStage(studioApi({ preview: "playable" }));
+    const video = await screen.findByLabelText<HTMLVideoElement>("Video preview");
+    const bar = within(screen.getByRole("group", { name: "Playback controls" }));
+    fireEvent.keyDown(bar.getByRole("slider", { name: "Seek" }), { key: "End" });
+    expect(video.currentTime).toBeGreaterThan(0);
+    expect(studio.getState().ui.currentMs).toBe(video.currentTime * 1000);
+    await user.click(bar.getByRole("button", { name: "Mute" }));
+    expect(video.muted).toBe(true);
+    await user.click(bar.getByRole("button", { name: "Unmute" }));
+    expect(video.muted).toBe(false);
+    studio.getState().dispose();
+  });
+  it("moves the subtitle list under the video and back, and keeps the choice", async () => {
+    const { user } = renderStudio({ api: studioApi() });
+    const list = await screen.findByRole("region", { name: "Subtitles" });
+    expect(list).toHaveAttribute("data-side", "right");
+    await user.click(within(list).getByRole("button", { name: "Move under the video" }));
+    expect(list).toHaveAttribute("data-side", "bottom");
+    expect(readTimelineSide()).toBe("bottom");
+    await user.click(within(list).getByRole("button", { name: "Move beside the video" }));
+    expect(readTimelineSide()).toBe("right");
   });
   it("keeps draw mode when Escape is pressed in a text field", async () => {
     const { studio } = await renderStage(studioApi({ preview: "playable" }));

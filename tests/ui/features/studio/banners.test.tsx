@@ -11,7 +11,7 @@ import { fx } from "../../support/fixtures";
 import type { MockApi } from "../../support/mock-api";
 import { aiRun, connection } from "../ai/fixtures";
 import { fixtureEditorState, fixturePlayablePreview } from "../editor/fixtures";
-import { renderStudio, studioApi } from "./support";
+import { openExport, renderStudio, studioApi } from "./support";
 
 beforeEach(() => {
   localStorage.clear();
@@ -138,7 +138,7 @@ describe("conflicts and notices", () => {
     const api = studioApi({ preview: "playable" });
     api.defer("POST", "/sources/s1/preview-render");
     const { user } = renderStudio({ api, panel: "subtitles" });
-    await user.click(await screen.findByRole("button", { name: "Render preview" }));
+    await user.click((await openExport(user)).getByRole("menuitem", { name: "Render preview" }));
     fireEvent.keyDown(document.body, { key: "s", metaKey: true });
     expect(screen.queryByText(/Save stopped at|undefined/)).toBeNull();
   });

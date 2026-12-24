@@ -55,7 +55,7 @@ export function BatchSources({ projectId, batchId }: { projectId: string; batchI
     </div>
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
     {res.loading && !res.data && <LoadingState label={t("batch.sources.loading")} />}
-    {items.length > 0 && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    {items.length > 0 && <div className="grid grid-cards gap-4">
       {items.map((s) => <SourceCard key={s.source.id} projectId={projectId} summary={s} onChanged={res.reloadAndGet} />)}
     </div>}
     {!res.loading && !res.error && items.length === 0 && (query

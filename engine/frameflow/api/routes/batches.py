@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Query
@@ -12,6 +13,7 @@ from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.batches import (
     BatchCreate,
     BatchCreateResponse,
+    BatchListItem,
     BatchPage,
     BatchSourceItem,
     BatchView,
@@ -27,7 +29,14 @@ from frameflow.domain.enums import BatchStatus
 from frameflow.errors import AcknowledgementRequired, NotFound
 from frameflow.services.deletion import DeletionResult
 from frameflow.services.intake import create_batch_from_inputs
-from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
+from frameflow.services.source_view import (
+    SourcePhase,
+    batch_progress,
+    build_source_summary,
+    decode_cursor,
+    encode_cursor,
+    source_phase,
+)
 
 router = APIRouter(tags=["batches"])
 
@@ -72,6 +81,11 @@ def create_batch(
     )
 
 
+def _list_item(conn: sqlite3.Connection, batch: Batch) -> BatchListItem:
+    phases = (source_phase(conn, s) for s in list_sources_by_batch(conn, batch.id))
+    return BatchListItem.of(batch, batch_progress(phases))
+
+
 @router.get("/projects/{project_id}/batches", response_model=BatchPage, responses=ERROR_RESPONSES)
 def list_batches(
     project_id: str, project: ProjectDep, ctx: ContextDep,
@@ -80,8 +94,12 @@ def list_batches(
     offset: Annotated[int | None, Query(ge=0)] = None,
     search: str = "",
     status: BatchStatus | None = None,
+    phase: SourcePhase | None = None,
 ) -> BatchPage:
-    """Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter."""
+    """Newest first. Page with `offset` (numbered pages) or `cursor` (load more); `total` counts the filter.
+
+    `phase` is derived, so filtering on it computes every matching batch; otherwise only the page's.
+    """
     if project_id != project.id:
         raise NotFound("Project not found")
     conn = ctx.db.connection()
@@ -90,23 +108,41 @@ def list_batches(
     if status is not None:
         where += " AND status=?"
         args.append(status.value)
+    after = decode_cursor(cursor) if cursor and offset is None else None
+    if phase is not None:
+        found = [
+            item
+            for row in conn.execute(
+                f"SELECT * FROM batches WHERE {where} ORDER BY created_at DESC, id DESC", args
+            ).fetchall()
+            if (b := decode(Batch, row)) is not None
+            and (item := _list_item(conn, b)).phase == phase
+        ]
+        rest = [i for i in found if after is None or (i.created_at, i.id) < after][offset or 0 :]
+        page = rest[:limit]
+        return BatchPage(
+            items=page,
+            total=len(found),
+            next_cursor=encode_cursor(page[-1].created_at, page[-1].id)
+            if len(rest) > limit
+            else None,
+        )
     total = conn.execute(f"SELECT count(*) FROM batches WHERE {where}", args).fetchone()[0]
     page_args: list[object] = []
     if offset is not None:
         tail = " LIMIT ? OFFSET ?"
         page_args = [limit + 1, offset]
     else:
-        if cursor:
-            created, batch_id = decode_cursor(cursor)
+        if after is not None:
             where += " AND (created_at, id) < (?, ?)"
-            args.extend([created, batch_id])
+            args.extend(after)
         tail = " LIMIT ?"
         page_args = [limit + 1]
     rows = conn.execute(
         f"SELECT * FROM batches WHERE {where} ORDER BY created_at DESC, id DESC{tail}",
         [*args, *page_args],
     ).fetchall()
-    items = [b for row in rows[:limit] if (b := decode(Batch, row)) is not None]
+    items = [_list_item(conn, b) for row in rows[:limit] if (b := decode(Batch, row)) is not None]
     more = len(rows) > limit and bool(items)
     return BatchPage(
         items=items,
@@ -122,6 +158,7 @@ def batch_view(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchView
     if batch is None:
         raise NotFound("Batch not found")
     summaries = [build_source_summary(conn, s) for s in list_sources_by_batch(conn, batch.id)]
+    progress = batch_progress(x.phase for x in summaries)
     return BatchView(
         batch=batch,
         sources=[
@@ -132,6 +169,8 @@ def batch_view(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchView
             )
             for x in summaries
         ],
+        phase=progress.phase,
+        rendered_count=progress.rendered_count,
     )
 
 

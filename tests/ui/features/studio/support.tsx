@@ -1,3 +1,5 @@
+import { screen, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import type { NativeBridge } from "@/app/providers";
 import type { StudioPanel } from "@/app/paths";
 import type { Locale } from "@/i18n";
@@ -34,4 +36,10 @@ export const writes = (api: MockApi) => api.calls.filter((c) => c.method !== "GE
 export function renderStudio(o: { api: MockApi; panel?: StudioPanel; locale?: Locale; native?: NativeBridge }): ReturnType<typeof renderApp> {
   const route = `/projects/p1/sources/s1${o.panel ? `?panel=${o.panel}` : ""}`;
   return renderApp({ route, api: o.api, locale: o.locale, native: o.native });
+}
+
+/** Opens the top bar's Export menu and returns the queries over its items. */
+export async function openExport(user: UserEvent) {
+  await user.click(await screen.findByRole("button", { name: "Export" }));
+  return within(await screen.findByRole("menu"));
 }

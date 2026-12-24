@@ -9,12 +9,12 @@ import type {
 import type { ExtractionFormValue } from "./extraction-form";
 
 const enc = encodeURIComponent;
-export interface PageQuery { offset: number; limit: number; search?: string; status?: string | null }
+export interface PageQuery { offset: number; limit: number; search?: string; phase?: string | null }
 /** GET /projects/{id}/batches with numbered paging; `total` counts the filter. */
 export function listBatches(api: ApiLike, projectId: string, opts: PageQuery): Promise<BatchPage> {
   const q = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset) });
   if (opts.search?.trim()) q.set("search", opts.search.trim());
-  if (opts.status) q.set("status", opts.status);
+  if (opts.phase) q.set("phase", opts.phase);
   return api.get<BatchPage>(`/projects/${enc(projectId)}/batches?${q}`, { projectId });
 }
 /** GET /projects/{id}/sources; numbered paging with `offset`, or cursor paging when it is omitted. */

@@ -14,7 +14,7 @@ import { useSyncStore } from "@/features/jobs/sync-store";
 import { linkSubtitleMask } from "@/features/sources/video-setup-model";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
 import { StudioProvider } from "@/features/studio/StudioContext";
-import { StageActions } from "@/features/studio/StageActions";
+import { StageStatus } from "@/features/studio/StageStatus";
 import { AudioPanel } from "@/features/studio/panels/AudioPanel";
 import { createStudioStore, type StudioState } from "@/features/studio/studio-store";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -23,7 +23,7 @@ import type { MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
-import { renderStudio, studioApi } from "./support";
+import { openExport, renderStudio, studioApi } from "./support";
 
 vi.mock("@/features/editor/preview/useMediaUrl", () => ({ useMediaUrl: vi.fn() }));
 
@@ -82,7 +82,7 @@ async function renderPanel(api: MockApi) {
   const player = { current: null as VideoCanvasHandle | null };
   const value = { api, projectId: "p1", sourceId: "s1", studio, editor, player, panel: "audio" as const, setPanel: () => undefined };
   const view = render(<BridgeProvider native={createFakeNative()}><MemoryRouter><StudioProvider value={value}>
-    <StageActions /><AudioPanel />
+    <StageStatus /><AudioPanel />
   </StudioProvider></MemoryRouter></BridgeProvider>);
   return { ...view, studio, editor, user: userEvent.setup() };
 }
@@ -508,8 +508,8 @@ describe("audio panel: voice track", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate voice" })).toBeEnabled());
     expect(screen.getByRole("alert")).toHaveTextContent("The local voice model failed.");
     await waitFor(() => expect(calls(api, "GET", "/sources/s1/editor").length).toBeGreaterThan(before));
-    // The stage actions are free again too: a voice job waiting for review has stopped.
-    expect(screen.getByRole("button", { name: "Export full video" })).toBeEnabled();
+    // The export actions are free again too: a voice job waiting for review has stopped.
+    expect((await openExport(user)).getByRole("menuitem", { name: "Export full video" })).not.toHaveAttribute("aria-disabled");
   });
   it("shows an unknown voice error as the engine reports it", async () => {
     const job = fx.job({ id: "v1", kind: "tts", state: "failed", error_code: "NEW_ENGINE_CODE", error_detail: "speaker file is broken" });

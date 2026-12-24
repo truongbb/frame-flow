@@ -104,6 +104,8 @@ class AdapterCapabilities(DomainModel):
     billing_unit: str
     supports_idempotency_key: bool
     option_keys: list[str]
+    # What the adapter uses when an option is left empty; options without a fixed default are absent.
+    option_defaults: dict[str, str] = Field(default_factory=dict)
     default_model: str | None
     voices: list[VoiceOption]
     max_segments_per_request: int | None

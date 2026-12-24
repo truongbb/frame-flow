@@ -1,6 +1,6 @@
 from enum import StrEnum
 from types import EllipsisType
-from typing import TypedDict, Unpack
+from typing import Literal, TypedDict, Unpack
 
 
 class ErrorCode(StrEnum):
@@ -49,6 +49,7 @@ class ErrorCode(StrEnum):
     CREDENTIAL_UNREADABLE = "CREDENTIAL_UNREADABLE"
     ASSET_INVALID = "ASSET_INVALID"
     MODEL_NOT_INSTALLED = "MODEL_NOT_INSTALLED"
+    MODEL_IN_USE = "MODEL_IN_USE"
     AI_CONFIG_MISSING = "AI_CONFIG_MISSING"
     MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
     MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
@@ -400,6 +401,23 @@ class ModelNotInstalled(FrameFlowError):
             message,
             status_code=409,
             details={"model_id": model_id, "status": status},
+        )
+
+
+class ModelInUse(FrameFlowError):
+    def __init__(
+        self,
+        message: str = "The model is in use",
+        *,
+        model_id: str,
+        reason: Literal["installing", "job", "ai_run", "loaded"],
+        job_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            ErrorCode.MODEL_IN_USE,
+            message,
+            status_code=409,
+            details={"model_id": model_id, "reason": reason, "job_id": job_id},
         )
 
 

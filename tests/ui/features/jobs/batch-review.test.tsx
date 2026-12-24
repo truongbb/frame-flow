@@ -15,13 +15,13 @@ beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getSta
 const ROUTE = "/projects/p1/batches/b1";
 const item = (id: string, review: Parameters<typeof fx.review>[0], title = id) => fx.batchItem({ source: { id, title }, review: fx.review(review) });
 function mixed(): BatchView {
-  return fx.batchView({ batch: { revision: 1, status: "needs_review", input_count: 5, completed_count: 1, failed_count: 1, applied_preset: fx.preset({ name: "Douyin 9:16" }) }, sources: [
+  return fx.batchView({ batch: { revision: 1, status: "needs_review", input_count: 5, completed_count: 3, failed_count: 1, applied_preset: fx.preset({ name: "Douyin 9:16" }) }, sources: [
     item("s1", { state: "needs_attention", reasons: ["TTS_OVERFLOW", "PROVIDER_OUTCOME_UNKNOWN"], job_id: "j1", job_kind: "tts", job_state: "waiting_review", job_revision: 4 }),
     item("s2", { state: "ready", reasons: [], job_id: "j2", job_kind: "preview_render", job_state: "completed", job_revision: 6 }),
     item("s3", { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: "j3", job_kind: "download", job_state: "failed", job_revision: 3 }),
     item("s4", { state: "processing", reasons: [], job_id: "j4", job_kind: "extract", job_state: "running", job_revision: 2 }),
     item("s5", { state: "pending", reasons: [], job_id: null, job_kind: null, job_state: null, job_revision: null }),
-  ] });
+  ], phase: "needs_review", rendered_count: 1 });
 }
 const baseApi = (view: BatchView = mixed()): MockApi => createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/batches/b1", view)
   .on("GET", "/projects/p1/sources?offset=0&limit=24&batch_id=b1", { items: view.sources.map((item) => fx.sourceSummary({ source: item.source, review: item.review, setup_status: item.setup_status })), total: view.sources.length, next_cursor: null });

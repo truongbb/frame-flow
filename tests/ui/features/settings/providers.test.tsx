@@ -80,7 +80,8 @@ describe("providers settings", () => {
     const { user } = renderApp({ route: ROUTE, api });
     const group = await card("llm-test");
     expect(within(group).getByLabelText("effort")).toHaveValue("high");
-    expect(within(group).getByLabelText("Model")).toHaveAttribute("placeholder", "m-default");
+    // Shown as a value, yet submitted as null below: the user never chose it.
+    expect(within(await card("tts-test")).getByLabelText("Model")).toHaveValue("tts-default");
     const price = within(group).getByLabelText("Price per 1k_tokens");
     await user.clear(price); await user.type(price, "0.016");
     await user.clear(within(group).getByLabelText("Daily cap (configured monetary unit)"));
@@ -213,6 +214,8 @@ it("shows local readiness without billing or key controls", async () => {
   expect(group).not.toHaveTextContent("Reserved/used today");
   expect(group).not.toHaveTextContent("No daily cap");
   expect(within(group).getByText("Start Ollama")).toBeVisible();
+  expect(within(group).getByText("Local · no billing")).toBeVisible();
+  expect(within(group).getByText("Not ready")).toHaveAttribute("data-variant", "warn");
 });
 
 it("shows an unknown provider role as received instead of crashing", async () => {
@@ -293,4 +296,75 @@ it("keeps the remove-provider copy while the confirmation closes", async () => {
   expect(closing).toHaveAttribute("data-state", "closed");
   expect(closing).toHaveTextContent("Remove provider");
   expect(closing).toHaveTextContent("Remove tts-test? Its stored key is deleted too.");
+});
+
+const localVoice = (over: Parameters<typeof fx.providerView>[0] = {}, defaults: Record<string, string> = { speed: "0.65" }) => {
+  const view = fx.providerView({ provider_id: "voice", role: "tts", adapter: "vizip_local", model: null, unit_price: null, daily_cap: null,
+    capabilities: { role: "tts", local: true, requires_key: false, option_keys: ["speed"], default_model: "vizip-default" }, availability: { available: true }, ...over });
+  return { ...view, capabilities: { ...view.capabilities, option_defaults: defaults } } as typeof view;
+};
+
+it("shows a ready local provider as a green pill beside the local one", async () => {
+  renderApp({ route: ROUTE, api: settingsApi().on("GET", "/settings/providers", { providers: [localVoice()] }) });
+  const group = await card("voice");
+  expect(within(group).getByText("Ready")).toHaveAttribute("data-variant", "ok");
+  expect(within(group).getByText("Local · no billing")).toBeVisible();
+  expect(within(group).getByRole("button", { name: "Remove provider" })).toHaveAttribute("data-variant", "destructive");
+});
+
+it("groups voice providers before translation and gives the two roles different colours", async () => {
+  const { user } = renderApp({ route: ROUTE, api: settingsApi() });
+  await card("llm-test");
+  const order = () => screen.getAllByRole("group", { name: /provider/i }).map((g) => g.getAttribute("aria-label"));
+  expect(order()).toEqual(["Provider tts-test", "Provider llm-test"]); // the server sent translation first
+  const tone = async (id: string, role: string) => within(await card(id)).getByText(role).getAttribute("data-variant");
+  expect(await tone("tts-test", "Voice (TTS)")).not.toBe(await tone("llm-test", "Translation"));
+  // A new row joins the group of its role.
+  await user.click(screen.getByRole("button", { name: "Add provider" }));
+  expect(order()).toEqual(["Provider tts-test", "Provider llm-test", "New provider 3"]);
+  await user.selectOptions(within(screen.getByRole("group", { name: "New provider 3" })).getByLabelText("Role"), "tts");
+  expect(order()).toEqual(["Provider tts-test", "New provider 3", "Provider llm-test"]);
+});
+
+it("puts a server error on the submitted row although the cards are shown in another order", async () => {
+  const api = settingsApi().fail("PUT", "/settings/providers", { status: 422, code: "VALIDATION_FAILED", message: "Check", field_errors: { "providers.0.model": ["unknown model"] } });
+  const { user } = renderApp({ route: ROUTE, api });
+  await card("llm-test");
+  await user.click(screen.getByRole("button", { name: "Save provider settings" }));
+  expect(await within(await card("llm-test")).findByText("unknown model")).toBeVisible();
+  expect(within(await card("tts-test")).queryByText("unknown model")).toBeNull();
+});
+
+it("fills empty fields with the real defaults without making them a choice", async () => {
+  const response = { providers: [localVoice()] };
+  const api = settingsApi().on("GET", "/settings/providers", response).on("PUT", "/settings/providers", response);
+  const { user } = renderApp({ route: ROUTE, api });
+  const group = await card("voice");
+  const speed = within(group).getByLabelText("speed");
+  expect(within(group).getByLabelText("Model")).toHaveValue("vizip-default");
+  expect(speed).toHaveValue("0.65");
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+  // Clearing stays empty while typing, and the default comes back once the user leaves the field.
+  await user.clear(speed);
+  expect(speed).toHaveValue("");
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+  await user.type(speed, "0.65");
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+  await user.type(speed, "5");
+  expect(speed).toHaveValue("0.655");
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await user.clear(speed);
+  await user.tab();
+  expect(speed).toHaveValue("0.65");
+  await user.click(screen.getByRole("button", { name: "Save provider settings" }));
+  await waitFor(() => expect(lastPut(api, "/settings/providers")).toEqual({ providers: [expect.objectContaining({ model: null, options: {} })] }));
+});
+
+it("keeps a stored value that happens to equal the default", async () => {
+  const response = { providers: [localVoice({ model: "vizip-default", options: { speed: "0.65" } })] };
+  const api = settingsApi().on("GET", "/settings/providers", response).on("PUT", "/settings/providers", response);
+  const { user } = renderApp({ route: ROUTE, api });
+  await card("voice");
+  await user.click(screen.getByRole("button", { name: "Save provider settings" }));
+  await waitFor(() => expect(lastPut(api, "/settings/providers")).toEqual({ providers: [expect.objectContaining({ model: "vizip-default", options: { speed: "0.65" } })] }));
 });

@@ -83,9 +83,9 @@ it("loads only opened settings sections and preserves an unsaved provider draft 
   const model = within(provider).getByLabelText("Model");
   await user.clear(model); await user.type(model, "my-draft-model");
   expect(api.calls.some((c) => c.path === "/tools" || c.path === "/settings/source-credentials")).toBe(false);
-  await user.click(screen.getByRole("link", { name: "Models" }));
+  await user.click(screen.getByRole("tab", { name: "Models" }));
   expect(await screen.findByRole("heading", { name: "Models" })).toBeVisible();
-  await user.click(screen.getByRole("link", { name: "Providers" }));
+  await user.click(screen.getByRole("tab", { name: "Providers" }));
   expect(within(provider).getByLabelText("Model")).toHaveValue("my-draft-model");
 });
 

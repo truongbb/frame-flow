@@ -308,7 +308,8 @@ describe("preset editor layout", () => {
     expect(within(bar).getByRole("button", { name: "Delete preset" })).toBeVisible();
     const grid = screen.getByTestId("preset-editor-grid");
     expect(within(grid).getByRole("heading", { name: "Voice" })).toBeVisible();
-    expect(within(grid).getByRole("heading", { name: "Name" })).toBeVisible();
+    // Auto-run is short, so it sits right under the name instead of at the far end of the form.
+    expect(within(grid).getAllByRole("heading").slice(0, 2).map((h) => h.textContent)).toEqual(["Name", translateIn("en", "presets.sections.autoRun")]);
     expect(screen.getByTestId("preset-editor-bar")).toHaveClass("sticky");
   });
   it("uses the same sticky bar on the new-preset screen", async () => {
