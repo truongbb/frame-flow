@@ -77,6 +77,10 @@ pub fn generate_token() -> Result<String, String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// The first launch loads large libraries from disk, which took over a minute on a busy Mac.
+/// An engine that exits is reported at once, so this only bounds one that hangs.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+
 #[derive(Clone)]
 pub struct SidecarConfig {
     pub command: Vec<String>,
@@ -119,7 +123,7 @@ impl SidecarConfig {
             allowed_origins,
             // The bundled PBS runtime may spend tens of seconds importing its
             // provider SDKs on a cold launch before it emits FRAMEFLOW_READY.
-            startup_timeout: Duration::from_secs(60),
+            startup_timeout: STARTUP_TIMEOUT,
             environment: Vec::new(),
             env_remove: Vec::new(),
         })
@@ -161,7 +165,7 @@ impl SidecarConfig {
             ],
             // Keep the installed app tolerant of a cold Python import while
             // still failing promptly on a genuinely unavailable sidecar.
-            startup_timeout: Duration::from_secs(60),
+            startup_timeout: STARTUP_TIMEOUT,
             environment,
             env_remove: [
                 "PYTHONPATH",
