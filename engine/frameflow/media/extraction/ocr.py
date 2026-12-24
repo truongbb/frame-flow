@@ -7,7 +7,7 @@ import re
 import shutil
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 OCR_MIN_SAMPLE_CONFIDENCE = 0.5
 OCR_MIN_HEIGHT_PX = 64
-_FLICKER_MAX_MS = 1500  # a misreading between two equal readings lasts no longer
 _EPS_DIGITS = 6  # absorb float noise such as 0.1 + 0.8 = 0.9000000000000001
 
 
@@ -142,31 +141,6 @@ class _Open:
 
 # Characters OCR swaps for one another because they look alike; compared as one.
 _LOOKALIKES = str.maketrans("目曰已巳士", "日日己己土")
-_NUMBERS = r"\d+|[零〇一二三四五六七八九十百千万萬亿億两兩]+"
-_NEGATION = r"\b(?:not|no|never|without)\b"
-
-
-def _same_quantities_and_negation(a: str, b: str) -> bool:
-    """Numbers and negations match exactly: a difference there is a different caption."""
-
-    def numbers(text: str) -> list[str]:
-        # In 一下/一直/一起/一样 the 一 is part of the word, not a quantity, and OCR drops it.
-        return re.findall(_NUMBERS, re.sub(r"一+(?=[下直起样])", "", text))
-
-    return (
-        numbers(a) == numbers(b)
-        and [c for c in a if c in "不没无無未非"] == [c for c in b if c in "不没无無未非"]
-        and re.findall(_NEGATION, a.lower()) == re.findall(_NEGATION, b.lower())
-    )
-
-
-def _one_character_apart(a: str, b: str) -> bool:
-    left, right = normalize_for_compare(a), normalize_for_compare(b)
-    return (
-        len(left) == len(right) >= 6
-        and sum(x != y for x, y in zip(left, right, strict=True)) == 1
-        and _same_quantities_and_negation(left, right)
-    )
 
 
 def _same_ocr_text(anchor: str, candidate: str) -> bool:
@@ -194,7 +168,16 @@ def _same_ocr_text(anchor: str, candidate: str) -> bool:
     if min(len(a), len(b)) < 12:
         return False
     # Protect semantic changes even when most of a long subtitle is unchanged.
-    if not _same_quantities_and_negation(a, b):
+    numbers = r"\d+|[零〇一二三四五六七八九十百千万萬亿億两兩]+"
+    # In 一下/一直/一起/一样 the 一 is part of the word, not a quantity, and OCR may miss or
+    # repeat it; quantities elsewhere have to match exactly (including Chinese numerals).
+    particle = r"一+(?=[下直起样])"
+    if re.findall(numbers, re.sub(particle, "", a)) != re.findall(numbers, re.sub(particle, "", b)):
+        return False
+    if [c for c in a if c in "不没无無未非"] != [c for c in b if c in "不没无無未非"]:
+        return False
+    negation = r"\b(?:not|no|never|without)\b"
+    if re.findall(negation, anchor.lower()) != re.findall(negation, candidate.lower()):
         return False
     # The detector can return the same two or three subtitle rows in a different
     # vertical order, occasionally collapsing one repeated character while doing
@@ -274,12 +257,10 @@ def merge_ocr_samples(
         stable: list[Cue] = []
         gap_limit = max(merge_gap_ms, min_duration_ms)
 
-        def connected(
-            left: Cue, right: Cue, same: Callable[[str, str], bool] = _same_ocr_text
-        ) -> bool:
+        def connected(left: Cue, right: Cue) -> bool:
             return (
                 right.start_ms - left.end_ms <= gap_limit
-                and same(left.text, right.text)
+                and _same_ocr_text(left.text, right.text)
                 and not any(
                     s.kind == "blank" and left.end_ms <= s.t_ms < right.start_ms for s in samples
                 )
@@ -308,30 +289,7 @@ def merge_ocr_samples(
                 )
             else:
                 stable.append(cue)
-        cues = [cue for cue in stable if cue.end_ms - cue.start_ms > min_duration_ms]
-        # One character that changes for a moment and changes back is a misreading, not a
-        # new caption.
-        steady: list[Cue] = []
-        for cue in cues:
-            if (
-                len(steady) > 1
-                and connected(steady[-2], steady[-1], same=_one_character_apart)
-                and connected(steady[-1], cue, same=_one_character_apart)
-                and _same_ocr_text(steady[-2].text, cue.text)
-                and steady[-1].end_ms - steady[-1].start_ms <= _FLICKER_MAX_MS
-            ):
-                misread = steady.pop()
-                first = steady.pop()
-                flags = (*first.flags, *misread.flags, *cue.flags, "ocr_jitter")
-                cue = Cue(
-                    first.start_ms,
-                    cue.end_ms,
-                    first.text,
-                    first.confidence,
-                    tuple(dict.fromkeys(flags)),
-                )
-            steady.append(cue)
-        return steady
+        return [cue for cue in stable if cue.end_ms - cue.start_ms > min_duration_ms]
     return cues
 
 
