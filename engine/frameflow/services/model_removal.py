@@ -110,17 +110,21 @@ def _require_unused(conn: sqlite3.Connection, spec: ModelSpec, lease: HeavyModel
             reason="ai_run",
         )
     # A cancelled job can still be inside its last native call.
-    if spec.area == "tts" and lease.probe(_holds(spec.model_id)) == "busy":
+    if lease.probe(_holds(spec)) == "busy":
         raise ModelInUse(
-            "A voice model is still working. Try again in a moment.",
+            "A model is still working. Try again in a moment.",
             model_id=spec.model_id,
             reason="loaded",
         )
 
 
-def _holds(model_id: str) -> Callable[[str], bool]:
-    """Matches the lease names of voice engines: ``<engine>:<model id>:<generation>[:cpu]``."""
-    return lambda name: name.split(":")[1:2] == [model_id]
+def _holds(spec: ModelSpec) -> Callable[[str], bool]:
+    """Matches the lease names that may stand for ``spec``. Voice engines hold theirs as
+    ``<engine>:<model id>:<generation>[:cpu]``; the other areas name only the kind of work."""
+    if spec.area == "tts":
+        return lambda name: name.split(":")[1:2] == [spec.model_id]
+    scope = "separation" if spec.area == "separation" else "extraction"
+    return lambda name: name == scope
 
 
 def _set_aside(models_dir: Path, model_id: str) -> tuple[Path, Path] | None:
@@ -169,7 +173,7 @@ def remove_model(registry: ModelRegistry, model_id: str) -> ModelState:
     with registry.db.transaction() as tx:
         _require_unused(tx.conn, spec, lease)
         # The copy kept in memory holds the files open.
-        if spec.area == "tts" and lease.probe(_holds(model_id)) == "idle":
+        if spec.area == "tts" and lease.probe(_holds(spec)) == "idle":
             lease.release(lease.resident)
         moved = _set_aside(registry.models_dir, model_id)
         if moved is not None:

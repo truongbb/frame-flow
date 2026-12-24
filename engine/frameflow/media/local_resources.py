@@ -152,6 +152,7 @@ class HeavyModelLease:
         self._cond = threading.Condition()
         self._holder: _Holder | None = None
         self._exclusive = 0
+        self._exclusive_name: str | None = None
         self._timer: threading.Timer | None = None
 
     # -- introspection ---------------------------------------------------------------------
@@ -212,6 +213,7 @@ class HeavyModelLease:
                 self._cond.wait()
             self._drop_locked()
             self._exclusive += 1
+            self._exclusive_name = name
         try:
             if before_load is not None:
                 before_load()
@@ -219,6 +221,7 @@ class HeavyModelLease:
         finally:
             with self._cond:
                 self._exclusive -= 1
+                self._exclusive_name = None
                 self._cond.notify_all()
             log.debug("Released exclusive heavy model %s", name)
 
@@ -236,13 +239,15 @@ class HeavyModelLease:
     def probe(
         self, match: Callable[[str], bool], *, timeout_s: float = 2.0
     ) -> Literal["absent", "idle", "busy"]:
-        """Whether a matching resident model could be dropped right now.
+        """Whether a matching resident model could be dropped right now; a matching transient one is busy.
 
         A load keeps the lock for as long as it takes, so an unanswered probe reads as busy.
         """
         if not self._cond.acquire(timeout=timeout_s):
             return "busy"
         try:
+            if self._exclusive_name is not None and match(self._exclusive_name):
+                return "busy"
             holder = self._holder
             if holder is None or not match(holder.name):
                 return "absent"

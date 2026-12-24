@@ -141,6 +141,19 @@ def test_resident_voice_model_is_released_or_blocks(client, lease):
     assert lease.resident is None and len(closed) == 1
 
 
+def test_a_cancelled_job_still_using_a_model_blocks(client, lease):
+    with lease.exclusive("extraction"):
+        assert refused(client, "fake-ocr-1") == "loaded"
+        assert refused(client, "fake-asr-1") == "loaded"
+        assert client.delete("/models/fake-sep-1").status_code == 200
+    with lease.exclusive("separation"):
+        assert refused(client, "fake-sep-1") == "loaded"
+        assert client.delete("/models/fake-ocr-1").status_code == 200
+    with lease.exclusive("ollama"):
+        assert client.delete("/models/fake-asr-1").status_code == 200
+    assert client.delete("/models/fake-sep-1").status_code == 200
+
+
 def test_links_are_not_followed(client, registry, app_data_dir, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
