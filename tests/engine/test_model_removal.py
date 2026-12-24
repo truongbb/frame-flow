@@ -1,6 +1,7 @@
 """DELETE /models/{model_id}: refusals, file safety and reinstall."""
 
 import dataclasses
+import sqlite3
 
 import pytest
 from extraction_fixtures import FAKE_CATALOG, install_fake_model
@@ -154,7 +155,7 @@ def test_links_are_not_followed(client, registry, app_data_dir, tmp_path):
     assert (outside / "keep.txt").read_text() == "keep"
 
 
-def test_undeletable_files_do_not_leave_it_installed(
+def test_files_that_cannot_be_moved_keep_the_model_installed(
     client, registry, app_data_dir, monkeypatch
 ):
     from frameflow.services import model_removal
@@ -165,9 +166,53 @@ def test_undeletable_files_do_not_leave_it_installed(
         raise PermissionError(13, "locked")
 
     monkeypatch.setattr(model_removal.os, "replace", locked)
+    assert refused(client, "fake-asr-1") == "loaded"
+    monkeypatch.undo()
+    assert registry.state("fake-asr-1").status == "installed"
+    assert client.delete("/models/fake-asr-1").json()["status"] == "not_installed"
+    assert not (registry.models_dir / "fake-asr-1").exists()
+
+
+def test_files_that_cannot_be_deleted_wait_in_staging(client, registry, app_data_dir, monkeypatch):
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError(13, "locked")
+
     monkeypatch.setattr("os.unlink", locked)
     response = client.delete("/models/fake-asr-1")
     monkeypatch.undo()
     assert response.status_code == 200 and response.json()["status"] == "not_installed"
+    assert not (registry.models_dir / "fake-asr-1").exists()
+    assert list((registry.models_dir / ".staging").glob("removed-*"))
     install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    assert registry.state("fake-asr-1").status == "installed"
+
+
+def test_the_files_move_while_no_install_can_be_queued(client, registry, app_data_dir, monkeypatch):
+    from frameflow.services import model_removal
+
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    move, held = model_removal.os.replace, []
+
+    def watched(source, target):
+        held.append(registry.db.connection().in_transaction)
+        move(source, target)
+
+    monkeypatch.setattr(model_removal.os, "replace", watched)
+    assert client.delete("/models/fake-asr-1").status_code == 200
+    assert held == [True]
+
+
+def test_a_failed_removal_puts_the_files_back(registry, app_data_dir):
+    from frameflow.services import model_removal
+
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    with registry.db.transaction() as tx:
+        tx.conn.execute(
+            "CREATE TRIGGER no_removal BEFORE DELETE ON model_activations"
+            " BEGIN SELECT RAISE(ABORT, 'no'); END"
+        )
+    with pytest.raises(sqlite3.Error):
+        model_removal.remove_model(registry, "fake-asr-1")
     assert registry.state("fake-asr-1").status == "installed"

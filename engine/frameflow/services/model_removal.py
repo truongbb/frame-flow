@@ -123,31 +123,40 @@ def _holds(model_id: str) -> Callable[[str], bool]:
     return lambda name: name.split(":")[1:2] == [model_id]
 
 
-def _delete_files(models_dir: Path, model_id: str) -> None:
-    """Delete ``<models_dir>/<model_id>`` only; what a link points at is never touched."""
+def _set_aside(models_dir: Path, model_id: str) -> tuple[Path, Path] | None:
+    """Move ``<models_dir>/<model_id>`` (a link itself, never its target) into the staging
+    directory in one step. Returns (old place, new place), or None when there is nothing."""
     directory = models_dir / model_id
     if model_id in ("", ".", "..") or directory.parent != models_dir or directory.name != model_id:
         raise NotFound("Unknown model")
-
-    def left(_function: object, path: str, exc: BaseException) -> None:
-        log.warning("Could not delete %s of a removed model (%s)", path, type(exc).__name__)
-
-    if directory.is_symlink() or directory.is_junction():
-        try:
-            directory.unlink()
-        except OSError as exc:
-            left(None, str(directory), exc)
-        return
-    if not directory.exists():
-        return
-    # Step aside first, so a reinstall never meets a half-deleted directory. The staging
-    # directory is emptied at startup, which also retries files that are locked now.
+    if not (directory.is_symlink() or directory.is_junction() or directory.exists()):
+        return None
     target = models_dir / ".staging" / f"removed-{new_id()}"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(directory, target)
-    except OSError:
-        target = directory
+    except OSError as exc:
+        log.warning("Could not move removed model %s aside (%s)", model_id, type(exc).__name__)
+        raise ModelInUse(
+            "The model's files are in use. Try again in a moment.",
+            model_id=model_id,
+            reason="loaded",
+        ) from exc
+    return directory, target
+
+
+def _delete(target: Path) -> None:
+    """Whatever cannot be deleted now is retried at startup, which empties the staging directory."""
+
+    def left(_function: object, path: str, exc: BaseException) -> None:
+        log.warning("Could not delete %s of a removed model (%s)", path, type(exc).__name__)
+
+    if target.is_symlink() or target.is_junction():
+        try:
+            target.unlink()
+        except OSError as exc:
+            left(None, str(target), exc)
+        return
     shutil.rmtree(target, onexc=left)
 
 
@@ -155,12 +164,18 @@ def remove_model(registry: ModelRegistry, model_id: str) -> ModelState:
     """Idempotent: removing a model that is not installed clears what is left of its files."""
     spec = registry.get_spec(model_id)
     lease = local_resources().lease
+    # The files move aside while the write lock is held: no install or other job for the model can
+    # be queued in between, and a model whose files cannot be moved stays installed.
     with registry.db.transaction() as tx:
         _require_unused(tx.conn, spec, lease)
+        # The copy kept in memory holds the files open.
+        if spec.area == "tts" and lease.probe(_holds(model_id)) == "idle":
+            lease.release(lease.resident)
+        moved = _set_aside(registry.models_dir, model_id)
+        if moved is not None:
+            directory, target = moved
+            tx.on_rollback(lambda: os.replace(target, directory))
         tx.conn.execute("DELETE FROM model_activations WHERE model_id=?", (model_id,))
-    # From here on nothing can start with the model; drop the copy kept in memory (it also
-    # holds the files open).
-    if spec.area == "tts" and lease.probe(_holds(model_id)) == "idle":
-        lease.release(lease.resident)
-    _delete_files(registry.models_dir, model_id)
+    if moved is not None:
+        _delete(moved[1])
     return registry.state(model_id)
