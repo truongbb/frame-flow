@@ -26,12 +26,13 @@ export function Field({ label, htmlFor, help, error, icon: Icon, labelExtra, chi
     <div data-slot="field" className="flex flex-col gap-1.5">
       {labelExtra ? <div className="flex flex-wrap items-center gap-2">{labelElement}{labelExtra}</div> : labelElement}
       <div className="flex min-w-0 flex-col gap-1.5">{children}</div>
-      {(help || errors.length > 0) && <div className="flex flex-col gap-1.5">
+      {/* Hidden while empty, except in a FieldPair: WebKit sizes the shared rows wrongly when a field lacks its last block. */}
+      <div data-slot="field-notes" className="flex flex-col gap-1.5 empty:hidden">
       {help ? <p id={htmlFor ? `${htmlFor}-help` : undefined} className="text-sm text-muted">{help}</p> : null}
       {errors.map((message, index) => (
         <p key={index} role="alert" className="text-sm text-danger">{message}</p>
       ))}
-      </div>}
+      </div>
     </div>
   );
 }

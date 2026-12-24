@@ -15,6 +15,7 @@ from frameflow.media.local_resources import (
 )
 from frameflow.media.models.catalog import F5_MODEL_ID, VIZIP_MODEL_ID
 from frameflow.media.models.registry import ModelRegistry
+from frameflow.services.model_removal import _set_aside, clean_staging
 from test_source_phase import insert_run
 
 
@@ -115,9 +116,7 @@ def test_frozen_inputs_name_the_model(client, app_db, make_job):
     assert client.delete(f"/models/{F5_MODEL_ID}").status_code == 200
 
 
-def test_chain_tail_counts_only_while_the_chain_is_alive(
-    client, make_source_video, make_job
-):
+def test_chain_tail_counts_only_while_the_chain_is_alive(client, make_source_video, make_job):
     source = make_source_video(source_status="downloaded")
     tail = make_job(source_video_id=source.id, kind="tts")
     assert client.delete(f"/models/{F5_MODEL_ID}").status_code == 200
@@ -229,3 +228,39 @@ def test_a_failed_removal_puts_the_files_back(registry, app_data_dir):
     with pytest.raises(sqlite3.Error):
         model_removal.remove_model(registry, "fake-asr-1")
     assert registry.state("fake-asr-1").status == "installed"
+
+
+def test_a_removal_cut_off_before_its_commit_is_undone_at_startup(
+    registry, app_db, app_data_dir, monkeypatch
+):
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    # The process dies after the files moved: neither the commit nor the rollback runs.
+    _set_aside(registry.models_dir, "fake-asr-1")
+    staging = registry.models_dir / ".staging"
+    (staging / "half-download").mkdir()
+    assert registry.state("fake-asr-1").status != "installed"
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr("os.replace", locked)
+    clean_staging(registry.models_dir, app_db)
+    monkeypatch.undo()
+    assert [entry.name.partition(".")[0] for entry in staging.iterdir()] == ["removed-fake-asr-1"]
+
+    clean_staging(registry.models_dir, app_db)
+    assert registry.state("fake-asr-1").status == "installed"
+    assert list(staging.iterdir()) == []
+
+
+def test_startup_deletes_what_a_finished_or_superseded_removal_left(registry, app_db, app_data_dir):
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    _set_aside(registry.models_dir, "fake-asr-1")
+    install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+    other = registry.models_dir / ".staging" / "removed-fake-ocr-1.0"
+    other.mkdir()
+    (other / "weights").write_bytes(b"x")
+    clean_staging(registry.models_dir, app_db)
+    assert list((registry.models_dir / ".staging").iterdir()) == []
+    assert registry.state("fake-asr-1").status == "installed"
+    assert not (registry.models_dir / "fake-ocr-1").exists()

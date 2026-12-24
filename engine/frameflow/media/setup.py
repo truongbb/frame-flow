@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Literal
@@ -19,14 +18,15 @@ from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.separation.handler import SeparateHandler
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.media.tts_local.vieneu_runtime import clean_vieneu_staging, ensure_vieneu_runtime
+from frameflow.services.model_removal import clean_staging
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
 
 
 def clean_model_staging(ctx: AppContext) -> None:
-    """Recovery hook (R18): drop half-downloaded model staging left by a crash."""
-    shutil.rmtree(ctx.settings.models_path / ".staging", ignore_errors=True)
+    """Recovery hook (R18): clear model staging left by a crash."""
+    clean_staging(ctx.settings.models_path, ctx.db)
 
 
 def install_media_services(

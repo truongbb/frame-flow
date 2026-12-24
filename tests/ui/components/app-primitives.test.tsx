@@ -1,3 +1,4 @@
+import { FieldPair } from "@/components/app/FieldPair";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Icons } from "@/components/app/icons";
@@ -155,4 +156,15 @@ it("Section is named by its heading and StatusBadge marks its own slot", () => {
   renderWithLocale(<><Section title="Output"><p /></Section><StatusBadge tone="ok">{"1"}</StatusBadge></>);
   expect(screen.getByRole("region", { name: "Output" })).toHaveAttribute("data-slot", "section");
   expect(screen.getByText("1")).toHaveAttribute("data-slot", "status-badge");
+});
+
+describe("Field notes block", () => {
+  // jsdom has no layout: this pins the block WebKit needs to size a FieldPair's shared rows.
+  it("is there without help or errors, and a pair keeps it displayed", () => {
+    const { container } = render(<FieldPair><Field label="A" htmlFor="a"><input id="a" /></Field></FieldPair>);
+    const notes = container.querySelector("[data-slot=field] > [data-slot=field-notes]");
+    expect(notes).toBeEmptyDOMElement();
+    expect(notes).toHaveClass("empty:hidden");
+    expect(container.querySelector("[data-slot=field-pair]")).toHaveClass("[&_[data-slot=field-notes]]:flex!");
+  });
 });

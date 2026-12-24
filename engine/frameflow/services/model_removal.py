@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from frameflow.api.capabilities import ModelState
+from frameflow.db.connection import Database
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.db.repositories.localization import get_provider_config
@@ -127,6 +128,9 @@ def _holds(spec: ModelSpec) -> Callable[[str], bool]:
     return lambda name: name == scope
 
 
+_REMOVED = "removed-"  # .staging/removed-<model id>.<unique id>
+
+
 def _set_aside(models_dir: Path, model_id: str) -> tuple[Path, Path] | None:
     """Move ``<models_dir>/<model_id>`` (a link itself, never its target) into the staging
     directory in one step. Returns (old place, new place), or None when there is nothing."""
@@ -135,7 +139,7 @@ def _set_aside(models_dir: Path, model_id: str) -> tuple[Path, Path] | None:
         raise NotFound("Unknown model")
     if not (directory.is_symlink() or directory.is_junction() or directory.exists()):
         return None
-    target = models_dir / ".staging" / f"removed-{new_id()}"
+    target = models_dir / ".staging" / f"{_REMOVED}{model_id}.{new_id()}"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(directory, target)
@@ -150,7 +154,7 @@ def _set_aside(models_dir: Path, model_id: str) -> tuple[Path, Path] | None:
 
 
 def _delete(target: Path) -> None:
-    """Whatever cannot be deleted now is retried at startup, which empties the staging directory."""
+    """Whatever cannot be deleted now is retried at startup (`clean_staging`)."""
 
     def left(_function: object, path: str, exc: BaseException) -> None:
         log.warning("Could not delete %s of a removed model (%s)", path, type(exc).__name__)
@@ -162,6 +166,29 @@ def _delete(target: Path) -> None:
             left(None, str(target), exc)
         return
     shutil.rmtree(target, onexc=left)
+
+
+def clean_staging(models_dir: Path, db: Database) -> None:
+    """At startup: drop what installs and removals left behind. A removal that was cut off before
+    it was committed left the model active, so its files go back instead."""
+    staging = models_dir / ".staging"
+    try:
+        entries = list(staging.iterdir())
+    except OSError:
+        return
+    with db.read() as conn:
+        active = {row["model_id"] for row in conn.execute("SELECT model_id FROM model_activations")}
+    for entry in entries:
+        model_id = entry.name.removeprefix(_REMOVED).rpartition(".")[0]
+        if entry.name.startswith(_REMOVED) and model_id in active:
+            directory = models_dir / model_id
+            if not os.path.lexists(directory):
+                try:
+                    os.replace(entry, directory)
+                except OSError as exc:  # kept for the next start: these are the only copy
+                    log.warning("Could not put model %s back (%s)", model_id, type(exc).__name__)
+                continue
+        _delete(entry)
 
 
 def remove_model(registry: ModelRegistry, model_id: str) -> ModelState:
