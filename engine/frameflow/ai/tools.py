@@ -251,7 +251,11 @@ def _base_definitions() -> list[dict[str, Any]]:
         _definition(
             "update_render_spec",
             "Adjust subtitle placement/masks using a complete valid render_spec. "
-            "Preserve user setup, logo, voice/reference and locked content.",
+            "Preserve user setup, logo, voice/reference and locked content. Every box "
+            '(subtitle_box, masks[].rect, keyframes[].rect) is an object {"x", "y", "width", '
+            '"height"} with values from 0 to 1, never a list. The mask named by '
+            "subtitle_box_mask_id takes its rect from subtitle_box; its keyframes, when it has "
+            "any, limit it to those times.",
             {"render_spec": {"type": "object"}, "reason": string},
             ["render_spec", "reason"],
         ),
@@ -625,8 +629,14 @@ def _update_render(
 
     try:
         value = normalize_subtitle_box_masks(RenderSpecValue.model_validate(render_spec))
-    except ValidationError:
-        raise ValidationFailed("Render setup does not match the render schema") from None
+    except ValidationError as exc:
+        # Name the fields: the AI has few repairs, and a bare refusal gives it nothing to fix.
+        errors = [
+            f"{'.'.join(map(str, e['loc'])) or 'render_spec'}: {e['msg']}" for e in exc.errors()[:5]
+        ]
+        raise ValidationFailed(
+            "Render setup does not match the render schema: " + "; ".join(errors)
+        ) from None
     if not reason.strip():
         raise ValidationFailed("Explain the render setup correction")
     # Render-only revisions are tracked by the change receipt; source text remains unchanged.

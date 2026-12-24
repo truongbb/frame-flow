@@ -226,12 +226,16 @@ def test_ai_auto_accepts_uploaded_source_reference_without_a_library(
     rel = "assets/uploaded-reference.wav"
     path = _wav(Path(project.root_path) / rel, 5)
     set_source_voice_reference(
-        ctx.db, project_id=project.id, source_id=source.id,
+        ctx.db,
+        project_id=project.id,
+        source_id=source.id,
         expected_editor_revision=source.editor_revision,
         reference=(new_id(), rel, sha256_file(path), "Giọng tôi đã chọn", path.stat().st_size),
     )
     source = get_source_video(ctx.db.connection(), source.id)
-    settings = effective_localization_settings(ctx.db.connection(), source, engine=VoiceEngine.vieneu)
+    settings = effective_localization_settings(
+        ctx.db.connection(), source, engine=VoiceEngine.vieneu
+    )
     assert _ai_auto_voice_refusal(ctx, source, settings=settings, engine=VoiceEngine.vieneu) is None
 
 
@@ -556,6 +560,17 @@ def test_layout_tool_creates_render_spec_for_fresh_source(run_context, source_wi
     assert row.value.subtitle_box.model_dump() == box
     assert row.value.subtitle_style.font_size_px == 36
     assert [m.id for m in row.value.masks] == [row.value.subtitle_box_mask_id]
+    # A box sent as a bare list is refused with the field and the reason, so the next try can fix it.
+    listed = row.value.model_dump(mode="json")
+    listed["masks"][0]["rect"] = [0.05, 0.54, 0.9, 0.27]
+    wrong = tools.dispatch_tool(
+        ctx,
+        dict(run, command_id="layout-list"),
+        "update_render_spec",
+        {"render_spec": listed, "reason": "Cover the captions"},
+    )
+    assert wrong["status"] == "error"
+    assert "masks.0.rect: " in wrong["issues"][0]["detail"]
     # update_render_spec keeps requiring an existing setup.
     with ctx.db.transaction() as tx:
         tx.conn.execute("DELETE FROM render_specs WHERE source_video_id=?", (source.id,))
