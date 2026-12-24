@@ -112,20 +112,23 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     const unreachable = !!media.error && !media.url;
     const loading = !!artifactId && !failed && !unreachable && (!media.url || shownUrl !== media.url);
     const markShown = () => setShownUrl(media.url);
+    // The original view plays the untouched original sound: no voice and no separated tracks.
+    const originalView = mode === "source";
     const voiceMedia = useMediaUrl(
       projectId,
-      renderedArtifactId ? null : (manifest.voice_track.artifact_id ?? null),
+      renderedArtifactId || originalView ? null : (manifest.voice_track.artifact_id ?? null),
     );
-    const stemMode =
-      !renderedArtifactId && draft.render_spec.audio.music_mode !== "original";
+    // "Background only" takes the speech out for the voice to replace: without a voice yet, the original sound plays.
+    const musicMode = draft.render_spec.audio.music_mode;
+    const stemMode = !renderedArtifactId && !originalView && musicMode !== "original" &&
+      (musicMode !== "background_only" || !!manifest.voice_track.artifact_id);
     const bgMedia = useMediaUrl(
       projectId,
       stemMode ? (manifest.separation?.background_artifact_id ?? null) : null,
     );
     const vocalsMedia = useMediaUrl(
       projectId,
-      stemMode &&
-        draft.render_spec.audio.music_mode === "background_plus_vocals"
+      stemMode && musicMode === "background_plus_vocals"
         ? (manifest.separation?.vocals_artifact_id ?? null)
         : null,
     );
@@ -202,7 +205,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       for (const track of [voice.current, background.current, vocals.current]) if (track) track.muted = muted;
       // A rendered file already contains the mixed voice/music levels. Applying
       // the source gain again would mute its voice when original audio is off.
-      videoEl.volume = renderedArtifactId ? 1 : previewVolume(draft.render_spec.audio.original_volume);
+      videoEl.volume = renderedArtifactId || originalView ? 1 : previewVolume(draft.render_spec.audio.original_volume);
       if (voice.current)
         voice.current.volume = previewVolume(
           draft.render_spec.audio.voice_volume,
@@ -221,6 +224,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       draft.render_spec.transform.speed,
       draft.render_spec.audio,
       stemMode,
+      originalView,
       muted,
       // A track mounts once its address is known, and then needs its level too.
       voiceMedia.url,

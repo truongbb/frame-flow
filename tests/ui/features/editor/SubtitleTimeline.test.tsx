@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { deleteSegment } from "@/features/editor/model";
 import { createEditorStore } from "@/features/editor/store";
 import {
   SubtitleTimeline,
@@ -90,6 +91,32 @@ describe("subtitle timeline", () => {
     fireEvent.keyDown(list, { key: "ArrowDown" });
     expect(list).toHaveAttribute("aria-activedescendant", "subtitle-s2");
     expect(seek).toHaveBeenLastCalledWith(2000);
+    store.getState().dispose();
+  });
+  it("follows the playing subtitle only when it changes, and leaves the user's own scrolling alone", async () => {
+    const store = await storeWith(100);
+    const at = (currentMs: number, follow = true) => <SubtitleTimeline store={store} currentMs={currentMs} follow={follow} onSeek={vi.fn()} />;
+    const { rerender } = render(at(0));
+    const list = screen.getByRole("grid");
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 280 });
+    const scroll = (top: number) => { list.scrollTop = top; fireEvent.scroll(list); };
+    // The first subtitle is playing (or the video is paused on it): the list can still be read further down.
+    scroll(2000);
+    expect(list.scrollTop).toBe(2000);
+    rerender(at(500));
+    expect(list.scrollTop).toBe(2000);
+    // Playing on does not pull the list back to a row the user scrolled away from, nor does an edit that moves it.
+    rerender(at(3500));
+    expect(list.scrollTop).toBe(2000);
+    act(() => store.getState().apply((d) => deleteSegment(d, "s0")));
+    expect(list.scrollTop).toBe(2000);
+    // Switching the follow option on brings the playing subtitle back.
+    rerender(at(3500, false));
+    rerender(at(3500));
+    expect(list.scrollTop).toBeLessThan(2000);
+    // With the playing row in view, the list follows it.
+    rerender(at(50_500));
+    expect(list.scrollTop).toBeGreaterThan(2000);
     store.getState().dispose();
   });
   it("formats timecodes and rejects invalid clock values", () => {

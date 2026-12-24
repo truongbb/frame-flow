@@ -171,6 +171,37 @@ describe("video preview composition", () => {
     render(bridge(<VideoCanvas {...p} />));
     expect(screen.getByText("No voice yet")).toBeVisible();
   });
+  /** A video whose original speech is replaced: its separated background is ready. */
+  function separated(voice: string | null, music_mode: "background_only" | "background_plus_vocals" = "background_only", mode: "output" | "source" = "output") {
+    const p = props({ mode });
+    p.draft = { ...p.draft, render_spec: { ...p.draft.render_spec, audio: { ...p.draft.render_spec.audio, music_mode } } };
+    p.manifest.voice_track = { engine_changed: false, artifact_id: voice, state: voice ? "current" : "missing" };
+    p.manifest.separation = { background_artifact_id: "bg", vocals_artifact_id: "vocals" } as typeof p.manifest.separation;
+    return p;
+  }
+  it("plays the original sound until there is a voice to replace the speech", async () => {
+    const { container, rerender } = render(bridge(<VideoCanvas {...separated(null)} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video).toHaveAttribute("src"));
+    expect(video.muted).toBe(false);
+    expect(screen.queryByLabelText("Background audio")).toBeNull();
+    // With the voice there, only the background is left of the original.
+    rerender(bridge(<VideoCanvas {...separated("voice")} />));
+    expect(await screen.findByLabelText("Background audio")).toBeInTheDocument();
+    expect(video.muted).toBe(true);
+  });
+  it("keeps the kept-speech mix audible for tuning before there is a voice", async () => {
+    render(bridge(<VideoCanvas {...separated(null, "background_plus_vocals")} />));
+    expect(await screen.findByLabelText("Original vocals")).toBeInTheDocument();
+  });
+  it("the original view plays the untouched original sound, without the voice", async () => {
+    const { container } = render(bridge(<VideoCanvas {...separated("voice", "background_only", "source")} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video).toHaveAttribute("src"));
+    expect(video.muted).toBe(false);
+    expect(video.volume).toBe(1);
+    expect(container.querySelector("audio")).toBeNull();
+  });
 });
 
 

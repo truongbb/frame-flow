@@ -14,9 +14,8 @@ import { IconButton } from "@/components/app/IconButton";
 import { Icons } from "@/components/app/icons";
 import { hasMessage, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-export const ROW_HEIGHT = 112;
-/** Beside the video the list is narrow: the labels take a line of their own under the times. */
-const NARROW_ROW_HEIGHT = 132;
+/** Two lines of text beside the row's buttons, then one line with the times and labels. */
+export const ROW_HEIGHT = 84;
 export function virtualRange(
   scrollTop: number,
   viewportHeight: number,
@@ -70,7 +69,6 @@ export function SubtitleTimeline({
   const [state, setState] = useState(store.getState());
   const [scrollTop, setScrollTop] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
-  const rowHeight = fill ? NARROW_ROW_HEIGHT : ROW_HEIGHT;
   const [viewportHeight, setViewportHeight] = useState(280);
   const hasRows = !!state.history?.present.segments.length;
   useEffect(() => {
@@ -86,15 +84,29 @@ export function SubtitleTimeline({
   const active = segments.findIndex(
     (s) => currentMs >= s.start_ms && currentMs < s.end_ms,
   );
-  const range = virtualRange(scrollTop, viewportHeight, rowHeight, segments.length);
+  const range = virtualRange(scrollTop, viewportHeight, ROW_HEIGHT, segments.length);
+  // Follows the playing subtitle when it changes, never in answer to a scroll. Scrolling away from it stops that until
+  // its row is in view again; switching the option on goes to it at once.
+  const activeId = segments[active]?.id;
+  const followed = useRef<string | null>(null);
   useEffect(() => {
-    if (!follow || active < 0 || !viewport.current) return;
-    const top = active * rowHeight,
-      bottom = top + rowHeight;
-    if (top < scrollTop) viewport.current.scrollTop = top;
-    else if (bottom > scrollTop + viewport.current.clientHeight)
-      viewport.current.scrollTop = bottom - viewport.current.clientHeight;
-  }, [follow, active, scrollTop, rowHeight]);
+    if (!follow) followed.current = null;
+    const view = viewport.current;
+    if (!follow || !activeId || !view) return;
+    const rows = store.getState().history?.present.segments ?? [];
+    const bounds = (id: string) => {
+      const index = rows.findIndex((s) => s.id === id);
+      return index < 0 ? null : { top: index * ROW_HEIGHT, bottom: (index + 1) * ROW_HEIGHT };
+    };
+    const last = followed.current;
+    followed.current = activeId;
+    const before = last ? bounds(last) : null;
+    if (before && (before.bottom <= view.scrollTop || before.top >= view.scrollTop + view.clientHeight)) return;
+    const row = bounds(activeId);
+    if (!row) return;
+    if (row.top < view.scrollTop) view.scrollTop = row.top;
+    else if (row.bottom > view.scrollTop + view.clientHeight) view.scrollTop = row.bottom - view.clientHeight;
+  }, [follow, activeId, store]);
   const select = (id: string) => {
     store.getState().select({ segmentId: id });
     const s = segments.find((x) => x.id === id);
@@ -102,8 +114,8 @@ export function SubtitleTimeline({
     const index = segments.findIndex((s) => s.id === id);
     const view = viewport.current;
     if (view && index >= 0) {
-      const top = index * rowHeight;
-      if (top < view.scrollTop || top + rowHeight > view.scrollTop + (view.clientHeight || 224)) {
+      const top = index * ROW_HEIGHT;
+      if (top < view.scrollTop || top + ROW_HEIGHT > view.scrollTop + (view.clientHeight || 224)) {
         view.scrollTop = top;
         setScrollTop(top);
       }
@@ -142,7 +154,7 @@ export function SubtitleTimeline({
       ref={viewport}
       role="grid"
       aria-rowcount={segments.length}
-      aria-colcount={3}
+      aria-colcount={4}
       aria-label={t("studio.timeline.grid")}
       tabIndex={0}
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
@@ -150,7 +162,7 @@ export function SubtitleTimeline({
       onKeyDown={key}
       className={cn("h-56 min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset", fill && "xl:h-auto xl:flex-1")}
     >
-      <div className="relative" style={{ height: segments.length * rowHeight }}>
+      <div className="relative" style={{ height: segments.length * ROW_HEIGHT }}>
         {ids.map((id, i) => {
           const s = segments[range.start + i];
           const next = segments[range.start + i + 1];
@@ -168,25 +180,17 @@ export function SubtitleTimeline({
               aria-rowindex={row}
               aria-selected={id === selected}
               onClick={() => select(id)}
-              className="absolute inset-x-0 flex cursor-pointer flex-col gap-1 border-b border-border px-3 py-2 hover:bg-surface-2 aria-selected:bg-accent-tint"
-              style={{ top: (range.start + i) * rowHeight, height: rowHeight }}
+              className="absolute inset-x-0 flex cursor-pointer flex-col justify-center gap-1 border-b border-border px-3 py-1.5 hover:bg-surface-2 aria-selected:bg-accent-tint"
+              style={{ top: (range.start + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
             >
-              <div role="gridcell" className="line-clamp-2 min-w-0 text-base text-text-body">
+              <div className="flex min-w-0 items-start gap-2">
+              <div role="gridcell" className="line-clamp-2 min-w-0 flex-1 text-base text-text-body">
                 {s.translated_text || <em className="text-muted">{s.source_text}</em>}
               </div>
-              <div className={cn("flex min-w-0", fill ? "flex-col gap-1" : "items-center gap-3")}>
-              <div role="gridcell" className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                {(["start_ms", "end_ms"] as const).map((field) => <input
-                  key={`${id}:${field}:${s[field]}`} aria-label={t(field === "start_ms" ? "studio.timeline.start" : "studio.timeline.end", { n: row })}
-                  defaultValue={formatTimecode(s[field])} disabled={state.saving}
-                  className="h-7 w-24 rounded-md border border-border-strong bg-surface px-2 text-sm tabular-nums outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
-                  onBlur={(e) => {
-                    const n = parseTimecode(e.currentTarget.value);
-                    if (n === null || (field === "start_ms" ? n >= s.end_ms : n <= s.start_ms) || n < 0 || n > (state.history?.present.base.duration_ms ?? Infinity)) {
-                      e.currentTarget.value = formatTimecode(s[field]); return;
-                    }
-                    store.getState().apply((d) => patchSegment(d, id, { [field]: n }));
-                  }} />)}
+              <div role="gridcell" className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+                {duplicate && <IconButton icon={Icons.merge} size="sm" label="studio.timeline.mergeRepeat" tooltip={t("studio.timeline.mergeRepeatHint")}
+                  disabled={state.saving}
+                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }} />}
                 <IconButton icon={Icons.confirm} size="sm" label={t("studio.timeline.approve", { n: row })} tooltip={t("studio.timeline.approveHint")}
                   disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
                   onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))} />
@@ -194,10 +198,23 @@ export function SubtitleTimeline({
                   className="text-danger hover:bg-danger-bg hover:text-danger" disabled={state.saving}
                   onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }} />
               </div>
-              <div role="gridcell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {markers.map((m) => <Badge variant="neutral" key={m}>{marker(m)}</Badge>)}
-                {duplicate && <Button type="button" variant="outline" size="sm" disabled={state.saving} title={t("studio.timeline.mergeRepeatHint")}
-                  onClick={(e) => { e.stopPropagation(); let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }}>{t("studio.timeline.mergeRepeat")}</Button>}
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5">
+              <div role="gridcell" className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                {(["start_ms", "end_ms"] as const).map((field) => <input
+                  key={`${id}:${field}:${s[field]}`} aria-label={t(field === "start_ms" ? "studio.timeline.start" : "studio.timeline.end", { n: row })}
+                  defaultValue={formatTimecode(s[field])} disabled={state.saving}
+                  className="h-6 w-18 rounded-md border border-border-strong bg-surface px-1.5 text-xs tabular-nums outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+                  onBlur={(e) => {
+                    const n = parseTimecode(e.currentTarget.value);
+                    if (n === null || (field === "start_ms" ? n >= s.end_ms : n <= s.start_ms) || n < 0 || n > (state.history?.present.base.duration_ms ?? Infinity)) {
+                      e.currentTarget.value = formatTimecode(s[field]); return;
+                    }
+                    store.getState().apply((d) => patchSegment(d, id, { [field]: n }));
+                  }} />)}
+              </div>
+              <div role="gridcell" className="flex min-w-0 items-center gap-1">
+                {markers.map((m) => <Badge variant="neutral" key={m} title={marker(m)} className="min-w-0 shrink px-1.5"><span className="truncate">{marker(m)}</span></Badge>)}
               </div>
               </div>
             </div>
