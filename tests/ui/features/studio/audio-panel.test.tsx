@@ -325,11 +325,15 @@ describe("audio panel: reference voice", () => {
   it("lets AI auto save a reference beside the engine before starting, without manual setup", async () => {
     const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: null, render_spec: structuredClone(DEFAULT_RENDER_SPEC) } });
     const { user } = renderStudio({ api, panel: "ai" });
-    expect(await screen.findByRole("button", { name: "Start processing" })).toBeDisabled();
+    // The AI takes a voice from the library, so a reference is optional: Start does not wait for one.
+    const start = await screen.findByRole("button", { name: "Start processing" });
+    await waitFor(() => expect(start).toBeEnabled());
     await openPanel(user, "Audio & voice");
     expect(screen.getByLabelText("Voice engine")).toBeInTheDocument();
     await user.upload(screen.getByLabelText("Reference clip (3–15 s)"), clip());
     await user.type(screen.getByLabelText("What the clip says"), "Xin chào");
+    // A clip that is not saved yet would be left out of the run: the top bar offers Save instead of Start.
+    expect(screen.queryByRole("button", { name: "Start processing" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save reference voice" }));
     expect(await screen.findByText("“Xin chào”")).toBeInTheDocument();
     const form = calls(api, "POST", "/sources/s1/voice-reference")[0].body as FormData;

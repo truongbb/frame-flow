@@ -96,7 +96,12 @@ describe("primaryAction", () => {
   it("startBlockers says why Start is disabled", () => {
     expect(startBlockers({ setupStatus: "ready_to_start", workflowMode: "manual", aiRunning: false, referenceMissing: true, referencePending: false, setupErrorCount: 1 }))
       .toEqual(["referenceMissing", "setupIncomplete"]);
-    expect(startBlockers({ setupStatus: "needs_setup", workflowMode: "ai_auto", aiRunning: false, referenceMissing: false, referencePending: false, setupErrorCount: 3 })).toEqual([]);
+    expect(startBlockers({ setupStatus: "needs_setup", workflowMode: "ai_auto", aiRunning: false, referenceMissing: true, referencePending: false, setupErrorCount: 3 })).toEqual([]);
+    expect(startBlockers({ setupStatus: "ready_to_start", workflowMode: "ai_review", aiRunning: false, referenceMissing: true, referencePending: false, setupErrorCount: 0 }))
+      .toEqual(["referenceMissing"]);
+    // A clip that was picked but not saved would be ignored by the run.
+    expect(startBlockers({ setupStatus: "needs_setup", workflowMode: "ai_auto", aiRunning: false, referenceMissing: true, referencePending: true, setupErrorCount: 0 }))
+      .toEqual(["referencePending"]);
   });
   it("buildPrimaryActionInput takes the active job from current_job, else from jobs", () => {
     const d = fx.sourceDetail({ current_job: null, jobs: [fx.job({ id: "t1", kind: "tts", state: "running" })] });

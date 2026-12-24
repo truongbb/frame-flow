@@ -93,7 +93,8 @@ export function startBlockers(i: { setupStatus: SetupStatus; workflowMode: Workf
   const aiAuto = i.workflowMode === "ai_auto";
   const out: StartBlocker[] = [];
   if (i.aiRunning) out.push("aiRunning");
-  if (i.referenceMissing) out.push("referenceMissing");
+  // AI auto picks a voice from the library itself, and pauses to ask when there is none.
+  if (!aiAuto && i.referenceMissing) out.push("referenceMissing");
   if (i.referencePending) out.push("referencePending");
   if (!aiAuto && i.setupErrorCount > 0) out.push("setupIncomplete");
   if (!canStartFrom(i.setupStatus, aiAuto)) out.push("notStartable");
