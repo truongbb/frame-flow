@@ -50,18 +50,29 @@ def _repeats_speech(line: Cue, touching: Sequence[Cue]) -> bool:
     return shared >= len(text) * HYBRID_SAME_LINE_RATIO
 
 
+def _spoken_nearby(line: Cue, asr: Sequence[Cue], sample_ms: int) -> bool:
+    """Whether the line was said around the time it was sampled, in one cue or several in a row.
+
+    Sampling can catch a line only after it was spoken, so cues it does not touch count too;
+    those must say the whole line, not just share some of its characters.
+    """
+    near = sorted((a for a in asr if _overlap(a, line) >= -sample_ms), key=lambda a: a.start_ms)
+    return any(
+        text_similarity("".join(a.text for a in near[first:last]), line.text)
+        >= HYBRID_AGREEMENT_RATIO
+        for first in range(len(near))
+        for last in range(first + 1, len(near) + 1)
+    )
+
+
 def _unspoken_part(line: Cue, asr: Sequence[Cue], sample_ms: int) -> Cue | None:
     """The on-screen line cut to its longest stretch without speech, or None when speech covers it.
 
     Sampled OCR edges often reach a little into the next spoken cue, and segments must not
     overlap. A line that is mostly spoken over, or that repeats what is said, adds nothing.
     """
-    if any(
-        -sample_ms <= _overlap(a, line) <= 0
-        and text_similarity(a.text, line.text) >= HYBRID_AGREEMENT_RATIO
-        for a in asr
-    ):
-        return None  # said just before the first sampled frame, or just after the last one
+    if _spoken_nearby(line, asr, sample_ms):
+        return None
     touching = sorted((a for a in asr if _overlap(a, line) > 0), key=lambda a: a.start_ms)
     if not touching:
         return line

@@ -253,6 +253,14 @@ def test_hybrid_does_not_repeat_a_short_line_first_sampled_after_it_was_spoken()
     # Another line there, or the same line much later, is its own.
     assert len(match_hybrid(asr, [Cue(500, 1500, "乡村日常", 0.9)]).cues) == 2
     assert len(match_hybrid(asr, [Cue(1500, 2500, "你好", 0.9)]).cues) == 2
+    # The speech may split the line, and the sampled line may touch only the last part.
+    split = [Cue(0, 200, "你好", 0.9), Cue(200, 400, "朋友", 0.9)]
+    for start in (380, 500):
+        m = match_hybrid(split, [Cue(start, 1500, "你好朋友", 0.9)])
+        assert [c.text for c in m.cues] == ["你好", "朋友"]
+    # A sign that shares only a few characters with the speech before it is kept.
+    m = match_hybrid([Cue(0, 400, "今天我们去公园玩", 0.9)], [Cue(500, 1500, "公园", 0.9)])
+    assert len(m.cues) == 2
     # Slower sampling can miss the line for longer.
     assert len(match_hybrid(asr, [Cue(1500, 2500, "你好", 0.9)], sample_ms=2000).cues) == 1
 
