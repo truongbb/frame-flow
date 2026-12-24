@@ -140,6 +140,8 @@ function StudioLayout({ locked }: { locked: boolean }) {
   const t = useT();
   const { panel, player } = useStudioContext();
   const review = panel === "review";
+  // The review screen loads fresh each time it opens; an unsent note to the AI waits here meanwhile.
+  const [reviewNote, setReviewNote] = useState("");
   useEffect(() => { if (review) player.current?.pause(); }, [review, player]);
   const studioBusy = useStudio((s) => s.saving || s.busy);
   const editorSaving = useEditorState((e) => e.saving);
@@ -155,7 +157,7 @@ function StudioLayout({ locked }: { locked: boolean }) {
         <Rail />
         {review && <section aria-label={t("studio.rail.review")} className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <StudioBanners />
-          <ReviewPanel />
+          <ReviewPanel note={reviewNote} onNoteChange={setReviewNote} />
         </section>}
         {/* Reviewing takes the whole screen. The stage and the panels stay mounted, so they come back as they were. */}
         <div hidden={review} className={cn("flex min-w-0 flex-1 flex-col overflow-y-auto", listBeside && "xl:flex-row xl:overflow-hidden")}>

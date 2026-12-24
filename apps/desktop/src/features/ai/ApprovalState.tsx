@@ -20,8 +20,10 @@ const entryText = (entry: Record<string, unknown>) =>
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
 /** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes. */
-export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
+export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, onRunStarted }: {
   api: ApiLike; projectId: string; sourceId: string;
+  /** What to tell the AI. The owner keeps it, so it survives leaving this screen. */
+  note: string; onNoteChange(note: string): void;
   /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */
   onRunStarted?(): void;
 }) {
@@ -41,7 +43,6 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
     [api, projectId, sourceId],
   );
   const previewUrl = useMediaUrl(projectId, preview.data?.dependencies.preview_render.artifact_id ?? null);
-  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [renderJobId, setRenderJobId] = useState<string | null>(null);
   const renderJob = useJob(renderJobId);
@@ -92,7 +93,7 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
     e.preventDefault();
     void act(async () => {
       await continueAIRun(api, projectId, sourceId, note.trim() || null);
-      setNote("");
+      onNoteChange("");
       // The summary follows the new run once the runs reload; refresh it now too.
       void summary.reload();
       void source.reload();
@@ -154,7 +155,7 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
     <form className="flex flex-col items-start gap-2" onSubmit={continueRun}>
       <div className="w-full">
         <Field label={t("studio.approval.note")} htmlFor={noteId}>
-          <Textarea id={noteId} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+          <Textarea id={noteId} value={note} maxLength={2000} onChange={(e) => onNoteChange(e.target.value)} />
         </Field>
       </div>
       <Button type="submit" variant="outline" disabled={busy || blocked}>{t("studio.approval.askAI")}</Button>

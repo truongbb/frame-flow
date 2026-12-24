@@ -79,6 +79,16 @@ describe("the Review video screen", () => {
     pause.mockRestore(); play.mockRestore();
   });
 
+  it("keeps the note for the AI while the user looks at another panel", async () => {
+    const { user } = renderStudio({ api: video("awaiting_approval", "completed"), panel: "review" });
+    await user.type(await screen.findByLabelText("Note for the AI"), "Line 3 is rushed");
+    const bar = await rail();
+    await user.click(bar.getByRole("button", { name: "Subtitles" }));
+    expect(screen.queryByLabelText("Note for the AI")).toBeNull();
+    await user.click(bar.getByRole("button", { name: "Review video" }));
+    expect(await screen.findByLabelText("Note for the AI")).toHaveValue("Line 3 is rushed");
+  });
+
   it("says so when there is nothing to review", async () => {
     const { user, location } = renderStudio({ api: video("ai_running", "running"), panel: "review" });
     expect(await screen.findByText(/nothing to review yet/)).toBeVisible();
