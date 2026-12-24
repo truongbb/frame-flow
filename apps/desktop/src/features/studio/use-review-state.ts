@@ -12,7 +12,9 @@ export type ReviewState = "waiting" | "done" | "none";
 export function selectReviewState({ detail }: Pick<StudioState, "detail">): ReviewState {
   if (!detail || detail.effective_workflow_mode === "manual") return "none";
   if (detail.workflow_status === "awaiting_approval") return "waiting";
-  return detail.workflow_status === "none" && detail.ai_run?.state === "completed" ? "done" : "none";
+  // A run from the old manual AI tab leaves nothing this screen can show or continue.
+  const run = detail.ai_run;
+  return detail.workflow_status === "none" && run?.state === "completed" && run.mode !== "manual_tab" ? "done" : "none";
 }
 
 export const useReviewState = (): ReviewState => useStudio(selectReviewState);

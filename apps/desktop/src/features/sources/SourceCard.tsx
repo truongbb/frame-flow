@@ -334,7 +334,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           </li>;
         })}
       </ol>
-      {aiActive && summary.ai_run?.detail && <p className="text-sm text-muted">{summary.ai_run.detail}</p>}
+      {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
       {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}

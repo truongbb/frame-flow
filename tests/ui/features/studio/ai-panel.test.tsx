@@ -532,6 +532,27 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
     expect(api.calls.filter((c) => c.method === "POST" && c.path !== "/sources/s1/preview/ass").map((c) => c.path)).toEqual([]);
   });
 
+  it("locks the studio and marks the AI as running as soon as a paused run is resumed", async () => {
+    const waiting = lockedDetail("run-1", "ai_auto");
+    const api = studioApi({ preview: "playable" })
+      .on("GET", AI_CONNECTIONS, { connections: [connection()] })
+      .on("GET", "/sources/s1", { ...waiting, workflow_status: "ai_needs_you", ai_run: { ...waiting.ai_run, state: "waiting_review" } })
+      .on("GET", sourceRuns, { runs: [paused] })
+      .on("GET", `${runPath}/changes`, { changes: [] })
+      .on("POST", `${runPath}/resume`, () => {
+        api.on("GET", "/sources/s1", waiting);
+        return aiRun({ state: "queued" });
+      });
+    const { user } = renderStudio({ api, panel: "ai" });
+    const ai = within(await screen.findByRole("toolbar", { name: "Studio panels" })).getByRole("button", { name: "AI" });
+    const resume = await screen.findByRole("button", { name: "Resume run" });
+    await vi.waitFor(() => expect(resume).toBeEnabled());
+    expect(ai.className).not.toContain("motion-safe:animate-pulse");
+    await user.click(resume);
+    // No job starts while the AI only translates, so nothing else tells the studio.
+    await vi.waitFor(() => expect(ai.className).toContain("motion-safe:animate-pulse"));
+  });
+
   it("can save pending subtitle approvals from AI Workflow before resuming with the saved revision", async () => {   // ai-run-panel.test.tsx:115
     const before = fixtureEditorState({ project_id: "p1", source_id: "s1" });
     const saved = fixtureEditorState({ project_id: "p1", source_id: "s1", editor_revision: 15 });

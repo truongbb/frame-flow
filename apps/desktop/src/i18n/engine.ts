@@ -77,6 +77,19 @@ export const STEP_KEYS: Record<string, MessageKey> = {
   source_voice_reference: "steps.sourceVoiceReference",
   gate: "steps.gate",
   repair: "steps.repair",
+  // What an AI run is doing, as the video's summary words it (engine/frameflow/services/source_view.py).
+  "Asking the AI": "steps.askingAI",
+  "Running a tool": "steps.tool",
+  "Fixing issues": "steps.repair",
+  "Checking quality": "steps.gate",
+  "Needs your review": "steps.reviewRequired",
+  "Generating voice": "steps.generatingVoice",
+  "Rendering video": "steps.renderingVideo",
+  "Rendering preview": "steps.renderingPreview",
+  "Separating audio": "steps.separating",
+  "Extracting subtitles": "steps.extractingSubtitles",
+  "Preparing preview": "steps.preparingPreview",
+  Downloading: "steps.downloading",
 };
 
 const counts = (m: RegExpExecArray): Params => ({ done: Number(m[1]), total: Number(m[2]) });

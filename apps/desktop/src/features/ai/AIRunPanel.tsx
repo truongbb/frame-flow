@@ -48,7 +48,7 @@ function RunEntries({ title, entries, empty }: { title: string; entries: AIRun["
 }
 
 export function AIRunPanel({
-  api, projectId, sourceId, editorRevision, draftBlocked, onSourceChange, draftBlockReason, onSaveDraft, onReviewDraft, editorState, onListenAudio,
+  api, projectId, sourceId, editorRevision, draftBlocked, onRunState, onSourceChange, draftBlockReason, onSaveDraft, onReviewDraft, editorState, onListenAudio,
 }: {
   api: ApiLike;
   projectId: string;
@@ -61,6 +61,8 @@ export function AIRunPanel({
   onListenAudio?(): void;
   editorState?: EditorState;
   onSourceChange(): void;
+  /** The state of the newest run, each time it differs from the last one seen here. */
+  onRunState?(state: AIRun["state"]): void;
 }) {
   const t = useT();
   const heading = useId();
@@ -99,6 +101,10 @@ export function AIRunPanel({
   useEffect(() => {
     if (observedChanges || (observedState && (PAUSED.has(observedState) || TERMINAL.has(observedState)))) onSourceChange();
   }, [observedRunId, observedState, observedChanges, onSourceChange]);
+
+  useEffect(() => {
+    if (observedState) onRunState?.(observedState);
+  }, [observedRunId, observedState, onRunState]);
 
   useEffect(() => {
     if (!id || busy) return;

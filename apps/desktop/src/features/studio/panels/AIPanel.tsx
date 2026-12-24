@@ -34,6 +34,11 @@ export function AIPanel() {
   const editorState = useEditorState((e) => e.derivedResources?.editor);
   const workflowDefaults = useResource(() => getWorkflowSettings(api).catch(() => null), [api]);
   const refreshEditor = useCallback(() => editor.getState().refreshResources(), [editor]);
+  // Resuming, pausing or cancelling a run starts no job, so nothing else tells the studio to lock or unlock.
+  const syncRunState = useCallback((state: string) => {
+    const s = studio.getState();
+    if (s.status === "ready" && s.detail?.ai_run?.state !== state) void s.reloadDetail();
+  }, [studio]);
   if (!detail) return null;
 
   const mode = detail.effective_workflow_mode;
@@ -53,7 +58,7 @@ export function AIPanel() {
       {/* AIRunPanel reads the run list once and then follows only its own runs. A run started elsewhere (Start, Ask AI
           to keep fixing) becomes the video's newest run (ai_run), so keying by it makes the panel pick the run up. */}
       <AIRunPanel key={detail.ai_run?.id ?? "none"} api={api} projectId={projectId} sourceId={sourceId} editorRevision={editorRevision} editorState={editorState}
-        onSourceChange={refreshEditor} draftBlocked={block !== null} draftBlockReason={block ? t(block) : undefined}
+        onSourceChange={refreshEditor} onRunState={syncRunState} draftBlocked={block !== null} draftBlockReason={block ? t(block) : undefined}
         onSaveDraft={canSave ? () => void actions.saveAll() : undefined}
         onReviewDraft={() => setPanel("subtitles")} onListenAudio={() => setPanel("audio")} />
     </WorkflowModePicker>

@@ -36,6 +36,13 @@ const engineSource = readdirSync(engineRoot, { recursive: true, encoding: "utf8"
   .map((f) => readFileSync(resolve(engineRoot, f), "utf8")).join("\n");
 
 describe("engine sentences", () => {
+  it("translates everything a running AI says about itself on the video card", () => {
+    const view = readFileSync(resolve(engineRoot, "services/source_view.py"), "utf8");
+    const labels = ["_RUN_STEP_LABELS", "_JOB_KIND_LABELS"].flatMap((name) =>
+      [...new RegExp(`${name} = \\{([^}]*)\\}`).exec(view)![1].matchAll(/: "([^"]+)"/g)].map((m) => m[1]));
+    expect(labels.length).toBeGreaterThan(10);
+    expect(labels.filter((l) => jobStepLabel(vi, l) === l)).toEqual([]);
+  });
   const PAUSED = [
     "Local voice paused: only 2.7 GiB of system memory is available; at least 4 GiB is required for this step. Close memory-heavy apps, then retry this step.",
     "Local translation paused: only 1.0 GiB of storage is free; at least 5 GiB is needed for temporary files and system swap. Free disk space, then retry this step.",

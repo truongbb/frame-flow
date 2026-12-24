@@ -60,6 +60,14 @@ describe("Review video in the rail", () => {
     });
 });
 
+it("is not there when the only AI run came from the old manual AI tab", async () => {
+  const api = studioApi({ setupStatus: "review", preview: "playable", detail: {
+    workflow_mode: "ai_auto", effective_workflow_mode: "ai_auto", workflow_status: "none", ai_run: { ...run("completed"), mode: "manual_tab" },
+  } as DeepPartial<SourceDetail> });
+  renderStudio({ api, panel: "audio" });
+  expect((await rail()).queryByRole("button", { name: "Review video" })).toBeNull();
+});
+
 describe("the Review video screen", () => {
   it("takes the whole screen, and the stage comes back afterwards", async () => {
     const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
