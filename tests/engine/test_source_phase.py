@@ -106,6 +106,15 @@ def test_stopped_step(app_db, make_source_video, make_job, phase_of, state, phas
     assert phase_of(source) == phase
 
 
+def test_a_superseded_waiting_job_does_not_hold_the_phase(make_source_video, make_job, phase_of):
+    source = make_source_video(source_status="downloaded")
+    make_job(source_video_id=source.id, kind="tts", state="waiting_review")
+    assert phase_of(source) == "needs_review"
+    make_job(source_video_id=source.id, kind="translate", state="completed")
+    make_job(source_video_id=source.id, kind="tts", state="completed")
+    assert phase_of(source) == "voiced"
+
+
 @pytest.mark.parametrize(
     ("state", "phase"),
     [

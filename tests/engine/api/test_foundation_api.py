@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,6 +8,7 @@ from frameflow.api.app import create_app
 from frameflow.config import SidecarSettings
 from frameflow.errors import ConfigInvalid
 from frameflow.logging.redaction import redact, register_secret
+from frameflow.media.render.encoder import EncoderName
 
 TOKEN = "test-frameflow-token-" + "z" * 32
 
@@ -67,7 +69,9 @@ def test_health_is_honest_and_returns_schema(client):
     assert r.status_code == 200
     b = r.json()
     assert b["api_version"] == 1 and b["schema_version"] >= 3
-    assert b["asr"]["status"] == "unavailable" and b["selected_encoder"] is None
+    assert b["asr"]["status"] == "unavailable"
+    # The probe runs in the background and may or may not have finished by now.
+    assert b["selected_encoder"] in (None, *get_args(EncoderName))
 
 
 def test_origin_guard_and_preflight(settings, client):

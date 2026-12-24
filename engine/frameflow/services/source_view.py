@@ -450,8 +450,8 @@ def compute_source_phase(
         return "ai_running"
     if (
         (run is not None and run.state in _AI_NEEDS_YOU)
-        or any(j.state == JobState.waiting_review for j in jobs)
-        or review.job_state == JobState.cancelled
+        # Only the current chain: a rerun leaves the superseded waiting job behind.
+        or review.job_state in (JobState.waiting_review, JobState.cancelled)
     ):
         return "needs_review"
     if workflow_status == "awaiting_approval":
