@@ -223,6 +223,19 @@ def test_hybrid_does_not_repeat_a_misheard_line_that_stays_on_screen():
     assert m.candidates[0].ocr_text == "我们去公园"
 
 
+def test_hybrid_does_not_repeat_a_line_that_is_spoken_in_several_cues():
+    words = ["今天天气", "真的很好", "我们一起", "去逛公园"]
+    asr = [Cue(i * 1000, (i + 1) * 1000, w, 0.9) for i, w in enumerate(words)]
+    m = match_hybrid(asr, [Cue(0, 10_000, "".join(words), 0.9)])
+    assert [c.text for c in m.cues] == words and m.unmatched_ocr == ()
+
+
+def test_hybrid_does_not_repeat_a_line_that_is_part_of_a_longer_spoken_cue():
+    spoken = "今天天气真的很好我们一起去逛公园"
+    m = match_hybrid([Cue(0, 4000, spoken, 0.9)], [Cue(3000, 9000, "去逛公园", 0.9)])
+    assert [c.text for c in m.cues] == [spoken] and m.unmatched_ocr == ()
+
+
 def test_hybrid_does_not_repeat_a_line_that_speech_already_has():
     asr = [Cue(0, 1000, "今天天气很好", 0.9), Cue(1000, 2000, "我们去公园", 0.9)]
     # Shown longer than it is spoken, and a line that is mostly covered by speech.

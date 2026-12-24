@@ -36,6 +36,18 @@ def _overlap(a: Cue, b: Cue) -> int:
     return min(a.end_ms, b.end_ms) - max(a.start_ms, b.start_ms)
 
 
+def _repeats_speech(line: Cue, touching: Sequence[Cue]) -> bool:
+    """Whether the line is what is said in the cues it touches, which may split it differently."""
+    if any(text_similarity(a.text, line.text) >= HYBRID_SAME_LINE_RATIO for a in touching):
+        return True
+    text = normalize_for_compare(line.text)
+    said = "".join(normalize_for_compare(a.text) for a in touching)
+    blocks = difflib.SequenceMatcher(None, said, text, autojunk=False).get_matching_blocks()
+    # Single characters match by chance in a longer text; runs do not.
+    shared = sum(b.size for b in blocks if b.size >= min(2, len(text)))
+    return shared >= len(text) * HYBRID_SAME_LINE_RATIO
+
+
 def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
     """The on-screen line cut to its longest stretch without speech, or None when speech covers it.
 
@@ -45,7 +57,7 @@ def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
     touching = sorted((a for a in asr if _overlap(a, line) > 0), key=lambda a: a.start_ms)
     if not touching:
         return line
-    if any(text_similarity(a.text, line.text) >= HYBRID_SAME_LINE_RATIO for a in touching):
+    if _repeats_speech(line, touching):
         return None
     free: list[tuple[int, int]] = []
     at = line.start_ms
