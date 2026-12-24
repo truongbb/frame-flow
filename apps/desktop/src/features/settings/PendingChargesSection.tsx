@@ -31,14 +31,17 @@ async function scanOutcomeUnknown(api: ApiLike, projectId: string): Promise<{ ro
   return { rows, truncated: cursor !== null };
 }
 
-/** Provider requests that may have been billed. Retrying one runs the acknowledgement flow of JobActions. */
-export function PendingChargesSection() {
+/** Provider requests that may have been billed. Retrying one runs the acknowledgement flow of JobActions.
+ *  `onlyIfAny` keeps the section away until the open project has such a request (or it cannot be ruled out). */
+export function PendingChargesSection({ onlyIfAny = false }: { onlyIfAny?: boolean }) {
   const t = useT();
   const api = useApi();
   const generation = useGeneration();
   const project = useProjectStore((s) => (s.status === "ready" ? s.current : null));
   const projectId = project?.id ?? null;
   const res = useResource(() => (projectId ? scanOutcomeUnknown(api, projectId) : Promise.resolve(null)), [api, projectId, generation]);
+  const mayHaveAny = res.error !== null || (res.data?.rows.length ?? 0) > 0 || res.data?.truncated === true;
+  if (onlyIfAny && !(project && mayHaveAny)) return null;
   return <Section icon={Icons.pendingCharge} title={t("settings.pending.title")}>
     <p className="text-base text-muted">{t("settings.pending.description")}</p>
     {!project && <p className="text-base text-muted">{t("settings.pending.noProject")}</p>}

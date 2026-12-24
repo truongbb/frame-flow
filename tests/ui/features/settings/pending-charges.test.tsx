@@ -49,6 +49,31 @@ describe("pending provider charges", () => {
     expect(screen.queryByRole("region", { name: SECTION })).toBeNull();
   });
 
+  it("still shows an unresolved request after its paid provider was removed", async () => {
+    useProjectStore.setState({ current: fx.project(), status: "ready", error: null });
+    const unknown = fx.sourceSummary({
+      source: { id: "s2", source_ref: "https://www.douyin.com/video/7" },
+      review: { state: "needs_attention", reasons: ["PROVIDER_OUTCOME_UNKNOWN"], job_id: "jt", job_kind: "translate", job_state: "waiting_review", job_revision: 4 },
+    });
+    const api = settingsApi()
+      .on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "ollama", capabilities: { local: true, requires_key: false } })] })
+      .on("GET", "/projects/p1/sources?limit=200", { items: [unknown], next_cursor: null });
+    renderApp({ route: ROUTE, api });
+    const section = await screen.findByRole("region", { name: SECTION });
+    expect(await within(section).findByRole("button", { name: "Retry failed step" })).toBeEnabled();
+  });
+
+  it("stays away with local providers when the project has no such request", async () => {
+    useProjectStore.setState({ current: fx.project(), status: "ready", error: null });
+    const api = settingsApi()
+      .on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "ollama", capabilities: { local: true, requires_key: false } })] })
+      .on("GET", "/projects/p1/sources?limit=200", { items: [fx.sourceSummary()], next_cursor: null });
+    renderApp({ route: ROUTE, api });
+    expect(await screen.findByRole("group", { name: "Provider ollama" })).toBeVisible();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/sources?limit=200")).toBe(true));
+    expect(screen.queryByRole("region", { name: SECTION })).toBeNull();
+  });
+
   it("checks exactly the first 500 sources and reports truncation", async () => {
     useProjectStore.setState({ current: fx.project(), status: "ready", error: null });
     const page = (count: number) => ({ items: Array.from({ length: count }, (_, i) => fx.sourceSummary({ source: { id: `s${i}`, source_ref: `ref-${i}` } })), next_cursor: "next" });

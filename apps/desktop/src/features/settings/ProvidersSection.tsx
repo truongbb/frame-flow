@@ -325,7 +325,7 @@ export function ProvidersSection() {
         message={t("settings.providers.removeMessage", { id: removing?.provider_id ?? shownRemovingId })} confirmLabel={t("common.screens.remove")}
         onCancel={() => setConfirmRemove(null)} onConfirm={() => { if (confirmRemove) removeRow(confirmRemove); }} />
     </Section>
-    {/* Only a provider that bills can leave a request whose charge is unknown. */}
-    {hasPaid && <PendingChargesSection />}
+    {/* Only a provider that bills can leave a request whose charge is unknown, but it may have been removed since. */}
+    <PendingChargesSection onlyIfAny={!hasPaid} />
   </div>;
 }
