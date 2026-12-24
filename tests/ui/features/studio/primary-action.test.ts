@@ -35,6 +35,16 @@ describe("primaryAction", () => {
     for (const kind of ["extract", "translate", "tts", "render", "preview_render"] as const)
       expect(primaryAction(input({ setupStatus: "processing", activeJob: job(kind) }))).toMatchObject({ kind: "cancel", jobKind: kind });
   });
+  it.each(["ai_review", "ai_auto"] as const)("11 %s can start on a video with nothing else to do", (workflowMode) => {
+    for (const setupStatus of ["review", "failed"] as const)
+      expect(primaryAction(input({ setupStatus, workflowMode }))).toEqual({ kind: "start", mode: workflowMode });
+    // A run that is going, or paused for the user, has its own controls.
+    for (const workflowStatus of ["ai_running", "ai_needs_you"] as const)
+      expect(primaryAction(input({ setupStatus: "review", workflowMode, workflowStatus }))).toEqual({ kind: "none" });
+    // Voice and export still come first.
+    expect(primaryAction(input({ setupStatus: "review", workflowMode, translationsPresent: true }))).toEqual({ kind: "generateVoice" });
+    expect(primaryAction(input({ setupStatus: "review", workflowMode, voiceReady: true }))).toEqual({ kind: "export" });
+  });
   it("4 a pending extraction asks to review new subtitles", () =>
     expect(primaryAction(input({ setupStatus: "review", pendingExtraction: true }))).toEqual({ kind: "reviewSubtitles" }));
   it("5 failed offers Retry of the failed job, carrying its error code", () =>

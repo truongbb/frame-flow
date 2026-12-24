@@ -73,6 +73,10 @@ export function primaryAction(i: PrimaryActionInput): PrimaryAction {
   if (i.setupStatus === "review" && i.voiceReady) return { kind: "export" };
   // 10. Done.
   if (i.setupStatus === "done") return { kind: "openOutput" };
+  // 11. An AI mode with nothing else to do (subtitles without a translation, a run that ended early): the AI can take
+  //     over. A running or paused run has its own controls.
+  if (i.workflowMode !== "manual" && i.workflowStatus !== "ai_running" && i.workflowStatus !== "ai_needs_you"
+    && canStartFrom(i.setupStatus, i.workflowMode === "ai_auto")) return { kind: "start", mode: i.workflowMode };
   return { kind: "none" };
 }
 
