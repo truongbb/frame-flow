@@ -172,22 +172,31 @@ def clean_staging(models_dir: Path, db: Database) -> None:
     """At startup: drop what installs and removals left behind. A removal that was cut off before
     it was committed left the model active, so its files go back instead."""
     staging = models_dir / ".staging"
-    try:
-        entries = list(staging.iterdir())
-    except OSError:
-        return
-    with db.read() as conn:
-        active = {row["model_id"] for row in conn.execute("SELECT model_id FROM model_activations")}
-    for entry in entries:
-        model_id = entry.name.removeprefix(_REMOVED).rpartition(".")[0]
-        if entry.name.startswith(_REMOVED) and model_id in active:
-            directory = models_dir / model_id
-            if not os.path.lexists(directory):
+    leftovers: list[Path] = []
+    # Under the write lock, as in `remove_model`: the API may be removing or installing models.
+    with db.transaction() as tx:
+        try:
+            entries = list(staging.iterdir())
+        except OSError:
+            return
+        active = {
+            row["model_id"]: Path(row["generation_rel_path"]).relative_to(row["model_id"])
+            for row in tx.conn.execute(
+                "SELECT model_id, generation_rel_path FROM model_activations"
+            )
+        }
+        for entry in entries:
+            model_id = entry.name.removeprefix(_REMOVED).rpartition(".")[0]
+            generation = active.get(model_id) if entry.name.startswith(_REMOVED) else None
+            # An older removal of the same model holds other generations.
+            if generation is None or not (entry / generation).exists():
+                leftovers.append(entry)
+            elif not os.path.lexists(models_dir / model_id):
                 try:
-                    os.replace(entry, directory)
-                except OSError as exc:  # kept for the next start: these are the only copy
+                    os.replace(entry, models_dir / model_id)
+                except OSError as exc:  # kept for the next start: this is the only copy
                     log.warning("Could not put model %s back (%s)", model_id, type(exc).__name__)
-                continue
+    for entry in leftovers:
         _delete(entry)
 
 

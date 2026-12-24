@@ -1,6 +1,7 @@
 """DELETE /models/{model_id}: refusals, file safety and reinstall."""
 
 import dataclasses
+import os
 import sqlite3
 
 import pytest
@@ -248,9 +249,44 @@ def test_a_removal_cut_off_before_its_commit_is_undone_at_startup(
     monkeypatch.undo()
     assert [entry.name.partition(".")[0] for entry in staging.iterdir()] == ["removed-fake-asr-1"]
 
+    replace, locked_during_move = os.replace, []
+
+    def watched(source, target):
+        locked_during_move.append(app_db.connection().in_transaction)
+        replace(source, target)
+
+    monkeypatch.setattr("os.replace", watched)
     clean_staging(registry.models_dir, app_db)
+    assert locked_during_move == [True]
     assert registry.state("fake-asr-1").status == "installed"
     assert list(staging.iterdir()) == []
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_only_the_active_generation_is_put_back(
+    registry, app_db, app_data_dir, monkeypatch, newest_first
+):
+    for _removal in range(2):  # the first one's files could not be deleted
+        install_fake_model(registry, "fake-asr-1", app_data_dir=app_data_dir)
+        _set_aside(registry.models_dir, "fake-asr-1")
+    staging = registry.models_dir / ".staging"
+    active = (
+        registry.db.connection()
+        .execute("SELECT generation_rel_path FROM model_activations WHERE model_id='fake-asr-1'")
+        .fetchone()[0]
+        .split("/", 1)[1]
+    )
+    listed = sorted(
+        (entry for entry in staging.iterdir() if entry.name.startswith("removed-")),
+        key=lambda entry: (entry / active).exists(),
+        reverse=newest_first,
+    )
+    assert len(listed) == 2
+    monkeypatch.setattr(type(staging), "iterdir", lambda _self: iter(listed))
+    clean_staging(registry.models_dir, app_db)
+    monkeypatch.undo()
+    assert registry.state("fake-asr-1").status == "installed"
+    assert not any(entry.exists() for entry in listed)
 
 
 def test_startup_deletes_what_a_finished_or_superseded_removal_left(registry, app_db, app_data_dir):
