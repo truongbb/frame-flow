@@ -1,4 +1,4 @@
-import {
+import { useCallback,
   useEffect,
   useRef,
   useState,
@@ -85,28 +85,36 @@ export function SubtitleTimeline({
     (s) => currentMs >= s.start_ms && currentMs < s.end_ms,
   );
   const range = virtualRange(scrollTop, viewportHeight, ROW_HEIGHT, segments.length);
-  // Follows the playing subtitle when it changes, never in answer to a scroll. Scrolling away from it stops that until
-  // its row is in view again; switching the option on goes to it at once.
+  // Follows the playing subtitle, but never undoes a scroll: once the user scrolls its row out of view, the list stays
+  // put until that row is in view again. Switching the option on goes to it at once.
   const activeId = segments[active]?.id;
   const followed = useRef<string | null>(null);
+  const scrolledAway = useRef(false);
+  /** Where a row is relative to the visible part: 0 in view, otherwise how the list must scroll; null when it is gone. */
+  const offsetOf = useCallback((id: string | null, view: HTMLDivElement): number | null => {
+    const index = store.getState().history?.present.segments.findIndex((s) => s.id === id) ?? -1;
+    if (index < 0) return null;
+    const above = index * ROW_HEIGHT - view.scrollTop;
+    const below = (index + 1) * ROW_HEIGHT - (view.scrollTop + view.clientHeight);
+    return above < 0 ? above : Math.max(0, below);
+  }, [store]);
   useEffect(() => {
-    if (!follow) followed.current = null;
+    if (!follow) { followed.current = null; scrolledAway.current = false; }
     const view = viewport.current;
     if (!follow || !activeId || !view) return;
-    const rows = store.getState().history?.present.segments ?? [];
-    const bounds = (id: string) => {
-      const index = rows.findIndex((s) => s.id === id);
-      return index < 0 ? null : { top: index * ROW_HEIGHT, bottom: (index + 1) * ROW_HEIGHT };
-    };
-    const last = followed.current;
+    // New subtitles (another extraction): what was scrolled away from is gone.
+    if (offsetOf(followed.current, view) === null) scrolledAway.current = false;
     followed.current = activeId;
-    const before = last ? bounds(last) : null;
-    if (before && (before.bottom <= view.scrollTop || before.top >= view.scrollTop + view.clientHeight)) return;
-    const row = bounds(activeId);
-    if (!row) return;
-    if (row.top < view.scrollTop) view.scrollTop = row.top;
-    else if (row.bottom > view.scrollTop + view.clientHeight) view.scrollTop = row.bottom - view.clientHeight;
-  }, [follow, activeId, store]);
+    const offset = offsetOf(activeId, view) ?? 0;
+    if (offset === 0) scrolledAway.current = false;
+    else if (!scrolledAway.current) view.scrollTop += offset;
+  }, [follow, activeId, viewportHeight, offsetOf]);
+  const onScroll = (view: HTMLDivElement) => {
+    setScrollTop(view.scrollTop);
+    const offset = offsetOf(followed.current, view);
+    // Away means out of view altogether; a row that is partly cut off still counts as followed.
+    scrolledAway.current = offset !== null && Math.abs(offset) >= ROW_HEIGHT;
+  };
   const select = (id: string) => {
     store.getState().select({ segmentId: id });
     const s = segments.find((x) => x.id === id);
@@ -158,7 +166,7 @@ export function SubtitleTimeline({
       aria-label={t("studio.timeline.grid")}
       tabIndex={0}
       aria-activedescendant={selected ? `subtitle-${selected}` : undefined}
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      onScroll={(e) => onScroll(e.currentTarget)}
       onKeyDown={key}
       className={cn("h-56 min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset", fill && "xl:h-auto xl:flex-1")}
     >

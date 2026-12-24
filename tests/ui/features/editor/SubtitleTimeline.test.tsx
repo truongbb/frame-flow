@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { deleteSegment } from "@/features/editor/model";
 import { createEditorStore } from "@/features/editor/store";
 import {
+  ROW_HEIGHT,
   SubtitleTimeline,
   formatTimecode,
   parseTimecode,
@@ -117,6 +118,23 @@ describe("subtitle timeline", () => {
     // With the playing row in view, the list follows it.
     rerender(at(50_500));
     expect(list.scrollTop).toBeGreaterThan(2000);
+    store.getState().dispose();
+  });
+  it("keeps following when the list gets shorter, which is not the user scrolling away", async () => {
+    const store = await storeWith(100);
+    const at = (currentMs: number) => <SubtitleTimeline store={store} currentMs={currentMs} follow onSeek={vi.fn()} />;
+    const { rerender } = render(at(2500));
+    const list = screen.getByRole("grid");
+    let height = 280;
+    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => height });
+    rerender(at(3500));
+    height = 120;
+    rerender(at(4500));
+    fireEvent.scroll(list);
+    // Row 5 ends at the bottom edge of the shorter list.
+    expect(list.scrollTop).toBe(5 * ROW_HEIGHT - 120);
+    rerender(at(5500));
+    expect(list.scrollTop).toBe(6 * ROW_HEIGHT - 120);
     store.getState().dispose();
   });
   it("formats timecodes and rejects invalid clock values", () => {
