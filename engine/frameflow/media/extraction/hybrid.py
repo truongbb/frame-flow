@@ -57,12 +57,19 @@ def _spoken_nearby(line: Cue, asr: Sequence[Cue], sample_ms: int) -> bool:
     those must say the whole line, not just share some of its characters.
     """
     near = sorted((a for a in asr if _overlap(a, line) >= -sample_ms), key=lambda a: a.start_ms)
-    return any(
-        text_similarity("".join(a.text for a in near[first:last]), line.text)
-        >= HYBRID_AGREEMENT_RATIO
-        for first in range(len(near))
-        for last in range(first + 1, len(near) + 1)
-    )
+    # Texts that agree are close in length: 2 * shorter / (shorter + longer) >= the ratio. A caption
+    # that stays on screen through a long talk is then compared with short runs of cues only.
+    size = len(normalize_for_compare(line.text))
+    longest = size * (2 / HYBRID_AGREEMENT_RATIO - 1) + 1
+    for first in range(len(near)):
+        said = ""
+        for cue in near[first:]:
+            said += normalize_for_compare(cue.text)
+            if len(said) > longest:
+                break
+            if text_similarity(said, line.text) >= HYBRID_AGREEMENT_RATIO:
+                return True
+    return False
 
 
 def _unspoken_part(line: Cue, asr: Sequence[Cue], sample_ms: int) -> Cue | None:

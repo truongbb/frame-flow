@@ -136,6 +136,20 @@ describe("subtitle timeline", () => {
     expect(list.scrollTop).toBeGreaterThan(2000);
     store.getState().dispose();
   });
+  it("keeps the playing subtitle in view when an edit above moves it, as undoing a deletion does", async () => {
+    const store = await storeWith(100);
+    const at = (currentMs: number) => <SubtitleTimeline store={store} currentMs={currentMs} follow onSeek={vi.fn()} />;
+    const { rerender } = render(at(500));
+    const list = screen.getByRole("grid");
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 280 });
+    act(() => store.getState().apply((d) => deleteSegment(d, "s0")));
+    rerender(at(20_500));
+    fireEvent.scroll(list);
+    expect(list.scrollTop).toBe(20 * ROW_HEIGHT - 280);
+    act(() => store.getState().undo());
+    expect(list.scrollTop).toBe(21 * ROW_HEIGHT - 280);
+    store.getState().dispose();
+  });
   it("keeps following when the list gets shorter, which is not the user scrolling away", async () => {
     const store = await storeWith(100);
     const at = (currentMs: number) => <SubtitleTimeline store={store} currentMs={currentMs} follow onSeek={vi.fn()} />;

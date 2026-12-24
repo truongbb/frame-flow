@@ -108,7 +108,7 @@ export function SubtitleTimeline({
     const offset = offsetOf(activeId, view) ?? 0;
     if (offset === 0) scrolledAway.current = false;
     else if (!scrolledAway.current) view.scrollTop += offset;
-  }, [follow, activeId, viewportHeight, offsetOf]);
+  }, [follow, activeId, active, viewportHeight, offsetOf]);   // `active`: an edit above can move the row
   const onScroll = (view: HTMLDivElement) => {
     setScrollTop(view.scrollTop);
     const offset = offsetOf(followed.current, view);

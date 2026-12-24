@@ -6,6 +6,7 @@ from extraction_fixtures import FakeAsrBackend, FakeOcrBackend, mode_env
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import AsrTimestampsInvalid, ErrorCode
 from frameflow.media.audio import wav_info
+from frameflow.media.extraction import hybrid
 from frameflow.media.extraction.asr import prepare_asr_audio, run_asr, validate_asr_cues
 from frameflow.media.extraction.backends import AsrCue, OcrResult
 from frameflow.media.extraction.cues import Cue
@@ -347,3 +348,20 @@ def test_hybrid_with_neither_speech_nor_text_is_no_content(ffmpeg_tools, tmp_pat
         )
     )
     assert out.status == "no_content" and out.cues == () and "no_speech_found" in out.warnings
+
+
+def test_hybrid_compares_a_caption_that_stays_on_screen_without_trying_every_run_of_cues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compared = 0
+    real = hybrid.text_similarity
+
+    def counting(a: str, b: str) -> float:
+        nonlocal compared
+        compared += 1
+        return real(a, b)
+
+    monkeypatch.setattr(hybrid, "text_similarity", counting)
+    speech = [Cue(i * 1000, i * 1000 + 900, f"第{i}句台词内容", 0.9) for i in range(400)]
+    match_hybrid(speech, [Cue(0, 400_000, "频道名称水印", 0.9)])
+    assert compared < 5_000
