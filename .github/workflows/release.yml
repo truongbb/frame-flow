@@ -111,12 +111,14 @@ jobs:
           cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/
 
       - name: Upload release asset
+        # A pull request is judged by its build: full artifact storage must not fail it. A release needs every file.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.os }}
           path: release-assets/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
 
   publish:
     needs: build
