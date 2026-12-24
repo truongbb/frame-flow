@@ -304,14 +304,12 @@ def apply_segment_commands(
         ):
             rows.append(orig)
             continue
-        # Sticky manual-edit provenance (R30): set on content edits, kept on status-only changes.
+        # Sticky manual-edit provenance (R30): the last content edit, kept on status-only changes.
         user_edited_at: str | None
         if not mark_user_edits:
             user_edited_at = orig.user_edited_at if orig else None
-        elif orig is None:
+        elif orig is None or content_changed:
             user_edited_at = now_iso
-        elif content_changed:
-            user_edited_at = orig.user_edited_at or now_iso
         else:
             user_edited_at = orig.user_edited_at
         row = Segment.model_validate(

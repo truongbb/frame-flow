@@ -14,6 +14,8 @@ from frameflow.media.extraction.modes import HybridCandidate, ModeEnv, ModeOutco
 from frameflow.media.extraction.ocr import run_ocr
 
 HYBRID_AGREEMENT_RATIO = 0.8
+# A line can first be sampled this long after it appears (one frame at the default 2 FPS).
+HYBRID_SAMPLE_MS = 500
 # Below agreement, but still the same line read two ways (a misheard or misread one).
 HYBRID_SAME_LINE_RATIO = 0.5
 
@@ -48,12 +50,18 @@ def _repeats_speech(line: Cue, touching: Sequence[Cue]) -> bool:
     return shared >= len(text) * HYBRID_SAME_LINE_RATIO
 
 
-def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
+def _unspoken_part(line: Cue, asr: Sequence[Cue], sample_ms: int) -> Cue | None:
     """The on-screen line cut to its longest stretch without speech, or None when speech covers it.
 
     Sampled OCR edges often reach a little into the next spoken cue, and segments must not
     overlap. A line that is mostly spoken over, or that repeats what is said, adds nothing.
     """
+    if any(
+        -sample_ms <= _overlap(a, line) <= 0
+        and text_similarity(a.text, line.text) >= HYBRID_AGREEMENT_RATIO
+        for a in asr
+    ):
+        return None  # said just before the first sampled frame, or just after the last one
     touching = sorted((a for a in asr if _overlap(a, line) > 0), key=lambda a: a.start_ms)
     if not touching:
         return line
@@ -71,7 +79,9 @@ def _unspoken_part(line: Cue, asr: Sequence[Cue]) -> Cue | None:
     return replace(line, start_ms=start, end_ms=end)
 
 
-def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
+def match_hybrid(
+    asr: Sequence[Cue], ocr: Sequence[Cue], sample_ms: int = HYBRID_SAMPLE_MS
+) -> HybridMatch:
     """Cues in time order with one candidate each; ``unmatched_ocr`` lists the lines OCR added."""
     # A line that stands on its own is no reading of the speech beside it, so only the others
     # are compared with a spoken cue.
@@ -79,7 +89,7 @@ def match_hybrid(asr: Sequence[Cue], ocr: Sequence[Cue]) -> HybridMatch:
     unmatched: list[Cue] = []
     rows: list[tuple[Cue, HybridCandidate]] = []
     for line in sorted(ocr, key=lambda c: (c.start_ms, c.end_ms)):
-        part = _unspoken_part(line, asr)
+        part = _unspoken_part(line, asr, sample_ms)
         if part is None:
             spoken.append(line)
             continue
@@ -142,7 +152,8 @@ def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcom
                 candidates=(),
             )
         warnings.append("ocr_text_without_speech")
-    match = match_hybrid(asr_cues, ocr_outcome.cues)
+    sample_ms = max(HYBRID_SAMPLE_MS, round(1000 / env.input.sample_fps))
+    match = match_hybrid(asr_cues, ocr_outcome.cues, sample_ms)
     if any(c.agrees is False for c in match.candidates):
         warnings.append("hybrid_disagreement")
     if match.unmatched_ocr:

@@ -207,18 +207,21 @@ def _ai_translated_locks(
     the source locked from then on. It ends when anyone else changes the cue: from there the
     cue's own state says what is locked.
     """
-    found: dict[str, tuple[dict[str, Any], str]] = {}
+    # An owner edit always moves user_edited_at, even when it ends in the AI's own words.
+    found: dict[str, tuple[dict[str, Any], tuple[str, str | None]]] = {}
     for before, after in conn.execute(
         "SELECT before_value, after_value FROM ai_content_revisions "
         "WHERE source_id=? AND kind='segments' ORDER BY rowid",
         (source_id,),
     ):
-        written = {row["id"]: row["content_hash"] for row in json.loads(after)}
+        written = {
+            row["id"]: (row["content_hash"], row["user_edited_at"]) for row in json.loads(after)
+        }
         for row in json.loads(before):
             earlier = found.pop(row["id"], None)
             if row["id"] not in written:
                 continue
-            if earlier and earlier[1] == row["content_hash"]:
+            if earlier and earlier[1] == (row["content_hash"], row["user_edited_at"]):
                 found[row["id"]] = (earlier[0], written[row["id"]])
             elif not (row["translated_text"] or "").strip() and (
                 row["review_status"] == "approved" or row["user_edited_at"] is not None
@@ -227,7 +230,7 @@ def _ai_translated_locks(
     return {
         row.id: found[row.id][0]
         for row in active
-        if row.id in found and found[row.id][1] == row.content_hash
+        if row.id in found and found[row.id][1] == (row.content_hash, row.user_edited_at)
     }
 
 

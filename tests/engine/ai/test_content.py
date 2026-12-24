@@ -398,13 +398,18 @@ def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
         change("after-approval", {**patch, "translated_text": "Xin chào nhé"})
 
 
+@pytest.mark.parametrize("last", ["Chào bạn", "Xin chào"])  # the latter: back to the AI's words
 @pytest.mark.parametrize("lock", ["approved", "user_edited"])
 def test_an_owner_edit_takes_over_the_translation_the_ai_filled_in(
-    run_context, source_with_active_set, project, lock
+    run_context, source_with_active_set, project, lock, last
 ):
     ctx, create = run_context
     src, cue = source_with_active_set
-    column = "review_status='approved'" if lock == "approved" else "user_edited_at=updated_at"
+    column = (
+        "review_status='approved'"
+        if lock == "approved"
+        else "user_edited_at='2026-01-01T00:00:00.000Z'"
+    )
     with ctx.db.transaction() as tx:
         tx.conn.execute(f"UPDATE segments SET {column} WHERE id=?", (cue.id,))
     view = create(src)
@@ -416,7 +421,8 @@ def test_an_owner_edit_takes_over_the_translation_the_ai_filled_in(
 
     patch("fill", translated_text="Xin chào")
     runs.cancel_run(ctx, project.id, view.id)
-    view = create(_user_edit(ctx, project, src, cue.id, translated_text="Chào bạn"))
+    _user_edit(ctx, project, src, cue.id, translated_text="Chào cả nhà")
+    view = create(_user_edit(ctx, project, src, cue.id, translated_text=last))
     with pytest.raises(InvalidStateTransition):
         patch("overwrite", translated_text="Xin chào nhé")
     runs.cancel_run(ctx, project.id, view.id)

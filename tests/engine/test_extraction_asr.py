@@ -247,6 +247,16 @@ def test_hybrid_does_not_repeat_a_line_that_speech_already_has():
     assert [c.text for c in m.cues] == ["甲"] and m.unmatched_ocr == ()
 
 
+def test_hybrid_does_not_repeat_a_short_line_first_sampled_after_it_was_spoken():
+    asr = [Cue(0, 400, "你好", 0.9)]
+    assert [c.text for c in match_hybrid(asr, [Cue(500, 1500, "你好", 0.9)]).cues] == ["你好"]
+    # Another line there, or the same line much later, is its own.
+    assert len(match_hybrid(asr, [Cue(500, 1500, "乡村日常", 0.9)]).cues) == 2
+    assert len(match_hybrid(asr, [Cue(1500, 2500, "你好", 0.9)]).cues) == 2
+    # Slower sampling can miss the line for longer.
+    assert len(match_hybrid(asr, [Cue(1500, 2500, "你好", 0.9)], sample_ms=2000).cues) == 1
+
+
 @pytest.mark.requires_ffmpeg
 def test_hybrid_no_audio_is_unsupported_with_ocr_suggestion(ffmpeg_tools, tmp_path):
     ocr = FakeOcrBackend([])
