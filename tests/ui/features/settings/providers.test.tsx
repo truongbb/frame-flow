@@ -79,7 +79,7 @@ describe("providers settings", () => {
     const api = settingsApi().on("GET", "/settings/providers", response).on("PUT", "/settings/providers", response);
     const { user } = renderApp({ route: ROUTE, api });
     const group = await card("llm-test");
-    expect(within(group).getByLabelText("effort")).toHaveValue("high");
+    expect(within(group).getByLabelText("Effort")).toHaveValue("high");
     // Shown as a value, yet submitted as null below: the user never chose it.
     expect(within(await card("tts-test")).getByLabelText("Model")).toHaveValue("tts-default");
     const price = within(group).getByLabelText("Price per 1k_tokens");
@@ -160,8 +160,8 @@ describe("providers settings", () => {
     await user.type(within(row).getByLabelText("Provider ID"), "azure-voice");
     await user.selectOptions(within(row).getByLabelText("Role"), "tts");
     await user.type(within(row).getByLabelText("Adapter"), "azure_tts");
-    expect(within(row).getByLabelText("region")).toBeVisible();
-    await user.type(within(row).getByLabelText("region"), "southeastasia");
+    expect(within(row).getByLabelText("Region")).toBeVisible();
+    await user.type(within(row).getByLabelText("Region"), "southeastasia");
     await user.click(screen.getByRole("button", { name: "Save provider settings" }));
     expect(lastPut(api, "/settings/providers")).toEqual({ providers: [expect.objectContaining({ options: { region: "southeastasia" } })] });
   });
@@ -340,7 +340,7 @@ it("fills empty fields with the real defaults without making them a choice", asy
   const api = settingsApi().on("GET", "/settings/providers", response).on("PUT", "/settings/providers", response);
   const { user } = renderApp({ route: ROUTE, api });
   const group = await card("voice");
-  const speed = within(group).getByLabelText("speed");
+  const speed = within(group).getByLabelText("Speed");
   expect(within(group).getByLabelText("Model")).toHaveValue("vizip-default");
   expect(speed).toHaveValue("0.65");
   expect(screen.queryByText("Unsaved changes")).toBeNull();

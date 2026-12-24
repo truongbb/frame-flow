@@ -64,4 +64,4 @@ def apply_voice_engine(voice: VoiceSettings, engine: VoiceEngine) -> VoiceSettin
 
 
 def not_installed_message(engine: VoiceEngine) -> str:
-    return f"{ENGINE_LABELS[engine]} chưa được cài. Mở Models để cài"
+    return f"{ENGINE_LABELS[engine]} is not installed. Open Models to install it"

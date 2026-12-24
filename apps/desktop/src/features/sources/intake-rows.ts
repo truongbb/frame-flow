@@ -1,4 +1,5 @@
 import { getLocale, hasMessage, translate } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import type { IntakeItem } from "@/lib/api/types";
 import { VIDEO_EXTENSIONS } from "@/lib/native";
 
@@ -62,5 +63,5 @@ export function intakeOutcomeDetail(item: IntakeItem): string | null {
   if (item.outcome !== "rejected" || !item.error_code || !item.message) return null;
   const key = `errors.${item.error_code}`;
   if (!hasMessage(key)) return null;
-  return item.message !== translate(key) && item.message !== item.error_code ? item.message : null;
+  return item.message !== translate(key) && item.message !== item.error_code ? engineText(translate, item.message) : null;
 }

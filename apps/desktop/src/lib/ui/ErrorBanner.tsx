@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, type ReactNode } from "react";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { hasMessage, useT, type T } from "@/i18n";
-import { errorMessage } from "@/i18n/engine";
+import { engineText, errorMessage } from "@/i18n/engine";
 import type { ApiError } from "@/lib/api/errors";
 import { notify } from "./notifications";
 import { attentionLabel } from "@/features/jobs/states";
@@ -11,7 +11,7 @@ import { attentionLabel } from "@/features/jobs/states";
 function headlineFor(t: T, error: ApiError, known: boolean): string {
   if (known) return errorMessage(t, error.code, error.message);
   if (error.message === error.code) return attentionLabel(error.code);
-  return error.message || t("common.screens.errorUnknown");
+  return error.message ? engineText(t, error.message) : t("common.screens.errorUnknown");
 }
 
 /** `toApiError` wraps client-side failures (preconditions, Tauri, network) as status 0 INTERNAL_ERROR; they are not engine errors. */
@@ -43,7 +43,7 @@ export function ErrorBanner({ error, onRetry, onDismiss, children }: { error: Ap
         {detail && (
           <p data-slot="engine-detail" className="text-sm break-words text-muted">
             <span className="font-medium">{t("common.screens.engineDetail")}: </span>
-            <span>{detail}</span>
+            <span>{engineText(t, detail)}</span>
           </p>
         )}
         {error.diagnosticId && (

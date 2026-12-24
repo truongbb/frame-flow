@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { hasMessage, useLocale, useT, type T } from "@/i18n";
 import { formatDurationMs } from "@/i18n/format";
-import { jobStepLabel } from "@/i18n/engine";
+import { engineText, jobStepLabel } from "@/i18n/engine";
 import { toApiError } from "@/lib/use-resource";
 import type { ApiError } from "@/lib/api/errors";
 import { isApiError } from "@/lib/api/errors";
@@ -119,7 +119,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
   const issues = review.reasons.map((reason) =>
     (reason === "TTS_LOCAL_OOM" || reason === "TTS_LOCAL_FAILED" || reason === "LOCAL_PROVIDER_UNAVAILABLE") && reason === errorCode && frontierDetail
-      ? frontierDetail : attentionLabel(reason));
+      ? engineText(t, frontierDetail) : attentionLabel(reason));
   const active = [frontier, live, renderEntry].find((j) => j && ["queued", "running"].includes(j.state));
   const running = !!active;
   // JobProgress drops the percentage only for an English "Initializing" step; its label is translated here, so decide on the raw step.

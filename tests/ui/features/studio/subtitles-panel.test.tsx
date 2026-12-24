@@ -85,6 +85,16 @@ describe("subtitles panel: extraction (ported from extraction-setup)", () => {
     act(() => useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "jx", kind: "extract", state: "waiting_review", revision: 3, error_code: "EXTRACTION_REPLACEMENT_PENDING" })));
     expect(await screen.findByRole("button", { name: "Use new subtitles" })).toBeVisible();
   });
+  it("says why an extraction failed", async () => {
+    const job = fx.job({ id: "jx", kind: "extract", state: "running" });
+    const api = panelApi({ extraction_config: config(), jobs: [job] }).on("GET", "/jobs/jx", fx.jobView({ ...job, revision: 2 }));
+    renderStudio({ api, panel: "subtitles" });
+    await screen.findByRole("progressbar", { name: "Extraction progress" });
+    act(() => useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "jx", kind: "extract", state: "failed", revision: 3,
+      error_code: "BACKEND_UNAVAILABLE", error_detail: "No module named 'rapidocr'" })));
+    const status = screen.getByRole("group", { name: "Extraction job" });
+    expect(await within(status).findByRole("alert")).toHaveTextContent("The processing backend is not available.No module named 'rapidocr'");
+  });
   it("reveals replacement approval when a newly started extraction finishes", async () => {
     const api = panelApi({ source: { active_extraction_id: "e1" }, extraction_config: config() })
       .on("POST", "/sources/s1/extract", { job_id: "jx", extraction_id: "e2" })

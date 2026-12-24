@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocale, useT, type Locale, type T } from "@/i18n";
-import { jobStateLabel, jobStepLabel } from "@/i18n/engine";
+import { engineText, errorMessage, jobStateLabel, jobStepLabel } from "@/i18n/engine";
 import { formatBytes } from "@/i18n/format";
 import type { ApiError } from "@/lib/api/errors";
 import type { ExtractionMode, ModelState } from "@/lib/api/types";
@@ -31,6 +31,17 @@ const MODES: ExtractionMode[] = ["embedded", "ocr", "asr", "hybrid"];
 function modelLabel(t: T, m: ModelState, locale: Locale): string {
   const base = t("studio.subtitles.extraction.modelOption", { id: m.model_id, backend: m.backend, version: m.version, size: formatBytes(m.size_bytes, locale) });
   return m.status === "installed" ? base : t("studio.subtitles.extraction.notInstalled", { model: base });
+}
+
+/** Why the extraction failed: the translated code, then the engine's own reason when it says more. */
+function JobFailure({ code, detail }: { code: string | null | undefined; detail: string | null | undefined }) {
+  const t = useT();
+  const reason = detail?.trim() ? engineText(t, detail.trim()) : null;
+  const headline = code ? errorMessage(t, code, reason ?? code) : reason;
+  return <div role="alert" className="flex flex-col gap-1 text-sm text-danger wrap-anywhere">
+    <p>{headline ?? t("studio.subtitles.extraction.failedUnknown")}</p>
+    {reason && reason !== headline && reason !== code && <p className="text-muted">{reason}</p>}
+  </div>;
 }
 
 /** How the original subtitles are read, and the extraction job. The config is saved
@@ -164,6 +175,7 @@ export function ExtractionSection({ action }: { action: PanelAction }) {
         <JobProgress label={t("studio.subtitles.extraction.progress")} progress={started.state === "running" ? started.progress : null}
           detail={started.step ? jobStepLabel(t, started.step) : jobStateLabel(t, started.state)}
           startedAt={started.state === "running" ? started.startedAt : null} />
+        {started.state === "failed" && <JobFailure code={started.job?.error_code} detail={started.job?.error_detail} />}
       </div>}
     </Section>
   );

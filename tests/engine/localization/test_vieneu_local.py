@@ -25,7 +25,7 @@ from frameflow.providers import tts_vieneu
 from frameflow.providers.base import ReferenceVoice, TTSRequest
 
 LONG = " ".join(f"Câu thứ {i} " + "nội dung " * 6 + "." for i in range(8))
-MISSING = "VieNeu-TTS chưa được cài. Mở Models để cài"
+MISSING = "VieNeu-TTS is not installed. Open Models to install it"
 
 
 def ref_wav(seconds: float = 3.0, rate: int = 24000) -> bytes:
@@ -200,4 +200,4 @@ def test_unsupported_platform_remains_provider_unavailable(vieneu, monkeypatch):
     monkeypatch.setattr(tts_vieneu, "platform_supported", lambda: False)
     state = tts_vieneu.vieneu_availability(_config())
     assert not state.available and state.reason == "LOCAL_PROVIDER_UNAVAILABLE"
-    assert state.detail == "VieNeu-TTS chỉ chạy trên macOS Apple Silicon"
+    assert state.detail == "VieNeu-TTS runs only on macOS with Apple Silicon"

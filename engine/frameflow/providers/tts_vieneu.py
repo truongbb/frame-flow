@@ -131,7 +131,7 @@ def vieneu_availability(config: ProviderConfig) -> ProviderAvailability:
     """Cheap: import-spec lookups and the size-checked model state; never imports torch."""
     if not platform_supported():
         return ProviderAvailability(available=False, reason="LOCAL_PROVIDER_UNAVAILABLE",
-                                    detail="VieNeu-TTS chỉ chạy trên macOS Apple Silicon")
+                                    detail="VieNeu-TTS runs only on macOS with Apple Silicon")
     runtime = current_vieneu_runtime()
     if not runtime.extra_installed():
         return ProviderAvailability(available=False, reason="LOCAL_MODEL_MISSING", detail=EXTRA_HINT)
@@ -151,7 +151,7 @@ class VieneuSynthesizer(LocalCloneSynthesizer):
         if cancel is not None:
             cancel.raise_if_cancelled()
         if not platform_supported():
-            raise LocalProviderUnavailable("VieNeu-TTS chỉ chạy trên macOS Apple Silicon")
+            raise LocalProviderUnavailable("VieNeu-TTS runs only on macOS with Apple Silicon")
         if not self._runtime.extra_installed():
             raise LocalModelMissing(EXTRA_HINT)
         return super().synthesize(request, idempotency_key=idempotency_key, cancel=cancel)

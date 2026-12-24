@@ -5,7 +5,8 @@ import type { ApiError } from "@/lib/api/errors";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { toApiError, useResource } from "@/lib/use-resource";
-import { useT } from "@/i18n";
+import { useT, type T } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { Section } from "@/components/app/Section";
 import { Field } from "@/components/app/Field";
 import { FieldPair } from "@/components/app/FieldPair";
@@ -30,20 +31,21 @@ const settingsLink = "/settings?section=ai-connections";
 const LINK = "text-accent-strong underline-offset-4 hover:underline";
 const DETAILS_SUMMARY = "cursor-pointer text-sm font-medium text-text";
 
-function formatRunEntry(entry: Record<string, unknown>) {
+function formatRunEntry(t: T, entry: Record<string, unknown>) {
   const fields = Object.entries(entry).filter(([, value]) => value !== null && value !== "");
   return fields.map(([key, value]) => <div className="flex flex-col" key={key}>
     <dt className="text-xs text-muted">{humanize(key)}</dt>
-    <dd className="m-0 break-words text-sm text-text-body">{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd>
+    <dd className="m-0 break-words text-sm text-text-body">{typeof value === "object" ? JSON.stringify(value) : engineText(t, String(value))}</dd>
   </div>);
 }
 
 function RunEntries({ title, entries, empty }: { title: string; entries: AIRun["issues"]; empty: string }) {
+  const t = useT();
   return <div className="flex flex-col gap-1.5">
     <h3 className="m-0 text-sm font-semibold text-text-strong">{title}</h3>
     {entries.length > 0 ? <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{entries.map((entry, i) => <li key={i}
       className="rounded-md border border-border p-2">
-      <dl className="m-0 flex flex-col gap-1">{formatRunEntry(entry)}</dl>
+      <dl className="m-0 flex flex-col gap-1">{formatRunEntry(t, entry)}</dl>
     </li>)}</ul> : <p className="m-0 text-sm text-muted">{empty}</p>}
   </div>;
 }
@@ -274,10 +276,10 @@ export function AIRunPanel({
         <div className="mt-3 flex flex-col gap-3 text-sm text-text-body">
           <p className="m-0">{t("studio.ai.run.stateStep", { state: humanize(run.state), step: humanize(run.step) })}</p>
           <p className="m-0">{t("studio.ai.run.counts", { turns: run.turn_count, maxTurns: run.max_turns, repairs: run.repair_count, maxRepairs: run.max_repairs })}</p>
-          {run.error_detail && <p className="m-0 break-words">{run.error_detail}</p>}
+          {run.error_detail && <p className="m-0 break-words">{engineText(t, run.error_detail)}</p>}
           <RunEntries title={t("studio.ai.run.issues")} entries={run.issues} empty={t("studio.ai.run.noIssues")} />
           <RunEntries title={t("studio.ai.run.activity")} entries={run.changes} empty={t("studio.ai.run.noActivity")} />
-          {Object.keys(run.usage).length > 0 && <dl className="m-0 flex flex-col gap-1">{formatRunEntry(run.usage)}</dl>}
+          {Object.keys(run.usage).length > 0 && <dl className="m-0 flex flex-col gap-1">{formatRunEntry(t, run.usage)}</dl>}
         </div>
       </details>
       <ConfirmDialog open={confirmCancel} title={t("studio.ai.run.cancelTitle")} confirmLabel={t("studio.ai.run.cancel")} cancelLabel={t("common.cancel")}

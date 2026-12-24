@@ -47,7 +47,7 @@ def test_ai_run_keeps_engine_frozen_at_start(run_context, localized_source):
 @pytest.mark.parametrize(
     "reason,detail",
     [
-        ("LOCAL_MODEL_MISSING", "ViZipVoice chưa được cài. Mở Models để cài"),
+        ("LOCAL_MODEL_MISSING", "ViZipVoice is not installed. Open Models to install it"),
         ("LOCAL_PROVIDER_UNAVAILABLE", "Unsupported test platform"),
     ],
 )

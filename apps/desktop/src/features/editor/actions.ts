@@ -50,9 +50,10 @@ export async function regenerateVoice(
 /** Review continuation: save the current Vietsub before generating all enabled voices. */
 export async function generateAllVoices(api: ApiLike, store: StoreApi<EditorStoreState>, projectId: string, sourceId: string): Promise<S["LocalizationJobCreated"]> {
   const r = await saved(store);
-  const editor = store.getState().derivedResources?.editor;
-  if (!editor) throw new Error(translate("studio.errors.editorNotLoaded"));
-  const segmentIds = editor.segments
+  // The draft after the save: `derivedResources` still holds the segments from before it.
+  const draft = store.getState().history?.present;
+  if (!draft) throw new Error(translate("studio.errors.editorNotLoaded"));
+  const segmentIds = draft.segments
     .filter((s) => s.voice_enabled && s.translated_text?.trim())
     .map((s) => s.id);
   if (!segmentIds.length) throw new Error(translate("studio.errors.noVoiceSegments"));

@@ -10,6 +10,7 @@ import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
 import { hasMessage, translate, type MessageKey } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { listModels } from "@/features/settings/api";
 import {
@@ -167,7 +168,7 @@ function failureText(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   const key = typeof code === "string" ? `errors.${code}` : "";
   if (key && hasMessage(key)) return translate(key);
-  return e instanceof Error ? e.message : String(e);
+  return e instanceof Error ? engineText(translate, e.message) : String(e);
 }
 
 export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {

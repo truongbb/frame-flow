@@ -11,7 +11,8 @@ import { Section } from "@/components/app/Section";
 import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useLocale, useT, type Locale, type MessageKey, type T } from "@/i18n";
+import { hasMessage, useLocale, useT, type Locale, type MessageKey, type T } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
 import type { ProviderSettingsResponse, ProviderSettingsView } from "@/lib/api/types";
@@ -41,6 +42,10 @@ const OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434";
 const ollamaPullCommand = (model: string) => `ollama pull ${model}`;
 const LINK = "text-base text-accent-strong underline-offset-4 hover:underline";
 
+function optionLabel(t: T, option: string): string {
+  const key = `settings.providers.options.labels.${option}`;
+  return hasMessage(key) ? t(key) : option;
+}
 function optionHelp(t: T, adapter: string, option: string): { help?: string; placeholder?: string } {
   if (option === "speed" && (adapter === "f5_local" || adapter === "vizip_local")) return { help: t("settings.providers.options.localSpeedHelp"), placeholder: t("settings.providers.options.localSpeedPlaceholder") };
   if (option === "speed") return { help: t("settings.providers.options.speedHelp"), placeholder: t("settings.providers.options.speedPlaceholder") };
@@ -250,7 +255,7 @@ export function ProvidersSection() {
         </div>
       </div>
       {isLocal && !availability?.available && <div className="flex flex-col items-start gap-1 text-base text-text">
-        {availability?.detail && <p>{availability.detail}</p>}
+        {availability?.detail && <p>{engineText(t, availability.detail)}</p>}
         {row.adapter === "ollama_local" && <p>{t("settings.providers.ollamaPull")} <code className="font-mono">{ollamaPullCommand(row.model && row.model !== "default" ? row.model : caps?.default_model ?? "qwen3:8b")}</code></p>}
         {row.adapter === "f5_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installF5")}</Link>}
         {row.adapter === "vizip_local" && <Link className={LINK} to="/settings?section=models">{t("settings.providers.installVizip")}</Link>}
@@ -277,7 +282,7 @@ export function ProvidersSection() {
               onBlur={() => setTyping(null)} onChange={(e) => edit(i, { model: e.target.value }, "model")} />}
           </ProviderField>
         </div>
-        {options.map((opt) => <ProviderField key={opt} label={opt} help={optionHelp(t, row.adapter, opt).help} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
+        {options.map((opt) => <ProviderField key={opt} label={optionLabel(t, opt)} help={optionHelp(t, row.adapter, opt).help} errors={errorsFor(i, `options.${opt}`, row.options[opt] ?? "")}>
           {(id, d, invalid) => <Input disabled={saving} id={id} placeholder={optionHelp(t, row.adapter, opt).placeholder} inputMode={opt === "speed" ? "decimal" : undefined} value={displayed(i, `options.${opt}`, row.options[opt] ?? "", defaults.options[opt])} aria-invalid={invalid} aria-describedby={d}
             onBlur={() => setTyping(null)} onChange={(e) => edit(i, { options: { ...row.options, [opt]: e.target.value } }, `options.${opt}`)} />}
         </ProviderField>)}

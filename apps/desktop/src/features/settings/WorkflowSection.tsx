@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useT } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import type { WorkflowMode, WorkflowSettings } from "@/lib/api/types";
@@ -96,7 +97,7 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
       </NativeSelect>
       {enginesFailed && <p className="text-sm text-muted">{t("settings.workflow.enginesFailed")}</p>}
       {engine && !engineReady && <p className="text-sm text-muted">
-        {engine.detail && <span>{engine.detail}</span>}{" "}
+        {engine.detail && <span>{engineText(t, engine.detail)}</span>}{" "}
         <Link className="text-accent-strong underline-offset-4 hover:underline" to="/settings?section=models">{t("settings.workflow.openModels")}</Link>
       </p>}
     </Field>

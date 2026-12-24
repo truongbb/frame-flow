@@ -42,7 +42,7 @@ def test_engine_tables_cover_every_engine():
     assert DEFAULT_VOICE_ENGINE is VoiceEngine.vizip
     assert [ENGINE_LABELS[e] for e in ENGINE_ORDER] == ["ViZipVoice", "F5", "VieNeu-TTS"]
     assert CLONE_ADAPTERS == {"vizip_local", "f5_local", "vieneu_local"}
-    assert not_installed_message(VoiceEngine.vizip) == "ViZipVoice chưa được cài. Mở Models để cài"
+    assert not_installed_message(VoiceEngine.vizip) == "ViZipVoice is not installed. Open Models to install it"
     for table in (ENGINE_LABELS, ENGINE_ADAPTERS, ENGINE_MODEL_IDS, ENGINE_SUPPORTS_SEED):
         assert set(table) == set(VoiceEngine)
     assert ENGINE_SUPPORTS_SEED == {

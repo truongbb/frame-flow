@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "@/i18n";
-import { errorMessage, jobStateLabel, jobStepLabel } from "@/i18n/engine";
+import { engineText, errorMessage, jobStateLabel, jobStepLabel } from "@/i18n/engine";
 import type { ApiError } from "@/lib/api/errors";
 import type { LocalizationSettings, SourceDetail } from "@/lib/api/types";
 import { JobProgress } from "@/lib/ui/JobProgress";
@@ -240,7 +240,7 @@ function VoiceJob({ job, running }: { job: JobEntry | null; running: boolean }) 
   if (!job || !["waiting_review", "failed", "cancelled"].includes(job.state)) return null;
   const code = job.job?.error_code;
   return <div role="alert" className="flex flex-col gap-1 text-sm text-danger wrap-anywhere">
-    <p>{code ? errorMessage(t, code, job.job?.error_detail || code) : jobStateLabel(t, job.state)}</p>
+    <p>{code ? errorMessage(t, code, engineText(t, job.job?.error_detail || code)) : jobStateLabel(t, job.state)}</p>
     {code && <p className="text-muted">{t("studio.audio.errorHelp")}</p>}
   </div>;
 }

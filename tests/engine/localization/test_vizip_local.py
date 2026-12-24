@@ -32,7 +32,7 @@ from frameflow.providers import tts_vizip
 from frameflow.providers.base import ReferenceVoice, TTSRequest
 
 LONG = " ".join(f"Câu thứ {i} " + "nội dung " * 6 + "." for i in range(8))
-MISSING = "ViZipVoice chưa được cài. Mở Models để cài"
+MISSING = "ViZipVoice is not installed. Open Models to install it"
 
 
 def ref_wav(seconds: float = 3.0, rate: int = 24000) -> bytes:

@@ -80,6 +80,20 @@ describe("editor store safety", () => {
     expect(api.calls[0].body).toMatchObject({ segment_ids: ["a"] });
     store.getState().dispose();
   });
+  it("uses the segments of the save it just made, not the ones loaded before it", async () => {
+    const { store, p } = fixture();
+    const api = createMockApi().on("POST", "/sources/src-1/voice", { job_id: "voice1", segment_ids: ["a"] });
+    await store.getState().load();
+    store.getState().apply((d) => patchSegment(d, "a", { translated_text: "Reviewed Vietnamese" }));
+    const after = fixtureEditorState();
+    after.editor_revision = 5;
+    after.segments[0].id = "a2"; // the save replaced a segment
+    after.segments[1].voice_enabled = false;
+    p.save = vi.fn(async () => ({ kind: "saved" as const, state: after, idMap: { a: "a2" } }));
+    await generateAllVoices(api, store, "proj-1", "src-1");
+    expect(api.calls[0].body).toMatchObject({ expected_editor_revision: 5, segment_ids: ["a2", "c"] });
+    store.getState().dispose();
+  });
   it("does not generate voice when saving the reviewed text conflicts", async () => {
     const { store, p } = fixture();
     const api = createMockApi();

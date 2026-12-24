@@ -99,6 +99,81 @@ const STEP_HEADS: Record<string, MessageKey> = {
   Finalizing: "steps.finalizing",
 };
 
+type Say = (key: MessageKey, params?: Params) => string;
+
+/** Sentences the engine sends as error messages or details, word for word. */
+export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
+  "VieNeu-TTS runs only on macOS with Apple Silicon": "engineTexts.vieneuPlatform",
+  "Install the F5-TTS Vietnamese model in Models": "engineTexts.installF5",
+  "Local voice paused: not enough system memory for the Metal device.": "engineTexts.metalMemory",
+  "Local voice needs a reference audio clip. Select and save one in this video's Setup → Voice, then retry the voice step.": "engineTexts.referenceNeeded",
+  "The reference voice file is missing or changed": "engineTexts.referenceMissing",
+  "The file is not a readable audio file": "engineTexts.audioUnreadable",
+  "The file has no audio": "engineTexts.audioMissing",
+  "The reference voice must be 3 to 15 seconds long": "engineTexts.referenceLength",
+  "The audio could not be converted": "engineTexts.audioNotConverted",
+  "Asset already exists": "engineTexts.assetExists",
+  "File exceeds 20 MB": "engineTexts.assetTooLarge",
+  "The file is empty": "engineTexts.assetEmpty",
+  "Fonts must be TTF, OTF or TTC": "engineTexts.fontFormat",
+  "Watermarks must be PNG, JPEG or WebP": "engineTexts.watermarkFormat",
+  "The image content does not match its format": "engineTexts.imageMismatch",
+  "Watermark images may be at most 40 megapixels": "engineTexts.watermarkSize",
+  "The image is damaged or not supported": "engineTexts.imageDamaged",
+};
+
+const WORKLOADS: Record<string, MessageKey> = {
+  "Local voice": "engineTexts.workloads.voice",
+  "Local processing": "engineTexts.workloads.processing",
+  "Local translation": "engineTexts.workloads.translation",
+};
+const PAUSED = "^(Local voice|Local processing|Local translation) paused";
+const workload = (m: RegExpExecArray, t: Say): Params => ({ workload: t(WORKLOADS[m[1]]) });
+const shortfall = (m: RegExpExecArray, t: Say): Params => ({ ...workload(m, t), free: m[2], needed: m[3] });
+
+const ENGINE_TEXT_PATTERNS: [RegExp, MessageKey, (m: RegExpExecArray, t: Say) => Params][] = [
+  [/^(.+) is not installed\. Open Models to install it$/, "engineTexts.engineNotInstalled", (m) => ({ engine: m[1] })],
+  [new RegExp(`${PAUSED} because system memory and disk headroom could not be checked\\. Check available memory and free storage, then retry this step\\.$`), "engineTexts.pausedUnchecked", workload],
+  [new RegExp(`${PAUSED}: system memory pressure is critical\\. Close other apps, then retry\\.$`), "engineTexts.pausedPressure", workload],
+  [new RegExp(`${PAUSED}: only ([\\d.]+) GiB of system memory is available; at least ([\\d.]+) GiB is required for this step\\. Close memory-heavy apps, then retry this step\\.$`), "engineTexts.pausedMemory", shortfall],
+  [new RegExp(`${PAUSED}: only ([\\d.]+) GiB of storage is free; at least ([\\d.]+) GiB is needed for temporary files and system swap\\. Free disk space, then retry this step\\.$`), "engineTexts.pausedDisk", shortfall],
+  [new RegExp(`${PAUSED}: system swap is nearly full\\. Close memory-heavy apps and wait for memory pressure to fall; restart the computer if it stays high, then retry this step\\.$`), "engineTexts.pausedSwap", workload],
+];
+
+/** Translates a sentence from the engine; an unknown one comes back unchanged. */
+export function engineText(t: Say, text: string): string {
+  if (Object.prototype.hasOwnProperty.call(ENGINE_TEXT_KEYS, text)) return t(ENGINE_TEXT_KEYS[text]);
+  for (const [pattern, key, params] of ENGINE_TEXT_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) return t(key, params(match, t));
+  }
+  return text;
+}
+
+/** What a waiting or finishing step is doing, after its head. */
+const STEP_TAIL_KEYS: Record<string, MessageKey> = {
+  "Releasing model memory": "steps.releasingMemory",
+  "Switching voice generation to CPU": "steps.switchingToCpu",
+};
+const WAITING = /^Waiting for (.+) \((\d+)s \/ (\d+) min\)$/;
+const WAIT_PATTERNS: [RegExp, MessageKey][] = [
+  [/^system resources$/, "steps.waitReasons.resources"],
+  [/^memory pressure to fall \(it is critical\)$/, "steps.waitReasons.pressure"],
+  [/^free memory: ([\d.]+) GiB available, ([\d.]+) GiB needed$/, "steps.waitReasons.memory"],
+  [/^free disk space: ([\d.]+) GiB free, ([\d.]+) GiB needed$/, "steps.waitReasons.disk"],
+  [/^system swap to free up$/, "steps.waitReasons.swap"],
+];
+function stepTail(t: T, tail: string): string {
+  if (Object.prototype.hasOwnProperty.call(STEP_TAIL_KEYS, tail)) return t(STEP_TAIL_KEYS[tail]);
+  const waiting = WAITING.exec(tail);
+  if (!waiting) return tail;
+  for (const [pattern, key] of WAIT_PATTERNS) {
+    const match = pattern.exec(waiting[1]);
+    if (match) return t("steps.waitingFor", { reason: t(key, { free: match[1] ?? "", needed: match[2] ?? "" }), seconds: waiting[2], minutes: waiting[3] });
+  }
+  return tail;
+}
+
 /** Translates an engine step; unknown steps come back unchanged. */
 export function jobStepLabel(t: T, step: string): string {
   if (Object.prototype.hasOwnProperty.call(STEP_KEYS, step)) return t(STEP_KEYS[step]);
@@ -109,7 +184,7 @@ export function jobStepLabel(t: T, step: string): string {
   const split = step.indexOf(" · ");
   if (split > 0) {
     const head = step.slice(0, split);
-    if (Object.prototype.hasOwnProperty.call(STEP_HEADS, head)) return `${t(STEP_HEADS[head])}${step.slice(split)}`;
+    if (Object.prototype.hasOwnProperty.call(STEP_HEADS, head)) return `${t(STEP_HEADS[head])} · ${stepTail(t, step.slice(split + 3))}`;
   }
   return step;
 }

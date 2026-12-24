@@ -18,7 +18,9 @@ const ATTENTION_KEYS: ReadonlyMap<string, MessageKey> = new Map(
 );
 export function attentionLabel(reason: string): string {
   const key = ATTENTION_KEYS.get(reason);
-  return key ? translate(key) : reason.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+  if (key) return translate(key);
+  const error = `errors.${reason}`;
+  return hasMessage(error) ? translate(error) : reason.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 }
 
 /** P1's `jobs.kinds.*`; an unknown kind is shown as received. */

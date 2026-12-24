@@ -4,7 +4,8 @@ import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useT } from "@/i18n";
+import { translate, useT } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useApi } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import { toApiError, useResource } from "@/lib/use-resource";
@@ -29,7 +30,7 @@ export function PresetAssetField({ presetId, kind, label, assetId, onUploaded }:
     if (problem) { setError(problem); return; }
     setBusy(true); setError(null);
     try { onUploaded((await uploadPresetAsset(api, presetId, kind, file)).id); }
-    catch (e) { const err: ApiError = toApiError(e); setError(err.fieldErrors["body.file"]?.join(" ") ?? err.message); }
+    catch (e) { const err: ApiError = toApiError(e); setError(uploadMessage(err.fieldErrors["body.file"], err.message)); }
     finally { setBusy(false); }
   }
   const accept = kind === "watermark" ? "image/png,image/jpeg,image/webp" : ".ttf,.otf,.ttc";
@@ -41,10 +42,13 @@ export function PresetAssetField({ presetId, kind, label, assetId, onUploaded }:
   </Field>;
 }
 
+const uploadMessage = (fieldErrors: string[] | undefined, message: string) =>
+  (fieldErrors?.length ? fieldErrors : [message]).map((text) => engineText(translate, text)).join(" ");
+
 /** Error text for a failed reference upload (engine field errors first). */
 export function referenceUploadMessage(e: unknown): string {
   const err = toApiError(e);
-  return Object.values(err.fieldErrors).flat().join(" ") || err.message;
+  return uploadMessage(Object.values(err.fieldErrors).flat(), err.message);
 }
 
 /**
