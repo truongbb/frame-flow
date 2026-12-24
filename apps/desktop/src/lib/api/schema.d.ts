@@ -516,6 +516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Summary */
+        get: operations["project_summary_projects__project_id__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/ai-connections": {
         parameters: {
             query?: never;
@@ -1164,6 +1181,23 @@ export interface paths {
         put?: never;
         /** Update Ytdlp */
         post: operations["update_ytdlp_tools_yt_dlp_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tools/yt-dlp/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ytdlp Versions */
+        get: operations["ytdlp_versions_tools_yt_dlp_versions_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2970,6 +3004,26 @@ export interface components {
             root_path: string;
         };
         /**
+         * ProjectSummary
+         * @description What a project card shows: its size, and where its videos stand.
+         */
+        ProjectSummary: {
+            /** Attention Count */
+            attention_count: number;
+            /** Batch Count */
+            batch_count: number;
+            /** Completed Count */
+            completed_count: number;
+            /** Failed Count */
+            failed_count: number;
+            /** Last Activity At */
+            last_activity_at: string;
+            /** Running Count */
+            running_count: number;
+            /** Video Count */
+            video_count: number;
+        };
+        /**
          * ProviderAvailability
          * @description Cheap readiness of a keyless local adapter (never imports torch on an API thread).
          */
@@ -3566,6 +3620,14 @@ export interface components {
              * @default 2
              */
             alignment: number;
+            /**
+             * Background Direction
+             * @default horizontal
+             * @enum {string}
+             */
+            background_direction: "horizontal" | "vertical";
+            /** Background End Rgba */
+            background_end_rgba?: string | null;
             /** Background Rgba */
             background_rgba?: string | null;
             /** Font Artifact Id */
@@ -3877,6 +3939,36 @@ export interface components {
             installs: components["schemas"]["ToolInstallView"][];
             previous: components["schemas"]["ToolInstallView"] | null;
             update_job: components["schemas"]["Job"] | null;
+        };
+        /**
+         * YtDlpUpdate
+         * @description The version to switch to; null installs the newest release.
+         */
+        YtDlpUpdate: {
+            /** Version */
+            version?: string | null;
+        };
+        /** YtDlpVersionView */
+        YtDlpVersionView: {
+            /** Installed */
+            installed: boolean;
+            /** Is Active */
+            is_active: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Version */
+            version: string;
+        };
+        /**
+         * YtDlpVersions
+         * @description Versions to switch to, newest first. ``online`` is false when GitHub could not be reached:
+         *     the list then holds only the copies on this computer.
+         */
+        YtDlpVersions: {
+            /** Online */
+            online: boolean;
+            /** Versions */
+            versions: components["schemas"]["YtDlpVersionView"][];
         };
     };
     responses: never;
@@ -7065,6 +7157,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourcePage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    project_summary_projects__project_id__summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
             /** @description Unauthorized */
@@ -11344,7 +11521,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["YtDlpUpdate"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -11353,6 +11534,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobAccepted"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    ytdlp_versions_tools_yt_dlp_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YtDlpVersions"];
                 };
             };
             /** @description Unauthorized */

@@ -24,6 +24,18 @@ describe("projects", () => {
     expect(within(recent).getByRole("link", { name: "Open Beta" })).toHaveAttribute("href", "/projects/p2");
     await waitFor(() => expect(recentProjectIds()).toEqual(["p2"]));
   });
+  it("sums up each project on its card and follows its jobs", async () => {
+    const summary = { batch_count: 2, video_count: 12, completed_count: 4, running_count: 1, attention_count: 3, failed_count: 0, last_activity_at: "2026-12-11T08:00:00Z" };
+    const api = createMockApi().on("GET", "/projects", [fx.project({ id: "p1", name: "Alpha" })]).on("GET", "/projects/p1/summary", summary);
+    renderApp({ route: "/", api });
+    const card = await screen.findByRole("link", { name: "Open Alpha" });
+    await waitFor(() => expect(card).toHaveTextContent("4/12 exported"));
+    expect(card).toHaveTextContent("2 batches");
+    expect(card).toHaveTextContent("12 videos");
+    expect(card).toHaveTextContent("1 running");
+    expect(card).toHaveTextContent("3 to review");
+    expect(card).not.toHaveTextContent("failed");
+  });
   it("renders the projects screen in Vietnamese", async () => {
     renderApp({ route: "/", api: createMockApi().on("GET", "/projects", [fx.project()]), locale: "vi" });
     expect(await screen.findByRole("heading", { level: 1, name: translateIn("vi", "projects.list.title") })).toBeVisible();

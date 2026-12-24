@@ -51,7 +51,8 @@ export interface StudioState {
                 serverErrors: Record<string, string[]>; conflict: number | null };
   engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
   saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
-  ui: { stageMode: StageMode; draw: DrawTarget | null; boxKind: SetupBoxKind; selectedBoxId: string | null;
+  /** `sample`: the stage shows a sample subtitle over the whole video instead of the real ones. */
+  ui: { stageMode: StageMode; draw: DrawTarget | null; sample: boolean; boxKind: SetupBoxKind; selectedBoxId: string | null;
         currentMs: number; timelineVisible: boolean; timelineSide: TimelineSide; follow: boolean };
   /** `voiceJobId`: the last job Generate voice or Rebuild voice track queued; `jobId`: the last one of any video action. */
   video: { jobId: string | null; voiceJobId: string | null; busy: VideoBusy | null; notice: string | null; error: string | null };
@@ -449,7 +450,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
       engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
       saving: false, saveFailure: null, busy: false,
-      ui: { stageMode: "output", draw: null, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
+      ui: { stageMode: "output", draw: null, sample: false, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
       video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
 
       async load() {

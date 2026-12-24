@@ -107,6 +107,11 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       ? (manifest.proxy_media?.artifact_id ?? null)
       : initialId;
     const media = useMediaUrl(projectId, artifactId);
+    // The frame is black until the first picture is decoded; the address it was decoded for tells a new video apart.
+    const [shownUrl, setShownUrl] = useState<string | null>(null);
+    const unreachable = !!media.error && !media.url;
+    const loading = !!artifactId && !failed && !unreachable && (!media.url || shownUrl !== media.url);
+    const markShown = () => setShownUrl(media.url);
     const voiceMedia = useMediaUrl(
       projectId,
       renderedArtifactId ? null : (manifest.voice_track.artifact_id ?? null),
@@ -295,12 +300,16 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         className="relative w-full bg-media"
         style={{ height: size.height }}
       >
-        {!initialId && <p className="text-muted">{t("studio.stage.mediaMissing")}</p>}
+        {(!initialId || unreachable) && <p className="text-muted">{t("studio.stage.mediaMissing")}</p>}
         <video
           ref={bindVideo}
           src={media.url ?? undefined}
           playsInline
+          preload="auto"
           aria-label={t("studio.stage.videoPreview")}
+          aria-busy={loading}
+          onLoadedData={markShown}
+          onPlaying={markShown}
           onError={() => void onError()}
           onTimeUpdate={(e) => {
             const ms = e.currentTarget.currentTime * 1000;
@@ -327,6 +336,11 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
                 : undefined,
           }}
         />
+        {loading && (
+          <div role="status" aria-label={t("studio.stage.videoLoading")} className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <span aria-hidden="true" className="size-10 animate-spin rounded-full border-4 border-white/25 border-t-white motion-reduce:animate-none" />
+          </div>
+        )}
         {failed && (
           <p role="alert" className="relative text-danger">
             {t("studio.stage.needsProxy")}

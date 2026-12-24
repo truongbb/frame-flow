@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -21,10 +21,15 @@ from frameflow.jobs.handlers import CancelToken
 class Release:
     version: str
     assets: Mapping[str, str]  # asset name -> https download URL
+    published_at: str | None = None
 
 
 class ReleaseSource(Protocol):
     def latest(self) -> Release: ...
+
+    def recent(self) -> list[Release]: ...
+
+    def by_version(self, version: str) -> Release: ...
 
     def fetch(self, url: str, dest: Path, *, cancel: CancelToken, max_bytes: int) -> None: ...
 
@@ -43,7 +48,9 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 
 
 class GitHubReleaseSource:
-    LATEST_URL = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+    RELEASES_URL = "https://api.github.com/repos/yt-dlp/yt-dlp/releases"
+    LATEST_URL = f"{RELEASES_URL}/latest"
+    RECENT_COUNT = 30
     ALLOWED_HOSTS = frozenset(
         {
             "api.github.com",
@@ -91,15 +98,42 @@ class GitHubReleaseSource:
             return response
         raise ToolUpdateFailed("Too many redirects while downloading the release")
 
-    def latest(self) -> Release:
-        response = self._open(self.LATEST_URL, Accept="application/vnd.github+json")
+    def _json(self, url: str) -> object:
+        response = self._open(url, Accept="application/vnd.github+json")
         try:
             response.read()
-            data = response.json()
+            return response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise ToolUpdateFailed("GitHub returned an invalid release description") from exc
         finally:
             response.close()
+
+    def latest(self) -> Release:
+        return self._release(self._json(self.LATEST_URL))
+
+    def by_version(self, version: str) -> Release:
+        """The release tagged ``version``; the caller has checked that it looks like a version."""
+        release = self._release(self._json(f"{self.RELEASES_URL}/tags/{quote(version, safe='')}"))
+        if release.version != version:
+            raise ToolUpdateFailed("GitHub returned a different release")
+        return release
+
+    def recent(self) -> list[Release]:
+        """The newest published stable releases, newest first."""
+        data = self._json(f"{self.RELEASES_URL}?per_page={self.RECENT_COUNT}")
+        if not isinstance(data, list):
+            raise ToolUpdateFailed("GitHub returned an invalid release list")
+        return [
+            self._release(item)
+            for item in data
+            if isinstance(item, dict)
+            and isinstance(item.get("tag_name"), str)
+            and not item.get("draft")
+            and not item.get("prerelease")
+        ]
+
+    @staticmethod
+    def _release(data: object) -> Release:
         if not isinstance(data, dict):
             raise ToolUpdateFailed("GitHub returned an invalid release description")
         tag = data.get("tag_name")
@@ -111,7 +145,12 @@ class GitHubReleaseSource:
                     assets[name] = link
         if not isinstance(tag, str):
             raise ToolUpdateFailed("The release has no version tag")
-        return Release(version=tag, assets=assets)
+        published = data.get("published_at")
+        return Release(
+            version=tag,
+            assets=assets,
+            published_at=published if isinstance(published, str) else None,
+        )
 
     def fetch(self, url: str, dest: Path, *, cancel: CancelToken, max_bytes: int) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)

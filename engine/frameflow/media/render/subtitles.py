@@ -7,6 +7,7 @@ global speed step; only the exported SRT/VTT divide times by the speed.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
@@ -21,6 +22,8 @@ WORD_JOINER = "⁠"
 _HEX_COLOR = re.compile(r"^#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?$")
 _NEWLINES = re.compile(r"\r\n|\r|\n")
 _BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
+# Colour steps of a gradient subtitle background.
+GRADIENT_STRIPS = 24
 
 
 class SubtitleCue(Protocol):
@@ -96,6 +99,72 @@ def _num(value: float) -> str:
     return f"{value:g}"
 
 
+def _text_width(line: str, font_size: int) -> float:
+    """Rough width of one line: only places the gradient, so the font is not measured."""
+    return sum(0.95 if ord(c) >= 0x2E80 else 0.47 for c in line) * font_size
+
+
+def _gradient_events(
+    seg_times: str,
+    body: str,
+    text: str,
+    style: SubtitleStyle,
+    *,
+    area: tuple[int, int],
+    baseline: tuple[int, int],
+    play_res: tuple[int, int],
+) -> list[str]:
+    """The cue's background box once per strip, each clipped to its strip and in its colour.
+
+    ``area`` is the horizontal span the text wraps in; ``baseline`` is (anchor y, vertical third:
+    0 bottom, 1 middle, 2 top). The outer strips run to the frame's edge, so an estimate that is
+    off still paints the whole box.
+    """
+    assert style.background_rgba is not None and style.background_end_rgba is not None
+    width, height = play_res
+    size = style.font_size_px
+    left, right = area
+    room = max(1, right - left)
+    widths = [_text_width(line, size) for line in _NEWLINES.sub("\n", text).split("\n")]
+    vertical = style.background_direction == "vertical"
+    limit = height if vertical else width
+    if vertical:
+        total = sum(max(1, math.ceil(w / room)) for w in widths) * size
+        anchor, third = baseline
+        low = anchor - (total if third == 0 else total // 2 if third == 1 else 0)
+        high = low + total
+    else:
+        half = (min(room, max(widths)) + 2 * _box_padding(style)) / 2
+        centre = (left + right) / 2
+        low, high = round(centre - half), round(centre + half)
+    first = [int(style.background_rgba[i : i + 2], 16) for i in (1, 3, 5, 7)]
+    last = [int(style.background_end_rgba[i : i + 2], 16) for i in (1, 3, 5, 7)]
+    events = []
+    for i in range(GRADIENT_STRIPS):
+        a = 0 if i == 0 else round(low + (high - low) * i / GRADIENT_STRIPS)
+        final = i == GRADIENT_STRIPS - 1
+        b = limit if final else round(low + (high - low) * (i + 1) / GRADIENT_STRIPS)
+        # Even edges: an odd one blends into the neighbouring strip's 4:2:0 chroma.
+        a = max(0, min(limit, a // 2 * 2))
+        b = limit if final else max(0, min(limit, b // 2 * 2))
+        if b <= a:
+            continue
+        k = i / (GRADIENT_STRIPS - 1)
+        r, g, bl, alpha = (round(x + (y - x) * k) for x, y in zip(first, last, strict=True))
+        clip = f"0,{a},{width},{b}" if vertical else f"{a},0,{b},{height}"
+        # One layer per strip: libass moves overlapping events of one layer apart.
+        events.append(
+            f"Dialogue: {i},{seg_times},Box,,0,0,0,,"
+            f"{{\\clip({clip})\\3c&H{bl:02X}{g:02X}{r:02X}&\\3a&H{255 - alpha:02X}&}}{body}"
+        )
+    return events
+
+
+def _box_padding(style: SubtitleStyle) -> int:
+    """Room between the text and the edge of its background."""
+    return max(round(style.outline_px), round(style.font_size_px * 0.2))
+
+
 def serialize_ass(
     segments: Sequence[SubtitleCue],
     style: SubtitleStyle,
@@ -112,7 +181,12 @@ def serialize_ass(
     primary = ass_color(style.primary_color)
     outline = ass_color(style.outline_color)
     back = ass_color(style.background_rgba) if style.background_rgba else outline
-    border_style = 3 if style.background_rgba else 1
+    gradient = style.background_rgba is not None and style.background_end_rgba is not None
+    # libass BorderStyle 4: one box behind the whole cue in BackColour, grown by Shadow, and the
+    # text keeps its own outline. (BorderStyle 3 paints the box in the outline colour.)
+    solid = style.background_rgba is not None and not gradient
+    border_style = 4 if solid else 1
+    shadow = _box_padding(style) if solid else style.shadow_px
     box = subtitle_box_pixels or (
         source_rect_to_output(
             subtitle_box,
@@ -144,8 +218,18 @@ def serialize_ass(
         ),
         (
             f"Style: Default,{font},{fontsize},{primary},{primary},{outline},{back},"
-            f"0,0,0,0,100,100,0,0,{border_style},{_num(style.outline_px)},{_num(style.shadow_px)},"
+            f"0,0,0,0,100,100,0,0,{border_style},{_num(style.outline_px)},{_num(shadow)},"
             f"{alignment},{ml},{mr},{mv},1"
+        ),
+        *(
+            [
+                (
+                    f"Style: Box,{font},{fontsize},&HFFFFFFFF,&HFFFFFFFF,{back},&HFF000000,"
+                    f"0,0,0,0,100,100,0,0,3,0,0,{alignment},{ml},{mr},{mv},1"
+                )
+            ]
+            if gradient
+            else []
         ),
         "",
         "[Events]",
@@ -158,7 +242,21 @@ def serialize_ass(
         if box:
             # Centre the lines in the box: it is also the blurred region they replace.
             body = f"{{\\an5\\pos({box.x + box.w // 2},{box.y + box.h // 2})}}" + body
-        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{body}")
+        if gradient:
+            row = (alignment - 1) // 3
+            middle = box.y + box.h // 2 if box else height // 2
+            anchor = middle if box or row == 1 else (height - mv if row == 0 else mv)
+            lines += _gradient_events(
+                f"{start},{end}",
+                f"{{\\xbord{_box_padding(style)}\\ybord0}}{body}",
+                text,
+                style,
+                area=(ml, width - mr),
+                baseline=(anchor, 1 if box else row),
+                play_res=play_res,
+            )
+        layer = GRADIENT_STRIPS if gradient else 0
+        lines.append(f"Dialogue: {layer},{start},{end},Default,,0,0,0,,{body}")
     return "\n".join(lines) + "\n"
 
 

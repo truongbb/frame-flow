@@ -72,7 +72,7 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall, onUninstall }:
     </div>
     {!installing && model.status === "not_installed" && <Button type="button" size="sm" disabled={blocked} onClick={onInstall}><Icons.download aria-hidden="true" />{t("settings.models.install")}</Button>}
     {!installing && model.status === "corrupt" && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={onInstall}><Icons.refresh aria-hidden="true" />{t("settings.models.reinstall")}</Button>}
-    {!installing && model.status === "installed" && <Button type="button" variant="outline" size="sm" className="text-danger hover:text-danger" disabled={busy} onClick={onUninstall}><Icons.delete aria-hidden="true" />{t("settings.models.uninstall")}</Button>}
+    {!installing && model.status === "installed" && <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onUninstall}><Icons.delete aria-hidden="true" />{t("settings.models.uninstall")}</Button>}
   </div>;
 }
 

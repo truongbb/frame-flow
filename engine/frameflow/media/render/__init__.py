@@ -29,7 +29,7 @@ from frameflow.media.render.subtitles import (
     to_output_ms,
 )
 
-RENDERER_VERSION = "1"
+RENDERER_VERSION = "2"
 
 __all__ = [
     "BUNDLED_FONTS",

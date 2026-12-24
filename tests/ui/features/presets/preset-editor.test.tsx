@@ -235,6 +235,22 @@ async function pickF5(user: ReturnType<typeof renderApp>["user"]) {
   await user.selectOptions(screen.getByLabelText("TTS provider"), "f5");
 }
 
+it("shows a saved voice's transcript and folds the form for replacing it", async () => {
+  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "ok1" } });
+  const api = presetApi(preset).on("GET", "/settings/providers", f5Providers)
+    .on("GET", "/presets/pr1/assets", [{ id: "ok1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/ok1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào các bạn", created_at: "2026-01-01T00:00:00Z", needs_replacement: false }])
+    .on("GET", "/presets/pr1/assets/ok1/content", new Blob(["wav"], { type: "audio/wav" }));
+  const { user } = renderApp({ route: "/presets/pr1", api });
+  expect(await screen.findByRole("group", { name: "Transcript of this voice" })).toHaveTextContent("xin chào các bạn");
+  expect(screen.queryByLabelText("Reference audio")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Use another voice clip" }));
+  expect(screen.getByLabelText("Reference audio")).toBeEnabled();
+  await user.type(screen.getByLabelText("Reference transcript"), "khác");
+  await user.click(screen.getByRole("button", { name: "Keep the saved voice" }));
+  expect(screen.queryByLabelText("Reference transcript")).toBeNull();
+  expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ok1");
+});
+
 describe("new preset reference voice", () => {
   it("lets a new preset choose the audio and transcript, then uploads and selects it on the first save", async () => {
     const api = newPresetApi().on("POST", "/presets/pr1/assets", { id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
@@ -257,7 +273,7 @@ describe("new preset reference voice", () => {
     expect(lastPut(api).expected_revision).toBe(1);
     expect(await screen.findByLabelText("Selected reference voice")).toHaveValue("ref1");
     expect(await screen.findByLabelText("Reference voice playback")).toBeVisible();
-    expect(screen.getByLabelText("Reference transcript")).toHaveValue("");
+    expect(screen.queryByLabelText("Reference transcript")).toBeNull();   // the upload form folds once a voice is saved
   });
 
   it("keeps the file and transcript after a failed upload so the user can retry", async () => {

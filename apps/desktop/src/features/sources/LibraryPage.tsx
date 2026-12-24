@@ -85,7 +85,7 @@ export function LibraryPage() {
         detail={<p className="truncate" title={project.root_path}>{project.root_path}</p>}
         actions={<>
           <Button asChild><Link to={paths.newBatch(project.id)}><Icons.add aria-hidden="true" />{t("library.header.newBatch")}</Link></Button>
-          <Button variant="outline" onClick={() => void native.revealInFolder(project.id, "").catch(() => undefined)}>
+          <Button variant="soft" onClick={() => void native.revealInFolder(project.id, "").catch(() => undefined)}>
             <Icons.folder aria-hidden="true" />{t("library.header.folder")}
           </Button>
           <DeleteWorkspaceButton kind="project" id={project.id} projectId={project.id} name={project.name} onDeleted={() => { forgetRecentProject(project.id); navigate(paths.projects); }} />

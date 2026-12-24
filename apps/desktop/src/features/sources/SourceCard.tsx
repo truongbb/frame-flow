@@ -3,7 +3,7 @@ import { useMediaUrl } from "@/lib/media-url";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
-import type { SetupStatus, SourceSummaryModel } from "@/lib/api/types";
+import type { SetupStatus, SourceSummaryModel, WorkflowMode } from "@/lib/api/types";
 import { useApi } from "@/lib/api/context";
 import { getSource, startExtraction, startSource } from "./api";
 import { retryJob, renderReady } from "@/features/jobs/api";
@@ -12,7 +12,7 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { IconButton } from "@/components/app/IconButton";
 import { StatusBadge } from "@/components/app/StatusBadge";
-import { Icons } from "@/components/app/icons";
+import { Icons, type LucideIcon } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -41,7 +41,8 @@ const SETUP_TONE: Record<SetupStatus, Tone> = {
   downloading: "info", needs_setup: "warn", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
 };
 
-const MODE_TONE: Record<string, Tone> = { manual: "neutral", ai_review: "info", ai_auto: "accent" };
+const MODE_TONE: Record<WorkflowMode, Tone> = { manual: "neutral", ai_review: "info", ai_auto: "accent" };
+const MODE_ICON: Record<WorkflowMode, LucideIcon> = { manual: Icons.manual, ai_review: Icons.review, ai_auto: Icons.ai };
 type WorkflowStatusKey = Exclude<SourceSummaryModel["workflow_status"], "none">;
 const WORKFLOW_STATUS_TONE: Record<WorkflowStatusKey, Tone> = {
   ai_running: "info", awaiting_approval: "warn", ai_needs_you: "warn", ai_config_missing: "danger",
@@ -105,6 +106,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const aiMode = summary.effective_workflow_mode !== "manual";
   const aiActive = aiRunActive(summary);
   const modeInfo = WORKFLOW_MODES.find((m) => m.value === summary.effective_workflow_mode);
+  const ModeIcon = modeInfo && MODE_ICON[modeInfo.value];
   const workflowStatus = summary.workflow_status === "none" ? null
     : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
   // The Duyệt (approval) screen is the Editor route with an approve view marker.
@@ -259,9 +261,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           {source.platform === "local" ? <Icons.video aria-hidden="true" className="size-4" /> : <img className="size-4" src={PLATFORM_LOGO[source.platform]} alt="" />}
         </span>
       </Hint>
-      {modeInfo && <Hint content={modeInfo.help}>
-        <span className="inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-accent/40" data-slot="mode" data-tone={MODE_TONE[modeInfo.value] ?? "neutral"} tabIndex={0}>
-          <StatusBadge tone={MODE_TONE[modeInfo.value] ?? "neutral"}>{modeInfo.label}</StatusBadge>
+      {modeInfo && ModeIcon && <Hint content={<><span className="font-medium">{modeInfo.label}</span><span className="mt-1 block text-xs">{modeInfo.help}</span></>}>
+        <span className={cn("inline-flex size-7 items-center justify-center rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-accent/40", STAGE_TONE_CLASS[MODE_TONE[modeInfo.value]])}
+          data-slot="mode" data-tone={MODE_TONE[modeInfo.value]} role="img" aria-label={modeInfo.label} tabIndex={0}>
+          <ModeIcon aria-hidden="true" className="size-4" />
         </span>
       </Hint>}
       </div>

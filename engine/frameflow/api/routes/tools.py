@@ -10,12 +10,22 @@ from frameflow.api.capabilities import ModelState
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.common import ApiModel
-from frameflow.api.schemas.tools import JobAccepted, ToolInstallView, ToolsState, YtDlpState
+from frameflow.api.schemas.tools import (
+    JobAccepted,
+    ToolInstallView,
+    ToolsState,
+    YtDlpState,
+    YtDlpUpdate,
+    YtDlpVersions,
+    YtDlpVersionView,
+)
+from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
 from frameflow.db.repositories.jobs import get_job
 from frameflow.db.repositories.tool_installs import list_tool_installs
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.tools import ToolInstall
+from frameflow.errors import ToolUpdateFailed, ToolUpdateInProgress
 from frameflow.jobs.handlers import CancelToken
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
@@ -30,11 +40,12 @@ from frameflow.media.sources.services import get_source_services
 from frameflow.services.model_removal import remove_model
 from frameflow.tools.update import (
     active_update_job_id,
+    install_verified,
     rollback_candidate,
     rollback_ytdlp,
     tool_operation_lock,
 )
-from frameflow.tools.ytdlp import TOOL
+from frameflow.tools.ytdlp import TOOL, version_ok, ytdlp_asset_name
 
 router = APIRouter(tags=["tools"])
 
@@ -77,20 +88,64 @@ def tools(ctx: ContextDep) -> ToolsState:
 @router.post(
     "/tools/yt-dlp/update", status_code=202, response_model=JobAccepted, responses=ERROR_RESPONSES
 )
-def update_ytdlp(ctx: ContextDep) -> JobAccepted:
+def update_ytdlp(ctx: ContextDep, body: YtDlpUpdate | None = None) -> JobAccepted:
+    version = body.version if body else None
     with tool_operation_lock(ctx.settings.app_data_dir), ctx.db.transaction() as tx:
         existing = active_update_job_id(tx.conn)
         if existing is not None:
+            if (get_job_input(tx.conn, existing) or {}).get("version") != version:
+                raise ToolUpdateInProgress(
+                    "A yt-dlp update is queued or running", job_id=existing
+                )
             return JobAccepted(job_id=existing)
         job = create_job(
             tx,
             kind=JobKind.tool_update,
             project_id=None,
             source_video_id=None,
-            input_snapshot_hash=sha256_json({"tool": TOOL, "requested_at": tx.now_iso}),
+            input_snapshot_hash=sha256_json(
+                {"tool": TOOL, "requested_at": tx.now_iso, "version": version}
+            ),
         )
+        if version is not None:
+            set_job_input(tx, job.id, {"version": version})
         enqueue_job(tx, job.id)
         return JobAccepted(job_id=job.id)
+
+
+@router.get("/tools/yt-dlp/versions", response_model=YtDlpVersions, responses=ERROR_RESPONSES)
+def ytdlp_versions(ctx: ContextDep) -> YtDlpVersions:
+    services = get_source_services(ctx)
+    installs = {
+        i.version: i
+        for i in list_tool_installs(ctx.db.connection(), TOOL)
+        if install_verified(services.tool, i)
+    }
+    published: dict[str, str | None] = {}
+    online = True
+    try:
+        published = {
+            r.version: r.published_at
+            for r in services.releases.recent()
+            if version_ok(r.version) and ytdlp_asset_name() in r.assets
+        }
+    except ToolUpdateFailed:
+        online = False
+    versions = sorted(
+        {*installs, *published}, key=lambda v: [int(n) for n in v.split(".")], reverse=True
+    )
+    return YtDlpVersions(
+        versions=[
+            YtDlpVersionView(
+                version=v,
+                published_at=published.get(v),
+                installed=v in installs,
+                is_active=v in installs and installs[v].is_active,
+            )
+            for v in versions
+        ],
+        online=online,
+    )
 
 
 @router.post("/tools/yt-dlp/rollback", response_model=ToolsState, responses=ERROR_RESPONSES)

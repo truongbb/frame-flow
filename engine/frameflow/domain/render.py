@@ -33,6 +33,9 @@ class SubtitleStyle(DomainModel):
     font_size_px: Annotated[int, Field(ge=8, le=200)] = 48
     primary_color: Color = "#FFFFFFFF"
     background_rgba: Color | None = None
+    # A second colour turns the background into a gradient from ``background_rgba`` to it.
+    background_end_rgba: Color | None = None
+    background_direction: Literal["horizontal", "vertical"] = "horizontal"
     outline_color: Color = "#000000FF"
     outline_px: Annotated[float, Field(ge=0)] = 3.0
     shadow_px: Annotated[float, Field(ge=0)] = 0.0

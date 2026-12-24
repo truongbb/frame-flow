@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import type { StoreApi } from "zustand";
@@ -79,6 +79,16 @@ describe("studio stage", () => {
     expect(screen.getByLabelText("Video preview")).toBe(video);
     expect(video.isConnected).toBe(true);
   });
+  it("spins over the black frame until the video's first picture is there", async () => {
+    await renderStage(studioApi({ preview: "playable" }));
+    const video = await screen.findByLabelText("Video preview");
+    expect(screen.getByRole("status", { name: "Loading video" })).toBeInTheDocument();
+    await waitFor(() => expect(video).toHaveAttribute("src"));
+    expect(screen.getByRole("status", { name: "Loading video" })).toBeInTheDocument();
+    fireEvent.loadedData(video);
+    expect(screen.queryByRole("status", { name: "Loading video" })).toBeNull();
+  });
+
   it("draw mode over a playable preview keeps the video mounted and returns to playback", async () => {
     const { user } = renderStudio({ api: studioApi({ preview: "playable" }), panel: "regions" });
     const video = await screen.findByLabelText("Video preview");
@@ -86,7 +96,7 @@ describe("studio stage", () => {
     expect(screen.getByTestId("region-surface")).toBeInTheDocument();
     expect(video.isConnected).toBe(true);
     expect(video.closest("[hidden]")).not.toBeNull();
-    await user.click(screen.getByRole("button", { name: "Done drawing" }));
+    await user.click(screen.getByRole("button", { name: "Done, back to the video" }));
     expect(screen.queryByTestId("region-surface")).toBeNull();
     expect(screen.getByLabelText("Video preview")).toBe(video);
     expect(video.closest("[hidden]")).toBeNull();
@@ -98,7 +108,7 @@ describe("studio stage", () => {
     expect(screen.getByTestId("region-surface")).toBeInTheDocument();
     expect(video.isConnected).toBe(true);
     expect(video.closest("[hidden]")).not.toBeNull();
-    await user.click(screen.getByRole("button", { name: "Done drawing" }));
+    await user.click(screen.getByRole("button", { name: "Done, back to the video" }));
     expect(studio.getState().ui.draw).toBeNull();
     expect(screen.queryByTestId("region-surface")).toBeNull();
     expect(screen.getByLabelText("Video preview")).toBe(video);
@@ -109,10 +119,10 @@ describe("studio stage", () => {
     const { studio, user } = await renderStage(studioApi({ preview: "playable" }));
     await screen.findByLabelText("Video preview");
     act(() => studio.getState().setUi({ draw: "boxes" }));
-    expect(screen.getByRole("button", { name: "Done drawing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done, back to the video" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(studio.getState().ui.draw).toBeNull();
-    expect(screen.queryByRole("button", { name: "Done drawing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done, back to the video" })).toBeNull();
     studio.getState().dispose();
   });
   it("draws the subtitle box through the studio spec: it replaces the old one, sizes an untouched font and shows the sample", async () => {

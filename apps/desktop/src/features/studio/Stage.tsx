@@ -2,9 +2,10 @@ import { useEffect, useMemo } from "react";
 import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Icons } from "@/components/app/icons";
-import { upsertMask, upsertWatermark } from "@/features/editor/model";
+import { upsertMask, upsertWatermark, type DraftSegment, type EditorDraft } from "@/features/editor/model";
 import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
 import { useDraftAss } from "@/features/editor/preview/useDraftAss";
+import { SAMPLE_LINE } from "@/features/sources/video-setup-model";
 import { hasPlayablePreview, specOf } from "./save-model";
 import { selectLayer } from "./setup-boxes";
 import { StageRegionEditor } from "./StageRegionEditor";
@@ -14,6 +15,12 @@ import { useStudioSpec } from "./use-studio-spec";
 /** Targets whose own Escape must not also end draw mode: overlays, lists, and fields where a key is typed. */
 const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], '
   + "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+
+/** One cue over the whole video, so the engine lays out the sample exactly like a real subtitle. */
+const sampleSegment = (draft: EditorDraft): DraftSegment => ({
+  id: "draft:sample", start_ms: 0, end_ms: draft.base.duration_ms ?? 3_600_000, source_text: SAMPLE_LINE, translated_text: SAMPLE_LINE,
+  voice_enabled: false, translation_status: "complete", review_status: "approved", committed: null,
+});
 
 /**
  * The studio's stage: the playable preview (VideoCanvas) once there is one, else the frame picker with the box editor.
@@ -36,7 +43,9 @@ export function Stage() {
   // The canvas shows the spec being edited, whichever side holds it (a dirty setup draft keeps it until saved).
   const draft = useMemo(() => (editorDraft ? { ...editorDraft, render_spec: spec } : null), [editorDraft, spec]);
   const playable = hasPlayablePreview(preview) && !!draft;
-  const ass = useDraftAss(api, projectId, sourceId, playable ? draft : null, {
+  const sample = useStudio((s) => s.ui.sample);
+  const shown = useMemo(() => (draft && sample ? { ...draft, segments: [sampleSegment(draft)] } : draft), [draft, sample]);
+  const ass = useDraftAss(api, projectId, sourceId, playable ? shown : null, {
     ass: preview?.subtitle_ass ?? null,
     geometry: preview?.geometry ?? null,
   });

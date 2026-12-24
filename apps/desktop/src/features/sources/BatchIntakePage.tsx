@@ -125,7 +125,7 @@ export function BatchIntakePage() {
                 : <span className="inline-flex items-center gap-1.5 text-ok"><Icons.success aria-hidden="true" className="size-3.5 shrink-0" /><span>{t("batch.intake.ready")}</span></span>}
             </td>
             <td className="px-3 py-1 text-right">
-              <IconButton icon={Icons.delete} size="sm" label={t("batch.intake.removeRow", { n: i + 1 })} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} />
+              <IconButton icon={Icons.delete} variant="destructive" size="sm" label={t("batch.intake.removeRow", { n: i + 1 })} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} />
             </td>
           </tr>)}</tbody>
         </table>

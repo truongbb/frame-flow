@@ -31,7 +31,9 @@ export function SubtitleSample({ style, rect, frameHeight }: { style: SubtitleSt
     <span className="max-w-full px-1 text-center leading-tight font-semibold whitespace-normal" style={{
       fontSize: `${(style.font_size_px / boxPx) * 100}cqh`,
       color: rgbOf(style.primary_color, "#ffffff"),
-      background: style.background_rgba ? rgbOf(style.background_rgba) : "transparent",
+      background: !style.background_rgba ? "transparent" : style.background_end_rgba
+        ? `linear-gradient(${style.background_direction === "vertical" ? "to bottom" : "to right"}, ${style.background_rgba}, ${style.background_end_rgba})`
+        : style.background_rgba,
       WebkitTextStroke: style.outline_px ? `${Math.min(style.outline_px, 4) / 2}px ${rgbOf(style.outline_color)}` : undefined,
     }}>{SAMPLE_LINE}</span>
   </div>;

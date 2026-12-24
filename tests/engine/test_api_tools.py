@@ -114,3 +114,45 @@ def test_health_reports_version_after_rollback(
     assert api_client.get("/health").json()["ytdlp_version"] == "2026.12.01"
     api_client.post("/tools/yt-dlp/rollback")
     assert api_client.get("/health").json()["ytdlp_version"] == "2026.11.01"
+
+
+def test_versions_merge_installed_and_published(
+    api_client, app_db, app_data_dir, fake_ytdlp, frozen_clock, fake_release_source
+):
+    install_two(app_db, app_data_dir, fake_ytdlp, frozen_clock)
+    fake_release_source.publish(version="2026.12.12", binary=b"x")
+    body = api_client.get("/tools/yt-dlp/versions").json()
+    assert body["online"] is True
+    assert [(v["version"], v["installed"], v["is_active"]) for v in body["versions"]] == [
+        ("2026.12.12", False, False),
+        ("2026.12.01", True, True),
+        ("2026.11.01", True, False),
+    ]
+
+
+def test_versions_fall_back_to_installed_copies_offline(
+    api_client, app_db, app_data_dir, fake_ytdlp, frozen_clock, fake_release_source, monkeypatch
+):
+    from frameflow.errors import ToolUpdateFailed
+
+    def offline():
+        raise ToolUpdateFailed("Could not reach GitHub releases")
+
+    install_two(app_db, app_data_dir, fake_ytdlp, frozen_clock)
+    monkeypatch.setattr(fake_release_source, "recent", offline)
+    body = api_client.get("/tools/yt-dlp/versions").json()
+    assert body["online"] is False
+    assert [v["version"] for v in body["versions"]] == ["2026.12.01", "2026.11.01"]
+
+
+def test_update_to_a_version_records_it_and_refuses_a_second_target(api_client, app_db):
+    from frameflow.db.repositories.job_inputs import get_job_input
+
+    first = api_client.post("/tools/yt-dlp/update", json={"version": "2026.11.01"})
+    assert first.status_code == 202
+    assert get_job_input(app_db.connection(), first.json()["job_id"]) == {"version": "2026.11.01"}
+    again = api_client.post("/tools/yt-dlp/update", json={"version": "2026.11.01"})
+    assert again.json() == first.json()
+    assert api_client.post("/tools/yt-dlp/update").status_code == 409
+    bad = api_client.post("/tools/yt-dlp/update", json={"version": "../../evil"})
+    assert bad.status_code == 422

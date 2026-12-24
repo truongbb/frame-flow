@@ -41,7 +41,7 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
   const openConfirm = () => { setError(null); setOpen(true); };
   return <>
     {iconOnly
-      ? <IconButton icon={Icons.delete} label={label} size="sm" className="text-danger hover:bg-danger-bg hover:text-danger" onClick={openConfirm} />
+      ? <IconButton icon={Icons.delete} label={label} variant="destructive" size="sm" onClick={openConfirm} />
       : <Button type="button" variant="destructive" aria-label={label} onClick={openConfirm}><Icons.delete aria-hidden="true" />{t(`projects.delete.${kind}.button`)}</Button>}
     <ConfirmDialog
       open={open}

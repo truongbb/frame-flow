@@ -18,6 +18,7 @@ import { listProjects } from "./api";
 import { forgetRecentProject, recentProjectIds } from "./recent";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import { DeleteWorkspaceButton } from "./DeleteWorkspaceButton";
+import { ProjectCardSummary } from "./ProjectCardSummary";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 
@@ -29,12 +30,14 @@ function ProjectRows({ projects, label, onDeleted }: { projects: Project[]; labe
         className="flex h-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors outline-none hover:border-accent-border-strong hover:bg-accent-tint focus-visible:ring-2 focus-visible:ring-accent/40"
         to={paths.project(p.id)}
         aria-label={t("projects.list.open", { name: p.name })}
+        aria-describedby={`project-summary-${p.id}`}
       >
         <span className="flex min-w-0 items-center gap-3 pr-8">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-strong"><Icons.folder aria-hidden="true" className="size-4" /></span>
           <strong className="truncate text-md font-semibold text-text-strong">{p.name}</strong>
         </span>
         <span className="truncate text-sm text-muted" title={p.root_path}>{p.root_path}</span>
+        <ProjectCardSummary projectId={p.id} id={`project-summary-${p.id}`} />
         <span className="mt-auto inline-flex items-center gap-1.5 text-sm font-medium text-accent-strong">{t("projects.list.openAction")}<Icons.open aria-hidden="true" className="size-4" /></span>
       </Link>
       <div className="absolute top-3 right-3"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} /></div>

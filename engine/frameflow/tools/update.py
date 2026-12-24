@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from frameflow.db.connection import Database
+from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import check_attempt_fence
 from frameflow.db.repositories.tool_installs import (
     activate_tool_install,
@@ -58,7 +59,7 @@ def active_update_job_id(conn: sqlite3.Connection) -> str | None:
     return str(row[0]) if row else None
 
 
-def _verified(tool: YtDlpTool, install: ToolInstall) -> bool:
+def install_verified(tool: YtDlpTool, install: ToolInstall) -> bool:
     path = tool.absolute_path(install)
     try:
         return path.is_file() and sha256_file(path) == install.sha256
@@ -73,7 +74,7 @@ def rollback_candidate(conn: sqlite3.Connection, tool: YtDlpTool) -> ToolInstall
         key=lambda i: (i.installed_at, i.version),
         reverse=True,
     )
-    return next((i for i in installs if _verified(tool, i)), None)
+    return next((i for i in installs if install_verified(tool, i)), None)
 
 
 def _smoke(
@@ -99,14 +100,47 @@ def _same_version_install(
     return same[0] if same else None
 
 
+def _activate_installed(ctx: JobContext, tool: YtDlpTool, version: str) -> bool:
+    """Switch to an intact copy of ``version`` that is already on this computer (no network)."""
+    install = next(
+        (
+            i
+            for i in list_tool_installs(ctx.db.connection(), TOOL)
+            if i.version == version and install_verified(tool, i)
+        ),
+        None,
+    )
+    if install is None:
+        return False
+    ctx.progress(0.8, "Testing the new version")
+    _smoke(
+        lambda argv: ctx.run_subprocess(argv, timeout_s=60),
+        tool.argv(install, "--version"),
+        version,
+    )
+    with tool_operation_lock(ctx.app_data_dir), ctx.db.transaction() as tx:
+        check_attempt_fence(
+            tx.conn,
+            job_id=ctx.job.id,
+            attempt_id=ctx.attempt.id,
+            input_snapshot_hash=ctx.job.input_snapshot_hash,
+        )
+        activate_tool_install(tx, TOOL, install.id)
+    ctx.progress(1.0, f"Updated to {version}")
+    return True
+
+
 def handle_tool_update(
     ctx: JobContext, *, tool: YtDlpTool, releases: ReleaseSource
 ) -> HandlerOutcome:
     ctx.progress(0.05, "Checking for updates")
-    release = releases.latest()
+    wanted = (get_job_input(ctx.db.connection(), ctx.job.id) or {}).get("version")
+    if isinstance(wanted, str) and _activate_installed(ctx, tool, wanted):
+        return HandlerOutcome("completed")
+    release = releases.by_version(wanted) if isinstance(wanted, str) else releases.latest()
     install_dir = tool.install_dir(release.version)  # rejects path-like tags before any write
     active = get_active_tool_install(ctx.db.connection(), TOOL)
-    if active is not None and active.version == release.version and _verified(tool, active):
+    if active is not None and active.version == release.version and install_verified(tool, active):
         ctx.progress(1.0, "Already up to date")
         return HandlerOutcome("completed")
     asset = ytdlp_asset_name()
@@ -130,7 +164,7 @@ def handle_tool_update(
     dest = install_dir / asset
     created_dir = not install_dir.exists()
     # Same published build: reuse an intact copy, or repair a missing/damaged one in place.
-    reuse = existing is not None and _verified(tool, existing)
+    reuse = existing is not None and install_verified(tool, existing)
     if existing is not None and tool.absolute_path(existing) != dest:
         raise ToolUpdateFailed("The installed copy of this version is in an unexpected place")
     registered = False

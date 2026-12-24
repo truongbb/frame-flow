@@ -31,14 +31,16 @@ describe("mode pill on the video card", () => {
   ] as const)("shows %s with its tone and description", async (mode, label, tone, help) => {
     const { user } = draw(aiSummary(mode));
     const pill = document.querySelector('[data-slot="mode"]')!;
-    expect(pill).toHaveTextContent(label);
+    // An icon only: the name is for screen readers and the tooltip.
+    expect(pill).toHaveAccessibleName(label);
+    expect(pill).toHaveTextContent("");
     expect(pill).toHaveAttribute("data-tone", tone);
     await user.hover(pill);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(help);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`${label}${help}`);
   });
   it("uses the effective mode when the video follows the default", () => {
     draw(fx.sourceSummary({ workflow_mode: null, effective_workflow_mode: "ai_review" }));
-    expect(document.querySelector('[data-slot="mode"]')).toHaveTextContent("AI review");
+    expect(document.querySelector('[data-slot="mode"]')).toHaveAccessibleName("AI review");
   });
   it("shows the mode help in the language the user switches to", async () => {
     const { user } = draw(aiSummary("ai_auto"));

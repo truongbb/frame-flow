@@ -15,7 +15,7 @@ export function merge<T>(base: T, over?: unknown): T {
 const T0 = "2026-12-11T08:00:00.000Z";
 
 const defaultRenderSpec = (): Required<RenderSpecValue> => ({
-  subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
+  subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, background_direction: "horizontal", shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
   masks: [], watermarks: [], subtitle_box: null, subtitle_box_mask_id: null,
   transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0 },
   audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15 },

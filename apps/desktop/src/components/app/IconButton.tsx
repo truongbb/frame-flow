@@ -9,6 +9,7 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
   icon: LucideIcon;
   /** A message key, or text that is already translated. */
   label: MessageKey | string;
+  /** `destructive` is the app's one icon-only delete look: a red icon that fills red on hover. */
   variant?: "ghost" | "outline" | "default" | "destructive";
   size?: "sm" | "md";
   pressed?: boolean;
@@ -29,16 +30,18 @@ export type IconButtonProps = Omit<ComponentProps<typeof Button>, "children" | "
 export function IconButton({ icon: Icon, label, variant = "ghost", size = "md", pressed, shortcut, tooltip, disabledReason, className, ...props }: IconButtonProps) {
   const t = useT();
   const name = hasMessage(label) ? t(label) : label;
+  const destructive = variant === "destructive";
   const button = (
     <Button
       data-slot="icon-button"
       type="button"
-      variant={variant}
+      variant={destructive ? "ghost" : variant}
+      data-variant={variant}
       size={size === "sm" ? "icon-sm" : "icon"}
       aria-label={name}
       aria-pressed={pressed}
       aria-keyshortcuts={shortcut}
-      className={cn("aria-pressed:bg-accent-tint aria-pressed:text-accent-strong", className)}
+      className={cn("aria-pressed:bg-accent-tint aria-pressed:text-accent-strong", destructive && "text-danger hover:bg-danger hover:text-on-danger focus-visible:ring-danger/30", className)}
       {...props}
     >
       <Icon aria-hidden="true" />

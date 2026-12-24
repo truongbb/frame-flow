@@ -78,3 +78,34 @@ def test_source_list_offset_search_and_total(api_client, project, project_header
     assert found["total"] == 1 and found["items"][0]["source"]["title"] == "Noodle vlog 3"
     by_ref = api_client.get(url, params={"batch_id": batch.id, "search": "REF-1"}, headers=project_headers).json()
     assert by_ref["total"] == 1
+
+
+def test_project_summary_counts_batches_and_video_phases(
+    api_client, app_db, project, project_headers, make_job, tmp_path
+):
+    empty = api_client.get(f"/projects/{project.id}/summary").json()
+    assert empty == {
+        "batch_count": 0, "video_count": 0, "completed_count": 0, "running_count": 0,
+        "attention_count": 0, "failed_count": 0, "last_activity_at": project.updated_at,
+    }
+    paths = [tmp_path / f"clip-{i}.mp4" for i in range(5)]
+    for i, path in enumerate(paths):
+        path.write_bytes(f"video {i}".encode())
+    for group in (paths[:2], paths[2:]):
+        created = api_client.post(
+            f"/projects/{project.id}/batches", headers=project_headers,
+            json={"name": None, "inputs": [{"kind": "file", "value": str(p)} for p in group]},
+        )
+        assert created.status_code == 201, created.text
+    sources = [row[0] for row in app_db.connection().execute("SELECT id FROM source_videos ORDER BY rowid")]
+    jobs = [("render", "completed"), ("extract", "running"), ("extract", "waiting_review"), ("translate", "failed")]
+    for source_id, (kind, state) in zip(sources, jobs, strict=False):
+        make_job(kind=kind, state=state, project_id=project.id, source_video_id=source_id)
+    summary = api_client.get(f"/projects/{project.id}/summary").json()
+    assert summary.pop("last_activity_at") >= project.updated_at
+    assert summary == {
+        "batch_count": 2, "video_count": 5, "completed_count": 1, "running_count": 1,
+        "attention_count": 1, "failed_count": 1,
+    }
+    missing = "00000000-0000-4000-8000-000000000000"
+    assert api_client.get(f"/projects/{missing}/summary").status_code == 404

@@ -102,7 +102,7 @@ function Voice({ detail }: { detail: SourceDetail }) {
     {voice && voices.length > 0 && <Field label={t("studio.audio.voiceName")} htmlFor={`${id}-voice`}>
       <NativeSelect id={`${id}-voice`} className="h-7 text-sm" value={voice.voice_id} onChange={(e) => setVoice({ voice_id: e.target.value })}>
         {!voices.some((v) => v.voice_id === voice.voice_id) && <option value={voice.voice_id}>{voice.voice_id}</option>}
-        {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}
+        {voices.map((v) => <option key={v.voice_id} value={v.voice_id}>{engineText(t, v.label)}</option>)}
       </NativeSelect>
     </Field>}
     {settings && <VoiceSettingsFields settings={settings} onChange={(next) => studio.getState().editLocalization(next)} />}

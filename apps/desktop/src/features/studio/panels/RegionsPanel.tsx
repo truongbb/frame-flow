@@ -165,7 +165,7 @@ function BoxList({ boxes, label, selectedBoxId, spec }: { boxes: SetupBox[]; lab
         <Button type="button" size="sm" variant="ghost" aria-pressed={selected}
           className={cn("min-w-0 flex-1 justify-start truncate", selected && "bg-accent-tint text-accent-strong")}
           onClick={() => selectBox(ctx, box.id)}>{name(box)}</Button>
-        <IconButton icon={Icons.delete} size="sm" label={removeLabel} onClick={() => removeBox(ctx, box.id)} />
+        <IconButton icon={Icons.delete} variant="destructive" size="sm" label={removeLabel} onClick={() => removeBox(ctx, box.id)} />
       </li>;
     })}
   </ul>;

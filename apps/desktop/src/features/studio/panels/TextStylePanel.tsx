@@ -1,21 +1,41 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useT } from "@/i18n";
 import type { SubtitleStyle } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Field } from "@/components/app/Field";
 import { FieldPair } from "@/components/app/FieldPair";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Section } from "@/components/app/Section";
 import { Icons } from "@/components/app/icons";
 import { updateSubtitleStyle } from "@/features/editor/model";
-import { rgbOf, withRgb } from "../colors";
-import { specOf } from "../save-model";
-import { useStudioContext } from "../StudioContext";
+import { opacityOf, rgbOf, withOpacity, withRgb } from "../colors";
+import { hasPlayablePreview, specOf } from "../save-model";
+import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSpec } from "../use-studio-spec";
 
 /** The background colour a newly enabled subtitle background starts with. */
 const DEFAULT_BACKGROUND = "#000000B3";
+
+/** A colour with its opacity: one colour well and one slider. */
+function ColourOpacity({ id, label, opacityLabel, value, onValue }: {
+  id: string; label: string; opacityLabel: string; value: string; onValue(value: string): void;
+}) {
+  const opacity = opacityOf(value);
+  return <FieldPair>
+    <Field label={label} htmlFor={id}>
+      <Input id={id} type="color" className="h-7 p-0.5" value={rgbOf(value)} onChange={(e) => onValue(withRgb(e.target.value, value))} />
+    </Field>
+    <Field label={opacityLabel}>
+      <div className="flex h-7 items-center gap-2">
+        <Slider min={0} max={100} step={5} value={[opacity]} aria-label={opacityLabel} onValueChange={([v]) => onValue(withOpacity(value, v))} />
+        <output className="w-10 shrink-0 text-right text-sm text-muted tabular-nums">{opacity}%</output>
+      </div>
+    </Field>
+  </FieldPair>;
+}
 
 /**
  * A number field that clamps every value it writes to `min..max`. While focused it shows what is typed, so a
@@ -46,7 +66,12 @@ export function TextStylePanel() {
   const style = spec.subtitle_style;
   const id = useId();
   const ids = { size: `${id}-size`, text: `${id}-text`, outlineColour: `${id}-outline-colour`, outline: `${id}-outline`,
-    background: `${id}-background`, backgroundColour: `${id}-background-colour` };
+    background: `${id}-background`, backgroundColour: `${id}-background-colour`,
+    backgroundKind: `${id}-background-kind`, backgroundEnd: `${id}-background-end`, direction: `${id}-background-direction` };
+  const playable = useEditorState((e) => hasPlayablePreview(e.derivedResources?.preview ?? null));
+  const sample = useStudio((s) => s.ui.sample);
+  // The sample belongs to this panel: leaving it brings the real subtitles back.
+  useEffect(() => () => studio.getState().setUi({ sample: false }), [studio]);
   // Typing and colour dragging coalesce per field (`key`); each background toggle is its own undo step.
   const setStyle = (patch: Partial<SubtitleStyle>, key?: string) =>
     studio.getState().editSpec(specOf((d) => updateSubtitleStyle(d, patch)), key);
@@ -74,18 +99,42 @@ export function TextStylePanel() {
         </Field>
         <div className="flex items-center gap-2">
           <Switch id={ids.background} checked={!!style.background_rgba}
-            onCheckedChange={(on) => setStyle({ background_rgba: on ? DEFAULT_BACKGROUND : null })} />
+            onCheckedChange={(on) => setStyle({ background_rgba: on ? DEFAULT_BACKGROUND : null, background_end_rgba: null })} />
           <label htmlFor={ids.background} className="text-sm font-medium text-text-strong">{t("studio.text.background")}</label>
         </div>
-        {style.background_rgba && <Field label={t("studio.text.backgroundColour")} htmlFor={ids.backgroundColour}>
-          <Input id={ids.backgroundColour} type="color" className="h-7 p-0.5" value={rgbOf(style.background_rgba)}
-            onChange={(e) => setStyle({ background_rgba: withRgb(e.target.value, style.background_rgba, "B3") }, "style:background_rgba")} />
-        </Field>}
+        {style.background_rgba && <>
+          <Field label={t("studio.text.backgroundKind")} htmlFor={ids.backgroundKind}>
+            <NativeSelect id={ids.backgroundKind} value={style.background_end_rgba ? "gradient" : "solid"}
+              onChange={(e) => setStyle({ background_end_rgba: e.target.value === "gradient" ? withOpacity(style.background_rgba!, 0) : null })}>
+              <option value="solid">{t("studio.text.backgroundSolid")}</option>
+              <option value="gradient">{t("studio.text.backgroundGradient")}</option>
+            </NativeSelect>
+          </Field>
+          <ColourOpacity id={ids.backgroundColour} value={style.background_rgba}
+            label={t(style.background_end_rgba ? "studio.text.backgroundStart" : "studio.text.backgroundColour")}
+            opacityLabel={t(style.background_end_rgba ? "studio.text.backgroundStartOpacity" : "studio.text.backgroundOpacity")}
+            onValue={(background_rgba) => setStyle({ background_rgba }, "style:background_rgba")} />
+          {style.background_end_rgba && <>
+            <ColourOpacity id={ids.backgroundEnd} value={style.background_end_rgba}
+              label={t("studio.text.backgroundEnd")} opacityLabel={t("studio.text.backgroundEndOpacity")}
+              onValue={(background_end_rgba) => setStyle({ background_end_rgba }, "style:background_end_rgba")} />
+            <Field label={t("studio.text.backgroundDirection")} htmlFor={ids.direction}>
+              <NativeSelect id={ids.direction} value={style.background_direction ?? "horizontal"}
+                onChange={(e) => setStyle({ background_direction: e.target.value as "horizontal" | "vertical" })}>
+                <option value="horizontal">{t("studio.text.directionHorizontal")}</option>
+                <option value="vertical">{t("studio.text.directionVertical")}</option>
+              </NativeSelect>
+            </Field>
+          </>}
+          <p className="text-sm text-muted">{t("studio.text.blurHint")}</p>
+        </>}
         <div className="flex flex-col items-start gap-1.5">
-          <Button type="button" variant="outline" size="sm" onClick={() => studio.getState().setUi({ draw: "boxes" })}>
-            <Icons.video aria-hidden="true" />{t("studio.text.showSample")}
-          </Button>
-          {!spec.subtitle_box && <p className="text-sm text-muted">{t("studio.text.sampleHint")}</p>}
+          {playable && <Button type="button" variant="outline" size="sm" aria-pressed={sample}
+            onClick={() => studio.getState().setUi(sample ? { sample: false } : { sample: true, draw: null, stageMode: "output" })}>
+            {sample ? <Icons.mask aria-hidden="true" /> : <Icons.review aria-hidden="true" />}{t(sample ? "studio.text.hideSample" : "studio.text.showSample")}
+          </Button>}
+          {playable && <p className="text-sm text-muted">{t("studio.text.showSampleHint")}</p>}
+          {!playable && !spec.subtitle_box && <p className="text-sm text-muted">{t("studio.text.sampleHint")}</p>}
         </div>
       </Section>
     </div>

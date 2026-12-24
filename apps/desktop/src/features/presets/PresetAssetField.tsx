@@ -87,7 +87,11 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
   const base = assetId && !uploaded.some((a) => a.id === assetId) ? [{ id: assetId, label: t("presets.reference.saved") }, ...uploaded] : uploaded;
   const choices = base.map((a) => needsReplacement.has(a.id) ? { ...a, label: `${a.label} — ${t("presets.reference.needsReplacementTag")}` } : a);
   const selectedNeedsReplacement = !!assetId && needsReplacement.has(assetId);
+  const savedTranscript = (assetId && (assets.data ?? []).find((a) => a.id === assetId)?.transcript) || null;
   const locked = busy || saving;
+  // With a saved sample the upload form is only for replacing it, so it stays folded until it is wanted or in use.
+  const [replacing, setReplacing] = useState(false);
+  const formOpen = !assetId || replacing || !!draft.file || draft.transcript !== "" || !!draft.error;
   const update = (patch: Partial<ReferenceDraft>) => onDraftChange({ ...draft, ...patch });
   async function upload() {
     if (!presetId || locked) return;
@@ -101,6 +105,7 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
       setUploaded((a) => [...a, { id: asset.id, label: file.name }]);
       onDraftChange({ file: null, transcript: "", error: null });
       setPlaybackFailed(false);
+      setReplacing(false);
       onUploaded(asset.id);
     } catch (e) {
       if (live.current) update({ error: referenceUploadMessage(e) });
@@ -123,6 +128,20 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
       {url && <audio key={url} className="w-full" controls preload="metadata" src={url} aria-label={t("presets.reference.playback")} onError={() => setPlaybackFailed(true)} />}
       {playbackFailed && <p className="text-sm text-danger">{t("presets.reference.playbackError")}</p>}
     </Field>
+    {assetId && savedTranscript && <div className="flex flex-col gap-1.5">
+      <span id={`${id}-saved-text`} className="text-sm font-medium text-text-strong">{t("presets.reference.savedTranscript")}</span>
+      <p aria-labelledby={`${id}-saved-text`} role="group" className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface-2 px-3 py-2 text-base whitespace-pre-wrap text-text wrap-anywhere">{savedTranscript}</p>
+    </div>}
+    {assetId && <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" aria-expanded={formOpen} disabled={locked} onClick={() => {
+        if (formOpen) onDraftChange({ file: null, transcript: "", error: null });
+        setReplacing(!formOpen);
+      }}>{formOpen ? <Icons.close aria-hidden="true" /> : <Icons.upload aria-hidden="true" />}{t(formOpen ? "presets.reference.keepSaved" : "presets.reference.replace")}</Button>
+      <Button type="button" variant="destructive" disabled={locked} onClick={() => { setPlaybackFailed(false); setReplacing(false); onUploaded(""); }}>
+        <Icons.delete aria-hidden="true" />{t("presets.reference.remove")}
+      </Button>
+    </div>}
+    {formOpen && <>
     <Field label={t("presets.reference.audio")} htmlFor={`${id}-file`}>
       <input id={`${id}-file`} type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg" className={FILE_INPUT_CLASS} disabled={locked}
         onChange={(e) => { update({ file: e.target.files?.[0] ?? null, error: null }); e.target.value = ""; }} />
@@ -142,14 +161,12 @@ export function ReferenceVoiceField({ presetId, assetId, onUploaded, draft, onDr
       </div>
     </Field>
     {!presetId && <p className="text-sm text-muted">{t("presets.reference.uploadedOnSave")}</p>}
-    {(presetId || assetId) && <div className="flex flex-wrap gap-2">
-      {presetId && <Button type="button" variant="outline" disabled={locked} onClick={() => void upload()}>
+    {presetId && <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" disabled={locked} onClick={() => void upload()}>
         <Icons.upload aria-hidden="true" />{busy ? t("presets.assets.uploading") : t("presets.reference.upload")}
-      </Button>}
-      {assetId && <Button type="button" variant="outline" className="text-danger" disabled={locked} onClick={() => { setPlaybackFailed(false); onUploaded(""); }}>
-        <Icons.delete aria-hidden="true" />{t("presets.reference.remove")}
-      </Button>}
+      </Button>
     </div>}
+    </>}
     {draft.error && <p className="text-sm text-danger" role="alert">{draft.error}</p>}
   </div>;
 }

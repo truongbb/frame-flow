@@ -10,11 +10,13 @@ from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.common import ApiModel
 from frameflow.db.migrate import SCHEMA_VERSION
 from frameflow.db.repositories.projects import get_project, insert_project, list_projects
+from frameflow.db.repositories.sources import list_sources_by_batch
 from frameflow.domain.project import Project
 from frameflow.domain.time import format_utc
-from frameflow.domain.types import new_id
+from frameflow.domain.types import UtcTimestamp, new_id
 from frameflow.errors import AcknowledgementRequired, NotFound, ProjectRootInvalid
 from frameflow.services.deletion import DeletionResult
+from frameflow.services.source_view import is_running_phase, source_phase
 
 router = APIRouter(tags=["projects"])
 
@@ -76,6 +78,44 @@ def projects(ctx: ContextDep, activity: Literal["downloading", "rendering"] | No
         kinds,
     )}
     return [p for p in projects if p.id in ids]
+
+
+class ProjectSummary(ApiModel):
+    """What a project card shows: its size, and where its videos stand."""
+
+    batch_count: int
+    video_count: int
+    completed_count: int
+    running_count: int
+    attention_count: int
+    failed_count: int
+    last_activity_at: UtcTimestamp
+
+
+@router.get(
+    "/projects/{project_id}/summary", response_model=ProjectSummary, responses=ERROR_RESPONSES
+)
+def project_summary(project_id: str, ctx: ContextDep) -> ProjectSummary:
+    conn = ctx.db.connection()
+    value = get_project(conn, project_id)
+    if value is None:
+        raise NotFound("Project not found")
+    batches = [
+        str(row[0]) for row in conn.execute("SELECT id FROM batches WHERE project_id=?", (value.id,))
+    ]
+    phases = [source_phase(conn, s) for b in batches for s in list_sources_by_batch(conn, b)]
+    last_job = conn.execute(
+        "SELECT MAX(updated_at) FROM jobs WHERE project_id=?", (value.id,)
+    ).fetchone()[0]
+    return ProjectSummary(
+        batch_count=len(batches),
+        video_count=len(phases),
+        completed_count=phases.count("completed"),
+        running_count=sum(is_running_phase(p) for p in phases),
+        attention_count=phases.count("needs_review") + phases.count("awaiting_approval"),
+        failed_count=phases.count("failed"),
+        last_activity_at=max(value.updated_at, last_job or value.updated_at),
+    )
 
 
 @router.get("/projects/{project_id}", response_model=Project, responses=ERROR_RESPONSES)

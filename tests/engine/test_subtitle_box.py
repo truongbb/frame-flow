@@ -1,6 +1,8 @@
 """B4 subtitle-box geometry and ASS parity goldens."""
 
 import json
+import re
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -67,7 +69,7 @@ def test_ass_box_long_vietnamese_two_line_and_background():
     ass = place_subtitles([cue], spec, geometry)
     fields = next(line for line in ass.splitlines() if line.startswith("Style: ")).split(",")
     # BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-    assert fields[15:23] == ["3", "3", "0", "2", "192", "192", "60", "1"]
+    assert fields[15:23] == ["4", "3", "10", "2", "192", "192", "60", "1"]
     # Centred in the box, so the lines sit on the blur rather than at its bottom edge.
     assert r"{\an5\pos(960,216)}" in ass
     assert r"Dòng thứ hai" in ass and r"\N" in ass
@@ -130,3 +132,41 @@ def test_lines_stay_in_the_subtitle_box_whatever_the_caption_keyframes():
         [SimpleNamespace(start_ms=0, end_ms=900, translated_text="Một")], spec, geometry
     )
     assert r"{\an5\pos(500,710)}Một" in ass
+
+
+def _background_ass(text="Bữa cơm quê", **style):
+    cue = SimpleNamespace(start_ms=0, end_ms=2000, translated_text=text)
+    spec = RenderSpecValue(subtitle_style=SubtitleStyle(**style))
+    return place_subtitles([cue], spec, resolve_render_geometry(1920, 1080, spec.transform))
+
+
+def test_solid_background_uses_its_own_colour_and_keeps_the_outline():
+    ass = _background_ass(background_rgba="#11223380", outline_color="#FF0000FF")
+    fields = next(x for x in ass.splitlines() if x.startswith("Style: ")).split(",")
+    # OutlineColour stays the outline; BackColour is the box (BorderStyle 4).
+    assert fields[5] == "&H000000FF" and fields[6] == "&H7F332211" and fields[15] == "4"
+    assert ass.count("Dialogue:") == 1
+
+
+@pytest.mark.parametrize("direction", ["horizontal", "vertical"])
+def test_gradient_background_covers_the_frame_from_one_colour_to_the_other(direction):
+    ass = _background_ass(
+        background_rgba="#FF0000FF",
+        background_end_rgba="#0000FF00",
+        background_direction=direction,
+    )
+    rows = [x for x in ass.splitlines() if x.startswith("Dialogue:")]
+    boxes, words = rows[:-1], rows[-1]
+    assert ",Default," in words and all(",Box," in x for x in boxes)
+    clips = [[int(n) for n in re.search(r"clip\(([^)]*)\)", x)[1].split(",")] for x in boxes]
+    lo, hi, limit = (0, 2, 1920) if direction == "horizontal" else (1, 3, 1080)
+    assert clips[0][lo] == 0 and clips[-1][hi] == limit
+    assert all(a[hi] == b[lo] for a, b in pairwise(clips))
+    assert r"\3c&H0000FF&\3a&H00&" in boxes[0] and r"\3c&HFF0000&\3a&HFF&" in boxes[-1]
+    # Events of one layer push each other apart, so every strip has its own.
+    layers = [int(x.split(",")[0].removeprefix("Dialogue: ")) for x in rows]
+    assert layers == sorted(set(layers))
+
+
+def test_an_end_colour_without_a_background_draws_nothing():
+    assert _background_ass(background_end_rgba="#0000FFFF") == _background_ass()

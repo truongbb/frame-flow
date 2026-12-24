@@ -348,3 +348,50 @@ def test_update_rechecks_same_version_record_under_the_lock(
     assert out.state == "completed"
     assert [i.version for i in list_tool_installs(conn, "yt-dlp")].count("2026.12.01") == 1
     assert get_active_tool_install(conn, "yt-dlp").version == "2026.12.01"
+
+
+def _version_job(app_db, job_context, make_job, version):
+    from frameflow.db.repositories.job_inputs import set_job_input
+
+    ctx = update_ctx(job_context, make_job)
+    with app_db.transaction() as tx:
+        set_job_input(tx, ctx.job.id, {"version": version})
+    return ctx
+
+
+def test_switching_to_an_installed_version_needs_no_network(
+    app_db, ytdlp_tool, fake_ytdlp, fake_release_source, job_context, make_job
+):
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.10.01")
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01")
+    ctx = _version_job(app_db, job_context, make_job, "2026.10.01")
+    out = handle_tool_update(ctx, tool=ytdlp_tool, releases=fake_release_source)
+    assert out.state == "completed" and fake_release_source.fetches == []
+    assert get_active_tool_install(app_db.connection(), "yt-dlp").version == "2026.10.01"
+
+
+def test_switching_to_another_published_version_downloads_it(
+    app_db, ytdlp_tool, fake_ytdlp, fake_release_source, job_context, make_job
+):
+    fake_ytdlp.install(app_db, ytdlp_tool.app_data_dir, version="2026.12.01")
+    fake_release_source.publish(version="2026.09.05", binary=fake_script_bytes("2026.09.05"))
+    ctx = _version_job(app_db, job_context, make_job, "2026.09.05")
+    handle_tool_update(ctx, tool=ytdlp_tool, releases=fake_release_source)
+    assert get_active_tool_install(app_db.connection(), "yt-dlp").version == "2026.09.05"
+
+
+def test_github_release_source_lists_stable_releases_and_finds_one_by_tag():
+    def item(tag, **extra):
+        return {"tag_name": tag, "published_at": "2026-12-01T00:00:00Z", "assets": [], **extra}
+
+    def handler(request):
+        if request.url.path.endswith("/releases/tags/2026.09.05"):
+            return httpx.Response(200, json=item("2026.09.05"))
+        assert request.url.path.endswith("/releases")
+        return httpx.Response(
+            200, json=[item("2026.12.01"), item("2026.12.02", prerelease=True), {"x": 1}]
+        )
+
+    api = _api(handler)
+    assert [r.version for r in api.recent()] == ["2026.12.01"]
+    assert api.by_version("2026.09.05").published_at == "2026-12-01T00:00:00Z"

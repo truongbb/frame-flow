@@ -5434,6 +5434,52 @@
         "title": "ProjectCreate",
         "type": "object"
       },
+      "ProjectSummary": {
+        "additionalProperties": false,
+        "description": "What a project card shows: its size, and where its videos stand.",
+        "properties": {
+          "attention_count": {
+            "title": "Attention Count",
+            "type": "integer"
+          },
+          "batch_count": {
+            "title": "Batch Count",
+            "type": "integer"
+          },
+          "completed_count": {
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "last_activity_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "running_count": {
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "video_count": {
+            "title": "Video Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "batch_count",
+          "video_count",
+          "completed_count",
+          "running_count",
+          "attention_count",
+          "failed_count",
+          "last_activity_at"
+        ],
+        "title": "ProjectSummary",
+        "type": "object"
+      },
       "ProviderAvailability": {
         "additionalProperties": false,
         "description": "Cheap readiness of a keyless local adapter (never imports torch on an API thread).",
@@ -7688,6 +7734,27 @@
             "title": "Alignment",
             "type": "integer"
           },
+          "background_direction": {
+            "default": "horizontal",
+            "enum": [
+              "horizontal",
+              "vertical"
+            ],
+            "title": "Background Direction",
+            "type": "string"
+          },
+          "background_end_rgba": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background End Rgba"
+          },
           "background_rgba": {
             "anyOf": [
               {
@@ -8466,6 +8533,85 @@
           "update_job"
         ],
         "title": "YtDlpState",
+        "type": "object"
+      },
+      "YtDlpUpdate": {
+        "additionalProperties": false,
+        "description": "The version to switch to; null installs the newest release.",
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}\\.\\d{2}\\.\\d{2}(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "YtDlpUpdate",
+        "type": "object"
+      },
+      "YtDlpVersionView": {
+        "additionalProperties": false,
+        "properties": {
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "published_at",
+          "installed",
+          "is_active"
+        ],
+        "title": "YtDlpVersionView",
+        "type": "object"
+      },
+      "YtDlpVersions": {
+        "additionalProperties": false,
+        "description": "Versions to switch to, newest first. ``online`` is false when GitHub could not be reached:\nthe list then holds only the copies on this computer.",
+        "properties": {
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/YtDlpVersionView"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions",
+          "online"
+        ],
+        "title": "YtDlpVersions",
         "type": "object"
       }
     }
@@ -12869,6 +13015,108 @@
         "summary": "List Sources",
         "tags": [
           "sources"
+        ]
+      }
+    },
+    "/projects/{project_id}/summary": {
+      "get": {
+        "operationId": "project_summary_projects__project_id__summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Project Summary",
+        "tags": [
+          "projects"
         ]
       }
     },
@@ -18317,6 +18565,23 @@
     "/tools/yt-dlp/update": {
       "post": {
         "operationId": "update_ytdlp_tools_yt_dlp_update_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/YtDlpUpdate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -18400,6 +18665,97 @@
           }
         },
         "summary": "Update Ytdlp",
+        "tags": [
+          "tools"
+        ]
+      }
+    },
+    "/tools/yt-dlp/versions": {
+      "get": {
+        "operationId": "ytdlp_versions_tools_yt_dlp_versions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YtDlpVersions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Ytdlp Versions",
         "tags": [
           "tools"
         ]

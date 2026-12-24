@@ -85,7 +85,7 @@ function CookieBlock({ view, onChange }: { view: SourceCredentialView; onChange(
       <Button asChild variant="outline" size="sm" className={cn("cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40", busy && "pointer-events-none opacity-50")}>
         <label htmlFor={id}><Icons.upload aria-hidden="true" />{view.present ? t("settings.cookies.replace") : t("settings.cookies.import")}</label>
       </Button>
-      {view.present && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirm(true)}><Icons.delete aria-hidden="true" />{t("settings.cookies.remove")}</Button>}
+      {view.present && <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirm(true)}><Icons.delete aria-hidden="true" />{t("settings.cookies.remove")}</Button>}
     </div>
     {fileErrors.length > 0 && <ul role="alert" className="flex flex-col gap-1 text-sm text-danger">{fileErrors.map((m) => <li key={m}>{m}</li>)}</ul>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />

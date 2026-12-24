@@ -75,3 +75,11 @@ it("sonner TONES sets only zIndex and Sonner's custom properties, from tokens", 
   expect(src).toMatch(/style=\{TONES\}/);
   expect(src).not.toMatch(/\bstyle,|\.\.\.style\b/);
 });
+
+it("every delete button uses the one danger look", () => {
+  const odd = sourceFiles(SRC, { ext: [".tsx"] }).flatMap(({ file, code }) => [
+    ...[...code.matchAll(/<IconButton\b[^>]*?icon=\{Icons\.delete\}[^>]*/g)].map((m) => m[0]),
+    ...[...code.matchAll(/<Button\b((?!<Button\b)[\s\S])*?<Icons\.delete\b/g)].map((m) => m[0]),
+  ].filter((tag) => !tag.includes('variant="destructive"')).map((tag) => `${file}: ${tag.slice(0, 80)}`));
+  expect(odd).toEqual([]);
+});

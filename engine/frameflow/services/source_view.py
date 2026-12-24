@@ -418,6 +418,10 @@ _PHASE_ORDER: dict[SourcePhase, int] = {p: i for i, p in enumerate(_PHASES)}
 _RUNNING_PHASES: frozenset[SourcePhase] = frozenset((*_ACTIVE_PHASES.values(), "ai_running"))
 
 
+def is_running_phase(phase: SourcePhase) -> bool:
+    return phase in _RUNNING_PHASES
+
+
 def _active_phase(jobs: list[Job]) -> SourcePhase | None:
     """The step working now: a running job wins over a queued one, media prep comes last."""
     active = [

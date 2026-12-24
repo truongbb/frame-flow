@@ -190,7 +190,7 @@ export function SubtitleTimeline({
                 <IconButton icon={Icons.confirm} size="sm" label={t("studio.timeline.approve", { n: row })} tooltip={t("studio.timeline.approveHint")}
                   disabled={state.saving || (s.review_status === "approved" && !needsConfirmation(s))}
                   onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))} />
-                <IconButton icon={Icons.delete} size="sm" label={t("studio.timeline.delete", { n: row })} tooltip={t("studio.timeline.deleteHint")}
+                <IconButton icon={Icons.delete} variant="destructive" size="sm" label={t("studio.timeline.delete", { n: row })} tooltip={t("studio.timeline.deleteHint")}
                   className="text-danger hover:bg-danger-bg hover:text-danger" disabled={state.saving}
                   onClick={() => { store.getState().apply((d) => deleteSegment(d, id)); if (selected === id) store.getState().select({ segmentId: next?.id ?? null }); }} />
               </div>

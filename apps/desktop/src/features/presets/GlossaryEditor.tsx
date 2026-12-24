@@ -39,7 +39,7 @@ export function GlossaryEditor({ rows, onChange }: { rows: GlossaryRow[]; onChan
         <Input aria-label={t("presets.glossary.chineseNumber", { n: i + 1 })} value={r.key} onChange={(e) => update(r.id, { key: e.target.value })} />
         <Input aria-label={t("presets.glossary.vietnameseNumber", { n: i + 1 })} value={r.value} onChange={(e) => update(r.id, { value: e.target.value })} />
       </div>
-      <IconButton icon={Icons.delete} label={t("presets.glossary.remove", { n: i + 1 })} onClick={() => onChange(rows.filter((x) => x.id !== r.id))} />
+      <IconButton icon={Icons.delete} variant="destructive" label={t("presets.glossary.remove", { n: i + 1 })} onClick={() => onChange(rows.filter((x) => x.id !== r.id))} />
     </div>)}
     <div>
       <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, { id: `g${++rowId}`, key: "", value: "" }])}>

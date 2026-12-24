@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { RenderSpecValue, SubtitleStyle } from "@/lib/api/types";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -13,7 +13,7 @@ import { createStudioStore } from "@/features/studio/studio-store";
 import { StudioProvider } from "@/features/studio/StudioContext";
 import { TextStylePanel } from "@/features/studio/panels/TextStylePanel";
 import type { MockApi } from "../../support/mock-api";
-import { renderStudio, studioApi } from "./support";
+import { renderStudio, studioApi, writes } from "./support";
 
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
 
@@ -84,13 +84,35 @@ describe("text style panel", () => {
     studio.getState().dispose();
   });
 
-  it("shows the sample line inside the subtitle box on the stage", async () => {
+  it("shows one sample line on the video and brings the real subtitles back", async () => {
     const api = studioApi({ preview: "playable", editor: { render_spec: renderSpec({}, { subtitle_box: BOX }) } });
     const { user } = renderStudio({ api, panel: "text" });
     await screen.findByLabelText("Video preview");
     expect(screen.queryByTestId("region-surface")).toBeNull();
+    const drawn = () => (api.calls.filter((c) => c.path === "/sources/s1/preview/ass").at(-1)?.body as { segments: { translated_text: string }[] } | undefined)?.segments.map((s) => s.translated_text);
     await user.click(screen.getByRole("button", { name: "Show sample on the video" }));
-    expect(within(screen.getByTestId("region-surface")).getByText("Phụ đề tiếng Việt mẫu…")).toBeInTheDocument();
+    await waitFor(() => expect(drawn()).toEqual(["Phụ đề tiếng Việt mẫu…"]));
+    expect(screen.queryByTestId("region-surface")).toBeNull();   // still the video, not the box editor
+    await user.click(screen.getByRole("button", { name: "Hide sample" }));
+    await waitFor(() => expect(drawn()).not.toContain("Phụ đề tiếng Việt mẫu…"));
+    expect(writes(api)).toEqual([]);
+  });
+
+  it("sets the background's opacity and a gradient, and drops the gradient with the background", async () => {
+    const { user, style } = await renderPanel(studioApi({ editor: { render_spec: renderSpec({ background_rgba: "#102030B3" }) } }));
+    screen.getByRole("slider", { name: "Background opacity" }).focus();
+    await user.keyboard("{Home}");
+    expect(style().background_rgba).toBe("#10203000");
+    await user.keyboard("{End}");
+    expect(style().background_rgba).toBe("#102030FF");
+    await user.selectOptions(screen.getByLabelText("Background style"), "gradient");
+    expect(style().background_end_rgba).toBe("#10203000");
+    fireEvent.change(screen.getByLabelText("End colour"), { target: { value: "#aabbcc" } });
+    expect(style().background_end_rgba).toBe("#AABBCC00");
+    await user.selectOptions(screen.getByLabelText("Gradient direction"), "vertical");
+    expect(style().background_direction).toBe("vertical");
+    await user.click(screen.getByRole("switch", { name: "Background behind subtitles" }));
+    expect(style()).toMatchObject({ background_rgba: null, background_end_rgba: null });
   });
 
   it("coalesces size typing into one undo step", async () => {
@@ -108,9 +130,9 @@ describe("text style panel", () => {
   });
 
   it("is translated into Vietnamese", async () => {
-    renderStudio({ api: studioApi(), panel: "text", locale: "vi" });
+    renderStudio({ api: studioApi({ preview: "playable" }), panel: "text", locale: "vi" });
     expect(await screen.findByLabelText("Cỡ chữ phụ đề (px)")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Nền sau phụ đề" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hiện câu mẫu trên video" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Hiện câu mẫu trên video" })).toBeInTheDocument();
   });
 });

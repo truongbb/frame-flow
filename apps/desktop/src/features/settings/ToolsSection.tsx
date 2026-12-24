@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Icons } from "@/components/app/icons";
+import { Field } from "@/components/app/Field";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Section } from "@/components/app/Section";
 import { Button } from "@/components/ui/button";
 import { useLocale, useT, type MessageKey } from "@/i18n";
@@ -11,7 +13,7 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
-import { getTools, rollbackYtDlp, updateYtDlp } from "./api";
+import { getTools, getYtDlpVersions, rollbackYtDlp, updateYtDlp } from "./api";
 import { useJobEnds, useJobEntries } from "./job-progress";
 
 const ROLLBACK_COPY: Record<string, MessageKey> = {
@@ -27,6 +29,9 @@ export function ToolsSection() {
   const api = useApi();
   const generation = useGeneration();
   const res = useResource(() => getTools(api), [api, generation]);
+  const versions = useResource(() => getYtDlpVersions(api), [api, generation]);
+  const [picked, setPicked] = useState("");
+  const versionId = useId();
   const [startedJob, setStartedJob] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -43,7 +48,9 @@ export function ToolsSection() {
     setEnded((s) => new Set(s).add(id));
     setStartedJob((cur) => (cur === id ? null : cur));
     setFailed(state === "failed");
+    if (state === "completed") setPicked("");
     void res.reload();
+    void versions.reload();
   }, () => void reconcile());
 
   async function reconcile() {
@@ -55,15 +62,15 @@ export function ToolsSection() {
   }
 
   const running = jobId !== null;
-  async function update() {
+  async function update(version?: string) {
     setBusy(true); setError(null); setNote(null); setFailed(false);
-    try { const { job_id } = await updateYtDlp(api); setStartedJob(job_id); }
+    try { const { job_id } = await updateYtDlp(api, version); setStartedJob(job_id); }
     catch (e) { setError(toApiError(e)); }
     finally { setBusy(false); }
   }
   async function rollback() {
     setBusy(true); setError(null); setNote(null); setFailed(false);
-    try { res.setData(await rollbackYtDlp(api)); }
+    try { res.setData(await rollbackYtDlp(api)); setPicked(""); void versions.reload(); }
     catch (e) {
       const err = toApiError(e);
       const copy = isApiError(err) && Object.prototype.hasOwnProperty.call(ROLLBACK_COPY, err.code) ? ROLLBACK_COPY[err.code] : undefined;
@@ -94,5 +101,18 @@ export function ToolsSection() {
       <Button type="button" disabled={busy || running} onClick={() => void update()}><Icons.download aria-hidden="true" />{t("settings.tools.update")}</Button>
       {ytdlp.previous && <Button type="button" variant="outline" disabled={busy || running} onClick={() => void rollback()}><Icons.undo aria-hidden="true" />{t("settings.tools.rollback", { version: ytdlp.previous.version })}</Button>}
     </div>}
+    {ytdlp && <Field label={t("settings.tools.otherVersion")} htmlFor={versionId}
+      help={versions.data && !versions.data.online ? t("settings.tools.versionsOffline") : t("settings.tools.otherVersionHelp")}>
+      <div className="flex items-center gap-2">
+        <div className="w-72"><NativeSelect id={versionId} aria-describedby={`${versionId}-help`} value={picked} disabled={busy || running || !versions.data} onChange={(e) => setPicked(e.target.value)}>
+          <option value="">{versions.loading && !versions.data ? t("settings.tools.versionsLoading") : t("settings.tools.pickVersion")}</option>
+          {(versions.data?.versions ?? []).map((v) => <option key={v.version} value={v.version} disabled={v.is_active}>
+            {v.version}{v.is_active ? ` · ${t("settings.tools.versionActive")}` : v.installed ? ` · ${t("settings.tools.versionInstalled")}` : ""}
+          </option>)}
+        </NativeSelect></div>
+        <Button type="button" variant="outline" disabled={busy || running || picked === ""} onClick={() => void update(picked)}>{t("settings.tools.useVersion")}</Button>
+      </div>
+    </Field>}
+    <ErrorBanner error={versions.error} onRetry={() => void versions.reload()} />
   </Section>;
 }

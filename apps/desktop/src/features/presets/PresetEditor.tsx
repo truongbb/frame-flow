@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { translate, useLocale, useT } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { CropPreset, Mask, ModelState, Preset, PresetValue, ProviderSettingsView, SourceDetail, Watermark } from "@/lib/api/types";
@@ -270,7 +271,7 @@ export function PresetEditor() {
       <PageHeader back={back} title={isNew && !savedId ? t("presets.editor.newTitle") : draft.name || t("presets.editor.title")}
         description={revision !== null ? t("presets.editor.revision", { revision }) : undefined}
         actions={<>
-          {savedId && <Button type="button" variant="outline" size="lg" className="text-danger" onClick={() => setConfirmDelete(true)}>
+          {savedId && <Button type="button" variant="destructive" size="lg" onClick={() => setConfirmDelete(true)}>
             <Icons.delete aria-hidden="true" />{t("presets.editor.delete")}
           </Button>}
           <Button type="button" size="lg" disabled={saving || hasClientErrors || referenceUploading} onClick={() => void save()}>
@@ -437,7 +438,7 @@ export function PresetEditor() {
         <Field label={t("presets.fields.voice")} htmlFor={fid("voice")}>
           <NativeSelect id={fid("voice")} value={draft.voice.voice_id} onChange={(e) => set("voice.voice_id", e.target.value)}>
             {draft.voice.voice_id && !voiceOptions.some((v) => v.voice_id === draft.voice.voice_id) && <option value={draft.voice.voice_id}>{t("presets.fields.notConfigured", { value: draft.voice.voice_id })}</option>}
-            {voiceOptions.map((v) => <option key={v.voice_id} value={v.voice_id}>{v.label}</option>)}
+            {voiceOptions.map((v) => <option key={v.voice_id} value={v.voice_id}>{engineText(t, v.label)}</option>)}
           </NativeSelect>
         </Field>
       </FieldPair>

@@ -585,6 +585,14 @@ class FakeReleaseSource:
         assert self.release is not None
         return self.release
 
+    def recent(self):
+        assert self.release is not None
+        return [self.release]
+
+    def by_version(self, version):
+        assert self.release is not None and self.release.version == version
+        return self.release
+
     def fetch(self, url, dest, *, cancel, max_bytes):
         from frameflow.errors import ToolUpdateFailed
 

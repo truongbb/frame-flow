@@ -103,6 +103,7 @@ type Say = (key: MessageKey, params?: Params) => string;
 
 /** Sentences the engine sends as error messages or details, word for word. */
 export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
+  "Reference voice": "engineTexts.referenceVoice",
   "VieNeu-TTS runs only on macOS with Apple Silicon": "engineTexts.vieneuPlatform",
   "Install the F5-TTS Vietnamese model in Models": "engineTexts.installF5",
   "Local voice paused: not enough system memory for the Metal device.": "engineTexts.metalMemory",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.enums import CredentialKindField, CredentialStatusField
@@ -32,6 +34,27 @@ class YtDlpState(ApiModel):
     previous: ToolInstallView | None
     installs: list[ToolInstallView]
     update_job: Job | None
+
+
+class YtDlpUpdate(ApiModel):
+    """The version to switch to; null installs the newest release."""
+
+    version: Annotated[str, Field(pattern=r"^\d{4}\.\d{2}\.\d{2}(\.\d+)?$")] | None = None
+
+
+class YtDlpVersionView(ApiModel):
+    version: str
+    published_at: str | None
+    installed: bool
+    is_active: bool
+
+
+class YtDlpVersions(ApiModel):
+    """Versions to switch to, newest first. ``online`` is false when GitHub could not be reached:
+    the list then holds only the copies on this computer."""
+
+    versions: list[YtDlpVersionView]
+    online: bool
 
 
 class ToolsState(ApiModel):

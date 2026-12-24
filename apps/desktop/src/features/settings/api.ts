@@ -2,7 +2,7 @@ import type { ApiLike } from "@/lib/api/api-like";
 import type { components } from "@/lib/api/schema";
 import type {
   HealthResponse, JobAccepted, ModelInstallResponse, ModelState, ModelsResponse, ProviderCredentialPut, ProviderCredentialState,
-  ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState, WorkflowSettings,
+  ProviderSettingsPut, ProviderSettingsResponse, SourceCredentialView, ToolsState, YtDlpVersions, WorkflowSettings,
 } from "@/lib/api/types";
 
 const enc = encodeURIComponent;
@@ -52,8 +52,12 @@ export function deleteSourceCookies(api: ApiLike, platform: CookiePlatform): Pro
 export function getTools(api: ApiLike): Promise<ToolsState> {
   return api.get<ToolsState>("/tools");
 }
-export function updateYtDlp(api: ApiLike): Promise<JobAccepted> {
-  return api.post<JobAccepted>("/tools/yt-dlp/update");
+/** Installs the newest release, or switches to `version`. */
+export function updateYtDlp(api: ApiLike, version?: string): Promise<JobAccepted> {
+  return version === undefined ? api.post<JobAccepted>("/tools/yt-dlp/update") : api.post<JobAccepted>("/tools/yt-dlp/update", { version });
+}
+export function getYtDlpVersions(api: ApiLike): Promise<YtDlpVersions> {
+  return api.get<YtDlpVersions>("/tools/yt-dlp/versions");
 }
 export function rollbackYtDlp(api: ApiLike): Promise<ToolsState> {
   return api.post<ToolsState>("/tools/yt-dlp/rollback");

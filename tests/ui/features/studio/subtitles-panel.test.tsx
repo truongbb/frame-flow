@@ -240,7 +240,7 @@ describe("subtitles panel", () => {
     });
     const { user } = renderStudio({ api, panel: "subtitles" });
     await user.click(await screen.findByRole("button", { name: "Draw OCR search area" }));
-    expect(screen.getByRole("button", { name: "Done drawing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done, back to the video" })).toBeInTheDocument();
     const surface = screen.getByTestId("region-surface");
     stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
     drag(surface, [100, 400], [900, 475]);

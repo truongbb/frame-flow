@@ -151,6 +151,30 @@ describe("yt-dlp", () => {
   });
 });
 
+describe("yt-dlp versions", () => {
+  const versions = [
+    { version: "2026.12.12", published_at: T1, installed: false, is_active: false },
+    { version: "2026.12.01", published_at: T1, installed: true, is_active: true },
+    { version: "2026.09.01", published_at: T1, installed: true, is_active: false },
+  ];
+  it("switches to any listed version", async () => {
+    const api = settingsApi().on("GET", "/tools/yt-dlp/versions", { versions, online: true }).on("POST", "/tools/yt-dlp/update", { job_id: "t9" });
+    const { user } = renderApp({ route: "/settings?section=tools", api });
+    const section = await screen.findByRole("region", { name: "Download tool (yt-dlp)" });
+    const use = await within(section).findByRole("button", { name: "Use this version" });
+    expect(use).toBeDisabled();
+    expect(await within(section).findByRole("option", { name: "2026.12.01 · in use" })).toBeDisabled();
+    await user.selectOptions(within(section).getByLabelText("Other version"), "2026.09.01");
+    await user.click(use);
+    await waitFor(() => expect(api.calls.find((c) => c.method === "POST")?.body).toEqual({ version: "2026.09.01" }));
+  });
+  it("says when only the copies on this computer are listed", async () => {
+    const api = settingsApi().on("GET", "/tools/yt-dlp/versions", { versions: versions.slice(1), online: false });
+    renderApp({ route: "/settings?section=tools", api });
+    expect(await screen.findByText(/Could not reach GitHub/)).toBeVisible();
+  });
+});
+
 describe("models", () => {
   it("reconciles a missed model completion on reconnect", async () => {
     const api = settingsApi()

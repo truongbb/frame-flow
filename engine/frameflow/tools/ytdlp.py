@@ -35,7 +35,7 @@ YTDLP_ASSET_NAMES: Mapping[str, str] = {
 TOOL: Literal["yt-dlp"] = "yt-dlp"
 
 
-def _version_ok(version: str) -> bool:
+def version_ok(version: str) -> bool:
     import re
 
     return re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(\.\d+)?", version) is not None
@@ -62,7 +62,7 @@ class YtDlpTool:
         return self.app_data_dir / "tools" / TOOL
 
     def install_dir(self, version: str) -> Path:
-        if not _version_ok(version):
+        if not version_ok(version):
             raise ToolUpdateFailed("The release has an invalid version tag")
         return self.root / version
 
@@ -119,7 +119,7 @@ def install_baseline_ytdlp(
         log.warning("Bundled yt-dlp could not be started")
         return None
     version = cp.stdout.decode("utf-8", "replace").strip()
-    if cp.returncode != 0 or not _version_ok(version):
+    if cp.returncode != 0 or not version_ok(version):
         log.warning("Bundled yt-dlp reported an unusable version")
         return None
     dest = tool.install_dir(version) / asset
