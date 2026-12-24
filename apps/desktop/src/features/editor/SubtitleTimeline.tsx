@@ -7,7 +7,7 @@ import { useCallback,
 } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
-import { deleteSegment, mergeSegments, patchSegment } from "./model";
+import { deleteSegment, isRepeat, mergeRepeat, patchSegment } from "./model";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/app/IconButton";
@@ -178,8 +178,7 @@ export function SubtitleTimeline({
           const s = segments[range.start + i];
           const next = segments[range.start + i + 1];
           const row = range.start + i + 1;
-          const duplicate = next && s.source_text.trim() === next.source_text.trim()
-            && (s.translated_text ?? "").trim() === (next.translated_text ?? "").trim();
+          const duplicate = next && isRepeat(s, next);
           const markers = [s.translation_status, s.review_status].filter(
             (x) => x !== "complete" && x !== "untouched",
           );
@@ -201,7 +200,7 @@ export function SubtitleTimeline({
               <div role="gridcell" className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
                 {duplicate && <IconButton icon={Icons.merge} size="sm" label="studio.timeline.mergeRepeat" tooltip={t("studio.timeline.mergeRepeatHint")}
                   disabled={state.saving}
-                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeSegments(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }} />}
+                  onClick={() => { let mergedId = id; store.getState().apply((d) => { const result = mergeRepeat(d, [id, next.id]); mergedId = result.id; return result.draft; }); store.getState().select({ segmentId: mergedId }); }} />}
                 <IconButton icon={Icons.confirm} size="sm" label={t("studio.timeline.approve", { n: row })} tooltip={t("studio.timeline.approveHint")}
                   disabled={state.saving || !canApprove(s)} disabledReason={s.translated_text?.trim() ? null : t("studio.timeline.approveNeedsTranslation")}
                   onClick={() => store.getState().apply((d) => patchSegment(d, id, { review_status: "approved" }))} />

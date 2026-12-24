@@ -91,6 +91,21 @@ describe("subtitle timeline", () => {
     expect(store.getState().history?.present.segments.every((s) => s.translation_status === "complete")).toBe(true);
     store.getState().dispose();
   });
+  it("offers to merge a line that repeats the next one's translation, keeping the fuller reading", async () => {
+    const store = await storeWith();
+    const lines = () => store.getState().history!.present.segments;
+    act(() => store.getState().apply((d) => patchSegment(patchSegment(patchSegment(patchSegment(d,
+      "s0", { source_text: "直都是磨蹭到9点多才下来" }), "s1", { source_text: "一直都是磨蹭到9点多才下来" }),
+      "s0", { translated_text: "toàn lề mề" }), "s1", { translated_text: "toàn lề mề" })));
+    render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Merge repeat" }));             // only the first line repeats its neighbour
+    expect(lines().map((s) => [s.start_ms, s.end_ms, s.source_text, s.translated_text])).toEqual([
+      [0, 2000, "一直都是磨蹭到9点多才下来", "toàn lề mề"], [2000, 3000, "source2", "text2"],
+    ]);
+    expect(screen.queryByRole("button", { name: "Merge repeat" })).toBeNull();
+    store.getState().dispose();
+  });
+
   it("virtualizes 5000 segments and keyboard seeks to the new selection", async () => {
     const store = await storeWith(5000);
     const seek = vi.fn();

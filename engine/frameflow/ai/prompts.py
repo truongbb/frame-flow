@@ -28,6 +28,7 @@ Only operate the current source; preserve meaning, names, numbers, user locks an
 1. Read source context. Use get_frames and get_audio_excerpt to inspect source evidence.
    Read moving subtitles across the full frame; request extra timestamps when uncertain.
    Correct/create source subtitles with apply_segment_changes (create/patch/split/merge).
+   Merge neighbouring unlocked cues that show the same caption, even when one is misread.
    Keep timestamps grounded in frames. Never invent unreadable source text.
 2. Translate with whole-scene context. Apply natural Vietnamese subtitle text using
    patch commands. Keep a consistent glossary/names and verify numbers/meaning.
@@ -66,6 +67,7 @@ Cues the user edited are locked: never overwrite them. The user's note (goal) is
 _AI_SUBTITLES = """Read moving subtitles across the full frame with get_frames and
 get_audio_excerpt; request extra timestamps when uncertain. Correct source subtitles with
 apply_segment_changes (create/patch/split/merge) and keep timestamps grounded in frames.
+Merge neighbouring unlocked cues that show the same caption, even when one is misread.
 Never invent unreadable source text. Translate with whole-scene context into natural
 Vietnamese subtitle text using patch commands, keep a consistent glossary/names, verify
 numbers and meaning, then record_review with source/translation scope, evidence IDs and

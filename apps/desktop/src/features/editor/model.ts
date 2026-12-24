@@ -362,9 +362,22 @@ export function splitSegment(
   };
 }
 
+/** The same subtitle twice in a row: the same reading, or two readings with one translation. */
+export function isRepeat(a: EditorDraft["segments"][number], b: EditorDraft["segments"][number]): boolean {
+  const [first, second] = [(a.translated_text ?? "").trim(), (b.translated_text ?? "").trim()];
+  return first === second && (first !== "" || a.source_text.trim() === b.source_text.trim());
+}
+
+/** Merge a repeat into one line. It is one subtitle read twice, so the fuller reading stays instead of both. */
+export function mergeRepeat(d: EditorDraft, ids: readonly [string, string]): { draft: EditorDraft; id: string } {
+  const readings = d.segments.filter((s) => ids.includes(s.id)).map((s) => s.source_text);
+  return mergeSegments(d, ids, readings.reduce((best, text) => text.trim().length > best.trim().length ? text : best, ""));
+}
+
 export function mergeSegments(
   d: EditorDraft,
   ids: readonly string[],
+  source?: string,
 ): { draft: EditorDraft; id: string } {
   if (ids.length < 2 || new Set(ids).size !== ids.length)
     throw new DraftError("ids", "merge needs at least two distinct segments");
@@ -382,7 +395,7 @@ export function mergeSegments(
     .filter((t): t is string => t !== null)
     .filter((t, i, values) => i === 0 || t.trim() !== values[i - 1].trim());
   const part: TextPart = {
-    source_text: parents.map((s) => s.source_text)
+    source_text: source ?? parents.map((s) => s.source_text)
       .filter((t, i, values) => i === 0 || t.trim() !== values[i - 1].trim()).join(""),
     translated_text: translated.length ? translated.join(" ") : null,
   };

@@ -238,6 +238,58 @@ def test_jitter_merge_preserves_numbers_negation_substitutions_and_short_changes
     assert len(cues) == 2
 
 
+def _merged(*readings: tuple[int, int, str]) -> list[tuple[int, int, str]]:
+    """Merge captions given as (start, end, text), sampled at 2 fps as extraction does."""
+    samples = [S(t, text) for start, end, text in readings for t in range(start, end, 500)]
+    cues = merge_ocr_samples(
+        samples, fps=2, merge_gap_ms=300, duration_ms=60_000, min_duration_ms=500
+    )
+    return [(cue.start_ms, cue.end_ms, cue.text) for cue in cues]
+
+
+def test_a_lookalike_character_does_not_repeat_the_caption():
+    title, misread = "欢迎收看03年女孩在\n农村的日常Vlog", "欢迎收看03年女孩在\n农村的目常Vlog"
+    assert _merged((0, 2000, title), (2000, 3000, misread), (3000, 4500, title)) == [
+        (0, 4500, title)
+    ]
+
+
+def test_a_dropped_yi_in_yizhi_is_not_a_changed_number():
+    dropped = "最近有点懒\n直都是磨蹭到9点多才下来"
+    full = "最近有点懒\n一直都是磨蹭到9点多才下来"
+    assert _merged((8500, 9500, dropped), (9500, 11000, full)) == [(8500, 11000, full)]
+
+
+def test_one_misread_character_between_two_equal_readings_is_absorbed():
+    text, misread = "今天去奶奶家吃饭", "今天去奶奶家吃饮"
+    assert _merged((0, 2000, text), (2000, 3000, misread), (3000, 5000, text)) == [(0, 5000, text)]
+    # Without the return to the first reading it may be a new caption.
+    assert len(_merged((0, 2000, text), (2000, 4000, misread))) == 2
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("我今天买了2斤苹果", "我今天买了3斤苹果"),
+        ("我今天买了两斤苹果", "我今天买了三斤苹果"),
+        ("你说他今天会来吗", "你说她今晚会来吗"),
+        ("这个东西不好吃吗", "这个东西很好吃吗"),
+    ],
+)
+def test_captions_that_really_change_and_return_stay_apart(first, second):
+    assert len(_merged((0, 2000, first), (2000, 3000, second), (3000, 5000, first))) == 3
+
+
+def test_a_blank_between_equal_captions_still_separates_them():
+    text, misread = "今天去奶奶家吃饭", "今天去奶奶家吃饮"
+    samples = [S(0, text), S(500, text), S(1000, text), S(1500, misread), S(2000, misread)]
+    samples += [S(2500, "", None), S(3000, text), S(3500, text), S(4000, text)]
+    cues = merge_ocr_samples(
+        samples, fps=2, merge_gap_ms=300, duration_ms=4500, min_duration_ms=500
+    )
+    assert len(cues) == 3
+
+
 def test_jitter_does_not_chain_drift_into_a_new_sentence():
     base = "abcdefghijklmnopqrstuvwxABCDEFGHIJKLMNOP"
     cues = merge_ocr_samples(
