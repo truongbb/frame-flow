@@ -48,6 +48,22 @@ describe("AvSync", () => {
     expect(audio.paused).toBe(false);
     sync.dispose();
   });
+  it("stops a playing track when it is taken away, and every track on dispose", () => {
+    vi.useFakeTimers();
+    const video = new FakeMedia();
+    video.paused = false;
+    const voice = new FakeMedia(), background = new FakeMedia();
+    const sync = new AvSync(video);
+    const remove = sync.addSlave(voice);
+    sync.addSlave(background);
+    expect([voice.paused, background.paused]).toEqual([false, false]);
+    remove();
+    expect([voice.paused, background.paused]).toEqual([true, false]);
+    sync.dispose();
+    expect(background.paused).toBe(true);
+    // The video itself is not this class's to stop.
+    expect(video.paused).toBe(false);
+  });
   it("resyncs voice after ratechange, buffering and seek; threshold is 80 ms", () => {
     vi.useFakeTimers();
     const v = new FakeMedia(),

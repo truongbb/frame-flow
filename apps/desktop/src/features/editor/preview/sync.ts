@@ -69,7 +69,12 @@ export class AvSync {
     el.playbackRate = this.master.playbackRate;
     el.preservesPitch = true;
     if (!this.master.paused) void el.play().catch(() => undefined);
-    return () => this.slaves.delete(el);
+    return () => this.release(el);
+  }
+  /** A track that is let go is stopped too: WebKit can keep it sounding after its element has left the page. */
+  private release(el: MediaLike): void {
+    this.slaves.delete(el);
+    el.pause();
   }
   setRate(rate: number): void {
     this.master.playbackRate = rate;
@@ -90,7 +95,7 @@ export class AvSync {
   dispose(): void {
     for (const fn of this.cleanups) fn();
     this.clear(this.timer);
-    this.slaves.clear();
+    for (const s of [...this.slaves]) this.release(s);
   }
 }
 export function previewVolume(v: number): number {
