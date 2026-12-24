@@ -288,6 +288,33 @@ describe("uninstalling a model", () => {
     expect(within(row).getByRole("button", { name: "Install" })).toBeEnabled();
   });
 
+  it("updates the voice's readiness in the providers tab and keeps what was typed there", async () => {
+    const model = fx.model({ model_id: "vizip-default", area: "tts", status: "installed" });
+    const voice = (available: boolean) => ({ providers: [fx.providerView({
+      provider_id: "voice", role: "tts", adapter: "vizip_local", daily_cap: null, availability: { available },
+      capabilities: { role: "tts", local: true, requires_key: false, option_keys: ["speed"], default_model: "vizip-default" },
+    } as never)] });
+    const api = settingsApi().on("GET", "/settings/providers", voice(true)).on("GET", "/models", { models: [model] })
+      .on("DELETE", "/models/vizip-default", { ...model, status: "not_installed", installed_at: null });
+    const { user } = renderApp({ route: "/settings?section=providers", api });
+    const card = await group("Provider voice");
+    expect(within(card).getByText("Ready")).toBeVisible();
+    const field = within(card).getByRole("textbox", { name: /Model/ });
+    await user.clear(field);
+    await user.type(field, "draft-model");
+    await user.click(screen.getByRole("tab", { name: "Models" }));
+    const row = await group("Model vizip-default");
+    api.on("GET", "/settings/providers", voice(false));
+    await user.click(within(row).getByRole("button", { name: "Uninstall" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Uninstall" }));
+    expect(await within(row).findByText("Not installed")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const after = await group("Provider voice");
+    await waitFor(() => expect(within(after).queryByText("Ready")).toBeNull());
+    expect(within(after).getByText("Not ready")).toBeVisible();
+    expect(within(after).getByRole("textbox", { name: /Model/ })).toHaveValue("draft-model");
+  });
+
   it("says plainly that a model in use was not uninstalled", async () => {
     const api = settingsApi().on("GET", "/models", { models: [installed()] })
       .fail("DELETE", "/models/asr-large", { status: 409, code: "MODEL_IN_USE" as never, message: "The model is in use" });

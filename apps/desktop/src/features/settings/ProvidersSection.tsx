@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { Field } from "@/components/app/Field";
@@ -18,6 +18,7 @@ import type { ProviderSettingsResponse, ProviderSettingsView } from "@/lib/api/t
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
+import { useModelInstallStore } from "./model-install-store";
 import { deleteProviderKey, getProviderSettings, putProviderKey, putProviderSettings } from "./api";
 import { emptyProviderRow, rowsFromResponse, serverRowErrors, toProviderSettingsPut, validateProviderRows, type ProviderDefaults, type ProviderRow } from "./provider-form";
 import { PendingChargesSection } from "./PendingChargesSection";
@@ -135,6 +136,25 @@ export function ProvidersSection() {
     setTouched(new Set());
     setServerErrors({});
   }
+
+  // Installing or removing a local model changes which voices are ready. Only that is refreshed, so unsaved edits stay.
+  const installed = useModelInstallStore((s) => s.installed);
+  const seenInstalled = useRef(installed);
+  useEffect(() => {
+    const before = seenInstalled.current;
+    seenInstalled.current = installed;
+    if (before === null || before === installed) return;
+    let current = true;
+    getProviderSettings(api).then((next) => {
+      if (!current) return;
+      const availability = new Map(next.providers.map((p) => [p.provider_id, p.availability]));
+      setForm((f) => ({ ...f, rows: f.rows.map((r) => {
+        const now = r.view && availability.get(r.view.provider_id);
+        return r.view && now ? { ...r, view: { ...r.view, availability: now } } : r;
+      }) }));
+    }, (e: unknown) => { if (current) setError(toApiError(e)); });
+    return () => { current = false; };
+  }, [api, installed]);
 
   const local = validateProviderRows(form.rows);
   const invalid = Object.keys(local).length > 0;

@@ -94,6 +94,8 @@ export function ModelsSection() {
   const { locale } = useLocale();
   const models = res.data ?? [];
   const globallyStarted = useModelInstallStore((s) => s.jobs);
+  const installed = res.data ? models.filter((m) => m.status === "installed").map((m) => m.model_id).sort().join(",") : null;
+  useEffect(() => { if (installed !== null) useModelInstallStore.setState({ installed }); }, [installed]);
 
   const jobFor = (m: ModelState): string | null => {
     const id = started[m.model_id] ?? globallyStarted[m.model_id] ?? m.install_job_id ?? null;

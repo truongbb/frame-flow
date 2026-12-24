@@ -13,7 +13,7 @@ export function resetStores(): void {
   useConnectionStore.getState().reset();
   useProjectStore.getState().clear();
   useSyncStore.getState().reset();
-  useModelInstallStore.setState({ jobs: {} });
+  useModelInstallStore.setState({ jobs: {}, installed: null });
 }
 
 export const health = (): HealthResponse => ({
