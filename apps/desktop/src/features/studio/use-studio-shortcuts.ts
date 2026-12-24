@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { STUDIO_PANELS } from "@/app/paths";
+import { selectReviewState } from "./use-review-state";
 import { deleteSegment } from "@/features/editor/model";
 import { selectCanSave } from "./studio-store";
 import type { StudioContextValue } from "./StudioContext";
@@ -15,21 +16,22 @@ const INTERACTIVE = ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY", "A"];
  * and Delete in the subtitle list removes the selected line. While the AI holds the video, only the panel keys work.
  * An open dialog keeps its keys to itself.
  */
-export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "editor" | "player" | "setPanel">, locked: boolean): void {
+export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "editor" | "player" | "panel" | "setPanel">, locked: boolean): void {
   const latest = useRef({ ...ctx, locked });
   useEffect(() => { latest.current = { ...ctx, locked }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { studio, editor, player, setPanel, locked } = latest.current;
+      const { studio, editor, player, panel, setPanel, locked } = latest.current;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('[role="dialog"], [role="alertdialog"]')) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      const index = /^[1-6]$/.test(e.key) ? Number(e.key) - 1 : -1;
+      const index = /^[1-7]$/.test(e.key) ? Number(e.key) - 1 : -1;
       if (index >= 0) {
         if (mod || e.altKey || e.shiftKey || target?.closest(TEXT_ENTRY)) return;
         e.preventDefault();
-        setPanel(STUDIO_PANELS[index]);
+        const next = STUDIO_PANELS[index];
+        if (next !== "review" || selectReviewState(studio.getState()) !== "none") setPanel(next);
         return;
       }
       if (locked) return;
@@ -47,7 +49,7 @@ export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "edi
       } else if (mod && key === "y") {
         e.preventDefault();
         if (!busy) editor.getState().redo();
-      } else if (e.code === "Space" && !INTERACTIVE.includes(target?.tagName ?? "")) {
+      } else if (e.code === "Space" && panel !== "review" && !INTERACTIVE.includes(target?.tagName ?? "")) {
         e.preventDefault();
         player.current?.toggle();
       } else if (e.key === "Delete" && target?.closest('[role="listbox"]')) {

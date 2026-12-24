@@ -4,7 +4,8 @@ import { useResource } from "@/lib/use-resource";
 import { getWorkflowSettings } from "@/features/settings/api";
 import { AIRunPanel } from "@/features/ai/AIRunPanel";
 import { WorkflowConnection } from "@/features/ai/WorkflowConnection";
-import { ApprovalState } from "@/features/ai/ApprovalState";
+import { Icons } from "@/components/app/icons";
+import { Button } from "@/components/ui/button";
 import { WorkflowModePicker } from "@/features/sources/WorkflowModePicker";
 import type { EditorStoreState } from "@/features/editor/store";
 import { selectCanSave, selectConflict, selectDirty, type StudioState } from "../studio-store";
@@ -19,7 +20,7 @@ function draftBlock(s: StudioState, e: EditorStoreState): MessageKey | null {
   return null;
 }
 
-/** The AI panel: the approval state, then one block with the mode, the note, the AI connection and the AI run. */
+/** The AI panel: the way to Review video once the AI is done, then one block with the mode, the note, the AI connection and the AI run. */
 export function AIPanel() {
   const t = useT();
   const { api, projectId, sourceId, studio, editor, setPanel } = useStudioContext();
@@ -40,9 +41,10 @@ export function AIPanel() {
   const actions = studio.getState();
   return <div className="flex flex-col gap-3">
     {mode !== "manual" && detail.workflow_status === "awaiting_approval" &&
-      <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
-        <ApprovalState api={api} projectId={projectId} sourceId={sourceId} onRunStarted={() => void actions.reloadDetail()} />
-      </fieldset>}
+      <div role="note" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-ok-border bg-ok-bg p-3 text-sm text-text-body">
+        {t("studio.approval.ready")}
+        <Button type="button" size="sm" onClick={() => setPanel("review")}><Icons.approve aria-hidden="true" />{t("studio.rail.review")}</Button>
+      </div>}
     <WorkflowModePicker mode={detail.workflow_mode} effectiveMode={mode} defaultMode={workflowDefaults.data?.default_mode ?? null}
       note={noteEdit ?? detail.workflow_note ?? ""} busy={busy || notDownloaded}
       onModeChange={(m) => void actions.changeMode(m)} onNoteChange={(n) => actions.setNote(n)}>

@@ -83,28 +83,33 @@ describe("AI panel", () => {
     expect(screen.queryByRole("region", { name: "AI-chosen settings" })).toBeNull();
   });
 
-  it("shows the approval state only while the AI awaits approval", async () => {
+  it("leads to Review video only while the AI awaits approval", async () => {
     const shown = renderStudio({ api: approvalApi(), panel: "ai" });
-    const approval = await approvalRegion();
-    // The approval state sits above everything else in the panel.
+    const ready = await screen.findByRole("note");
+    // It sits above everything else in the panel.
     const mode = screen.getByRole("radiogroup", { name: "Mode" });
-    expect(approval.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(ready.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await shown.user.click(within(ready).getByRole("button", { name: "Review video" }));
+    expect(await approvalRegion()).toBeVisible();
+    expect(shown.location()).toBe("/projects/p1/sources/s1?panel=review");
     shown.unmount();
     resetStores();
 
     const manual = renderStudio({ api: modeApi({ mode: "manual", effective: "manual", detail: { workflow_status: "awaiting_approval" } }), panel: "ai" });
     await screen.findByRole("radio", { name: "Manual" });
-    expect(screen.queryByRole("region", { name: "Review AI result" })).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review video" })).toBeNull();
     manual.unmount();
     resetStores();
 
     renderStudio({ api: modeApi({ mode: "ai_review", effective: "ai_review", detail: { workflow_status: "none" } }), panel: "ai" });
     await screen.findByRole("radio", { name: "AI review" });
-    expect(screen.queryByRole("region", { name: "Review AI result" })).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review video" })).toBeNull();
   });
 
   it("a Vietnamese approval keeps today's copy", async () => {
-    renderStudio({ api: approvalApi(), panel: "ai", locale: "vi" });
+    renderStudio({ api: approvalApi(), panel: "review", locale: "vi" });
     expect(await screen.findByRole("heading", { name: "Duyệt kết quả AI" })).toBeVisible();
     const approval = screen.getByRole("region", { name: "Duyệt kết quả AI" });
     expect(await within(approval).findByText(/Thay đổi của AI: 3 câu/)).toBeVisible();
@@ -117,7 +122,7 @@ describe("AI panel", () => {
 describe("approval state (approval-page.test.tsx)", () => {
   it("approval shows summary and renders final", async () => {
     const api = approvalApi();
-    const { user } = renderStudio({ api, panel: "ai" });
+    const { user } = renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     expect(await within(approval).findByText(/Câu 3 bị vội/)).toBeVisible();
     // The summary loads after the runs: wait for it instead of reading it synchronously.
@@ -155,8 +160,9 @@ describe("approval state (approval-page.test.tsx)", () => {
       .on("GET", "/sources/s1/preview", preview)
       .on("GET", "/ai-runs/run-1/summary", { reviews: [{ scope: "preview", outcome: "pass", summary: "Latest preview verified" }], cues_changed: 7, cues_translated: 7, voice_chosen: "voice.wav" });
 
-    // The run's job changes state: the studio re-reads the video, so the approval state appears without navigation.
+    // The run's job changes state: the studio re-reads the video, so Review video appears without navigation.
     emitStateChanged(app);
+    await app.user.click(within(await screen.findByRole("note")).getByRole("button", { name: "Review video" }));
     const approval = await approvalRegion();
     expect(await within(approval).findByText("Run: Completed (completed)")).toBeVisible();   // the run state is translated
     expect(await within(approval).findByText("Latest preview verified")).toBeVisible();
@@ -185,7 +191,7 @@ describe("approval state (approval-page.test.tsx)", () => {
 
   it("continue posts note and reloads the summary", async () => {
     const api = approvalApi();
-    const { user } = renderStudio({ api, panel: "ai" });
+    const { user } = renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     await within(approval).findByText(/AI changed 3 lines/);
     const summaries = () => api.calls.filter((c) => c.path.endsWith("/summary")).length;
@@ -201,7 +207,7 @@ describe("approval state (approval-page.test.tsx)", () => {
   it("summary shows a loading line, never 0 câu, while it loads", async () => {
     const api = approvalApi();
     const pending = api.defer("GET", "/ai-runs/run-1/summary");
-    renderStudio({ api, panel: "ai" });
+    renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     expect(await within(approval).findByText("Loading summary…")).toBeVisible();
     expect(within(approval).queryByText(/0 lines/)).not.toBeInTheDocument();
@@ -212,7 +218,7 @@ describe("approval state (approval-page.test.tsx)", () => {
 
   it("summary error shows a retry instead of 0 câu", async () => {
     const api = approvalApi().fail("GET", "/ai-runs/run-1/summary", { status: 500, code: "INTERNAL_ERROR", message: "boom" });
-    const { user } = renderStudio({ api, panel: "ai" });
+    const { user } = renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     expect(await within(approval).findByText(/Could not load the AI summary/)).toBeVisible();
     expect(within(approval).queryByText(/0 lines/)).not.toBeInTheDocument();
@@ -223,7 +229,7 @@ describe("approval state (approval-page.test.tsx)", () => {
 
   it("continue is disabled with a hint while a run is paused or active", async () => {
     const api = approvalApi().on("GET", "/sources/s1/ai-runs", { runs: [{ ...finished, state: "waiting_review" }] });
-    renderStudio({ api, panel: "ai" });
+    renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     expect(await within(approval).findByRole("button", { name: "Ask AI to keep fixing" })).toBeDisabled();
     expect(within(approval).getByText(/resume or cancel the current AI run first/i)).toBeVisible();
@@ -248,14 +254,14 @@ describe("approval state (approval-page.test.tsx)", () => {
 
   it("render final waits for a finished run and a rendered preview", async () => {
     const paused = approvalApi().on("GET", "/sources/s1/ai-runs", { runs: [{ ...finished, state: "waiting_review" }] });
-    const { unmount } = renderStudio({ api: paused, panel: "ai" });
+    const { unmount } = renderStudio({ api: paused, panel: "review" });
     expect(await within(await approvalRegion()).findByRole("button", { name: "Render final" })).toBeDisabled();
     unmount();
     resetStores();
 
     const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null });
     const noPreview = approvalApi().on("GET", "/sources/s1/preview", fixturePlayablePreview(editor));
-    renderStudio({ api: noPreview, panel: "ai" });
+    renderStudio({ api: noPreview, panel: "review" });
     const approval = await approvalRegion();
     expect(await within(approval).findByText("No rendered preview yet.")).toBeVisible();
     expect(within(approval).getByRole("button", { name: "Render final" })).toBeDisabled();
@@ -479,10 +485,10 @@ describe("AI run in the studio (ai-run-panel.test.tsx)", () => {
         api.on("GET", "/sources/s1", lockedDetail("run-2", "ai_review")).on("GET", sourceRuns, { runs: [continued, finished] });
         return continued;
       });
-    const { user } = renderStudio({ api, panel: "ai" });
+    const { user } = renderStudio({ api, panel: "review" });
     const approval = await approvalRegion();
     await within(approval).findByText(/AI changed 3 lines/);
-    expect(within(screen.getByRole("region", { name: "AI Workflow" })).queryByRole("button", { name: "Cancel run" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel run" })).toBeNull();
     await user.click(within(approval).getByRole("button", { name: "Ask AI to keep fixing" }));
     expect(await within(await screen.findByRole("region", { name: "AI Workflow" })).findByRole("button", { name: "Cancel run" })).toBeEnabled();
     // The video is the AI's again: nothing to approve until the run ends.

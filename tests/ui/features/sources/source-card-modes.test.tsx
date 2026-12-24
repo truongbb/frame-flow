@@ -24,6 +24,22 @@ const draw = (summary: SourceSummaryModel) => renderWithApi(<SourceCard projectI
 const states = (summary: SourceSummaryModel) => pipelineStages(summary).map((s) => s.state);
 
 describe("mode pill on the video card", () => {
+  it("blinks while the AI runs, and only then", async () => {
+    const pill = () => document.querySelector<HTMLElement>('[data-slot="mode"]')!;
+    const blinks = () => pill().innerHTML.includes("motion-safe:animate-pulse");
+    const running = draw(aiSummary("ai_auto", { workflow_status: "ai_running", ai_run: run() }));
+    expect(blinks()).toBe(true);
+    expect(pill()).toHaveAccessibleDescription("The AI is working on this video");
+    running.unmount();
+    const waiting = draw(aiSummary("ai_auto", { workflow_status: "ai_needs_you", ai_run: run({ state: "waiting_review" }) }));
+    expect(blinks()).toBe(false);
+    // Its status opens the AI panel, where the run says what it needs.
+    expect(screen.getByRole("link", { name: "AI needs you" })).toHaveAttribute("href", "/projects/p1/sources/s1?panel=ai");
+    waiting.unmount();
+    draw(aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) }));
+    expect(blinks()).toBe(false);
+  });
+
   it.each([
     ["manual", "Manual", "neutral", "Code runs OCR → translation → voice. You review it yourself."],
     ["ai_review", "AI review", "info", "Code drafts, AI edits and checks, and it stops at the preview."],

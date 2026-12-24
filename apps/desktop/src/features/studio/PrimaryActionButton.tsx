@@ -23,7 +23,7 @@ import { useVideoBlocked } from "./use-video-blocked";
 /** The studio's one primary action, as `primaryAction` picked it. */
 export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   const t = useT();
-  const { setPanel } = useStudioContext();
+  const { panel, setPanel } = useStudioContext();
   const openOutput = useOpenOutput();
   switch (action.kind) {
     case "save": return <SaveAction />;
@@ -34,7 +34,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     case "cancel": return <JobStatus key={action.jobId} jobId={action.jobId} kind={action.jobKind} cancellable={action.cancellable} />;
     case "reviewSubtitles": return <ActionButton icon={Icons.subtitles} label="studio.primary.reviewSubtitles" onClick={() => setPanel("subtitles")} />;
     case "retry": return <RetryAction jobId={action.jobId} jobState={action.jobState} errorCode={action.errorCode} />;
-    case "reviewAI": return <ActionButton icon={Icons.approve} label="studio.primary.reviewAI" onClick={() => setPanel("ai")} />;
+    case "reviewAI": return panel === "review" ? null : <ActionButton icon={Icons.approve} label="studio.primary.reviewAI" onClick={() => setPanel("review")} />;
     case "start": return <StartAction />;
     case "generateVoice": return <VideoAction kind="generateVoice" />;
     case "export": return <VideoAction kind="export" />;

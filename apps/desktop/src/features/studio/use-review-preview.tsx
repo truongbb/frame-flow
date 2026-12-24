@@ -6,7 +6,7 @@ import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { selectDirty } from "./studio-store";
 import { useStudioSelector } from "./use-studio-spec";
 
-/** Playing the rendered preview. The AI panel plays it only while it asks for approval (AIPanel.tsx); otherwise it opens in a dialog. */
+/** Playing the rendered preview. The Review video screen plays it while the AI result waits for approval (ReviewPanel.tsx); otherwise it opens in a dialog. */
 export function useReviewPreview(): { available: boolean; review(): void; dialog: ReactNode } {
   const { projectId, sourceId, player } = useStudioContext();
   const navigate = useNavigate();
@@ -18,7 +18,7 @@ export function useReviewPreview(): { available: boolean; review(): void; dialog
   return {
     available: !!dep?.artifact_id,
     review: () => {
-      if (approving) { navigate(paths.source(projectId, sourceId, "ai")); return; }
+      if (approving) { navigate(paths.source(projectId, sourceId, "review")); return; }
       player.current?.pause();
       setOpen(true);
     },

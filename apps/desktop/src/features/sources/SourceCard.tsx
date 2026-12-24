@@ -109,10 +109,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const ModeIcon = modeInfo && MODE_ICON[modeInfo.value];
   const workflowStatus = summary.workflow_status === "none" ? null
     : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
-  // The Duyệt (approval) screen is the Editor route with an approve view marker.
+  // The old approval address; it opens the studio on Review video.
   const approveTo = `${paths.editor(projectId, source.id)}?view=approve`;
   const statusTo = summary.workflow_status === "ai_config_missing" ? `${paths.settings}?section=workflow&show=ai`
-    : summary.workflow_status === "awaiting_approval" || summary.workflow_status === "ai_needs_you" ? approveTo : null;
+    : summary.workflow_status === "awaiting_approval" ? approveTo : summary.workflow_status === "ai_needs_you" ? paths.source(projectId, source.id, "ai") : null;
   const title = source.title ?? t("batch.card.waitingTitle");
   const failed = review.state === "failed";
   const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : summary.setup_status === "processing" ? phaseLabel(summary.phase) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
@@ -261,10 +261,12 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           {source.platform === "local" ? <Icons.video aria-hidden="true" className="size-4" /> : <img className="size-4" src={PLATFORM_LOGO[source.platform]} alt="" />}
         </span>
       </Hint>
-      {modeInfo && ModeIcon && <Hint content={<><span className="font-medium">{modeInfo.label}</span><span className="mt-1 block text-xs">{modeInfo.help}</span></>}>
+      {modeInfo && ModeIcon && <Hint content={<><span className="font-medium">{modeInfo.label}</span><span className="mt-1 block text-xs">{aiActive ? t("studio.rail.aiRunning") : modeInfo.help}</span></>}>
         <span className={cn("inline-flex size-7 items-center justify-center rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-accent/40", STAGE_TONE_CLASS[MODE_TONE[modeInfo.value]])}
-          data-slot="mode" data-tone={MODE_TONE[modeInfo.value]} role="img" aria-label={modeInfo.label} tabIndex={0}>
-          <ModeIcon aria-hidden="true" className="size-4" />
+          data-slot="mode" data-tone={MODE_TONE[modeInfo.value]} role="img" aria-label={modeInfo.label} aria-description={aiActive ? t("studio.rail.aiRunning") : undefined} tabIndex={0}>
+          <span className={cn("inline-flex size-full items-center justify-center rounded-sm", aiActive && "bg-accent-solid text-on-accent motion-safe:animate-pulse")}>
+            <ModeIcon aria-hidden="true" className="size-4" />
+          </span>
         </span>
       </Hint>}
       </div>
@@ -334,7 +336,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       </ol>
       {aiActive && summary.ai_run?.detail && <p className="text-sm text-muted">{summary.ai_run.detail}</p>}
       {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" size="sm"><Link to={approveTo}>{t("batch.card.askAiRevise")}</Link></Button>
+        <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}
       {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="text-sm text-muted">
         {t("batch.card.vietsubReady")} <Link className="text-accent-strong underline-offset-4 hover:underline" to={paths.editor(projectId, source.id)}>{t("batch.card.reviewInEditor")}</Link>

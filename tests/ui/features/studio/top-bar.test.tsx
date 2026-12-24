@@ -141,11 +141,11 @@ describe("primary action", () => {
     expect((await bar()).getByRole("button", { name: "Generate voice" })).toBeInTheDocument();
     expect((await bar()).getByRole("button", { name: "Retry failed step" })).toBeEnabled();
   });
-  it("reviewAI: opens the AI panel", async () => {
+  it("reviewAI: opens Review video", async () => {
     const api = studioApi({ setupStatus: "review", detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "awaiting_approval" } });
     const { user, location } = renderStudio({ api });
     await user.click((await bar()).getByRole("button", { name: "Review AI result" }));
-    expect(location()).toBe("/projects/p1/sources/s1?panel=ai");
+    expect(location()).toBe("/projects/p1/sources/s1?panel=review");
   });
   it("start: AI modes start at once, up to the preview", async () => {
     const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } })

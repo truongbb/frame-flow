@@ -17,7 +17,7 @@ it.each([
   ["/projects/p1/sources/s1/setup", "/projects/p1/sources/s1?panel=regions"],
   ["/projects/p1/sources/s1/extraction", "/projects/p1/sources/s1?panel=subtitles"],
   ["/projects/p1/sources/s1/editor", "/projects/p1/sources/s1?panel=subtitles"],
-  ["/projects/p1/sources/s1/editor?view=approve", "/projects/p1/sources/s1?panel=ai"],
+  ["/projects/p1/sources/s1/editor?view=approve", "/projects/p1/sources/s1?panel=review"],
   ["/projects/p1/sources/s1/logs", "/projects/p1/sources/s1?panel=logs"],
 ])("redirects %s to %s", async (from, to) => {
   const { location } = renderApp({ route: from, api: studioApi() });
@@ -29,7 +29,7 @@ const CARD_LANDS: Record<string, string> = {
   "/projects/p1/sources/s1/setup": "/projects/p1/sources/s1?panel=regions",
   "/projects/p1/sources/s1/editor": "/projects/p1/sources/s1?panel=subtitles",
   "/projects/p1/sources/s1/extraction": "/projects/p1/sources/s1?panel=subtitles",
-  "/projects/p1/sources/s1/editor?view=approve": "/projects/p1/sources/s1?panel=ai",
+  "/projects/p1/sources/s1/editor?view=approve": "/projects/p1/sources/s1?panel=review",
 };
 it("old card links still land in the studio", async () => {
   const summary = fx.sourceSummary({

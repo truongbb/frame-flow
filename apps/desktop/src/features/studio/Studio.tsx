@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { Timeline } from "./Timeline";
 import { LogsPanel } from "./panels/LogsPanel";
 import { RegionsPanel } from "./panels/RegionsPanel";
+import { ReviewPanel } from "./panels/ReviewPanel";
 import { TextStylePanel } from "./panels/TextStylePanel";
 import { SubtitlesPanel } from "./panels/SubtitlesPanel";
 import { AudioPanel } from "./panels/AudioPanel";
@@ -137,7 +138,9 @@ function StudioScreen() {
 
 function StudioLayout({ locked }: { locked: boolean }) {
   const t = useT();
-  const { panel } = useStudioContext();
+  const { panel, player } = useStudioContext();
+  const review = panel === "review";
+  useEffect(() => { if (review) player.current?.pause(); }, [review, player]);
   const studioBusy = useStudio((s) => s.saving || s.busy);
   const editorSaving = useEditorState((e) => e.saving);
   const listBeside = useStudio((s) => s.ui.timelineVisible && s.ui.timelineSide === "right");
@@ -150,15 +153,20 @@ function StudioLayout({ locked }: { locked: boolean }) {
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <Rail />
-        <div className={cn("flex min-w-0 flex-1 flex-col overflow-y-auto", listBeside && "xl:flex-row xl:overflow-hidden")}>
+        {review && <section aria-label={t("studio.rail.review")} className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+          <StudioBanners />
+          <ReviewPanel />
+        </section>}
+        {/* Reviewing takes the whole screen. The stage and the panels stay mounted, so they come back as they were. */}
+        <div hidden={review} className={cn("flex min-w-0 flex-1 flex-col overflow-y-auto", listBeside && "xl:flex-row xl:overflow-hidden")}>
           <div className={cn("contents", listBeside && "xl:flex xl:min-w-0 xl:flex-1 xl:flex-col xl:overflow-y-auto")}>
-            <StudioBanners />
+            {!review && <StudioBanners />}
             <Stage />
             <StageStatus />
           </div>
           <Timeline />
         </div>
-        <section aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l xl:w-88 2xl:w-104 border-border p-3">
+        <section hidden={review} aria-label={t(`studio.rail.${panel}` as const)} className="w-80 shrink-0 overflow-y-auto border-l xl:w-88 2xl:w-104 border-border p-3">
           {/* Logs are read-only, so they stay usable while the video is locked or busy. */}
           {panel === "logs" ? <LogsPanel /> : (
             <fieldset disabled={locked || studioBusy || editorSaving} className="m-0 min-w-0 border-0 p-0">

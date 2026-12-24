@@ -108,13 +108,14 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
   let body;
   if (loadError) body = <ErrorBanner error={loadError} onRetry={() => { void source.reload(); void runs.reload(); }} />;
   else if (!source.data || !runs.data) body = <p role="status" className="m-0 text-sm text-muted">{t("common.loading")}</p>;
-  else body = <>
-    <div className="flex flex-col gap-2">
+  else body = <div className="grid gap-4 lg:grid-cols-5">
+    <div className="flex min-w-0 flex-col gap-2 lg:col-span-3">
       <h3 className={SUBHEADING}>{t("studio.approval.preview")}</h3>
       {previewUrl
-        ? <video data-testid="approval-preview" className="block aspect-video w-full rounded-md bg-black object-contain" src={previewUrl} controls />
+        ? <video data-testid="approval-preview" className="block h-96 w-full rounded-md bg-black object-contain xl:h-120 2xl:h-160" src={previewUrl} controls />
         : <p className="m-0 text-sm text-muted">{t("studio.approval.noPreview")}</p>}
     </div>
+    <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
     <div className="flex flex-col gap-1.5 text-sm text-text-body">
       <h3 className={SUBHEADING}>{t("studio.approval.summary")}</h3>
       {last ? <>
@@ -144,6 +145,7 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
     {error && <ErrorBanner error={error} />}
     {message && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
     <div className="flex flex-col items-start gap-1.5">
+      {!blocked && source.data.workflow_status === "none" && <p role="status" className="m-0 text-sm text-ok">{t("studio.approval.finalDone")}</p>}
       <Button type="button" disabled={busy || blocked || !previewUrl} onClick={finalRender}>
         <Icons.render aria-hidden="true" />{t("studio.approval.renderFinal")}
       </Button>
@@ -159,6 +161,7 @@ export function ApprovalState({ api, projectId, sourceId, onRunStarted }: {
       {(running || runActive) && <p className="m-0 text-sm text-muted">{t("studio.approval.runActive")}</p>}
       {(renderPending || sourceJobPending) && <p role="status" className="m-0 text-sm text-muted">{t("studio.approval.processing")}</p>}
     </form>
-  </>;
+    </div>
+  </div>;
   return <Section icon={Icons.approve} title={t("studio.approval.title")}>{body}</Section>;
 }

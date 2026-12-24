@@ -1,6 +1,6 @@
-/** The studio's panels, in rail order (shortcuts 1–6). */
-export type StudioPanel = "regions" | "text" | "subtitles" | "audio" | "ai" | "logs";
-export const STUDIO_PANELS: readonly StudioPanel[] = ["regions", "text", "subtitles", "audio", "ai", "logs"];
+/** The studio's panels, in shortcut order (1–7). `review` came last, so the older shortcuts keep their numbers. */
+export type StudioPanel = "regions" | "text" | "subtitles" | "audio" | "ai" | "logs" | "review";
+export const STUDIO_PANELS: readonly StudioPanel[] = ["regions", "text", "subtitles", "audio", "ai", "logs", "review"];
 
 /** The panel named by `?panel=`, or null when it is missing or unknown. */
 export function parsePanel(v: string | null): StudioPanel | null {

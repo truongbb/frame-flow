@@ -1,0 +1,88 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useSyncStore } from "@/features/jobs/sync-store";
+import { useProjectStore } from "@/features/projects/project-store";
+import { useConnectionStore } from "@/lib/connection-store";
+import type { SourceDetail } from "@/lib/api/types";
+import type { DeepPartial } from "../../support/fixtures";
+import { renderStudio, studioApi } from "./support";
+
+const resetStores = () => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); };
+beforeEach(resetStores);
+
+const run = (state: string) => ({ id: "run-1", mode: "ai_auto", state, step: "tool", detail: "", turn_count: 3, max_turns: 40 }) as SourceDetail["ai_run"];
+const video = (status: SourceDetail["workflow_status"], state: string | null, mode: "ai_auto" | "manual" = "ai_auto") => studioApi({
+  setupStatus: "review", preview: "playable",
+  detail: { workflow_mode: mode, effective_workflow_mode: mode, workflow_status: status, ai_run: state ? run(state) : null } as DeepPartial<SourceDetail>,
+});
+const rail = async () => within(await screen.findByRole("toolbar", { name: "Studio panels" }));
+const blinks = (el: HTMLElement) => el.className.includes("motion-safe:animate-pulse");
+
+describe("Review video in the rail", () => {
+  it("shows under AI and blinks while the AI result waits, until it is open", async () => {
+    const { user } = renderStudio({ api: video("awaiting_approval", "completed"), panel: "audio" });
+    const bar = await rail();
+    const names = bar.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(names.slice(-3)).toEqual(["AI", "Review video", "Logs"]);
+    const review = bar.getByRole("button", { name: "Review video" });
+    expect(blinks(review)).toBe(true);
+    expect(review).toHaveAttribute("aria-description", "The AI is done: watch the preview, then render the final video");
+    expect(blinks(bar.getByRole("button", { name: "AI" }))).toBe(false);
+    await user.click(review);
+    expect(await screen.findByRole("region", { name: "Review AI result" })).toBeVisible();
+    expect(blinks(review)).toBe(false);
+    expect(screen.queryByRole("button", { name: "Review AI result" })).toBeNull();   // the top bar no longer points here
+  });
+
+  it("blinks AI while the AI runs, with nothing to review yet", async () => {
+    renderStudio({ api: video("ai_running", "running"), panel: "audio" });
+    const bar = await rail();
+    const ai = bar.getByRole("button", { name: "AI" });
+    expect(blinks(ai)).toBe(true);
+    expect(ai).toHaveAttribute("aria-description", "The AI is working on this video");
+    expect(bar.queryByRole("button", { name: "Review video" })).toBeNull();
+  });
+
+  it("stays, without blinking, once the final video is rendered", async () => {
+    const { user } = renderStudio({ api: video("none", "completed"), panel: "audio" });
+    const review = (await rail()).getByRole("button", { name: "Review video" });
+    expect(blinks(review)).toBe(false);
+    await user.click(review);
+    expect(await screen.findByText("The final video is rendered.")).toBeVisible();
+  });
+
+  it.each([["none", null, "ai_auto"], ["ai_needs_you", "waiting_review", "ai_auto"], ["none", "completed", "manual"]] as const)(
+    "is not there for %s / %s / %s", async (status, state, mode) => {
+      const { location } = renderStudio({ api: video(status, state, mode), panel: "audio" });
+      expect((await rail()).queryByRole("button", { name: "Review video" })).toBeNull();
+      fireEvent.keyDown(document.body, { key: "7" });
+      expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
+    });
+});
+
+describe("the Review video screen", () => {
+  it("takes the whole screen, and the stage comes back afterwards", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    const { location } = renderStudio({ api: video("awaiting_approval", "completed"), panel: "audio" });
+    const stage = await screen.findByRole("button", { name: "Play" });
+    pause.mockClear();
+    fireEvent.keyDown(document.body, { key: "7" });
+    await waitFor(() => expect(location()).toBe("/projects/p1/sources/s1?panel=review"));
+    expect(stage).not.toBeVisible();
+    expect(pause).toHaveBeenCalled();
+    // Space must not start the video that is out of sight.
+    fireEvent.keyDown(document.body, { key: " ", code: "Space" });
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "4" });
+    await waitFor(() => expect(stage).toBeVisible());
+    pause.mockRestore(); play.mockRestore();
+  });
+
+  it("says so when there is nothing to review", async () => {
+    const { user, location } = renderStudio({ api: video("ai_running", "running"), panel: "review" });
+    expect(await screen.findByText(/nothing to review yet/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open AI" }));
+    expect(location()).toBe("/projects/p1/sources/s1?panel=ai");
+  });
+});
