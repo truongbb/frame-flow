@@ -16,20 +16,19 @@ import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { ACTIVE_JOB_STATES, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore, type JobEntry } from "@/features/jobs/sync-store";
-import { fetchPresetAssetBlob, listPresetAssets, listPresets } from "@/features/presets/api";
 import { getProviderSettings, getVoiceEngines, getWorkflowSettings } from "@/features/settings/api";
+import { fetchVoiceBlob, listVoices } from "@/features/voices/api";
 import { VoiceEngineField } from "@/features/sources/VoiceEngineField";
 import { CLONE_PROVIDERS } from "@/features/sources/video-setup-model";
+import { voiceByContent } from "../preset-status";
 import { specOf } from "../save-model";
-import { selectConflict, selectDirty, selectDirtyOutsideEditor } from "../studio-store";
+import { defaultLibraryName, selectConflict, selectDirty, selectDirtyOutsideEditor } from "../studio-store";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 import { ReferenceVoice } from "./ReferenceVoice";
 
 /** Jobs that write the video or its voice: a voice action waits for them. */
 const VIDEO_JOB_KINDS = ["render", "preview_render", "tts"];
-/** Which library voice a pending clip came from, so the pick shows for as long as that clip waits. */
-const libraryPicks = new WeakMap<File, string>();
 
 /** The Audio & voice panel: the mix, the voice and its settings, the reference voice, and the generated voice track. */
 export function AudioPanel() {
@@ -120,36 +119,34 @@ function Reference({ detail }: { detail: SourceDetail }) {
   const conflict = useStudioSelector(selectConflict);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const presets = useResource(() => listPresets(api), [api]);
+  const voices = useResource(() => listVoices(api), [api]);
+  const saveToLibrary = useStudio((s) => s.saveToLibrary);
 
   // The library voice the saved reference was copied from, matched by its content.
   const saved = settings?.voice;
-  const match = useResource(async () => {
-    if (!saved?.reference_sha256 || !saved.reference_artifact_id) return null;
-    const ids = await Promise.all((presets.data ?? []).filter((p) => p.voice?.reference_asset_id).map(async (preset) => {
-      const assets = await listPresetAssets(api, preset.id).catch(() => []);
-      return assets.some((a) => a.id === preset.voice?.reference_asset_id && a.kind === "voice_reference"
-        && a.sha256 === saved.reference_sha256 && a.transcript === saved.reference_text) ? preset.id : null;
-    }));
-    return ids.find((id) => id !== null) ?? null;
-  }, [api, presets.data, saved?.reference_sha256, saved?.reference_artifact_id, saved?.reference_text]);
+  const savedSha = saved?.reference_artifact_id ? saved.reference_sha256 ?? null : null;
+  const matchId = voiceByContent(voices.data ?? [], savedSha, saved?.reference_text)?.id ?? null;
+  // A Save can add a voice to the library: read it again when the saved clip changes, and when the waiting clip has
+  // become a library voice (the library took it, but the video's own upload failed).
+  const lastVoice = useRef(`${savedSha}|${pending.libraryVoiceId}`);
+  useEffect(() => {
+    const now = `${savedSha}|${pending.libraryVoiceId}`;
+    if (lastVoice.current !== now) { lastVoice.current = now; void voices.reload(); }
+  }, [savedSha, pending.libraryVoiceId, voices.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unknown engine text is shown as received.
   const fail = (e: ApiError) => setError(errorMessage(t, e.code, e.message));
-  const pick = async (presetId: string) => {
-    const preset = presets.data?.find((p) => p.id === presetId);
-    const assetId = preset?.voice?.reference_asset_id;
-    if (!preset || !assetId) return;
+  const pick = async (voiceId: string) => {
+    const voice = voices.data?.find((v) => v.id === voiceId);
+    if (!voice) return;
+    if (!voice.transcript || voice.needs_replacement) { setError(t("studio.audio.libraryReplace")); return; }
     setPicking(true); setError(null);
     try {
-      const asset = (await listPresetAssets(api, presetId)).find((a) => a.id === assetId && a.kind === "voice_reference");
-      if (!asset?.transcript || asset.needs_replacement) { setError(t("studio.audio.libraryReplace")); return; }
-      const blob = await fetchPresetAssetBlob(api, presetId, assetId);
+      const blob = await fetchVoiceBlob(api, voice.id);
       // The store ignores a reference set while a Save runs.
       if (studio.getState().saving) { setError(t("studio.audio.libraryRetry")); return; }
-      const file = new File([blob], `${preset.name}.wav`, { type: blob.type || "audio/wav" });
-      libraryPicks.set(file, presetId);
-      studio.getState().setReference({ file, transcript: asset.transcript });
+      const file = new File([blob], `${voice.name}.wav`, { type: blob.type || "audio/wav" });
+      studio.getState().setReference({ file, transcript: voice.transcript, libraryVoiceId: voice.id });
     } catch (e) { fail(toApiError(e)); } finally { setPicking(false); }
   };
   const write = async (action: Promise<ApiError | null>) => {
@@ -159,11 +156,21 @@ function Reference({ detail }: { detail: SourceDetail }) {
   };
   const autoSave = detail.effective_workflow_mode === "ai_auto";
   return <Section icon={Icons.voice} title={t("studio.audio.reference")}>
-    <ErrorBanner error={presets.error} onRetry={() => void presets.reload()} />
+    <ErrorBanner error={voices.error} onRetry={() => void voices.reload()} />
     <ReferenceVoice projectId={projectId} voice={saved ?? null} cloneVoice={isCloneVoice(settings)}
-      pending={pending} onPending={(patch) => { setError(null); studio.getState().setReference({ ...studio.getState().reference, ...patch }); }}
-      library={presets.data ?? null} selectedLibraryId={pending.file ? libraryPicks.get(pending.file) ?? null : match.data ?? null}
-      libraryBusy={picking} onSelectLibrary={(presetId) => void pick(presetId)}
+      pending={pending} onPending={(patch) => {
+        setError(null);
+        // A new file is from outside the library, whatever the previous one was.
+        const reference = studio.getState().reference;
+        studio.getState().setReference({ ...reference, ...("file" in patch ? { libraryVoiceId: null } : {}), ...patch });
+        // A chosen "save to library" follows the new file's name.
+        if ("file" in patch && studio.getState().saveToLibrary) {
+          studio.getState().setSaveToLibrary(patch.file ? { name: defaultLibraryName(patch.file) } : null);
+        }
+      }}
+      library={voices.data ?? null} selectedLibraryId={pending.file ? pending.libraryVoiceId : matchId}
+      libraryBusy={picking} onSelectLibrary={(voiceId) => void pick(voiceId)}
+      saveToLibrary={saveToLibrary} onSaveToLibrary={(v) => studio.getState().setSaveToLibrary(v)}
       canRemove={!blocked && !dirty && !conflict && !picking} removeHint={dirty ? t("studio.audio.removeSaveFirst") : null}
       onRemove={() => void write(studio.getState().clearReference())}
       onSaveNow={autoSave ? () => void write(studio.getState().saveReferenceNow()) : undefined} canSaveNow={!blocked && !conflict && !picking}

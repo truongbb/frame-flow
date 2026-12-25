@@ -31,6 +31,11 @@ async function openMenu(user: UserEvent) {
   await user.click((await bar()).getByRole("button", { name: "More actions" }));
   return within(await screen.findByRole("menu"));
 }
+/** Opens the preset chip's popover and returns the queries over it. */
+async function openChip(user: UserEvent, name: string | RegExp = "No preset") {
+  await user.click(await screen.findByRole("button", { name }));
+  return within(await screen.findByRole("dialog"));
+}
 /** The editor's voice track state, as the primary action reads it. */
 const voiceTrack = (state: "missing" | "current"): Partial<EditorState> => {
   const { dependencies } = fixtureEditorState();
@@ -247,24 +252,32 @@ describe("primary action", () => {
   });
 });
 
-describe("more menu", () => {
+describe("more menu and preset chip", () => {
   it("applies a preset over everything but the boxes and saves this setup as a preset", async () => {
     const preset = fx.preset({ id: "pr1", name: "Kênh A" });
     preset.extraction_defaults = { ...preset.extraction_defaults!, region: null };
     preset.render_spec_defaults = { ...preset.render_spec_defaults!, masks: [], watermarks: [], subtitle_box: null,
       subtitle_style: { ...fixtureEditorState().render_spec.subtitle_style!, font_size_px: 77 } };
     const api = studioApi({ editor: boxed() }).on("GET", "/models", { models: [fx.model()] }).on("GET", "/presets", [preset])
-      .on("PUT", "/sources/s1/setup", (b) => ({ editor_revision: 5, render_spec: (b as SetupPut).render_spec, localization_settings: (b as SetupPut).localization_settings }))
+      .on("PUT", "/sources/s1/setup", (b) => {
+        // The editor now shows the revision the setup PUT produced, as the engine would.
+        api.on("GET", "/sources/s1/editor", fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 5, active_extraction_id: null, render_spec: (b as SetupPut).render_spec }));
+        return { editor_revision: 5, render_spec: (b as SetupPut).render_spec, localization_settings: (b as SetupPut).localization_settings };
+      })
+      .on("PUT", "/sources/s1/extraction-config", (b) => ({ ...(b as object), revision: 1, source_hash: null, source_video_id: "s1", updated_at: "2026-12-11T08:00:00.000Z" }))
+      .on("PUT", "/sources/s1/applied-preset", (b) => b)
       .on("POST", "/presets", (b) => ({ ...(b as PresetValue), id: "pr2", revision: 1, created_at: "", updated_at: "" }));
     const { user } = renderStudio({ api });
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Apply preset…" }));
+    await user.click((await openChip(user)).getByRole("button", { name: "Apply preset…" }));
     const apply = within(await screen.findByRole("dialog", { name: "Apply a preset" }));
     await user.selectOptions(await apply.findByRole("combobox", { name: "Preset" }), "Kênh A");
     await user.click(apply.getByRole("button", { name: "Apply preset" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    // Right after Apply the video still matches the preset in every group.
+    expect(await screen.findByRole("button", { name: "Preset: Kênh A" })).toBeInTheDocument();
 
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Save as preset…" }));
+    await user.click((await openChip(user, /^Preset: Kênh A/)).getByRole("button", { name: "Save as preset…" }));
     const saveAs = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));
     expect(saveAs.getByRole("button", { name: "Save as preset" })).toBeDisabled();
     await user.type(saveAs.getByRole("textbox", { name: "Preset name" }), "  Của tôi ");
@@ -281,12 +294,14 @@ describe("more menu", () => {
     const saved = api.calls.find((c) => c.path === "/sources/s1/setup")!.body as SetupPut;
     expect(saved.render_spec.subtitle_box).toEqual(BOX);
     expect(saved.render_spec.subtitle_style?.font_size_px).toBe(77);
+    await waitFor(() => expect(api.calls.filter((c) => c.method !== "GET").map((c) => c.path).at(-1)).toBe("/sources/s1/applied-preset"));
+    expect(api.calls.find((c) => c.path === "/sources/s1/applied-preset")!.body).toEqual({ preset_id: "pr1", preset_revision: 1 });
   });
   it("keeps the preset dialog open and shows the error when saving a preset fails", async () => {
     const api = studioApi().fail("POST", "/presets", { status: 500, code: "INTERNAL_ERROR", message: "Disk full" });
     const { user } = renderStudio({ api });
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Save as preset…" }));
-    const dialog = within(await screen.findByRole("dialog"));
+    await user.click((await openChip(user)).getByRole("button", { name: "Save as preset…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));
     await user.type(dialog.getByRole("textbox", { name: "Preset name" }), "A");
     await user.click(dialog.getByRole("button", { name: "Save as preset" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("Disk full");
@@ -321,9 +336,15 @@ describe("more menu", () => {
   });
   it("applying a preset is off while the AI holds the video", async () => {
     const { user } = renderStudio({ api: studioApi({ detail: { workflow_status: "ai_running" } }) });
+    expect((await openChip(user)).getByRole("button", { name: "Apply preset…" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect((await openMenu(user)).getByRole("menuitem", { name: "Open output folder" })).not.toHaveAttribute("aria-disabled");
+  });
+  it("has no preset items: they live in the preset chip", async () => {
+    const { user } = renderStudio({ api: studioApi() });
     const menu = await openMenu(user);
-    expect(menu.getByRole("menuitem", { name: "Apply preset…" })).toHaveAttribute("aria-disabled", "true");
-    expect(menu.getByRole("menuitem", { name: "Open output folder" })).not.toHaveAttribute("aria-disabled");
+    expect(menu.queryByRole("menuitem", { name: /preset/i })).toBeNull();
+    expect(menu.getByRole("menuitem", { name: "Open output folder" })).toBeInTheDocument();
   });
   it("hides and shows the subtitle list", async () => {
     const { user } = renderStudio({ api: studioApi() });

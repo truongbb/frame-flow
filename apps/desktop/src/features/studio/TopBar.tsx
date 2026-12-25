@@ -10,6 +10,7 @@ import type { EditorStoreState } from "@/features/editor/store";
 import { ExportMenu } from "./ExportMenu";
 import { ModeSelect } from "./ModeSelect";
 import { MoreMenu } from "./MoreMenu";
+import { PresetChip } from "./PresetChip";
 import { PrimaryActionButton, RetryAction } from "./PrimaryActionButton";
 import { selectCanSave, selectUnsaved, type StudioState } from "./studio-store";
 import { useStudioContext } from "./StudioContext";
@@ -57,7 +58,10 @@ export function TopBar() {
   const { action, behind, retry } = usePrimaryAction();
   return (
     <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 py-1">
-      <ModeSelect />
+      <div className="flex min-w-0 items-center gap-2">
+        <ModeSelect />
+        <PresetChip />
+      </div>
       <div className="flex min-w-0 items-center gap-3">
       <span role="status" className="inline-flex min-w-0">
         <StatusBadge tone={saving ? "info" : unsaved ? "warn" : "ok"}>

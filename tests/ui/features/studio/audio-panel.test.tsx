@@ -24,6 +24,7 @@ import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
 import { openExport, renderStudio, studioApi } from "./support";
+import type { Voice as LibraryVoice } from "@/features/voices/api";
 
 vi.mock("@/features/editor/preview/useMediaUrl", () => ({ useMediaUrl: vi.fn() }));
 
@@ -354,41 +355,106 @@ describe("audio panel: reference voice", () => {
     expect(screen.queryByText(/Add and save a reference voice/)).toBeNull();
     expect(screen.getByLabelText("Replace with a new clip (3–15 s)")).toBeInTheDocument();
   });
-  const withLibrary = (api: MockApi, asset: object = {}) => api
-    .on("GET", "/presets", [fx.preset({ id: "demo", name: "Demo", voice: { provider: "f5", model: "default", voice_id: "default", reference_asset_id: "asset-1" } })])
-    .on("GET", "/presets/demo/assets", [{ id: "asset-1", kind: "voice_reference", transcript: "Mẫu trong thư viện", needs_replacement: false, ...asset }])
-    .on("GET", "/presets/demo/assets/asset-1/content", new Blob(["wav"], { type: "audio/wav" }));
-  it("loads the chosen library audio and transcript before saving it for this video", async () => {
+  const voice = (o: Partial<LibraryVoice> = {}): LibraryVoice => ({ id: "v1", name: "Demo", transcript: "Mẫu trong thư viện", sha256: SHA, duration_ms: 5000,
+    needs_replacement: false, used_by: [], created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", ...o });
+  const withLibrary = (api: MockApi, voices: LibraryVoice[] = [voice()]) => api
+    .on("GET", "/voices", voices)
+    .on("GET", "/voices/v1/content", new Blob(["wav"], { type: "audio/wav" }));
+  it("lists library voices, preselects the saved one by sha256", async () => {
+    const { api } = liveApi({ editor: { localization_settings: localization({
+      provider: "f5", reference_artifact_id: "project-copy", reference_sha256: SHA, reference_text: "Mẫu trong thư viện" }) } });
+    withLibrary(api, [voice({ id: "v0", name: "Other", sha256: "b".repeat(64) }), voice()]);
+    renderStudio({ api, panel: "audio" });
+    const select = await screen.findByLabelText("Choose a voice from the library");
+    expect(await within(select).findByRole("option", { name: "Demo" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "Other" })).toBeInTheDocument();
+    await waitFor(() => expect(select).toHaveValue("v1"));
+    // The voices come from the library alone, not from one request per preset.
+    expect(api.calls.some((c) => c.path.startsWith("/presets"))).toBe(false);
+  });
+  it("picking a voice sets the pending reference and libraryVoiceId", async () => {
     const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "vizip" }) } });
     withLibrary(api);
-    const { user } = renderStudio({ api, panel: "audio" });
+    const { user, studio } = await renderPanel(api);
     const demo = await screen.findByRole("option", { name: "Demo" });
     await user.selectOptions(screen.getByLabelText("Choose a voice from the library"), demo);
     await waitFor(() => expect(screen.getByLabelText("What the clip says")).toHaveValue("Mẫu trong thư viện"));
-    expect(screen.getByLabelText("Choose a voice from the library")).toHaveValue("demo");
+    const { reference } = studio.getState();
+    expect(reference).toMatchObject({ transcript: "Mẫu trong thư viện", libraryVoiceId: "v1" });
+    expect(reference.file?.name).toBe("Demo.wav");
+    expect(screen.getByLabelText("Choose a voice from the library")).toHaveValue("v1");
     expect(screen.getByLabelText("Play the new reference clip")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save reference voice" })).toBeEnabled();
     expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+    // A picked voice is already in the library: nothing to add.
+    expect(screen.queryByLabelText("Save to the voice library")).toBeNull();
     // A clip of the user's own replaces the library pick.
     await user.upload(screen.getByLabelText("Reference clip (3–15 s)"), clip());
     expect(screen.getByLabelText("Choose a voice from the library")).toHaveValue("");
-  });
-  it("restores the selected library voice after reopening Setup", async () => {
-    const { api } = liveApi({ editor: { localization_settings: localization({
-      provider: "f5", reference_artifact_id: "project-copy", reference_sha256: SHA, reference_text: "Mẫu trong thư viện" }) } });
-    withLibrary(api, { sha256: SHA });
-    renderStudio({ api, panel: "audio" });
-    const select = await screen.findByLabelText("Choose a voice from the library");
-    await waitFor(() => expect(select).toHaveValue("demo"));
+    expect(studio.getState().reference.libraryVoiceId).toBeNull();
   });
   it("says when a library voice has to be replaced first", async () => {
     const { api } = liveApi();
-    withLibrary(api, { needs_replacement: true });
+    withLibrary(api, [voice({ needs_replacement: true })]);
     const { user } = renderStudio({ api, panel: "audio" });
     const demo = await screen.findByRole("option", { name: "Demo" });
     await user.selectOptions(screen.getByLabelText("Choose a voice from the library"), demo);
-    expect(await screen.findByText(/This library voice needs replacing/)).toBeVisible();
+    expect(await screen.findByText(/This library voice needs replacing. Open Voices/)).toBeVisible();
     expect(screen.getByLabelText("What the clip says")).toHaveValue("");
+    expect(calls(api, "GET", "/voices/v1/content")).toHaveLength(0);
+  });
+  it("new clip with \"Save to the voice library\" creates the voice then saves the reference", async () => {
+    const { api } = liveApi();
+    withLibrary(api, []).on("POST", "/voices", (b: unknown) => voice({ id: "v9", name: String((b as FormData).get("name")) }));
+    const { user } = renderStudio({ api, panel: "audio" });
+    await user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), clip());
+    await user.type(screen.getByLabelText("What the clip says"), "Xin chào các bạn");
+    expect(screen.queryByLabelText("Voice name in the library")).toBeNull();
+    await user.click(screen.getByLabelText("Save to the voice library"));
+    const name = screen.getByLabelText("Voice name in the library");
+    expect(name).toHaveValue("voice");                                   // the file name without its extension
+    await user.clear(name);
+    await user.type(name, "Giọng của tôi");
+    await save(user);
+    expect(await screen.findByLabelText("Play reference voice")).toBeVisible();
+    const order = api.calls.filter((c) => c.method === "POST").map((c) => c.path);
+    expect(order).toEqual(["/voices", "/sources/s1/voice-reference"]);
+    const created = calls(api, "POST", "/voices")[0].body as FormData;
+    expect([created.get("name"), created.get("transcript")]).toEqual(["Giọng của tôi", "Xin chào các bạn"]);
+    const [library, reference] = [created.get("file") as File, (calls(api, "POST", "/sources/s1/voice-reference")[0].body as FormData).get("file") as File];
+    expect([library.name, reference.name]).toEqual(["voice.wav", "voice.wav"]);
+    // The clip is saved and its choice is spent: a next clip starts without it.
+    await user.upload(screen.getByLabelText("Replace with a new clip (3–15 s)"), clip());
+    expect(screen.getByLabelText("Save to the voice library")).not.toBeChecked();
+  });
+  it("library create failure blocks the reference save and shows the error", async () => {
+    const { api } = liveApi();
+    withLibrary(api, []).fail("POST", "/voices", { status: 409, code: "VOICE_NAME_TAKEN", message: "That name is taken" });
+    const { user } = renderStudio({ api, panel: "audio" });
+    await user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), clip());
+    await user.type(screen.getByLabelText("What the clip says"), "Xin chào");
+    await user.click(screen.getByLabelText("Save to the voice library"));
+    await save(user);
+    expect(await screen.findByText(/Save stopped at saving the voice to the library: /)).toBeVisible();
+    expect(calls(api, "POST", "/voices")).toHaveLength(1);
+    expect(calls(api, "POST", "/sources/s1/voice-reference")).toHaveLength(0);
+    // The clip is still waiting, with its choice, so Save can be tried again.
+    expect(screen.getByLabelText("Save to the voice library")).toBeChecked();
+    expect(screen.getByLabelText("What the clip says")).toHaveValue("Xin chào");
+  });
+  it("does not add the clip to the library twice when the reference upload fails after it", async () => {
+    const { api } = liveApi();
+    withLibrary(api, []).on("POST", "/voices", voice({ id: "v9" })).fail("POST", "/sources/s1/voice-reference", { status: 500, code: "INTERNAL_ERROR" });
+    const { user, studio } = await renderPanel(api);
+    await user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), clip());
+    await user.type(screen.getByLabelText("What the clip says"), "Xin chào");
+    await user.click(screen.getByLabelText("Save to the voice library"));
+    expect((await act(() => studio.getState().saveAll())).ok).toBe(false);
+    expect(studio.getState().reference).toMatchObject({ libraryVoiceId: "v9" });
+    expect(studio.getState().saveToLibrary).toBeNull();
+    await act(() => studio.getState().saveAll());
+    expect(calls(api, "POST", "/voices")).toHaveLength(1);
+    expect(calls(api, "POST", "/sources/s1/voice-reference")).toHaveLength(2);
   });
   const saved = { localization_settings: localization({ provider: "f5", reference_artifact_id: "ref-1", reference_sha256: SHA, reference_text: "Giọng Demo" }) };
   it.each(["none", "playable"] as const)("removes the reference voice and keeps working on the new revision (preview %s)", async (preview) => {

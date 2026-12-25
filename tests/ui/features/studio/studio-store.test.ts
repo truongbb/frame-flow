@@ -7,7 +7,10 @@ import { formFromConfig, validateExtractionForm } from "@/features/sources/extra
 import {
   createStudioStore, extractionValue, selectCanSave, selectDirty, selectUnsaved,
 } from "@/features/studio/studio-store";
-import type { EditorSaveRequest, EditorState, ExtractionConfig, ModelState, PreviewManifest, SetupPut, SourceDetail } from "@/lib/api/types";
+import { applyLibraryPreset } from "@/features/studio/apply-library-preset";
+import { presetGroups } from "@/features/studio/preset-status";
+import { translate, type T } from "@/i18n";
+import type { EditorSaveRequest, EditorState, ExtractionConfig, ModelState, Preset, PreviewManifest, SetupPut, SourceDetail } from "@/lib/api/types";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
@@ -104,7 +107,7 @@ describe("studio store", () => {
     const put = writes[1].body as EditorSaveRequest;
     expect(put.expected_editor_revision).toBe(5);
     expect(put.localization_settings?.voice.reference_artifact_id ?? "ref-5").toBe("ref-5");  // absent, or L5's id — never the old one
-    expect(studio.getState().reference).toEqual({ file: null, transcript: "" });
+    expect(studio.getState().reference).toEqual({ file: null, transcript: "", libraryVoiceId: null });
   });
   it("rebases the extraction form after setup wrote the config, keeping the user's fps", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
@@ -261,7 +264,7 @@ describe("studio store", () => {
     const s = studio.getState();
     expect(selectDirty(s, editor.getState())).toBe(false);
     expect(selectUnsaved(s, editor.getState())).toBe(false);
-    expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "" }]);
+    expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "", libraryVoiceId: null }]);
     expect(storage.getItem(draftStorageKey("s1"))).toBeNull();
   });
   it("keeps an unsaved setup draft when the detail reloads and follows the server when clean", async () => {
@@ -411,7 +414,7 @@ describe("studio store: follow-up rules", () => {
     await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/extraction-config")).toBe(true));
     studio.getState().editSpec((s) => ({ ...s, subtitle_box: MOVED }));
     studio.getState().editLocalization({ ...state.localization_settings!, fitting: { ...state.localization_settings!.fitting, max_speed: 1.5 } });
-    studio.getState().applyPresetValue(fx.presetValue());
+    studio.getState().applyPresetValue(fx.preset());
     const sent = api.calls.find((c) => c.path === "/sources/s1/extraction-config")!.body as object;
     extraction.resolve(extractionConfig({ ...sent, revision: 2 }));
     await expect(saving).resolves.toEqual({ ok: true, referenceWaiting: false });
@@ -639,6 +642,182 @@ describe("extraction validation keys", () => {
     });
     expect(validateExtractionForm({ ...formFromConfig(null), ocr_model_id: "rapidocr-v1" }, [fx.model({ status: "not_installed" })])).toEqual({
       region: ["studio.errors.regionRequired"], ocr_model_id: ["studio.errors.installModel"],
+    });
+  });
+});
+
+describe("studio store: applying a preset and recording it", () => {
+  const T0: T = Object.assign((key: Parameters<T>[0], params?: Parameters<T>[1]) => translate(key, params), { plural: () => "" });
+  const writesOf = (api: MockApi) => api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
+
+  /** A playable video whose subtitle box and OCR area are BOX, and a preset that equals it unless `over` says otherwise. */
+  async function setup({ over = {}, models = [fx.model()] }: { over?: Partial<Preset>; models?: ModelState[] } = {}) {
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+    // The box already has its linked mask, so applying the preset's own copy of this spec changes nothing.
+    const mask = { id: "box-mask", rect: BOX, mode: "blur" as const, blur_radius: 12, fill_rgba: null, enabled: true };
+    const state = { ...base, render_spec: { ...base.render_spec, subtitle_box: BOX, subtitle_box_mask_id: "box-mask", masks: [mask] } };
+    const preset = fx.preset({ id: "pr1", revision: 3, name: "Kênh A" });
+    preset.render_spec_defaults = state.render_spec;
+    preset.voice = state.localization_settings!.voice;
+    preset.translation_profile = state.localization_settings!.translation_profile;
+    preset.fitting = state.localization_settings!.fitting;
+    preset.extraction_defaults = { mode: "ocr", region: null, sample_fps: 2, ocr_merge_gap_ms: 750, ocr_model_id: "rapidocr-v1", asr_model_id: null };
+    Object.assign(preset, over);
+    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state), models,
+      detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: BOX, ocr_model_id: "rapidocr-v1" }) }) })
+      .on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 2 }))
+      .on("PUT", "/sources/s1/applied-preset", (b) => b)
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
+    return { api, preset, ...(await loadStudio(api)) };
+  }
+
+  it("apply then Save calls applied-preset last, with the revision captured at apply", async () => {
+    const { api, studio, preset } = await setup();
+    preset.extraction_defaults = { ...preset.extraction_defaults!, sample_fps: 3, region: null };
+    studio.getState().applyPresetValue(preset);
+    expect(studio.getState().extraction.form?.sample_fps).toBe(3);
+    // The very preset that was applied is edited after Apply: the recorded revision stays the one that was applied.
+    preset.revision = 9;
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    const writes = writesOf(api);
+    expect(writes).toContain("PUT /sources/s1/extraction-config");
+    expect(writes.at(-1)).toBe("PUT /sources/s1/applied-preset");
+    expect(api.calls.find((c) => c.path === "/sources/s1/applied-preset")!.body).toEqual({ preset_id: "pr1", preset_revision: 3 });
+    expect(studio.getState().appliedPresetPending).toBeNull();
+  });
+
+  it("marker-only apply enables Save and records, without blocking Start", async () => {
+    const { api, studio, editor, preset } = await setup();
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);
+    studio.getState().applyPresetValue(preset);
+    expect(studio.getState().appliedPresetPending).toEqual({ preset_id: "pr1", preset_revision: 3 });
+    expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
+    expect(writesOf(api)).toEqual(["PUT /sources/s1/applied-preset"]);
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  });
+
+  it("a failing extraction step means no applied-preset call, and the marker stays for the retry", async () => {
+    const { api, studio, editor, preset } = await setup();
+    api.fail("PUT", "/sources/s1/extraction-config", { status: 500, code: "INTERNAL_ERROR", message: "boom" });
+    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { ...preset.extraction_defaults!, sample_fps: 3, region: null } });
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "extraction" });
+    expect(writesOf(api)).not.toContain("PUT /sources/s1/applied-preset");
+    expect(studio.getState().appliedPresetPending).toEqual({ preset_id: "pr1", preset_revision: 3 });
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(true);
+  });
+
+  it("any other applied-preset failure stops the save at the preset part", async () => {
+    const { api, studio, preset } = await setup();
+    api.fail("PUT", "/sources/s1/applied-preset", { status: 500, code: "INTERNAL_ERROR", message: "boom" });
+    studio.getState().applyPresetValue(preset);
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, part: "preset" });
+    expect(studio.getState().appliedPresetPending).not.toBeNull();
+  });
+
+  it("discard clears the marker, and so does reloading a part", async () => {
+    const { studio, editor, preset } = await setup();
+    studio.getState().applyPresetValue(preset);
+    studio.getState().discardAll();
+    expect(studio.getState().appliedPresetPending).toBeNull();
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+    studio.getState().applyPresetValue(preset);
+    await studio.getState().reloadDiscarding("extraction");
+    expect(studio.getState().appliedPresetPending).toBeNull();
+    studio.getState().applyPresetValue(preset);
+    await studio.getState().reloadDiscarding("setup");
+    expect(studio.getState().appliedPresetPending).toBeNull();
+  });
+
+  it("404 from applied-preset is a successful save with a presetDeleted notice, and the marker is cleared", async () => {
+    const { api, studio, editor, preset } = await setup();
+    api.fail("PUT", "/sources/s1/applied-preset", { status: 404, code: "NOT_FOUND", message: "gone" });
+    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { ...preset.extraction_defaults!, sample_fps: 3, region: null } });
+    await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false, notice: "presetDeleted" });
+    expect(writesOf(api)).toContain("PUT /sources/s1/extraction-config");
+    expect(studio.getState().appliedPresetPending).toBeNull();
+    expect(studio.getState().saveFailure).toBeNull();
+    expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
+  });
+
+  it("a preset model that is not installed keeps the current model, Save stays enabled, and the extraction group says why", async () => {
+    const models = [fx.model(), fx.model({ model_id: "ocr-new", default: false, status: "not_installed" })];
+    const { studio, editor, preset } = await setup({ models });
+    const chosen: Preset = { ...preset, extraction_defaults: { ...preset.extraction_defaults!, ocr_model_id: "ocr-new", sample_fps: 3, region: null } };
+    studio.getState().applyPresetValue(chosen);
+    const s = studio.getState();
+    expect(s.extraction.form).toMatchObject({ ocr_model_id: "rapidocr-v1", sample_fps: 3 });
+    expect(selectCanSave(s, editor.getState())).toBe(true);
+    const groups = presetGroups({
+      preset: chosen, spec: s.spec(), localization: s.localization(), extraction: s.extraction.form!, models: s.models,
+      voiceSha256: null, hasPendingReference: false, pendingLibraryVoiceId: null, presetVoiceSha256: null,
+    });
+    expect(groups.extraction).toEqual({ status: "differs", reason: "modelNotInstalled" });
+  });
+
+  it("a null preset model means the default model; capture settings, mode and the preset voice are applied", async () => {
+    const { studio, preset } = await setup();
+    const file = new File(["x"], "v.wav");
+    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { mode: "ocr", region: null, sample_fps: 4, ocr_merge_gap_ms: 900, ocr_model_id: null, asr_model_id: null } },
+      { file, transcript: "xin chào", libraryVoiceId: "lib-1" });
+    expect(studio.getState().extraction.form).toMatchObject({ sample_fps: 4, ocr_merge_gap_ms: 900, ocr_model_id: "rapidocr-v1" });
+    expect(studio.getState().reference).toEqual({ file, transcript: "xin chào", libraryVoiceId: "lib-1" });
+    studio.getState().discardAll();
+    expect(studio.getState().reference).toEqual({ file: null, transcript: "", libraryVoiceId: null });
+  });
+
+  it("does not report success when the video's extraction settings have not loaded", async () => {
+    const { api, studio, preset } = await setup();
+    studio.setState({ extraction: { ...studio.getState().extraction, form: null } });
+    await expect(applyLibraryPreset(api, studio, preset, T0)).rejects.toThrow("The video is still loading");
+    expect(studio.getState().appliedPresetPending).toBeNull();
+  });
+
+  it("setReference without a library id is a file from outside the library", async () => {
+    const { studio } = await setup();
+    studio.getState().setReference({ file: new File(["x"], "a.wav"), transcript: "t" });
+    expect(studio.getState().reference.libraryVoiceId).toBeNull();
+  });
+
+  describe("applyLibraryPreset", () => {
+    const voice = { id: "lib-1", name: "Giọng A", transcript: "xin chào", sha256: "sha-1", duration_ms: 5000, needs_replacement: false, used_by: [], created_at: "", updated_at: "" };
+    const withVoice = (preset: Preset): Preset => ({ ...preset, voice: { ...preset.voice!, reference_asset_id: "lib-1" } });
+
+    it("fetches the preset's library voice and sets it as the pending reference", async () => {
+      const { api, studio, preset } = await setup();
+      api.on("GET", "/voices", [voice]).on("GET", "/voices/lib-1/content", new Blob(["wav"], { type: "audio/wav" }));
+      await applyLibraryPreset(api, studio, withVoice(preset), T0);
+      const { reference, appliedPresetPending } = studio.getState();
+      expect(reference).toMatchObject({ transcript: "xin chào", libraryVoiceId: "lib-1" });
+      expect(reference.file?.name).toBe("Giọng A.wav");
+      expect(appliedPresetPending).toEqual({ preset_id: "pr1", preset_revision: 3 });
+    });
+
+    it("does not copy a clip the video already has", async () => {
+      const { api, studio, preset } = await setup();
+      api.on("GET", "/voices", [{ ...voice, sha256: "sha-same" }]);
+      const loc = studio.getState().localization()!;
+      studio.getState().editLocalization({ ...loc, voice: { ...loc.voice, reference_sha256: "sha-same" } });
+      // A clip picked before Apply would replace the preset's voice on Save.
+      studio.getState().setReference({ file: new File(["x"], "other.wav"), transcript: "khác" });
+      await applyLibraryPreset(api, studio, withVoice(preset), T0);
+      expect(studio.getState().reference.file).toBeNull();
+      expect(api.calls.some((c) => c.path === "/voices/lib-1/content")).toBe(false);
+      expect(studio.getState().appliedPresetPending).not.toBeNull();
+    });
+
+    it("applies the rest when the voice is gone or needs replacing, and changes nothing when the library cannot be read", async () => {
+      const { api, studio, preset } = await setup();
+      api.on("GET", "/voices", [{ ...voice, needs_replacement: true }]);
+      await applyLibraryPreset(api, studio, withVoice(preset), T0);
+      expect(studio.getState().reference.file).toBeNull();
+      expect(studio.getState().appliedPresetPending).not.toBeNull();
+      studio.getState().discardAll();
+      api.fail("GET", "/voices", { status: 500, code: "INTERNAL_ERROR", message: "down" });
+      await expect(applyLibraryPreset(api, studio, withVoice(preset), T0)).rejects.toThrow();
+      expect(studio.getState().appliedPresetPending).toBeNull();
     });
   });
 });

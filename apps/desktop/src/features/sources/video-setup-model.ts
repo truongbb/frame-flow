@@ -153,8 +153,9 @@ export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean
 
 /**
  * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older
- * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice: a
- * preset library voice asset cannot be used by a source (the engine rejects it).
+ * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice here: the
+ * preset's library voice reaches the source as a pending reference clip (the studio store sets it), and the capture
+ * settings (fps, merge gap, models) go onto the extraction form, which is not part of a SetupDraft.
  */
 export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () => string = newId): SetupDraft {
   const p = completeRenderSpec(preset.render_spec_defaults ?? {});
@@ -177,6 +178,7 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
     watermarks: presetMarks.length ? presetMarks : cur.watermarks,
   };
   const current = draft.localization_settings;
+  // The preset's reference fields name library voices, not this source's clip: the source keeps its own (an asset id is never taken).
   const reference = {
     reference_asset_id: null,
     reference_artifact_id: current?.voice.reference_artifact_id ?? null,
@@ -193,8 +195,9 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
   };
 }
 
-/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults. */
-export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceDetail): PresetValue {
+/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults.
+ *  `libraryVoiceId`: the library voice that is this video's reference voice, if it has one there; the preset then uses it. */
+export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceDetail, libraryVoiceId: string | null = null): PresetValue {
   const spec = draft.render_spec;
   const settings = draft.localization_settings;
   const cfg = detail.extraction_config;
@@ -215,7 +218,7 @@ export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceD
       watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text"),
     },
     ...(settings ? {
-      voice: { ...settings.voice, reference_asset_id: null, reference_artifact_id: null, reference_sha256: null, reference_text: null },
+      voice: { ...settings.voice, reference_asset_id: libraryVoiceId, reference_artifact_id: null, reference_sha256: null, reference_text: null },
       translation_profile: settings.translation_profile,
       fitting: settings.fitting,
     } : {}),
