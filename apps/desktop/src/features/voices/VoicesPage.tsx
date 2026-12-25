@@ -17,15 +17,13 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
-import { referenceUploadMessage } from "@/features/presets/PresetAssetField";
-import { MAX_REFERENCE_TRANSCRIPT } from "@/features/presets/preset-form";
 import { transcriptFromFile } from "@/features/sources/transcript-file";
 import { createVoice, deleteVoice, listVoices, updateVoice, type Voice } from "./api";
 import { useVoiceUrl } from "./use-voice-url";
+import { VOICE_TRANSCRIPT_MAX, voiceErrorMessage } from "./voice-form";
 
-/** The engine's limits for a voice: a name of 1–120 characters and a transcript of 1–500. */
+/** The engine's limit for a voice name is 1–120 characters (the transcript limit is `VOICE_TRANSCRIPT_MAX`). */
 const NAME_MAX = 120;
-const TRANSCRIPT_MAX = MAX_REFERENCE_TRANSCRIPT;
 /** A native file input styled as an outline button (same look as the preset editor's). */
 const FILE_INPUT_CLASS = "block w-full min-w-0 text-sm text-muted file:mr-3 file:h-7 file:cursor-pointer file:rounded-md file:border file:border-border-strong file:bg-surface file:px-2.5 file:text-sm file:font-medium file:text-text hover:file:bg-accent-tint disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -65,7 +63,7 @@ export function VoicesPage() {
     {!res.loading && voices.length === 0 && !res.error && <EmptyState icon={Icons.audio} title={t("voices.emptyTitle")} description={t("voices.emptyDescription")} action={uploadButton} />}
     {voices.length > 0 && <ul aria-label={t("voices.title")} className="grid gap-3 lg:grid-cols-2">
       {voices.map((v) => <VoiceCard key={v.id} voice={v} playing={playingId === v.id}
-        onTogglePlay={() => setPlayingId(playingId === v.id ? null : v.id)}
+        onTogglePlay={() => setPlayingId(playingId === v.id ? null : v.id)} onEnded={() => setPlayingId((id) => (id === v.id ? null : id))}
         onEdit={() => setForm({ mode: "edit", voice: v })} onDelete={() => setDeleting(v)} />)}
     </ul>}
     {form && <VoiceFormDialog key={form.mode === "edit" ? form.voice.id : "new"} target={form} onClose={() => setForm(null)}
@@ -79,8 +77,8 @@ export function VoicesPage() {
   </div>;
 }
 
-function VoiceCard({ voice, playing, onTogglePlay, onEdit, onDelete }: {
-  voice: Voice; playing: boolean; onTogglePlay(): void; onEdit(): void; onDelete(): void;
+function VoiceCard({ voice, playing, onTogglePlay, onEnded, onEdit, onDelete }: {
+  voice: Voice; playing: boolean; onTogglePlay(): void; onEnded(): void; onEdit(): void; onDelete(): void;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -105,18 +103,18 @@ function VoiceCard({ voice, playing, onTogglePlay, onEdit, onDelete }: {
     </div>
     <p className="max-h-24 overflow-y-auto text-base whitespace-pre-wrap text-text wrap-anywhere">{voice.transcript}</p>
     <p className="text-sm text-muted">{voice.used_by.length > 0 ? t("voices.usedBy", { presets: voice.used_by.join(", ") }) : t("voices.unused")}</p>
-    {voice.needs_replacement && <p role="alert" className="text-sm text-danger">{t("voices.needsReplacementHint")}</p>}
-    {playing && <VoicePlayer voice={voice} />}
+    {voice.needs_replacement && <p className="text-sm text-danger">{t("voices.needsReplacementHint")}</p>}
+    {playing && <VoicePlayer voice={voice} onEnded={onEnded} />}
   </li>;
 }
 
-function VoicePlayer({ voice }: { voice: Voice }) {
+function VoicePlayer({ voice, onEnded }: { voice: Voice; onEnded(): void }) {
   const t = useT();
   const url = useVoiceUrl(voice.id);
   const [failed, setFailed] = useState(false);
   if (url === "failed" || failed) return <p role="alert" className="text-sm text-danger">{t("voices.playbackError")}</p>;
   if (!url) return null;
-  return <audio key={url} className="w-full" controls autoPlay preload="metadata" src={url} aria-label={t("voices.playback", { name: voice.name })} onError={() => setFailed(true)} />;
+  return <audio key={url} className="w-full" controls autoPlay preload="metadata" src={url} aria-label={t("voices.playback", { name: voice.name })} onEnded={onEnded} onError={() => setFailed(true)} />;
 }
 
 /** The upload form (file, name, transcript) and, for an existing voice, the rename/transcript form. */
@@ -139,8 +137,12 @@ function VoiceFormDialog({ target, onClose, onSaved }: { target: FormTarget; onC
   }
   async function loadTranscript(source: File | undefined) {
     if (!source) return;
-    try { setTranscript((await transcriptFromFile(source)).slice(0, TRANSCRIPT_MAX)); setErrors((e) => ({ ...e, transcript: undefined })); }
-    catch { setErrors((e) => ({ ...e, transcript: t("voices.validation.txtRead") })); }
+    try {
+      const text = await transcriptFromFile(source);
+      // Keep the whole text so it can be trimmed by hand; saving is blocked until it fits.
+      setTranscript(text);
+      setErrors((e) => ({ ...e, transcript: text.length > VOICE_TRANSCRIPT_MAX ? t("voices.validation.txtTooLong", { max: VOICE_TRANSCRIPT_MAX }) : undefined }));
+    } catch { setErrors((e) => ({ ...e, transcript: t("voices.validation.txtRead") })); }
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -149,7 +151,7 @@ function VoiceFormDialog({ target, onClose, onSaved }: { target: FormTarget; onC
     const trimmedText = transcript.trim();
     const next: typeof errors = {};
     if (!trimmedName || trimmedName.length > NAME_MAX) next.name = t("voices.validation.name", { max: NAME_MAX });
-    if (!trimmedText || trimmedText.length > TRANSCRIPT_MAX) next.transcript = t("voices.validation.transcript", { max: TRANSCRIPT_MAX });
+    if (!trimmedText || trimmedText.length > VOICE_TRANSCRIPT_MAX) next.transcript = t("voices.validation.transcript", { max: VOICE_TRANSCRIPT_MAX });
     if (!editing && !file) next.file = t("voices.validation.file");
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -160,7 +162,7 @@ function VoiceFormDialog({ target, onClose, onSaved }: { target: FormTarget; onC
         : await createVoice(api, { file: file!, name: trimmedName, transcript: trimmedText });
       onSaved(saved.name, target.mode);
     } catch (e) {
-      setErrors({ form: referenceUploadMessage(e) });
+      setErrors({ form: voiceErrorMessage(e) });
       setBusy(false);
     }
   }
@@ -181,10 +183,10 @@ function VoiceFormDialog({ target, onClose, onSaved }: { target: FormTarget; onC
           <Input id={nameId} maxLength={NAME_MAX} value={name} disabled={busy} aria-invalid={errors.name ? true : undefined} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label={t("voices.form.transcript")} htmlFor={textId} help={t("voices.form.transcriptHelp")} error={errors.transcript}>
-          <Textarea id={textId} maxLength={TRANSCRIPT_MAX} value={transcript} disabled={busy} aria-describedby={`${textId}-help ${id}-count`}
+          <Textarea id={textId} maxLength={VOICE_TRANSCRIPT_MAX} value={transcript} disabled={busy} aria-describedby={`${textId}-help ${id}-count`}
             aria-invalid={errors.transcript ? true : undefined} onChange={(e) => setTranscript(e.target.value)} />
           <div className="flex items-center justify-between gap-2">
-            <p id={`${id}-count`} className="text-sm text-muted tabular-nums">{t("voices.form.count", { count: transcript.length, max: TRANSCRIPT_MAX })}</p>
+            <p id={`${id}-count`} className="text-sm text-muted tabular-nums">{t("voices.form.count", { count: transcript.length, max: VOICE_TRANSCRIPT_MAX })}</p>
             <Button asChild variant="outline" size="sm" className="cursor-pointer has-focus-visible:ring-2 has-focus-visible:ring-accent/40">
               <label>{t("voices.form.loadTxt")}
                 <input type="file" accept=".txt,.srt,.vtt,text/plain" className="sr-only" aria-label={t("voices.form.loadTxtLabel")} disabled={busy}

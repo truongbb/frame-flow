@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import type { Voice } from "@/features/voices/api";
@@ -26,7 +26,7 @@ describe("voices page", () => {
       voice({ id: "v2", name: "Giọng cũ", duration_ms: 1500, needs_replacement: true, transcript: "clip quá ngắn" }),
     ]);
     renderApp({ route: "/voices", api });
-    const items = await screen.findAllByRole("listitem");
+    const items = within(await screen.findByRole("list", { name: "Voices" })).getAllByRole("listitem");
     const first = within(items[0]!);
     expect(first.getByRole("heading", { name: "Giọng nữ" })).toBeInTheDocument();
     expect(first.getByText("0:08")).toBeInTheDocument();
@@ -36,7 +36,7 @@ describe("voices page", () => {
     const second = within(items[1]!);
     expect(second.getByText("Not used by any preset")).toBeInTheDocument();
     expect(second.getByText("Needs replacement")).toBeInTheDocument();
-    expect(second.getByRole("alert")).toHaveTextContent("outside 3–15 seconds");
+    expect(second.getByText(/outside 3–15 seconds/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Voices" })).toHaveAttribute("href", "/voices");
   });
 
@@ -91,6 +91,31 @@ describe("voices page", () => {
     await waitFor(() => expect(dialog.getByLabelText("Transcript")).toHaveValue("xin chào các bạn"));
   });
 
+  it("flags an imported transcript that is over the limit instead of cutting it", async () => {
+    const api = createMockApi().on("GET", "/voices", []);
+    const { user } = renderApp({ route: "/voices", api });
+    await user.click((await screen.findAllByRole("button", { name: "Upload voice" }))[0]!);
+    const dialog = within(await screen.findByRole("dialog"));
+    const content = "a".repeat(600);
+    const txt = new File([content], "long.txt", { type: "text/plain" });
+    Object.defineProperty(txt, "text", { value: () => Promise.resolve(content) });
+    await user.upload(dialog.getByLabelText("Load transcript from a text or subtitle file"), txt);
+    expect(await dialog.findByText(/more than 500 characters/)).toBeInTheDocument();
+    expect(dialog.getByLabelText("Transcript")).toHaveValue(content);
+    expect(dialog.getByText("600 / 500 characters")).toBeInTheDocument();
+  });
+
+  it("un-presses the play button when the clip ends", async () => {
+    const api = createMockApi().on("GET", "/voices", [voice()]).on("GET", "/voices/v1/content", new Blob(["wav"], { type: "audio/wav" }));
+    const { user } = renderApp({ route: "/voices", api });
+    const play = await screen.findByRole("button", { name: "Play Giọng nữ" });
+    await user.click(play);
+    expect(play).toHaveAttribute("aria-pressed", "true");
+    fireEvent.ended(await screen.findByLabelText("Playback of Giọng nữ"));
+    await waitFor(() => expect(play).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.queryByLabelText("Playback of Giọng nữ")).toBeNull();
+  });
+
   it("shows the engine's reason when an upload is rejected, and keeps the form", async () => {
     const api = createMockApi().on("GET", "/voices", [])
       .fail("POST", "/voices", { status: 422, code: "VALIDATION_ERROR", message: "bad clip", field_errors: { "body.file": ["Clip must be 3–15 seconds."] } });
@@ -133,7 +158,7 @@ describe("voices page", () => {
     const { user } = renderApp({ route: "/voices", api });
     await user.click(await screen.findByRole("button", { name: "Delete Giọng nữ" }));
     const dialog = within(await screen.findByRole("alertdialog"));
-    expect(dialog.getByText("Presets Preset A, Preset B will no longer have a voice. Videos already made are not affected.")).toBeInTheDocument();
+    expect(dialog.getByText("Presets “Preset A, Preset B” will no longer have a voice. Videos already made are not affected.")).toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "Delete voice" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.calls.some((c) => c.method === "DELETE" && c.path === "/voices/v1")).toBe(true);
