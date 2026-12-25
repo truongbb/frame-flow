@@ -501,6 +501,30 @@ export function followedCaptions(spec: DraftRenderSpec): NonNullable<Mask["capti
   if (spec.subtitle_cover !== "follow") return [];
   return spec.masks.find((m) => m.id === spec.subtitle_box_mask_id)?.captions ?? [];
 }
+/** As the export's CAPTION_SAMPLE_SLACK_MS: captions are sampled twice a second. */
+const CAPTION_SLACK_MS = 500;
+/** The masks as the export times them: a followed caption stays covered while its line shows. */
+export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segments"]): Mask[] {
+  const captions = followedCaptions(spec);
+  const timed = captions.map((k) => ({
+    ...k, start_ms: Math.max(0, k.start_ms - CAPTION_SLACK_MS), end_ms: k.end_ms + CAPTION_SLACK_MS,
+  }));
+  for (const s of captions.length ? segments : []) {
+    if (!s.translated_text?.trim()) continue;
+    let best = -1, longest = 0;
+    captions.forEach((k, i) => {
+      const overlap = Math.min(k.end_ms, s.end_ms) - Math.max(k.start_ms, s.start_ms);
+      if (overlap > longest) { best = i; longest = overlap; }
+    });
+    const k = timed[best];
+    if (!k) continue;
+    k.start_ms = Math.min(k.start_ms, s.start_ms);
+    k.end_ms = Math.max(k.end_ms, s.end_ms);
+  }
+  // Back on the fixed box, the captions of the last save no longer count.
+  return spec.masks.map((m) => (m.captions?.length
+    ? { ...m, captions: m.id === spec.subtitle_box_mask_id ? timed : [] } : m));
+}
 /** Put a detected subtitle region on the box and its linked blur (timed by the captions). */
 export function applySubtitleRegion(
   d: EditorDraft,

@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
-import type { EditorDraft } from "../model";
+import { stageMasks, type EditorDraft } from "../model";
 import { BUNDLED_FONT_URLS } from "./bundled-fonts";
 import { computeStageLayout, type StageMode } from "./geometry";
 import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
@@ -255,6 +255,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         setFallback({ key: mediaKey, proxy: true, failed: false });
       else setFallback({ key: mediaKey, proxy: usingProxy, failed: true });
     };
+    const masks = useMemo(() => stageMasks(draft.render_spec, draft.segments), [draft.render_spec, draft.segments]);
     const layout = useMemo(
       () =>
         geometry
@@ -283,10 +284,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       layout,
       geometry,
       projectId,
-      // Back on the fixed box, the captions of the last save no longer count.
-      masks: draft.render_spec.subtitle_cover === "follow"
-        ? draft.render_spec.masks
-        : draft.render_spec.masks.map((m) => (m.captions?.length ? { ...m, captions: [] } : m)),
+      masks,
       positionMs,
       watermarks: draft.render_spec.watermarks,
       selectedId: props.selectedOverlayId,

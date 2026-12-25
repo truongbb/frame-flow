@@ -162,6 +162,21 @@ def test_lines_follow_the_captions_when_asked():
     assert events[1].endswith(r",1,600,0,,{\an5\pos(200,820)}Hai")  # the caption it overlaps most
     assert events[2].endswith(r",0,0,0,,{\an5\pos(500,710)}Ba")  # no caption then: in the box
 
+    # Captions at the very edge: two lines still fit inside the frame.
+    edge = [
+        MaskKeyframe(start_ms=0, end_ms=900, rect=box(0.4, 0.0, 0.2, 0.02)),
+        MaskKeyframe(start_ms=1000, end_ms=2000, rect=box(0.4, 0.98, 0.2, 0.02)),
+    ]
+    spec = spec.model_copy(update={"masks": [mask.model_copy(update={"captions": edge})]})
+    cues = [
+        SimpleNamespace(start_ms=start, end_ms=start + 800, translated_text="Một\nHai")
+        for start in (0, 1000)
+    ]
+    ass = place_subtitles(cues, spec, resolve_render_geometry(1000, 1000, spec.transform))
+    top, bottom = (int(y) for y in re.findall(r"\\pos\(\d+,(\d+)\)", ass))
+    size = spec.subtitle_style.font_size_px
+    assert size <= top < 3 * size and size <= 1000 - bottom < 3 * size
+
 
 def _background_ass(text="Bữa cơm quê", **style):
     cue = SimpleNamespace(start_ms=0, end_ms=2000, translated_text=text)

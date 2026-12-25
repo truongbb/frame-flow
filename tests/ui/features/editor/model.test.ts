@@ -17,6 +17,7 @@ import {
   serializeDraft,
   setLocalization,
   splitSegment,
+  stageMasks,
   toSaveRequest,
   updateAudio,
   updateSubtitleStyle,
@@ -359,4 +360,18 @@ it("withServerReference replaces only the reference fields", () => {
   expect(r.voice.provider).toBe("f5");
   expect([r.voice.reference_asset_id, r.voice.reference_artifact_id, r.voice.reference_sha256, r.voice.reference_text]).toEqual(["as1", "ar1", "h", "xin chào"]);
   expect(withServerReference(null, server)).toBeNull();
+});
+
+it("times followed captions on the stage as the export does", () => {
+  const { segments, render_spec } = draftFromState(state);
+  const rect = { x: 0.3, y: 0.2, width: 0.4, height: 0.04 };
+  const mask = { id: "cover", rect, mode: "blur" as const, blur_radius: 20, enabled: true,
+    captions: [{ start_ms: 1200, end_ms: 1400, rect }, { start_ms: 6000, end_ms: 7000, rect }] };
+  const spec = { ...render_spec, masks: [mask], subtitle_box: rect, subtitle_box_mask_id: "cover", subtitle_cover: "follow" as const };
+  const lines = segments.map((s) => ({ ...s, translated_text: "Xin chào" }));
+  const times = (cover: "main" | "follow") =>
+    stageMasks({ ...spec, subtitle_cover: cover }, lines)[0]!.captions!.map((k) => [k.start_ms, k.end_ms]);
+  // The first is covered for the whole of its line (1000–2000), the second has only the slack.
+  expect(times("follow")).toEqual([[700, 2000], [5500, 7500]]);
+  expect(times("main")).toEqual([]);
 });

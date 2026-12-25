@@ -169,6 +169,14 @@ def _gradient_events(
     return events
 
 
+def _lines_height(text: str, style: SubtitleStyle, room: int) -> int:
+    """Estimated height of a cue wrapped to ``room``, with its outline or background."""
+    size = style.font_size_px
+    rows = _NEWLINES.sub("\n", text).split("\n")
+    count = sum(max(1, math.ceil(_text_width(row, size) / max(1, room))) for row in rows)
+    return math.ceil(count * size * 1.2) + 2 * _box_padding(style)
+
+
 def _box_padding(style: SubtitleStyle) -> int:
     """Room between the text and the edge of its background."""
     return max(round(style.outline_px), round(style.font_size_px * 0.2))
@@ -263,10 +271,16 @@ def serialize_ass(
         body = _escape_ass_text(text)
         if box:
             # Centre the lines in the box: it is also the blurred region they replace.
-            body = f"{{\\an5\\pos({box.x + box.w // 2},{box.y + box.h // 2})}}" + body
+            middle = box.y + box.h // 2
+            if box is not common:
+                # A caption may sit at the very edge, where taller lines would leave the frame.
+                half = min(height // 2, _lines_height(text, style, box.w) // 2)
+                middle = max(half, min(height - half, middle))
+            body = f"{{\\an5\\pos({box.x + box.w // 2},{middle})}}" + body
         if gradient:
             row = (alignment - 1) // 3
-            middle = box.y + box.h // 2 if box else height // 2
+            if not box:
+                middle = height // 2
             anchor = middle if box or row == 1 else (height - mv if row == 0 else mv)
             lines += _gradient_events(
                 f"{start},{end}",
