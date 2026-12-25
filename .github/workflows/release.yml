@@ -84,6 +84,12 @@ jobs:
           version: '0.11.28'
           enable-cache: true
 
+      - name: Set version from tag
+        # Before the sync: it installs the project with the version it finds.
+        if: github.event_name == 'push'
+        shell: bash
+        run: uv run --no-project python packaging/scripts/set_version.py "$GITHUB_REF_NAME"
+
       - name: Sync Python environment
         shell: bash
         run: uv sync --extra dev

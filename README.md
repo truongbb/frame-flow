@@ -369,6 +369,9 @@ Each [release](https://github.com/truongbb/frame-flow/releases) contains auto-ge
 | `FrameFlow_<version>_aarch64.dmg` | macOS, Apple Silicon |
 | `SHA256SUMS.txt` | Checksums for verifying downloads |
 
+The tag also sets the version in the app and in the DMG's name. Builds without a tag keep the
+version in the source files.
+
 To build both platforms without a release, run the `FrameFlow release` workflow by hand
 (`gh workflow run release.yml --ref main`). The files go to a draft release named
 `build-<run>-<commit>`, which only people with write access can see; no tag is created.
