@@ -102,14 +102,15 @@ describe("the Review video screen", () => {
     const api = video("awaiting_approval", "completed");
     const detail = await api.get<SourceDetail>("/sources/s1");
     const preview = await api.get<PreviewManifest>("/sources/s1/preview");
-    const rendered = (state: "current" | "stale") => ({ ...preview, dependencies: { ...preview.dependencies,
+    const rendered = (state: "current" | "stale", revision: number) => ({ ...preview, editor_revision: revision, dependencies: { ...preview.dependencies,
+      voice_track: { ...preview.dependencies.voice_track, state: "current" },
       preview_render: { ...preview.dependencies.preview_render, state, artifact_id: "pv1", editor_revision: 4 } } });
-    api.on("GET", "/sources/s1/preview", rendered("current"));
+    api.on("GET", "/sources/s1/preview", rendered("current", 4));
     api.on("PUT", "/sources/s1/editor", () => {
       const state = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 5, active_extraction_id: null });
       state.segments[0].translated_text = "Đổi";
       api.on("GET", "/sources/s1/editor", state);
-      api.on("GET", "/sources/s1/preview", rendered("stale"));
+      api.on("GET", "/sources/s1/preview", rendered("stale", 5));
       api.on("GET", "/sources/s1", { ...detail, source: { ...detail.source, editor_revision: 5 } });
       return { state, id_map: {} };
     });
@@ -129,6 +130,25 @@ describe("the Review video screen", () => {
     api.on("POST", "/sources/s1/render", { snapshot_id: "snap", job_id: "r1", job_revision: 1 });
     await user.click(render);
     await waitFor(() => expect(api.calls.find((call) => call.path === "/sources/s1/render")?.body).toMatchObject({ expected_editor_revision: 5 }));
+  });
+
+  it("asks for a new voice instead of offering a render the engine would refuse", async () => {
+    const api = video("awaiting_approval", "completed");
+    const preview = await api.get<PreviewManifest>("/sources/s1/preview");
+    const withVoice = (state: "stale" | "current") => ({ ...preview, dependencies: { ...preview.dependencies,
+      voice_track: { ...preview.dependencies.voice_track, state },
+      preview_render: { ...preview.dependencies.preview_render, state: "stale", artifact_id: "pv1", editor_revision: 4 } } });
+    api.on("GET", "/sources/s1/preview", withVoice("stale"));
+    const { user, unmount } = renderStudio({ api, panel: "review" });
+    expect(await screen.findByText("The voice does not match the current subtitles. Generate it again, then render.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Render final" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Generate voice" }));
+    await waitFor(() => expect(api.calls.some((call) => call.method === "POST" && !call.path.includes("ai-runs"))).toBe(true));
+    unmount();
+    api.on("GET", "/sources/s1/preview", withVoice("current"));
+    renderStudio({ api, panel: "review" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Render final" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Generate voice" })).toBeNull();
   });
 
   it("says so when there is nothing to review", async () => {

@@ -86,7 +86,8 @@ function StartAction() {
   </>;
 }
 
-function VideoAction({ kind }: { kind: "generateVoice" | "export" }) {
+/** Makes the voice or exports the video, then follows the queued job in the top bar. */
+export function VideoAction({ kind }: { kind: "generateVoice" | "export" }) {
   const t = useT();
   const { studio } = useStudioContext();
   const blocked = useVideoBlocked();

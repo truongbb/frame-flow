@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 
-from frameflow.api.schemas.editor import EditorSaveRequest, EditorSaveResponse
+from frameflow.api.schemas.editor import (
+    EditorSaveRequest,
+    EditorSaveResponse,
+    MergeCommand,
+    SegmentCommand,
+)
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.editor_revision import cas_editor_revision
 from frameflow.db.repositories.artifacts import get_artifact_for_project
@@ -195,12 +201,52 @@ def persist_segment_changes(
         mark_voice_track_stale(tx, source.id)
 
 
-def _content_unchanged(active: list[Segment], result: CommandResult) -> bool:
-    """No subtitle was created, removed, retimed, rewritten or had its voice toggled."""
-    if result.created or result.tombstoned_ids:
-        return False
-    before = {s.id: (s.content_hash, s.voice_enabled) for s in active}
-    return all(before.get(r.id) == (r.content_hash, r.voice_enabled) for r in result.updated)
+def _lines_kept(
+    active: list[Segment], commands: Sequence[SegmentCommand], result: CommandResult
+) -> dict[str, list[str]] | None:
+    """The lines each new line was merged from, when this save left what is said unchanged; else None.
+
+    Besides an untouched list (an empty map), that is a merge of repeats: neighbours with one
+    translation become one line with that translation over the same time. Any other subtitle
+    created, removed, retimed, rewritten or with its voice toggled returns None.
+    """
+    before = {s.id: s for s in active}
+    for row in result.updated:
+        old = before.get(row.id)
+        if old is None or (old.content_hash, old.voice_enabled) != (
+            row.content_hash,
+            row.voice_enabled,
+        ):
+            return None
+    parents: dict[str, list[str]] = {}
+    for command in commands:
+        if isinstance(command, MergeCommand):
+            # A draft line that was itself merged stands for the lines it came from.
+            parents[command.draft_id] = [
+                origin for ref in command.ids for origin in parents.get(ref, [ref])
+            ]
+    created = {row.id: row for row in result.created}
+    merged: dict[str, list[str]] = {}
+    for draft_id, row_id in result.id_map.items():
+        line_now = created.get(row_id)
+        lines = [before.get(origin) for origin in parents.get(draft_id, [])]
+        found = [line for line in lines if line is not None]
+        if line_now is None or not found or len(found) != len(lines):
+            return None
+        said = (line_now.translated_text or "").strip()
+        if (
+            not said
+            or any((line.translated_text or "").strip() != said for line in found)
+            or any(line.voice_enabled != line_now.voice_enabled for line in found)
+            or line_now.start_ms != min(line.start_ms for line in found)
+            or line_now.end_ms != max(line.end_ms for line in found)
+        ):
+            return None
+        merged[row_id] = [line.id for line in found]
+    if len(merged) != len(created):
+        return None
+    consumed = {origin for origins in merged.values() for origin in origins}
+    return merged if consumed == set(result.tombstoned_ids) else None
 
 
 def save_editor_draft(
@@ -266,11 +312,18 @@ def save_editor_draft(
         )
         if settings_changed and request.localization_settings is not None:
             set_localization_settings(tx, source.id, request.localization_settings)
-        elif _content_unchanged(active, result):
-            # Layout, masks or style only: the AI's voice still matches every subtitle.
-            carry_ai_voice_forward(
-                tx.conn, source.id, old_revision=source.editor_revision, new_revision=new_revision
-            )
+        else:
+            merged = _lines_kept(active, request.commands, result)
+            if merged is not None:
+                # Layout, masks, style, approvals or merged repeats: the AI's voice still says
+                # every subtitle.
+                carry_ai_voice_forward(
+                    tx.conn,
+                    source.id,
+                    old_revision=source.editor_revision,
+                    new_revision=new_revision,
+                    merged=merged,
+                )
         if source.batch_id and (
             result.review_status_changed or result.created or result.tombstoned_ids
         ):

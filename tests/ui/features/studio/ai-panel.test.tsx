@@ -55,6 +55,7 @@ function approvalApi(): MockApi {
   const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null });
   const preview = fixturePlayablePreview(editor);
   preview.dependencies.preview_render.artifact_id = "prev-art";
+  preview.dependencies.voice_track.state = "current";
   return modeApi({ mode: "ai_review", effective: "ai_review", setup: "review", detail: awaiting })
     .on("GET", "/sources/s1/ai-runs", { runs: [finished] })
     .on("GET", "/ai-runs/run-1/changes", { changes: [] })
@@ -158,6 +159,7 @@ describe("approval state (approval-page.test.tsx)", () => {
 
     const preview = fixturePlayablePreview(editor);
     preview.dependencies.preview_render.artifact_id = "finished-preview";
+    preview.dependencies.voice_track.state = "current";
     api.on("GET", "/sources/s1", fx.sourceDetail({ ...awaiting, source: { id: "s1", editor_revision: 8 }, setup_status: "review", extraction_config: null }))
       .on("GET", "/sources/s1/ai-runs", { runs: [finished] })
       .on("GET", "/ai-runs/run-1", finished)

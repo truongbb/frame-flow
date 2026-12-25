@@ -1905,6 +1905,7 @@ export const en = {
       renderQueued: "Render final queued.",
       renderFailed: "Final render failed: {reason}",
       unsaved: "Save your changes first, so the final video includes them.",
+      voiceOld: "The voice does not match the current subtitles. Generate it again, then render.",
       previewStale: "You edited the video after this preview. Render final uses your latest saved edits.",
       renderHint: "Render final opens once there is a rendered preview for you to watch.",
       note: "Note for the AI",

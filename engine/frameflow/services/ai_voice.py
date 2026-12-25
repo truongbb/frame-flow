@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from frameflow.db.repositories.artifacts import get_artifact_for_project
@@ -87,20 +88,42 @@ def current_ai_voice(
 
 
 def carry_ai_voice_forward(
-    conn: sqlite3.Connection, source_id: str, *, old_revision: int, new_revision: int
+    conn: sqlite3.Connection,
+    source_id: str,
+    *,
+    old_revision: int,
+    new_revision: int,
+    merged: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
     """Keep the latest AI speech plan and its voice tracks current across an editor save
-    that changed no subtitle content (layout, masks or style only)."""
+    that changed nothing that is said (layout, masks, style, or repeats merged into one line).
+
+    `merged` maps each new line to the repeats it replaces. The voice stays only when it says
+    them once: repeats voiced one by one would still be heard more than once."""
     plan = conn.execute(
-        "SELECT revision FROM ai_speech_plans WHERE source_id=? AND editor_revision=? "
+        "SELECT revision, utterances FROM ai_speech_plans WHERE source_id=? AND editor_revision=? "
         "ORDER BY revision DESC LIMIT 1",
         (source_id, old_revision),
     ).fetchone()
     if plan is None:
         return
+    utterances = json.loads(plan[1])
+    for line_id, repeats in (merged or {}).items():
+        old = set(repeats)
+        saying = [u for u in utterances if old.intersection(u["segment_ids"])]
+        if len(saying) != 1 or not old.issubset(saying[0]["segment_ids"]):
+            return
+        ids = saying[0]["segment_ids"]
+        first = min(ids.index(i) for i in old)
+        saying[0]["segment_ids"] = [
+            *ids[:first],
+            line_id,
+            *(i for i in ids[first:] if i not in old),
+        ]
     conn.execute(
-        "UPDATE ai_speech_plans SET editor_revision=? WHERE source_id=? AND revision=?",
-        (new_revision, source_id, plan[0]),
+        "UPDATE ai_speech_plans SET editor_revision=?, utterances=? "
+        "WHERE source_id=? AND revision=?",
+        (new_revision, json.dumps(utterances) if merged else plan[1], source_id, plan[0]),
     )
     conn.execute(
         "UPDATE ai_voice_tracks SET editor_revision=? "

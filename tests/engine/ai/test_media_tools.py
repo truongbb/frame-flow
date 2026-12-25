@@ -92,6 +92,102 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     assert any(i["type"] == "audio_review_required" for i in gate["issues"])
 
 
+@pytest.mark.parametrize(
+    ("texts", "spoken_together", "kept"),
+    [
+        (["Xin chào", "Xin chào "], True, True),  # one subtitle read twice, voiced once
+        (["Xin chào", "Xin chào "], False, False),  # voiced twice: still heard twice
+        (["Xin chào", "các bạn"], True, False),  # two subtitles: what is said changes
+    ],
+)
+def test_merging_repeats_keeps_the_ai_voice(
+    run_context,
+    localized_source,
+    configured_providers,
+    localization_runtime,
+    fake_tts,
+    finish_like_worker,
+    texts,
+    spoken_together,
+    kept,
+):
+    from frameflow.api.schemas.editor import EditorSaveRequest
+    from frameflow.db.repositories.projects import get_project
+    from frameflow.services.editor.save import save_editor_draft
+    from frameflow.services.editor.state import load_editor_state
+
+    ctx, create = run_context
+    source, cues = localized_source(
+        [(0, 700, "日常"), (700, 1400, "目常"), (2000, 2400, "二")], duration_ms=3000
+    )
+    create(source)
+    run = runs.claim(ctx.db)
+    applied = content.apply_segment_changes(
+        ctx,
+        run,
+        [
+            {"op": "patch", "id": s.id, "translated_text": t}
+            for s, t in zip(cues, [*texts, "Hai"], strict=True)
+        ],
+        "Translate",
+        [],
+        "translate",
+    )
+    run["expected_editor_revision"] = applied["applied_revision"]
+    said = [[cues[0], cues[1]], [cues[2]]] if spoken_together else [[c] for c in cues]
+    content.save_speech_plan(
+        ctx,
+        run,
+        [
+            {
+                "id": f"u-{i}",
+                "segment_ids": [c.id for c in group],
+                "spoken_text": f"câu {i}",
+                "start_ms": group[0].start_ms,
+                "end_ms": group[-1].end_ms,
+                "voice_enabled": True,
+            }
+            for i, group in enumerate(said)
+        ],
+        "plan-1",
+    )
+    run["command_id"] = "synth-1"
+    outcome = _complete_media(ctx, run, media_bridge.synthesize(ctx, run), finish_like_worker)
+    conn = ctx.db.connection()
+    project = get_project(conn, run["project_id"])
+    state = load_editor_state(conn, project=project, source_id=source.id)
+    assert state.dependencies.voice_track.state == "current"
+
+    # The Editor's "merge repeats": the fuller reading, one translation, approved in the same save.
+    merge = {
+        "op": "merge",
+        "ids": [cues[0].id, cues[1].id],
+        "draft_id": "draft:1",
+        "source_text": "日常",
+        "translated_text": "Xin chào",
+    }
+    approve = {"op": "patch", "id": "draft:1", "review_status": "approved"}
+    after = save_editor_draft(
+        ctx.db,
+        project=project,
+        source_id=source.id,
+        request=EditorSaveRequest(
+            expected_editor_revision=state.editor_revision,
+            expected_active_extraction_id=state.active_extraction_id,
+            commands=[merge, approve],
+            render_spec=state.render_spec,
+        ),
+    ).state
+    assert len(after.segments) == 2
+    if kept:
+        assert after.dependencies.voice_track.artifact_id == outcome.output_artifact_id
+        assert after.dependencies.voice_missing == []
+        assert all(s.voice.artifact_id for s in after.segments)
+    else:
+        assert after.dependencies.voice_track.state != "current"
+        assert {s.id for s in after.segments} == set(after.dependencies.voice_missing)
+
+
 def test_editor_shows_current_ai_voice_track_until_content_changes(
     run_context,
     localized_source,

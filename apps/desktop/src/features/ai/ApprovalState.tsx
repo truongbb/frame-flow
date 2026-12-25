@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
 import { engineText } from "@/i18n/engine";
@@ -22,7 +22,7 @@ const entryText = (entry: Record<string, unknown>) =>
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
 /** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes. */
-export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, revision = null, blockReason = null, onRunStarted }: {
+export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, revision = null, blockReason = null, voiceAction = null, onRunStarted }: {
   api: ApiLike; projectId: string; sourceId: string;
   /** What to tell the AI. The owner keeps it, so it survives leaving this screen. */
   note: string; onNoteChange(note: string): void;
@@ -30,6 +30,9 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
   revision?: number | null;
   /** Why nothing may start from this screen yet (unsaved edits). */
   blockReason?: MessageKey | null;
+  /** The button that makes the voice again, given when the studio last saw a voice that does not match the subtitles.
+   *  The render waits for it, unless the preview read here already has a current voice (the AI just finished). */
+  voiceAction?: ReactNode;
   /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */
   onRunStarted?(): void;
 }) {
@@ -45,10 +48,11 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
     [api, projectId, lastId],
   );
   const preview = useResource(
-    () => api.get<{ dependencies: { preview_render: { artifact_id?: string | null; state?: string } } }>(`/sources/${encodeURIComponent(sourceId)}/preview`, { projectId }),
+    () => api.get<{ dependencies: { preview_render: { artifact_id?: string | null; state?: string }; voice_track?: { state?: string } } }>(`/sources/${encodeURIComponent(sourceId)}/preview`, { projectId }),
     [api, projectId, sourceId, revision],
   );
   const previewUrl = useMediaUrl(projectId, preview.data?.dependencies.preview_render.artifact_id ?? null);
+  const voiceNeeded = !!voiceAction && preview.data?.dependencies.voice_track?.state !== "current";
   const previewStale = preview.data?.dependencies.preview_render.state === "stale";
   const [busy, setBusy] = useState(false);
   const [renderJobId, setRenderJobId] = useState<string | null>(null);
@@ -158,11 +162,15 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
     {message && !renderFailed && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
     <div className="flex flex-col items-start gap-1.5">
       {!blocked && source.data.workflow_status === "none" && <p role="status" className="m-0 text-sm text-ok">{t("studio.approval.finalDone")}</p>}
-      <Button type="button" disabled={busy || blocked || !!blockReason || !previewUrl} onClick={finalRender}>
+      <Button type="button" disabled={busy || blocked || !!blockReason || voiceNeeded || !previewUrl} onClick={finalRender}>
         <Icons.render aria-hidden="true" />{t("studio.approval.renderFinal")}
       </Button>
       {blockReason && <p role="status" className="m-0 text-sm text-warn">{t(blockReason)}</p>}
-      {!blocked && !blockReason && previewUrl && previewStale && <p className="m-0 text-sm text-muted">{t("studio.approval.previewStale")}</p>}
+      {!blockReason && voiceNeeded && <>
+        <p role="status" className="m-0 text-sm text-warn">{t("studio.approval.voiceOld")}</p>
+        {voiceAction}
+      </>}
+      {!blocked && !blockReason && !voiceNeeded && previewUrl && previewStale && <p className="m-0 text-sm text-muted">{t("studio.approval.previewStale")}</p>}
       {!blocked && !previewUrl && <p className="m-0 text-sm text-muted">{t("studio.approval.renderHint")}</p>}
     </div>
     <form className="flex flex-col items-start gap-2" onSubmit={continueRun}>
