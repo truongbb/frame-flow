@@ -40,6 +40,16 @@ describe("sidebar submenu disclosure", () => {
     expect(nav.queryByRole("link", { name: "About" })).toBeNull();
   });
 
+  it("lists Voices right under Presets and opens the voice library", async () => {
+    const app = renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []).on("GET", "/voices", []) });
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const names = nav.getAllByRole("link").map((l) => l.textContent);
+    expect(names.indexOf("Voices")).toBe(names.indexOf("Presets") + 1);
+    await app.user.click(nav.getByRole("link", { name: "Voices" }));
+    expect(app.location()).toBe("/voices");
+    expect(await screen.findByRole("heading", { level: 1, name: "Voices" })).toBeInTheDocument();
+  });
+
   it("shows the engine state once, at the foot of the sidebar", () => {
     renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []) });
     const states = screen.getAllByRole("status", { name: /^Live updates:/ });
