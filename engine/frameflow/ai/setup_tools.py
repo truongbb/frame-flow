@@ -33,7 +33,7 @@ from frameflow.media.voice_reference import (
     MIN_REFERENCE_MS,
     reference_duration_ms,
 )
-from frameflow.services.voices import voice_file
+from frameflow.services.voices import safe_voice_file
 from pydantic import ValidationError
 
 if TYPE_CHECKING:
@@ -50,7 +50,9 @@ _PENDING = ("created", "queued", "running")
 def _voice_library_empty() -> dict[str, Any]:
     return {
         "status": "waiting_review",
-        "issues": [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the voice library"}],
+        "issues": [
+            {"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the voice library"}
+        ],
     }
 
 
@@ -286,8 +288,11 @@ def _library(ctx: AppContext) -> list[tuple[Voice, dict[str, Any]]]:
     usable = []
     root = Path(ctx.settings.app_data_dir)
     for voice in list_voices(conn):
+        path = safe_voice_file(root, voice)
+        if path is None:  # selecting it would be refused
+            continue
         try:
-            duration = reference_duration_ms(voice_file(root, voice))
+            duration = reference_duration_ms(path)
         except (FrameFlowError, OSError, EOFError, wave.Error):
             continue
         # Same tolerance as upload: a 15.000 s clip may store a few milliseconds longer.

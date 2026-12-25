@@ -30,7 +30,7 @@ from frameflow.db.repositories.sources import (
 )
 from frameflow.db.repositories.workflow import effective_voice_engine
 from frameflow.domain.types import new_id
-from frameflow.errors import NotFound, PathOutsideProject
+from frameflow.errors import NotFound, PathOutsideProject, ValidationFailed
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.media.voice_reference import store_reference_upload
 from frameflow.security.paths import resolve_project_path
@@ -188,8 +188,14 @@ def put_applied_preset(
     with ctx.db.transaction() as tx:
         if get_source_video_for_project(tx.conn, source_id, project.id) is None:
             raise NotFound("Source not found")
-        if get_preset(tx.conn, body.preset_id) is None:
+        preset = get_preset(tx.conn, body.preset_id)
+        if preset is None:
             raise NotFound("Preset not found")
+        if body.preset_revision > preset.revision:
+            raise ValidationFailed(
+                "The preset has no such revision",
+                field_errors={"preset_revision": [f"At most {preset.revision}"]},
+            )
         source = update_source_video(
             tx, source_id, preset_id=body.preset_id, preset_revision=body.preset_revision
         )

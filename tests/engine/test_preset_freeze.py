@@ -286,6 +286,33 @@ def test_commit_conflict_when_voice_deleted(
             create_batch(tx, project=project, input_count=1, prepared=prepared)
 
 
+def test_commit_conflict_when_an_override_voice_is_deleted(
+    app_db, project, make_preset, make_library_voice, app_data_dir
+):
+    """The preset does not use the voice, so its revision stays: only the voice check can notice."""
+    from frameflow.api.schemas.batches import VoiceOverride
+    from frameflow.db.repositories.presets import get_preset
+    from frameflow.db.repositories.voices import delete_voice
+
+    voice = make_library_voice()
+    p = make_preset()
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db,
+            preset_id=p.id,
+            project=project,
+            app_data_dir=app_data_dir,
+            voice_override=VoiceOverride(voice_id=voice.id),
+        ) as prepared,
+    ):
+        with app_db.transaction() as tx:
+            delete_voice(tx, voice.id)
+        assert get_preset(app_db.connection(), p.id).revision == p.revision
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+
+
 def test_voice_deleted_during_copy_is_a_conflict_not_a_server_error(
     app_db, project, make_preset, make_library_voice, app_data_dir, monkeypatch
 ):

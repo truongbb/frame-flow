@@ -10,11 +10,6 @@ from frameflow.media.voice_reference import reference_duration_ms
 from frameflow.security.paths import normalize_rel_path
 from frameflow.services.presets import copy_library_file
 
-
-def voice_file(app_data_dir: Path, voice: Voice) -> Path:
-    return Path(app_data_dir) / normalize_rel_path(voice.rel_path)
-
-
 VOICE_ROOTS = ("presets", "voices")
 
 

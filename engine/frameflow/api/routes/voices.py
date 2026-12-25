@@ -22,7 +22,11 @@ from frameflow.domain.types import new_id
 from frameflow.domain.voice import Voice
 from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.tools import resolve_ffmpeg_tools
-from frameflow.media.voice_reference import reference_is_usable, store_reference_upload
+from frameflow.media.voice_reference import (
+    clean_transcript,
+    reference_is_usable,
+    store_reference_upload,
+)
 from frameflow.services.voices import safe_voice_file, voice_duration_ms
 
 router = APIRouter(tags=["voices"])
@@ -56,7 +60,8 @@ def _used_by(ctx: ContextDep) -> dict[str, list[str]]:
 
 def _clean_name(value: str) -> str:
     name = value.strip()
-    if not name or len(name) > NAME_MAX:
+    # SQLite's length() stops at a NUL, so the table would refuse the name.
+    if not name or len(name) > NAME_MAX or "\0" in name:
         raise ValidationFailed(
             "The voice name is invalid",
             field_errors={"name": [f"1 to {NAME_MAX} characters"]},
@@ -107,10 +112,11 @@ def upload_voice(
 
 @router.put("/voices/{voice_id}", response_model=VoiceView, responses=ERROR_RESPONSES)
 def put_voice(voice_id: str, body: VoiceUpdate, ctx: ContextDep) -> VoiceView:
+    name, transcript = _clean_name(body.name), clean_transcript(body.transcript)
     with ctx.db.transaction() as tx:
         if get_voice(tx.conn, voice_id) is None:
             raise NotFound("Voice not found")
-        voice = update_voice(tx, voice_id, name=body.name, transcript=body.transcript)
+        voice = update_voice(tx, voice_id, name=name, transcript=transcript)
     return _view(ctx, voice, _used_by(ctx).get(voice.id, []))
 
 

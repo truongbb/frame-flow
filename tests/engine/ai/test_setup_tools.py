@@ -166,6 +166,21 @@ def test_list_voice_references_filters_by_duration(
     }
 
 
+def test_list_voice_references_skips_a_file_outside_the_voice_library(
+    run_context, source_with_active_set, voice_library, app_db, app_data_dir
+):
+    """Selecting it would be refused, so it is not offered."""
+    ctx, create = run_context
+    ok = voice_library(5, name="Warm")
+    outside = voice_library(5, name="Outside")
+    _wav(Path(app_data_dir) / "logs" / "s.wav", 5)
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE voices SET rel_path='logs/s.wav' WHERE id=?", (outside,))
+    run = _auto_run(ctx, create, source_with_active_set[0])
+    result = tools.dispatch_tool(ctx, run, "list_voice_references", {})
+    assert [v["asset_id"] for v in result["references"]] == [ok]
+
+
 def test_empty_library_pauses_with_single_issue(run_context, source_with_active_set, voice_library):
     ctx, create = run_context
     run = _auto_run(ctx, create, source_with_active_set[0])

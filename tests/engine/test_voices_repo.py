@@ -16,7 +16,7 @@ from frameflow.domain.hashing import sha256_bytes
 from frameflow.domain.types import new_id
 from frameflow.domain.voice import Voice
 from frameflow.errors import NotFound, PresetAssetCorrupt
-from frameflow.services.voices import copy_library_voice, voice_file
+from frameflow.services.voices import copy_library_voice, safe_voice_file
 
 WAV = b"RIFF-voice-bytes"
 
@@ -133,16 +133,16 @@ def test_delete_preset_keeps_library_voice(app_db, make_preset):
         assert get_voice(conn, voice.id) == voice
 
 
-def test_voice_file_resolves_under_app_data(app_data_dir, app_db):
+def test_safe_voice_file_resolves_under_app_data(app_data_dir, app_db):
     with app_db.transaction() as tx:
         voice = _voice(tx)
-    assert voice_file(app_data_dir, voice) == app_data_dir / f"voices/{voice.id}.wav"
+    assert safe_voice_file(app_data_dir, voice) == (app_data_dir / f"voices/{voice.id}.wav").resolve()
 
 
 def _stage(app_db, app_data_dir, content=WAV):
     with app_db.transaction() as tx:
         voice = _voice(tx)
-    path = voice_file(app_data_dir, voice)
+    path = app_data_dir / voice.rel_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
     return voice

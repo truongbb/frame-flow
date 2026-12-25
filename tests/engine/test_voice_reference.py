@@ -135,7 +135,8 @@ def test_upload_validation(api_client, app_data_dir, data, transcript, field):
     r = _upload(api_client, data, transcript=transcript)
     assert r.status_code == 422, r.text
     assert any(key.split(".")[-1] == field for key in r.json()["field_errors"])
-    assert not any((app_data_dir / "voices").glob("*.wav"))
+    voices = app_data_dir / "voices"
+    assert not voices.exists() or list(voices.iterdir()) == []
 
 
 def test_upload_accepts_fast_vietnamese_reference_without_guessing_word_rate(api_client):

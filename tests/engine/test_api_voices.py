@@ -13,6 +13,7 @@ from frameflow.domain.hashing import sha256_bytes
 from frameflow.domain.preset import default_preset_value
 from frameflow.domain.types import new_id
 from frameflow.domain.voice import Voice
+from frameflow.errors import ValidationFailed
 
 TRANSCRIPT = "Xin chào, đây là giọng mẫu."
 
@@ -29,6 +30,11 @@ def wav_bytes(seconds: float, *, rate: int = 24000, channels: int = 1) -> bytes:
             frames += v.to_bytes(2, "little", signed=True) * channels
         w.writeframes(bytes(frames))
     return buf.getvalue()
+
+
+def _assert_no_files(directory):
+    """Nothing at all is left, temporary upload files included."""
+    assert not directory.exists() or list(directory.iterdir()) == []
 
 
 def _upload(api_client, data, *, name="Giọng A", transcript=TRANSCRIPT):
@@ -131,6 +137,8 @@ def test_upload_list_put_delete_voice(api_client, app_data_dir):
         (wav_bytes(4.0), "x" * 501, "A", "transcript"),
         (wav_bytes(4.0), TRANSCRIPT, "   ", "name"),
         (wav_bytes(4.0), TRANSCRIPT, "n" * 121, "name"),
+        (wav_bytes(4.0), TRANSCRIPT, "\0a", "name"),
+        (wav_bytes(4.0), "\0a", "A", "transcript"),
     ],
 )
 def test_upload_rejects_out_of_range_clip_and_bad_fields(
@@ -139,8 +147,30 @@ def test_upload_rejects_out_of_range_clip_and_bad_fields(
     r = _upload(api_client, data, name=name, transcript=transcript)
     assert r.status_code == 422, r.text
     assert any(key.split(".")[-1] == field for key in r.json()["field_errors"])
-    assert not list((app_data_dir / "voices").glob("*.wav"))
+    _assert_no_files(app_data_dir / "voices")
     assert api_client.get("/voices").json() == []
+
+
+@pytest.mark.requires_ffmpeg
+def test_upload_leaves_no_file_when_the_row_cannot_be_saved(api_client, app_data_dir, monkeypatch):
+    from frameflow.api.routes import voices as routes
+
+    def refuse(*_args, **_kwargs):
+        raise ValidationFailed("the row was refused")
+
+    monkeypatch.setattr(routes, "insert_voice", refuse)
+    assert _upload(api_client, wav_bytes(4.0)).status_code == 422
+    assert (app_data_dir / "voices").is_dir()  # the clip had been stored
+    _assert_no_files(app_data_dir / "voices")
+
+
+@pytest.mark.parametrize("body", [{"name": "\0a"}, {"transcript": "\0a"}])
+def test_edit_rejects_a_nul_character(api_client, app_db, app_data_dir, body):
+    voice = insert_voice_row(app_db, app_data_dir)
+    r = api_client.put(f"/voices/{voice.id}", json={"name": "x", "transcript": "y", **body})
+    assert r.status_code == 422, r.text
+    assert list(r.json()["field_errors"]) == list(body)
+    assert get_voice(app_db.connection(), voice.id) == voice
 
 
 def test_list_reports_needs_replacement_and_used_by(api_client, app_db, app_data_dir):

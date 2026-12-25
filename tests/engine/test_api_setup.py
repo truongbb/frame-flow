@@ -575,6 +575,20 @@ def test_applied_preset_unknown_preset_404(client, project_headers, make_source_
     assert get_source_video(app_db.connection(), src.id).preset_id is None
 
 
+def test_applied_preset_rejects_a_revision_the_preset_never_had(
+    client, project_headers, make_source_video, make_preset, app_db
+):
+    src = make_source_video()
+    preset = make_preset()
+    r = client.put(
+        f"/sources/{src.id}/applied-preset",
+        json={"preset_id": preset.id, "preset_revision": preset.revision + 1},
+        headers=project_headers,
+    )
+    assert r.status_code == 422 and "preset_revision" in r.json()["field_errors"]
+    assert get_source_video(app_db.connection(), src.id).preset_id is None
+
+
 def test_applied_preset_unknown_source_404(client, project_headers, make_preset):
     preset = make_preset()
     r = client.put(
