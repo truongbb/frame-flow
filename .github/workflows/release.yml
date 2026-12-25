@@ -3,7 +3,8 @@ name: FrameFlow release
 on:
   push:
     tags: ['v*.*.*']
-  # Pull requests and manual runs build both platforms without publishing a release.
+  # Pull requests build both platforms without publishing a release. Manual runs put the files in a
+  # draft release: only people who can write to the repository see it, and no tag is created.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,7 +13,33 @@ permissions:
   contents: write
 
 jobs:
+  # One job creates the draft, so the two platform jobs do not race to create it.
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.create.outputs.tag }}
+    steps:
+      - name: Create draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Not v*.*.*: publishing the draft later must not start this workflow again.
+          tag="build-$GITHUB_RUN_NUMBER-${GITHUB_SHA::7}"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$tag" --draft \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "FrameFlow $tag" \
+              --notes "Manual build of $GITHUB_REF_NAME at $GITHUB_SHA."
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: draft
+    # The draft job is skipped for tags and pull requests; the build must still run.
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +137,23 @@ jobs:
           mkdir -p release-assets
           cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/
 
+      - name: Upload to draft release
+        # Release files do not count towards the Actions artifact storage quota.
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.draft.outputs.tag }}
+        run: |
+          # A re-run must not replace the files of a draft that was published in the meantime.
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "true" ]; then
+            echo "::error::Release $TAG is no longer a draft; start a new run instead."
+            exit 1
+          fi
+          gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+
       - name: Upload release asset
+        if: github.event_name != 'workflow_dispatch'
         # A pull request is judged by its build: full artifact storage must not fail it. A release needs every file.
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v6
@@ -122,7 +165,8 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # !cancelled(): the skipped draft job would otherwise skip this one too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download release assets
