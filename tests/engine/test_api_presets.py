@@ -122,16 +122,61 @@ def _insert_reference(app_db, app_data_dir, preset, seconds, *, write=True):
         )
 
 
-def test_preset_asset_flags_long_reference(api_client, app_db, app_data_dir, make_preset):
+def test_preset_assets_list_excludes_voice_reference(api_client, app_db, app_data_dir, make_preset):
     p = make_preset()
-    long_ = _insert_reference(app_db, app_data_dir, p, 16.0)
-    ok = _insert_reference(app_db, app_data_dir, p, 5.0)
-    short = _insert_reference(app_db, app_data_dir, p, 2.0)
-    missing = _insert_reference(app_db, app_data_dir, p, 5.0, write=False)
-    r = api_client.get(f"/presets/{p.id}/assets")
+    _insert_reference(app_db, app_data_dir, p, 5.0)
+    assert api_client.get(f"/presets/{p.id}/assets").json() == []
+
+
+def test_preset_asset_upload_rejects_voice_reference(api_client, app_data_dir, make_preset):
+    p = make_preset()
+    r = api_client.post(
+        f"/presets/{p.id}/assets",
+        data={"kind": "voice_reference", "transcript": "Xin chào"},
+        files={"file": ("ref.wav", b"RIFF0000WAVE")},
+    )
+    assert r.status_code == 422, r.text
+    assert "kind" in r.json()["field_errors"] and "/voices" in r.json()["message"]
+    assert api_client.get(f"/presets/{p.id}/assets").json() == []
+    assert not list((app_data_dir / "presets").rglob("*.wav"))
+
+
+def test_preset_create_with_unknown_voice_id_422(api_client):
+    value = preset_value_json()
+    value["voice"]["reference_asset_id"] = new_id()
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 422
+    assert "body.voice.reference_asset_id" in r.json()["field_errors"]
+
+
+def test_preset_accepts_a_library_voice_id(api_client, app_db, app_data_dir):
+    from test_api_voices import insert_voice_row
+
+    voice = insert_voice_row(app_db, app_data_dir)
+    value = preset_value_json()
+    value["voice"]["reference_asset_id"] = voice.id
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 201, r.text
+    assert r.json()["voice"]["reference_asset_id"] == voice.id
+
+
+def test_preset_update_keeping_dangling_voice_id_ok(api_client, app_db, app_data_dir):
+    from test_api_voices import insert_voice_row
+
+    voice = insert_voice_row(app_db, app_data_dir)
+    value = preset_value_json()
+    value["voice"]["reference_asset_id"] = voice.id
+    created = api_client.post("/presets", json=value).json()
+    with app_db.transaction() as tx:
+        tx.conn.execute("DELETE FROM voices WHERE id=?", (voice.id,))  # leaves the id dangling
+    value["name"] = "Đổi tên"
+    r = api_client.put(f"/presets/{created['id']}", json={"expected_revision": 1, "value": value})
     assert r.status_code == 200, r.text
-    flags = {a["id"]: a["needs_replacement"] for a in r.json()}
-    assert flags == {long_.id: True, ok.id: False, short.id: True, missing.id: True}
+    assert r.json()["voice"]["reference_asset_id"] == voice.id
+    value["voice"]["reference_asset_id"] = new_id()
+    r = api_client.put(f"/presets/{created['id']}", json={"expected_revision": 2, "value": value})
+    assert r.status_code == 422
+    assert "body.voice.reference_asset_id" in r.json()["field_errors"]
 
 
 def test_preset_asset_view_is_false_for_other_kinds_and_fresh_uploads(api_client, make_preset):

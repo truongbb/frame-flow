@@ -22,16 +22,12 @@ from frameflow.db.repositories.presets import (
     list_presets,
     update_preset,
 )
+from frameflow.db.repositories.voices import get_voice
 from frameflow.domain.enums import PresetAssetKind
 from frameflow.domain.preset import Preset, PresetAsset, PresetValue
 from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.assets import store_validated_upload
-from frameflow.media.tools import resolve_ffmpeg_tools
-from frameflow.media.voice_reference import (
-    reference_is_usable,
-    store_reference_upload,
-)
 from frameflow.services.presets import preset_asset_file
 
 router = APIRouter(tags=["presets"])
@@ -47,7 +43,9 @@ MEDIA_TYPES = {
 }
 
 
-def _validate_asset_refs(tx: Transaction, value: PresetValue) -> None:
+def _validate_asset_refs(
+    tx: Transaction, value: PresetValue, previous: Preset | None = None
+) -> None:
     errors: dict[str, list[str]] = {}
     spec = value.render_spec_defaults
     font = spec.subtitle_style.font_artifact_id
@@ -66,10 +64,16 @@ def _validate_asset_refs(tx: Transaction, value: PresetValue) -> None:
                 "Unknown watermark image"
             ]
     voice = value.voice
-    if voice.reference_asset_id is not None:
-        asset = get_preset_asset(tx.conn, voice.reference_asset_id)
-        if asset is None or asset.kind != "voice_reference":
-            errors["body.voice.reference_asset_id"] = ["Unknown reference voice"]
+    # A dangling id left by an earlier delete must not block edits of other fields.
+    unchanged = (
+        previous is not None and previous.voice.reference_asset_id == voice.reference_asset_id
+    )
+    if (
+        voice.reference_asset_id is not None
+        and not unchanged
+        and get_voice(tx.conn, voice.reference_asset_id) is None
+    ):
+        errors["body.voice.reference_asset_id"] = ["Unknown reference voice"]
     for name in ("reference_artifact_id", "reference_sha256", "reference_text"):
         if getattr(voice, name) is not None:
             # Project copies are made at batch intake; a preset names only its library asset.
@@ -83,8 +87,6 @@ def _referenced(preset: Preset) -> set[str]:
     refs = {w.image_artifact_id for w in spec.watermarks if w.image_artifact_id}
     if spec.subtitle_style.font_artifact_id:
         refs.add(spec.subtitle_style.font_artifact_id)
-    if preset.voice.reference_asset_id:
-        refs.add(preset.voice.reference_asset_id)
     return refs
 
 
@@ -120,9 +122,10 @@ def preset(preset_id: str, ctx: ContextDep) -> Preset:
 @router.put("/presets/{preset_id}", response_model=Preset, responses=ERROR_RESPONSES)
 def put_preset(preset_id: str, body: PresetUpdate, ctx: ContextDep) -> Preset:
     with ctx.db.transaction() as tx:
-        if get_preset(tx.conn, preset_id) is None:
+        previous = get_preset(tx.conn, preset_id)
+        if previous is None:
             raise NotFound("Preset not found")
-        _validate_asset_refs(tx, body.value)
+        _validate_asset_refs(tx, body.value, previous)
         return update_preset(
             tx, preset_id, expected_revision=body.expected_revision, value=body.value
         )
@@ -159,15 +162,18 @@ def upload_preset_asset(
 ) -> PresetAssetView:
     if get_preset(ctx.db.connection(), preset_id) is None:
         raise NotFound("Preset not found")
-    asset_id = new_id()
-    directory = ctx.settings.app_data_dir / "presets" / preset_id / "assets"
     if kind == "voice_reference":
-        return _upload_reference(ctx, preset_id, asset_id, file, transcript, directory)
+        raise ValidationFailed(
+            "Reference voices live in the voice library; upload them with POST /voices",
+            field_errors={"kind": ["Use the voice library (POST /voices) for reference voices"]},
+        )
     if transcript is not None:
         raise ValidationFailed(
             "Only reference voices take a transcript",
-            field_errors={"transcript": ["Only for kind voice_reference"]},
+            field_errors={"transcript": ["Reference voices are uploaded to POST /voices"]},
         )
+    asset_id = new_id()
+    directory = ctx.settings.app_data_dir / "presets" / preset_id / "assets"
     dest, validated = store_validated_upload(file.file, kind, directory, asset_id)
     try:
         with ctx.db.transaction() as tx:
@@ -194,49 +200,7 @@ def upload_preset_asset(
 
 
 def _view(ctx: ContextDep, asset: PresetAsset) -> PresetAssetView:
-    needs_replacement = False
-    if asset.kind == PresetAssetKind.voice_reference:
-        needs_replacement = not reference_is_usable(
-            preset_asset_file(ctx.settings.app_data_dir, asset)
-        )
-    return PresetAssetView(**asset.model_dump(), needs_replacement=needs_replacement)
-
-
-def _upload_reference(
-    ctx: ContextDep,
-    preset_id: str,
-    asset_id: str,
-    file: UploadFile,
-    transcript: str | None,
-    directory: Path,
-) -> PresetAssetView:
-    """Reference voice: FFmpeg probe (3-15 s), stored as 24 kHz mono PCM16 WAV + transcript."""
-    stored = store_reference_upload(
-        file.file, transcript, directory, asset_id, resolve_ffmpeg_tools(ctx.settings)
-    )
-    try:
-        with ctx.db.transaction() as tx:
-            if get_preset(tx.conn, preset_id) is None:
-                raise NotFound("Preset not found")
-            return _view(
-                ctx,
-                insert_preset_asset(
-                    tx,
-                    PresetAsset(
-                        id=asset_id,
-                        owner_preset_id=preset_id,
-                        kind=PresetAssetKind.voice_reference,
-                        rel_path=f"presets/{preset_id}/assets/{asset_id}.wav",
-                        sha256=stored.sha256,
-                        size_bytes=stored.size_bytes,
-                        created_at=tx.now_iso,
-                        transcript=stored.transcript,
-                    ),
-                ),
-            )
-    except BaseException:
-        stored.path.unlink(missing_ok=True)
-        raise
+    return PresetAssetView(**asset.model_dump(), needs_replacement=False)
 
 
 @router.get(
@@ -248,7 +212,11 @@ def list_preset_assets_route(preset_id: str, ctx: ContextDep) -> list[PresetAsse
     conn = ctx.db.connection()
     if get_preset(conn, preset_id) is None:
         raise NotFound("Preset not found")
-    return [_view(ctx, asset) for asset in list_preset_assets(conn, preset_id)]
+    return [
+        _view(ctx, asset)
+        for asset in list_preset_assets(conn, preset_id)
+        if asset.kind != PresetAssetKind.voice_reference
+    ]
 
 
 @router.get(
