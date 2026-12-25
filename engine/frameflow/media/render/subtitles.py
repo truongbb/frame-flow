@@ -13,7 +13,12 @@ from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from typing import Protocol
 
-from frameflow.domain.render import RenderSpecValue, SubtitleStyle
+from frameflow.domain.render import (
+    MaskKeyframe,
+    RenderSpecValue,
+    SubtitleStyle,
+    followed_captions,
+)
 from frameflow.domain.types import NormalizedRect
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
 from frameflow.media.render.geometry import PixelRect, RenderGeometry, source_rect_to_output
@@ -114,6 +119,7 @@ def _gradient_events(
     column: int,
     baseline: tuple[int, int],
     play_res: tuple[int, int],
+    margins: str,
 ) -> list[str]:
     """The cue's background box once per strip, each clipped to its strip and in its colour.
 
@@ -157,7 +163,7 @@ def _gradient_events(
         clip = f"0,{a},{width},{b}" if vertical else f"{a},0,{b},{height}"
         # One layer per strip: libass moves overlapping events of one layer apart.
         events.append(
-            f"Dialogue: {i},{seg_times},Box,,0,0,0,,"
+            f"Dialogue: {i},{seg_times},Box,,{margins},0,,"
             f"{{\\clip({clip})\\3c&H{bl:02X}{g:02X}{r:02X}&\\3a&H{255 - alpha:02X}&}}{body}"
         )
     return events
@@ -177,8 +183,12 @@ def serialize_ass(
     subtitle_box: NormalizedRect | None = None,
     mirror: bool = False,
     subtitle_box_pixels: PixelRect | None = None,
+    line_boxes: Sequence[PixelRect | None] = (),
 ) -> str:
-    """ASS script with source-time events; ``font_family`` None -> ``style.font_family``."""
+    """ASS script with source-time events; ``font_family`` None -> ``style.font_family``.
+
+    ``line_boxes`` (one per segment) places single lines in a box of their own.
+    """
     width, height = play_res
     font = _ass_field(font_family or style.font_family or "") or DEFAULT_FONT_FAMILY
     primary = ass_color(style.primary_color)
@@ -238,7 +248,16 @@ def serialize_ass(
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    own = {id(seg): line for seg, line in zip(segments, line_boxes, strict=False) if line}
+    style_margins, common = (ml, mr), box
     for seg, text in _cues(segments):
+        box = own.get(id(seg), common)
+        ml, mr = style_margins
+        margins = "0,0"
+        if box and box is not common:
+            # An event margin of 0 means the style's, so keep at least 1.
+            ml, mr = max(1, box.x), max(1, width - box.x - box.w)
+            margins = f"{ml},{mr}"
         start, start_cs = _ass_time(seg.start_ms)
         end, _ = _ass_time(seg.end_ms, minimum_cs=start_cs + 1)
         body = _escape_ass_text(text)
@@ -258,9 +277,10 @@ def serialize_ass(
                 column=1 if box else (alignment - 1) % 3,
                 baseline=(anchor, 1 if box else row),
                 play_res=play_res,
+                margins=margins,
             )
         layer = GRADIENT_STRIPS if gradient else 0
-        lines.append(f"Dialogue: {layer},{start},{end},Default,,0,0,0,,{body}")
+        lines.append(f"Dialogue: {layer},{start},{end},Default,,{margins},0,,{body}")
     return "\n".join(lines) + "\n"
 
 
@@ -302,10 +322,30 @@ def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
     return "\n".join(blocks)
 
 
+def _line_rect(seg: SubtitleCue, captions: Sequence[MaskKeyframe]) -> NormalizedRect | None:
+    """Room for a line centred on the caption it replaces: the one it is shown with longest."""
+
+    def overlap(k: MaskKeyframe) -> int:
+        return min(k.end_ms, seg.end_ms) - max(k.start_ms, seg.start_ms)
+
+    best = max(captions, key=overlap, default=None)
+    if best is None or overlap(best) <= 0:
+        return None
+    rect = best.rect
+    centre = rect.x + rect.width / 2
+    # Vietnamese lines run longer than the Chinese they replace.
+    half = max(rect.width / 2, min(0.45, centre, 1 - centre))
+    left, right = max(0.0, centre - half), min(1.0, centre + half)
+    return NormalizedRect(x=left, y=rect.y, width=right - left, height=rect.height)
+
+
 def place_subtitles(
     segments: Sequence[SubtitleCue], spec: RenderSpecValue, geometry: RenderGeometry
 ) -> str:
-    """Canonical ASS placement shared by preview and render: every line in the subtitle box."""
+    """Canonical ASS placement shared by preview and render: every line in the subtitle box, or on
+    the caption it replaces when the setup follows the captions."""
+    captions = followed_captions(spec)
+    lines = [_line_rect(seg, captions) for seg in segments] if captions else []
     box = (
         source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror)
         if spec.subtitle_box
@@ -316,4 +356,8 @@ def place_subtitles(
         spec.subtitle_style,
         play_res=(geometry.output_width, geometry.output_height),
         subtitle_box_pixels=box,
+        line_boxes=[
+            source_rect_to_output(line, geometry, mirror=spec.transform.mirror) if line else None
+            for line in lines
+        ],
     )

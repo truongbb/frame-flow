@@ -65,9 +65,9 @@ class Mask(DomainModel):
     fill_rgba: Color | None = None
     enabled: bool = True
     keyframes: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
-    # On the subtitle cover only: original captions the box does not hide, each covered where it
-    # is (``subtitle_cover`` "all"). They come and go independently of the box and its keyframes.
-    outside: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
+    # On the subtitle cover only (``subtitle_cover`` "follow"): where each original caption is.
+    # Each is covered there, and its Vietnamese line is shown there, instead of in the box.
+    captions: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
     # "ai": added by an AI run's layout tool, so the next layout call replaces it.
     # None: the user's or a preset's mask, never removed by the AI.
     origin: Literal["ai"] | None = None
@@ -137,14 +137,21 @@ class RenderSpecValue(DomainModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
     subtitle_box: NormalizedRect | None = None
     subtitle_box_mask_id: UUIDStr | None = None
-    # Which original captions are hidden: only those in the subtitle box, i.e. where captions
-    # sit most of the time ("main"), or also each caption elsewhere, where it is ("all").
-    subtitle_cover: Literal["main", "all"] = "main"
+    # "main": the Vietnamese lines and the cover stay in the subtitle box, where captions sit most
+    # of the time; captions elsewhere are left visible. "follow": both move with each caption.
+    subtitle_cover: Literal["main", "follow"] = "main"
     masks: list[Mask] = Field(default_factory=list)
     watermarks: list[Watermark] = Field(default_factory=list)
     transform: Transform = Field(default_factory=Transform)
     audio: AudioMix = Field(default_factory=AudioMix)
     output: OutputSettings = Field(default_factory=OutputSettings)
+
+
+def followed_captions(spec: RenderSpecValue) -> list[MaskKeyframe]:
+    """The captions the cover and the Vietnamese lines follow; empty: both stay in the box."""
+    if spec.subtitle_cover != "follow":
+        return []
+    return next((m.captions for m in spec.masks if m.id == spec.subtitle_box_mask_id), [])
 
 
 def default_render_spec_value() -> RenderSpecValue:

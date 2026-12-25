@@ -1143,7 +1143,7 @@ def test_subtitle_region_blur_is_one_rect_on_while_captions_or_lines_show(make_s
     assert {s.rect for s in steps} == {PixelRect(50, 660, 900, 100)}
 
 
-def test_captions_elsewhere_are_blurred_where_they_are(make_snapshot_body):
+def test_the_cover_follows_each_caption(make_snapshot_body):
     region = NormalizedRect(x=0.05, y=0.66, width=0.9, height=0.1)
     cover = Mask.model_validate(
         {
@@ -1154,7 +1154,12 @@ def test_captions_elsewhere_are_blurred_where_they_are(make_snapshot_body):
             "keyframes": [
                 {"start_ms": 1000, "end_ms": 2000, "rect": region.model_dump()},
             ],
-            "outside": [
+            "captions": [
+                {
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "rect": {"x": 0.3, "y": 0.7, "width": 0.4, "height": 0.04},
+                },
                 {
                     "start_ms": 5000,
                     "end_ms": 6000,
@@ -1166,14 +1171,20 @@ def test_captions_elsewhere_are_blurred_where_they_are(make_snapshot_body):
     spec = default_render_spec_value().model_copy(
         update={"subtitle_box": region, "subtitle_box_mask_id": cover.id, "masks": [cover]}
     )
-    plan = build_render_plan(
-        make_snapshot_body(render_spec=spec),
-        probe=make_probe(1000, 1000),
-        inputs=make_inputs(),
-        preview=False,
-    )
-    box, other = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+
+    def covers(spec):
+        plan = build_render_plan(
+            make_snapshot_body(render_spec=spec),
+            probe=make_probe(1000, 1000),
+            inputs=make_inputs(),
+            preview=False,
+        )
+        return [s for s in plan.video_steps if isinstance(s, MaskStep)]
+
+    (box,) = covers(spec)  # "main": the box only
     assert box.rect == PixelRect(50, 660, 900, 100)
+    first, other = covers(spec.model_copy(update={"subtitle_cover": "follow"}))
+    assert first.rect.h < 80 and 660 < first.rect.y < 700
     assert (other.start_ms, other.end_ms) == (4500, 6500)
     assert other.rect.h < 80 and other.rect.y < 200
     assert other.rect.y + other.rect.h > 240

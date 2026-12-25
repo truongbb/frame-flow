@@ -2577,6 +2577,8 @@ export interface components {
         Mask: {
             /** Blur Radius */
             blur_radius?: number | null;
+            /** Captions */
+            captions?: components["schemas"]["MaskKeyframe"][];
             /**
              * Enabled
              * @default true
@@ -2591,8 +2593,6 @@ export interface components {
             mode: components["schemas"]["MaskMode"];
             /** Origin */
             origin?: "ai" | null;
-            /** Outside */
-            outside?: components["schemas"]["MaskKeyframe"][];
             rect: components["schemas"]["NormalizedRect"];
         };
         /** MaskKeyframe */
@@ -2882,6 +2882,8 @@ export interface components {
         };
         /** PreviewAssRequest */
         PreviewAssRequest: {
+            /** Captions */
+            captions?: components["schemas"]["MaskKeyframe"][];
             /** Segments */
             segments: components["schemas"]["PreviewAssSegment"][];
             subtitle_box?: components["schemas"]["NormalizedRect"] | null;
@@ -3170,7 +3172,7 @@ export interface components {
              * @default main
              * @enum {string}
              */
-            subtitle_cover: "main" | "all";
+            subtitle_cover: "main" | "follow";
             subtitle_style?: components["schemas"]["SubtitleStyle"];
             transform?: components["schemas"]["Transform"];
             /** Watermarks */

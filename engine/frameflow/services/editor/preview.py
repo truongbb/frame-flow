@@ -22,10 +22,13 @@ from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.project import Project
 from frameflow.domain.render import (
+    MaskKeyframe,
     RenderSpecValue,
     SubtitleStyle,
     Transform,
     default_render_spec_value,
+    followed_captions,
+    normalize_subtitle_box_masks,
 )
 from frameflow.domain.segment import Segment, segment_content_hash
 from frameflow.domain.types import NormalizedRect
@@ -65,6 +68,7 @@ def build_preview_ass(
     geometry: RenderGeometry,
     *,
     subtitle_box: NormalizedRect | None = None,
+    captions: Sequence[MaskKeyframe] = (),
     mirror: bool = False,
 ) -> str:
     seen = set()
@@ -94,6 +98,10 @@ def build_preview_ass(
     spec = RenderSpecValue(
         subtitle_style=style, subtitle_box=subtitle_box, transform=Transform(mirror=mirror)
     )
+    if captions and subtitle_box:
+        spec = normalize_subtitle_box_masks(spec.model_copy(update={"subtitle_cover": "follow"}))
+        cover = spec.masks[0].model_copy(update={"captions": list(captions)})
+        spec = spec.model_copy(update={"masks": [cover]})
     return place_subtitles(rows, spec, geometry)
 
 
@@ -139,6 +147,7 @@ def build_preview_manifest(
             spec.subtitle_style,
             g,
             subtitle_box=spec.subtitle_box,
+            captions=followed_captions(spec),
             mirror=spec.transform.mirror,
         )
 

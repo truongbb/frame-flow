@@ -84,8 +84,9 @@ speech plan and synthesize the affected utterances again; never truncate meaning
 Then render_preview, inspect_preview (frames and mixed audio) and record_review preview.
 The preview contains at most the first 60 seconds of output. Inspect only that interval;
 describe it as a sample check, never a full-video render or full-video visual review.
-Original captions are hidden only inside the subtitle box unless render_spec.subtitle_cover is
-"all". Captions left visible elsewhere are the user's choice, never a defect to report or fix.
+With render_spec.subtitle_cover "main", original captions are hidden only inside the subtitle
+box; with "follow", each is hidden where it is and its Vietnamese line is shown there. Captions
+left visible elsewhere are the user's choice, never a defect to report or fix.
 Fix render setup with update_render_spec when the preview shows a defect.
 Your work ends at an approved preview: do NOT render a final video. When every review
 passes, call finish_run; the user exports the final video themselves.
@@ -123,7 +124,7 @@ AI_AUTO_PROMPT = (
    choose a reference whose speaker, tone and length fit this video, then select_voice_reference.
    References are 3-15 seconds; never trim them. Voice synthesis is refused until a reference exists.
 2. Layout: extraction puts the subtitle box on the main caption region; every Vietnamese line
-   shows there and only that region is blurred. Captions elsewhere stay visible on purpose.
+   shows there and only that region is blurred (unless subtitle_cover is "follow"). Captions elsewhere stay visible on purpose.
    Call set_subtitle_layout for the style (the detected region is kept as the box) and use
    masks only for static logos or watermarks.
 3. Translate yourself: there is no machine-translation job. Write the Vietnamese with

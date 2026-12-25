@@ -70,12 +70,12 @@ describe("preset editor", () => {
   it("saves which original captions videos with this preset hide", async () => {
     const api = presetApi(fx.preset({ revision: 3 })).on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
     const { user } = renderApp({ route: "/presets/pr1", api });
-    const select = await screen.findByLabelText("Captions to hide");
+    const select = await screen.findByLabelText("Cover and subtitle position");
     expect(select).toHaveValue("main");
-    await user.selectOptions(select, "Every position");
+    await user.selectOptions(select, "Follow each caption");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut(api)).toBeDefined());
-    expect(lastPut(api).value.render_spec_defaults!.subtitle_cover).toBe("all");
+    expect(lastPut(api).value.render_spec_defaults!.subtitle_cover).toBe("follow");
   });
 
   it("draws the subtitle region on the sample frame and sends it normalized", async () => {

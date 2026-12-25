@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
-import type { EditorDraft } from "../model";
+import { followedCaptions, type EditorDraft } from "../model";
 import type { PreviewAssResponse, PreviewGeometry } from "@/lib/api/types";
 export const DRAFT_ASS_DEBOUNCE_MS = 300;
 export function useDraftAss(
@@ -25,6 +25,7 @@ export function useDraftAss(
         subtitle_style: draft.render_spec.subtitle_style,
         transform: draft.render_spec.transform,
         subtitle_box: draft.render_spec.subtitle_box,
+        captions: followedCaptions(draft.render_spec),
       })
     : null;
   useEffect(() => {

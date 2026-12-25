@@ -496,6 +496,11 @@ function upsertById<T extends { id: string }>(
 export function upsertMask(d: EditorDraft, mask: Mask): EditorDraft {
   return withSpec(d, "masks", upsertById(d.render_spec.masks, mask));
 }
+/** The captions the cover and the Vietnamese lines follow; empty: both stay in the subtitle box. */
+export function followedCaptions(spec: DraftRenderSpec): NonNullable<Mask["captions"]> {
+  if (spec.subtitle_cover !== "follow") return [];
+  return spec.masks.find((m) => m.id === spec.subtitle_box_mask_id)?.captions ?? [];
+}
 /** Put a detected subtitle region on the box and its linked blur (timed by the captions). */
 export function applySubtitleRegion(
   d: EditorDraft,

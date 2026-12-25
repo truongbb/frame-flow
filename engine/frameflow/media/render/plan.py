@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from frameflow.domain.render import MaskKeyframe, OutputSettings, RenderSnapshotBody
+from frameflow.domain.render import (
+    MaskKeyframe,
+    OutputSettings,
+    RenderSnapshotBody,
+    followed_captions,
+)
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import MediaProbeFailed
 from frameflow.media.probe import MediaProbe
@@ -246,14 +251,13 @@ def build_render_plan(
         areas: list[tuple[NormalizedRect, int | None, int | None]]
         if mask.id == spec.subtitle_box_mask_id:
             # The one subtitle region: its own rect, on while a caption or line is shown there.
-            areas = [(mask.rect, start, end) for start, end in _merged(windows)] or [
-                (mask.rect, None, None)
-            ]
-            others = _caption_windows(mask.outside, [], probe.duration_ms)
-            areas += [
-                (_caption_margin(k.rect), start, end)
-                for k, (start, end) in zip(mask.outside, others, strict=True)
-            ]
+            areas = [(mask.rect, start, end) for start, end in _merged(windows)]
+            if captions := followed_captions(spec):
+                times = _caption_windows(captions, body.segments, probe.duration_ms)
+                areas = [
+                    (_caption_margin(k.rect), start, end)
+                    for k, (start, end) in zip(captions, times, strict=True)
+                ]
         else:
             areas = [
                 (_caption_margin(k.rect), start, end)

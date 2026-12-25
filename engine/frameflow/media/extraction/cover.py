@@ -2,7 +2,8 @@
 
 The Vietnamese line is shown there and only there is blurred, while a caption is on screen.
 Captions elsewhere in the frame are left as they are (still translated and voiced), unless the
-setup asks to hide them too (``subtitle_cover`` "all"): each is then blurred where it is.
+setup follows the captions (``subtitle_cover`` "follow"): each is then blurred and replaced where
+it is.
 """
 
 import sqlite3
@@ -120,26 +121,10 @@ def source_keyframes(
 def apply_cover_scope(
     value: RenderSpecValue, detected: tuple[MaskKeyframe, ...]
 ) -> RenderSpecValue:
-    """Make the cover's ``outside`` captions match ``value.subtitle_cover``."""
-    box = value.subtitle_box
-
-    def outside(keyframes: list[MaskKeyframe]) -> list[MaskKeyframe]:
-        if value.subtitle_cover == "main" or box is None:
-            return []
-        return [
-            k
-            for k in detected
-            if not _inside(k.rect, box)
-            or (
-                keyframes
-                and not any(o.start_ms <= k.start_ms and k.end_ms <= o.end_ms for o in keyframes)
-            )
-        ]
-
+    """Give the cover every caption's place when it follows them (``subtitle_cover``)."""
+    captions = list(detected) if value.subtitle_cover == "follow" else []
     masks = [
-        m.model_copy(update={"outside": outside(m.keyframes) if m.enabled else []})
-        if m.id == value.subtitle_box_mask_id
-        else m
+        m.model_copy(update={"captions": captions}) if m.id == value.subtitle_box_mask_id else m
         for m in value.masks
     ]
     return value.model_copy(update={"masks": masks})

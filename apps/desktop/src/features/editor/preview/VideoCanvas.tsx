@@ -283,7 +283,10 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       layout,
       geometry,
       projectId,
-      masks: draft.render_spec.masks,
+      // Back on the fixed box, the captions of the last save no longer count.
+      masks: draft.render_spec.subtitle_cover === "follow"
+        ? draft.render_spec.masks
+        : draft.render_spec.masks.map((m) => (m.captions?.length ? { ...m, captions: [] } : m)),
       positionMs,
       watermarks: draft.render_spec.watermarks,
       selectedId: props.selectedOverlayId,

@@ -15,6 +15,7 @@ import type { components } from "@/lib/api/schema";
 import { isApiError } from "@/lib/api/errors";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { errorMessage } from "@/i18n/engine";
+import type { DraftRenderSpec } from "./model";
 import { formatTimecode } from "./SubtitleTimeline";
 
 // The overlay and framing controls of the studio's Regions panel. Each one reports a patch; the caller writes it to
@@ -293,13 +294,13 @@ export function RecalculateRegion({ api, projectId, sourceId, onDetected }: {
 }
 
 /** Which original captions are hidden; shared by the studio and the preset form. */
-export function CoverScopeField({ value, onChange }: { value: "main" | "all"; onChange(value: "main" | "all"): void }) {
+export function CoverScopeField({ value, onChange }: { value: DraftRenderSpec["subtitle_cover"]; onChange(value: DraftRenderSpec["subtitle_cover"]): void }) {
   const t = useT();
   const id = useId();
   return <Field label={t("studio.regions.coverScope")} htmlFor={id} help={t("studio.regions.coverScopeHelp")}>
-    <NativeSelect id={id} aria-describedby={`${id}-help`} value={value} onChange={(e) => onChange(e.target.value as "main" | "all")}>
+    <NativeSelect id={id} aria-describedby={`${id}-help`} value={value} onChange={(e) => onChange(e.target.value as DraftRenderSpec["subtitle_cover"])}>
       <option value="main">{t("studio.regions.coverMain")}</option>
-      <option value="all">{t("studio.regions.coverAll")}</option>
+      <option value="follow">{t("studio.regions.coverFollow")}</option>
     </NativeSelect>
   </Field>;
 }

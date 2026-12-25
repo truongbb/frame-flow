@@ -251,6 +251,8 @@ class PreviewAssRequest(ApiModel):
     subtitle_style: SubtitleStyle
     transform: Transform
     subtitle_box: NormalizedRect | None = None
+    # The captions the lines follow (the cover's ``captions``); empty: every line in the box.
+    captions: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
 
 
 class PreviewAssResponse(ApiModel):

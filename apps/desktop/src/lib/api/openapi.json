@@ -4151,6 +4151,14 @@
             ],
             "title": "Blur Radius"
           },
+          "captions": {
+            "items": {
+              "$ref": "#/components/schemas/MaskKeyframe"
+            },
+            "maxItems": 10000,
+            "title": "Captions",
+            "type": "array"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -4194,14 +4202,6 @@
               }
             ],
             "title": "Origin"
-          },
-          "outside": {
-            "items": {
-              "$ref": "#/components/schemas/MaskKeyframe"
-            },
-            "maxItems": 10000,
-            "title": "Outside",
-            "type": "array"
           },
           "rect": {
             "$ref": "#/components/schemas/NormalizedRect"
@@ -5001,6 +5001,14 @@
       "PreviewAssRequest": {
         "additionalProperties": false,
         "properties": {
+          "captions": {
+            "items": {
+              "$ref": "#/components/schemas/MaskKeyframe"
+            },
+            "maxItems": 10000,
+            "title": "Captions",
+            "type": "array"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/PreviewAssSegment"
@@ -5967,7 +5975,7 @@
             "default": "main",
             "enum": [
               "main",
-              "all"
+              "follow"
             ],
             "title": "Subtitle Cover",
             "type": "string"

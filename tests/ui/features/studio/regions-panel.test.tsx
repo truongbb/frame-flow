@@ -262,12 +262,12 @@ describe("regions panel", () => {
     });
   });
 
-  it("hides only the most frequent caption position unless every position is chosen", async () => {
+  it("keeps the cover and lines in one place unless they follow the captions", async () => {
     const { spec, user } = await renderPanel(studioApi(withBox()));
-    const select = screen.getByLabelText("Captions to hide");
+    const select = screen.getByLabelText("Cover and subtitle position");
     expect(select).toHaveValue("main");
-    await user.selectOptions(select, "Every position");
-    expect(spec().subtitle_cover).toBe("all");
+    await user.selectOptions(select, "Follow each caption");
+    expect(spec().subtitle_cover).toBe("follow");
   });
 
   it("switches the subtitle cover between blur and solid fill", async () => {

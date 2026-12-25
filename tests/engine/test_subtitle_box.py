@@ -134,6 +134,35 @@ def test_lines_stay_in_the_subtitle_box_whatever_the_caption_keyframes():
     assert r"{\an5\pos(500,710)}Một" in ass
 
 
+def test_lines_follow_the_captions_when_asked():
+    from frameflow.domain.render import Mask, MaskKeyframe
+    from frameflow.domain.types import new_id
+
+    region = box(0.05, 0.66, 0.9, 0.1)
+    mask = Mask(
+        id=new_id(),
+        rect=region,
+        mode="blur",
+        blur_radius=24,
+        captions=[
+            MaskKeyframe(start_ms=0, end_ms=1000, rect=box(0.4, 0.2, 0.2, 0.04)),
+            MaskKeyframe(start_ms=1000, end_ms=3000, rect=box(0.1, 0.8, 0.2, 0.04)),
+        ],
+    )
+    spec = RenderSpecValue(
+        subtitle_box=region, subtitle_box_mask_id=mask.id, masks=[mask], subtitle_cover="follow"
+    )
+    cues = [
+        SimpleNamespace(start_ms=start, end_ms=end, translated_text=text)
+        for start, end, text in ((0, 900, "Một"), (800, 2500, "Hai"), (5000, 6000, "Ba"))
+    ]
+    ass = place_subtitles(cues, spec, resolve_render_geometry(1000, 1000, spec.transform))
+    events = [line for line in ass.splitlines() if line.startswith("Dialogue")]
+    assert events[0].endswith(r",49,50,0,,{\an5\pos(499,220)}Một")  # wider than the Chinese
+    assert events[1].endswith(r",1,600,0,,{\an5\pos(200,820)}Hai")  # the caption it overlaps most
+    assert events[2].endswith(r",0,0,0,,{\an5\pos(500,710)}Ba")  # no caption then: in the box
+
+
 def _background_ass(text="Bữa cơm quê", **style):
     cue = SimpleNamespace(start_ms=0, end_ms=2000, translated_text=text)
     spec = RenderSpecValue(subtitle_style=SubtitleStyle(**style))

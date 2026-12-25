@@ -135,6 +135,16 @@ function RectBox({
     </div>
   );
 }
+/** The export's margin around a detected caption, so its stroke edges are hidden too. */
+function captionMargin(r: Mask["rect"]): Mask["rect"] {
+  const padX = r.height * 0.25 + 0.01, padY = r.height * 0.35;
+  const x = Math.max(0, r.x - padX), y = Math.max(0, r.y - padY);
+  return {
+    x, y,
+    width: Math.min(1, r.x + r.width + padX) - x,
+    height: Math.min(1, r.y + r.height + padY) - y,
+  };
+}
 export function SourceOverlay(p: OverlayLayerProps) {
   const {
     layout: l,
@@ -170,14 +180,14 @@ export function SourceOverlay(p: OverlayLayerProps) {
         const cover = m.mode === "solid"
           ? { background: m.fill_rgba ?? "#000000FF" }
           : { backdropFilter: `blur(${((m.blur_radius ?? 20) * l.content.width) / g.crop_width}px)` };
-        const outside = (m.outside ?? []).filter(at).map((k) => {
-          const o = display(k.rect);
-          return <div key={`${m.id}:${k.start_ms}`} data-cover-outside="" className="absolute"
+        if (m.captions?.length) return m.captions.filter(at).map((k, i) => {
+          const o = display(captionMargin(k.rect));
+          return <div key={`${m.id}:${k.start_ms}:${i}`} data-cover-caption="" className="absolute"
             style={{ left: o.x, top: o.y, width: o.width, height: o.height, ...cover }} />;
         });
-        if (frames.length && !frame) return outside;
+        if (frames.length && !frame) return null;
         const rect = frame?.rect ?? m.rect;
-        return [...outside,
+        return (
           <RectBox
             label={t("studio.stage.maskBox", { id: m.id })}
             key={m.id}
@@ -207,8 +217,8 @@ export function SourceOverlay(p: OverlayLayerProps) {
                 key,
               );
             }}
-          />,
-        ];
+          />
+        );
       })}
     </div>
   );

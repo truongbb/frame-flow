@@ -31,9 +31,12 @@ router = APIRouter(tags=["editor"])
 
 @router.post(
     "/sources/{source_id}/subtitle-region/detect",
-    response_model=SubtitleRegionResponse, responses=ERROR_RESPONSES,
+    response_model=SubtitleRegionResponse,
+    responses=ERROR_RESPONSES,
 )
-def detect_subtitle_region(source_id: str, project: ProjectDep, ctx: ContextDep) -> SubtitleRegionResponse:
+def detect_subtitle_region(
+    source_id: str, project: ProjectDep, ctx: ContextDep
+) -> SubtitleRegionResponse:
     from frameflow.services.editor.caption_detection import detect_caption_region
 
     return detect_caption_region(ctx, project, source_id)
@@ -80,6 +83,7 @@ def preview_ass(
             body.subtitle_style,
             g,
             subtitle_box=body.subtitle_box,
+            captions=body.captions,
             mirror=body.transform.mirror,
         ),
         geometry=to_preview_geometry(g),

@@ -227,7 +227,7 @@ it("moves the OCR cover with source time and hides it in gaps", () => {
   expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
 });
 
-it("shows captions covered outside the box together with the box", () => {
+it("covers each caption where it is instead of the box", () => {
   const g = { source_width: 320, source_height: 240, crop_x: 0, crop_y: 0,
     crop_width: 320, crop_height: 240, output_width: 320, output_height: 240,
     content_x: 0, content_y: 0, content_width: 320, content_height: 240 };
@@ -235,7 +235,9 @@ it("shows captions covered outside the box together with the box", () => {
   const { container } = render(<SourceOverlay {...{ geometry: g, projectId: "proj", selectedId: null, watermarks: [], onSelect: vi.fn(),
     onMaskChange: vi.fn(), onWatermarkChange: vi.fn(), layout: computeStageLayout(g, false, { width: 320, height: 240 }, "output"),
     masks: [{ id: "mask", rect, mode: "blur" as const, blur_radius: 12, enabled: true, keyframes: [],
-      outside: [{ start_ms: 1000, end_ms: 2000, rect: { ...rect, y: .1 } }] }] }} positionMs={1500} />);
-  expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "120px" });
-  expect(container.querySelector("[data-cover-outside]")).toHaveStyle({ top: "24px" });
+      captions: [{ start_ms: 1000, end_ms: 2000, rect: { ...rect, y: .1, height: .1 } }, { start_ms: 3000, end_ms: 4000, rect }] }] }} positionMs={1500} />);
+  const covers = container.querySelectorAll<HTMLElement>("[data-cover-caption]");
+  expect(covers).toHaveLength(1);
+  expect(parseFloat(covers[0]!.style.top)).toBeCloseTo(15.6);   // 10% of 240, less the export's margin
+  expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
 });
