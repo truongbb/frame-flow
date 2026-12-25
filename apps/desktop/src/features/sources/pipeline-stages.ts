@@ -30,9 +30,9 @@ const AI_ACTIVE = ["queued", "running", "waiting_job"];
 /** True for an AI-mode video that has an AI run in flight (`queued|running|waiting_job`). */
 export const aiRunActive = (summary: SourceSummaryModel): boolean =>
   summary.effective_workflow_mode !== "manual" && !!summary.ai_run && AI_ACTIVE.includes(summary.ai_run.state);
-/** True for an AI-mode video whose latest AI run is active or completed; the stage strip then follows the run. */
+/** AI checks remain part of Preview even when the run pauses or stops. */
 const followsAiRun = (summary: SourceSummaryModel): boolean =>
-  summary.effective_workflow_mode !== "manual" && !!summary.ai_run && (AI_ACTIVE.includes(summary.ai_run.state) || summary.ai_run.state === "completed");
+  summary.effective_workflow_mode !== "manual" && !!summary.ai_run;
 
 export const STAGE_TONE: Record<StageState, Tone> = {
   pending: "neutral", running: "info", done: "ok", review: "warn", failed: "danger", skipped: "neutral",
@@ -86,10 +86,21 @@ export function pipelineStages(summary: SourceSummaryModel, liveState?: JobState
     // The summary does not expose translated cues or the AI voice track, so stages come from the job frontier and
     // extraction status above. The run only adds: a preview job/render as evidence (it implies Translation and Voice),
     // and, for an active run, the first unfinished stage as running once Download is done.
+    // A previous preview must not override a job that is running again or needs attention.
     const previewDone = (review.job_kind === "preview_render" && (liveState ?? review.job_state) === "completed")
-      || summary.latest_render?.state === "completed";
+      || (renderState ?? summary.latest_render?.state) === "completed";
     if (previewDone) {
-      (["translate", "tts", "render"] as StageKey[]).forEach((k) => { if (states[k] !== "failed") states[k] = "done"; });
+      const unfinished = ORDER.findIndex((k) => ["running", "review", "failed"].includes(states[k]));
+      ORDER.forEach((k, i) => {
+        if (unfinished >= 0 && i > unfinished && states[k] === "done") states[k] = "pending";
+        else if ((unfinished < 0 || i < unfinished) && ["translate", "tts", "render"].includes(k)) states[k] = "done";
+      });
+    }
+    // Making the preview does not finish the AI's checks. Its last step is only
+    // done after the run completes, including when those checks pause or fail.
+    if (summary.ai_run.state !== "completed" && ORDER.every((k) => states[k] === "done")) {
+      states.render = AI_ACTIVE.includes(summary.ai_run.state) ? "running"
+        : summary.ai_run.state === "failed" ? "failed" : "review";
     }
     if (AI_ACTIVE.includes(summary.ai_run.state)) {
       const open = ORDER.find((k) => k !== "download" && states[k] !== "done");

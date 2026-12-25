@@ -116,6 +116,55 @@ describe("stage strip with an AI run", () => {
     expect(states(summary)).toEqual(["done", "done", "done", "done", "done"]);
     expect(pipelineStages(summary)[4].label).toBe("Preview");
   });
+  it.each(["queued", "running", "waiting_job"] as const)("keeps Preview running while AI is %s after making the preview", (state) => {
+    const summary = aiSummary("ai_auto", {
+      workflow_status: "ai_running",
+      ai_run: run({ state, detail: "Đang hỏi AI" }),
+      review: { state: "processing", job_kind: "preview_render", job_state: "completed" },
+    });
+    expect(states(summary)).toEqual(["done", "done", "done", "done", "running"]);
+    expect(pipelineStages(summary)[4].detail).toContain("Đang hỏi AI");
+  });
+  it("shows an indeterminate Preview ring until the AI finishes its checks", () => {
+    const summary = aiSummary("ai_auto", {
+      workflow_status: "ai_running", ai_run: run({ detail: "Asking AI" }),
+      review: { state: "needs_attention", job_kind: "preview_render", job_state: "completed" },
+      latest_render: { job_id: "preview1", state: "completed", revision: 1, snapshot_id: null },
+    });
+    const { rerender } = draw(summary);
+    const preview = () => document.querySelector('[data-slot="stage"]:last-child')!;
+    expect(preview()).toHaveAttribute("data-state", "running");
+    const ring = within(preview() as HTMLElement).getByRole("progressbar", { name: "Preview: Asking AI" });
+    expect(ring).not.toHaveAttribute("aria-valuenow");
+    rerender(<SourceCard projectId="p1" summary={{ ...summary, workflow_status: "awaiting_approval", ai_run: run({ state: "completed", detail: null }) }} />);
+    expect(preview()).toHaveAttribute("data-state", "done");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+  it("does not hide a running Voice job behind an older completed preview", () => {
+    const summary = aiSummary("ai_auto", {
+      ai_run: run(), review: { state: "processing", job_kind: "tts", job_state: "running" },
+      latest_render: { job_id: "old-preview", state: "completed", revision: 1, snapshot_id: null },
+    });
+    expect(pipelineStages(summary, "running", "completed").map((s) => s.state)).toEqual(["done", "done", "done", "running", "pending"]);
+  });
+  it.each([
+    ["waiting_review", "review"], ["failed", "failed"], ["cancelled", "review"],
+  ] as const)("keeps unfinished AI checks visible when the run is %s", (state, expected) => {
+    const summary = aiSummary("ai_review", {
+      workflow_status: "ai_needs_you", ai_run: run({ mode: "ai_review", state, detail: null }),
+      review: { state: "ready", job_kind: "preview_render", job_state: "completed" },
+      latest_render: { job_id: "preview1", state: "completed", revision: 1, snapshot_id: null },
+    });
+    expect(states(summary)).toEqual(["done", "done", "done", "done", expected]);
+    expect(pipelineStages(summary)[4].label).toBe("Preview");
+  });
+  it("does not hide a live preview failure behind the summary's completed render", () => {
+    const summary = aiSummary("ai_auto", {
+      ai_run: run(), review: { state: "ready", job_kind: "tts", job_state: "completed" },
+      latest_render: { job_id: "preview1", state: "completed", revision: 1, snapshot_id: null },
+    });
+    expect(pipelineStages(summary, "completed", "failed")[4].state).toBe("failed");
+  });
   it("completed AI run without a preview does not invent done stages", () => {
     const summary = aiSummary("ai_auto", { ai_run: run({ state: "completed", detail: null }) });
     expect(states(summary)).toEqual(["done", "done", "pending", "pending", "pending"]);
