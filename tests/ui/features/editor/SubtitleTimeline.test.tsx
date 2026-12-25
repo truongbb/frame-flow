@@ -106,6 +106,23 @@ describe("subtitle timeline", () => {
     store.getState().dispose();
   });
 
+  it("merges every run of repeats in the video at once, and undoes it at once", async () => {
+    const store = await storeWith(7);
+    const lines = () => store.getState().history!.present.segments;
+    const texts = ["chào", "chào", "chào", "ăn", "ngon", "ngon", "ngon"];
+    act(() => store.getState().apply((d) => texts.reduce((next, translated_text, i) =>
+      patchSegment(next, `s${i}`, { translated_text, ...(i === 6 ? { start_ms: 9000, end_ms: 9900 } : {}) }), d)));
+    render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Merge 3 repeats" }));
+    expect(lines().map((s) => [s.start_ms, s.end_ms, s.translated_text])).toEqual([
+      [0, 3000, "chào"], [3000, 4000, "ăn"], [4000, 6000, "ngon"], [9000, 9900, "ngon"],   // said again after a pause
+    ]);
+    expect(screen.queryByRole("button", { name: /^Merge \d+ repeat/ })).toBeNull();
+    act(() => store.getState().undo());
+    expect(lines()).toHaveLength(7);
+    store.getState().dispose();
+  });
+
   it("virtualizes 5000 segments and keyboard seeks to the new selection", async () => {
     const store = await storeWith(5000);
     const seek = vi.fn();

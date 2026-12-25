@@ -1371,6 +1371,8 @@ export const vi = {
       delete: "Xóa phụ đề {n}",
       deleteHint: "Xóa phụ đề và giọng đọc của nó",
       mergeRepeat: "Gộp dòng lặp",
+      mergeAll: { one: "Gộp {count} dòng lặp", other: "Gộp {count} dòng lặp" },
+      mergeAllHint: "Gộp mọi dòng lặp liền nhau trong cả video, mỗi cụm còn một dòng. Có thể hoàn tác.",
       mergeRepeatHint: "Giữ một lần đọc từ thời điểm bắt đầu này đến hết dòng tiếp theo",
       markers: {
         pending: "Cần dịch",

@@ -1370,6 +1370,8 @@ export const en = {
       delete: "Delete subtitle {n}",
       deleteHint: "Delete subtitle and its voice",
       mergeRepeat: "Merge repeat",
+      mergeAll: { one: "Merge {count} repeat", other: "Merge {count} repeats" },
+      mergeAllHint: "Merge every run of repeated lines in the video into one line each. You can undo it.",
       mergeRepeatHint: "Keep one reading from this start time through the next line’s end",
       markers: {
         pending: "Needs translation",

@@ -370,9 +370,30 @@ export function isRepeat(a: EditorDraft["segments"][number], b: EditorDraft["seg
 }
 
 /** Merge a repeat into one line. It is one subtitle read twice, so the fuller reading stays instead of both. */
-export function mergeRepeat(d: EditorDraft, ids: readonly [string, string]): { draft: EditorDraft; id: string } {
+export function mergeRepeat(d: EditorDraft, ids: readonly string[]): { draft: EditorDraft; id: string } {
   const readings = d.segments.filter((s) => ids.includes(s.id)).map((s) => s.source_text);
   return mergeSegments(d, ids, readings.reduce((best, text) => text.trim().length > best.trim().length ? text : best, ""));
+}
+
+/** A caption read twice continues at once; the same words after a pause are said again. */
+const REPEAT_GAP_MS = 1000;
+/** Every run of neighbouring lines that repeat one subtitle, as ids in order. */
+export function repeatRuns(segments: EditorDraft["segments"]): string[][] {
+  const runs: string[][] = [];
+  let run: string[] = [];
+  segments.forEach((s, i) => {
+    const prev = segments[i - 1];
+    if (prev && isRepeat(prev, s) && s.start_ms - prev.end_ms <= REPEAT_GAP_MS) {
+      if (!run.length) runs.push(run = [prev.id]);
+      run.push(s.id);
+    } else run = [];
+  });
+  return runs;
+}
+
+/** Merge every run of repeats in the video, as one change to undo. */
+export function mergeAllRepeats(d: EditorDraft): EditorDraft {
+  return repeatRuns(d.segments).reduce((next, ids) => mergeRepeat(next, ids).draft, d);
 }
 
 export function mergeSegments(

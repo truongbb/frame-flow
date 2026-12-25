@@ -7,7 +7,7 @@ import { useCallback,
 } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
-import { deleteSegment, isRepeat, mergeRepeat, patchSegment } from "./model";
+import { deleteSegment, isRepeat, mergeAllRepeats, mergeRepeat, patchSegment, repeatRuns } from "./model";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/app/IconButton";
@@ -151,14 +151,19 @@ export function SubtitleTimeline({
   // Approving confirms the translation: without one there is nothing to approve yet, and it would lock the line for the AI.
   const canApprove = (s: typeof segments[number]) => !!s.translated_text?.trim() && (s.review_status !== "approved" || needsConfirmation(s));
   const untranslated = segments.length > 0 && !segments.some((s) => s.translated_text?.trim());
+  const repeats = repeatRuns(segments).reduce((n, run) => n + run.length - 1, 0);
   const marker = (m: string) => { const key = `studio.timeline.markers.${m}`; return hasMessage(key) ? t(key) : m; };
   return (
     <>
-    <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-1.5">
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5">
       <Button type="button" size="sm" disabled={state.saving || !segments.some(canApprove)}
         onClick={() => store.getState().apply((d) => d.segments.filter(canApprove).reduce((next, s) => patchSegment(next, s.id, { review_status: "approved" }), d))}>
         {t(confirmTranslations ? "studio.timeline.confirmTranslations" : "studio.timeline.approveAll")}
       </Button>
+      {repeats > 0 && <Button type="button" size="sm" variant="outline" disabled={state.saving} title={t("studio.timeline.mergeAllHint")}
+        onClick={() => { store.getState().apply(mergeAllRepeats); store.getState().select({ segmentId: null }); }}>
+        <Icons.merge aria-hidden />{t.plural("studio.timeline.mergeAll", repeats)}
+      </Button>}
       <small className="min-w-0 text-xs text-muted">{t(untranslated ? "studio.timeline.approveNeedsTranslation" : confirmTranslations ? "studio.timeline.confirmHint" : "studio.timeline.approveAllHint")}</small>
     </div>
     <div
