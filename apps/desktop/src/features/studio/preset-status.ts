@@ -38,10 +38,11 @@ export interface PresetGroupsInput {
 const defaultModel = (models: ModelState[], area: "ocr" | "asr") => models.find((m) => m.area === area && m.default)?.model_id ?? null;
 /** A null model id means the area's default model, as the extraction form fills it in. */
 const resolvedModel = (id: string | null | undefined, models: ModelState[], area: "ocr" | "asr") => id ?? defaultModel(models, area);
-const isInstalled = (id: string | null, models: ModelState[], area: "ocr" | "asr") =>
+/** Whether this machine has the model, for that area. */
+export const isInstalled = (id: string | null, models: ModelState[], area: "ocr" | "asr") =>
   id !== null && models.some((m) => m.model_id === id && m.area === area && m.status === "installed");
 
-/** The area's model of a preset that the video could not take because it is not installed; null when it could. */
+/** The preset's models that the video cannot take because they are not installed, one per area at most; empty when it can take all. */
 export function missingPresetModels(preset: Preset, models: ModelState[]): { area: "ocr" | "asr"; model_id: string }[] {
   const d = preset.extraction_defaults;
   if (!d) return [];
@@ -98,6 +99,14 @@ function fittingStatus(preset: Preset, localization: LocalizationSettings | null
 function audioStatus(preset: Preset, spec: DraftRenderSpec): GroupResult {
   if (!preset.render_spec_defaults) return { status: "same" };
   return { status: deepEqual(completeRenderSpec(preset.render_spec_defaults).audio, spec.audio) ? "same" : "differs" };
+}
+
+/** The library voice with this content. The transcript is not part of the match, as in the chip's voice row: among voices
+ *  with the same content, the one that also says the same is preferred. */
+export function voiceByContent<V extends { sha256: string; transcript: string }>(voices: V[], sha256: string | null | undefined, transcript: string | null | undefined): V | null {
+  if (!sha256) return null;
+  const same = voices.filter((v) => v.sha256 === sha256);
+  return same.find((v) => v.transcript === transcript) ?? same[0] ?? null;
 }
 
 /** How each stable group of the video compares with the preset's current value. */

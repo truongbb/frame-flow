@@ -30,6 +30,7 @@ import type { StageMode } from "@/features/editor/preview/geometry";
 import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
 import { rebaseValue, specOwner, type SaveAllResult, type SaveNotice, type SavePart, type SpecOwner } from "./save-model";
 import { putAppliedPreset, type AppliedPreset } from "./api";
+import { isInstalled } from "./preset-status";
 import { createVoice } from "@/features/voices/api";
 
 /** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
@@ -189,7 +190,7 @@ function formWithPreset(form: ExtractionFormValue, preset: Preset, models: Model
   const next: ExtractionFormValue = { ...form, mode: d.mode, sample_fps: d.sample_fps, ocr_merge_gap_ms: d.ocr_merge_gap_ms };
   const model = (area: "ocr" | "asr", id: string | null | undefined, current: string | null, used: boolean): string | null => {
     if (!id) return used ? null : current;
-    return models.some((m) => m.model_id === id && m.area === area && m.status === "installed") ? id : current;
+    return isInstalled(id, models, area) ? id : current;
   };
   next.ocr_model_id = model("ocr", d.ocr_model_id, form.ocr_model_id, needsOcr(d.mode));
   next.asr_model_id = model("asr", d.asr_model_id, form.asr_model_id, needsAsr(d.mode));
@@ -399,7 +400,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         } catch (err) { return fail("editor", err); }
       }
 
-      // 6. the applied preset, last: nothing before it failed, so the video really follows what was applied.
+      // 6. the applied preset, last: no step before it failed. (Step 4 skips a form it cannot send; the chip then shows
+      //    that group as different.)
       let notice: SaveNotice | undefined;
       const applied = get().appliedPresetPending;
       if (applied) {

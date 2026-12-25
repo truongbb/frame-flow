@@ -115,6 +115,13 @@ describe("preset chip", () => {
     expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
   });
 
+  it("says what a preset does not fill in even for a video without one", async () => {
+    const { user } = renderStudio({ api: api(null, { preset_id: null, preset_revision: null }) });
+    const popover = await open(user, "No preset");
+    expect(popover.getByText(/^Only applied when creating a batch/)).toBeInTheDocument();
+    expect(popover.queryByText(/Not compared: subtitle box/)).toBeNull();
+  });
+
   it("shows why the capture row differs when the preset's model is not installed", async () => {
     const preset = matching({ extraction_defaults: { mode: "ocr", region: null, sample_fps: 2, ocr_merge_gap_ms: 750, ocr_model_id: "ocr-new", asr_model_id: null } });
     const a = studioApi({ detail: { source: { preset_id: "pr1", preset_revision: 2 } } })
@@ -159,6 +166,21 @@ describe("preset chip", () => {
       await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
       const body = a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue;
       expect(body.voice?.reference_asset_id).toBe("lib-1");
+    });
+
+    const edited = { ...libraryVoice, id: "lib-0", transcript: "lời đã sửa trong kho" };
+    it.each([
+      ["matches the voice by its content alone", [edited], "lib-0"],
+      ["prefers, among voices with the same content, the one that also says the same", [edited, libraryVoice], "lib-1"],
+    ])("%s", async (_name, voices, expected) => {
+      const a = saveApi(voices);
+      const { user } = renderStudio({ api: a });
+      const dialog = await saveAs(user);
+      await waitFor(() => expect(dialog.getByRole("button", { name: "Save as preset" })).toBeEnabled());
+      expect(dialog.queryByText(/not in the library/)).toBeNull();
+      await user.click(dialog.getByRole("button", { name: "Save as preset" }));
+      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
+      expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue).voice?.reference_asset_id).toBe(expected);
     });
 
     it("says the video's voice is not in the library, and saves the preset without a voice", async () => {

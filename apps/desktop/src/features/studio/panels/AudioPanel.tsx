@@ -20,6 +20,7 @@ import { getProviderSettings, getVoiceEngines, getWorkflowSettings } from "@/fea
 import { fetchVoiceBlob, listVoices } from "@/features/voices/api";
 import { VoiceEngineField } from "@/features/sources/VoiceEngineField";
 import { CLONE_PROVIDERS } from "@/features/sources/video-setup-model";
+import { voiceByContent } from "../preset-status";
 import { specOf } from "../save-model";
 import { defaultLibraryName, selectConflict, selectDirty, selectDirtyOutsideEditor } from "../studio-store";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
@@ -124,7 +125,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
   // The library voice the saved reference was copied from, matched by its content.
   const saved = settings?.voice;
   const savedSha = saved?.reference_artifact_id ? saved.reference_sha256 ?? null : null;
-  const matchId = savedSha ? voices.data?.find((v) => v.sha256 === savedSha)?.id ?? null : null;
+  const matchId = voiceByContent(voices.data ?? [], savedSha, saved?.reference_text)?.id ?? null;
   // A Save can add a voice to the library: read it again when the saved clip changes, and when the waiting clip has
   // become a library voice (the library took it, but the video's own upload failed).
   const lastVoice = useRef(`${savedSha}|${pending.libraryVoiceId}`);

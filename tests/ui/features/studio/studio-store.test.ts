@@ -673,9 +673,10 @@ describe("studio store: applying a preset and recording it", () => {
 
   it("apply then Save calls applied-preset last, with the revision captured at apply", async () => {
     const { api, studio, preset } = await setup();
-    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { ...preset.extraction_defaults!, sample_fps: 3, region: null } });
+    preset.extraction_defaults = { ...preset.extraction_defaults!, sample_fps: 3, region: null };
+    studio.getState().applyPresetValue(preset);
     expect(studio.getState().extraction.form?.sample_fps).toBe(3);
-    // The preset is edited after Apply: the recorded revision stays the one that was applied.
+    // The very preset that was applied is edited after Apply: the recorded revision stays the one that was applied.
     preset.revision = 9;
     await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
     const writes = writesOf(api);
@@ -767,6 +768,13 @@ describe("studio store: applying a preset and recording it", () => {
     expect(studio.getState().reference).toEqual({ file: null, transcript: "", libraryVoiceId: null });
   });
 
+  it("does not report success when the video's extraction settings have not loaded", async () => {
+    const { api, studio, preset } = await setup();
+    studio.setState({ extraction: { ...studio.getState().extraction, form: null } });
+    await expect(applyLibraryPreset(api, studio, preset, T0)).rejects.toThrow("The video is still loading");
+    expect(studio.getState().appliedPresetPending).toBeNull();
+  });
+
   it("setReference without a library id is a file from outside the library", async () => {
     const { studio } = await setup();
     studio.getState().setReference({ file: new File(["x"], "a.wav"), transcript: "t" });
@@ -792,6 +800,8 @@ describe("studio store: applying a preset and recording it", () => {
       api.on("GET", "/voices", [{ ...voice, sha256: "sha-same" }]);
       const loc = studio.getState().localization()!;
       studio.getState().editLocalization({ ...loc, voice: { ...loc.voice, reference_sha256: "sha-same" } });
+      // A clip picked before Apply would replace the preset's voice on Save.
+      studio.getState().setReference({ file: new File(["x"], "other.wav"), transcript: "khác" });
       await applyLibraryPreset(api, studio, withVoice(preset), T0);
       expect(studio.getState().reference.file).toBeNull();
       expect(api.calls.some((c) => c.path === "/voices/lib-1/content")).toBe(false);

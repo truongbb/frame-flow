@@ -116,27 +116,25 @@ export function PresetChip() {
         </div>
         {state === "deleted" && <p className="m-0 text-sm text-muted">{t("studio.presetChip.deletedNote")}</p>}
         {outdated && <p role="status" className="m-0 text-sm text-warn">{t("studio.presetChip.outdated")}</p>}
-        {active && groups && <>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {PRESET_GROUPS.map((g) => {
-              const r = groups[g];
-              const panel = GROUP_PANEL[g];
-              return <li key={g} className="flex items-center gap-2 text-sm">
-                <span className="flex-1">{t(GROUP_LABEL[g])}</span>
-                <span className={cn(r.status === "differs" ? "text-warn" : "text-muted")}>
-                  {t(r.status === "same" ? "studio.presetChip.status.same" : r.status === "differs" ? "studio.presetChip.status.differs" : "studio.presetChip.status.noVoice")}
-                  {r.reason === "modelNotInstalled" && <span className="block text-xs">{t("studio.presetChip.reason.modelNotInstalled")}</span>}
-                </span>
-                <Button type="button" variant="ghost" size="sm" aria-label={t("studio.presetChip.open", { group: t(GROUP_LABEL[g]) })}
-                  onClick={() => { setOpen(false); setPanel(panel); }}>
-                  {t(PANEL_LABEL[panel as keyof typeof PANEL_LABEL])}<Icons.forward aria-hidden="true" className="size-3.5" />
-                </Button>
-              </li>;
-            })}
-          </ul>
-          <p className="m-0 text-xs text-muted">{t("studio.presetChip.notCompared")}</p>
-          <p className="m-0 text-xs text-muted">{t("studio.presetChip.batchOnly")}</p>
-        </>}
+        {active && groups && <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {PRESET_GROUPS.map((g) => {
+            const r = groups[g];
+            const panel = GROUP_PANEL[g];
+            return <li key={g} className="flex items-center gap-2 text-sm">
+              <span className="flex-1">{t(GROUP_LABEL[g])}</span>
+              <span className={cn(r.status === "differs" ? "text-warn" : "text-muted")}>
+                {t(r.status === "same" ? "studio.presetChip.status.same" : r.status === "differs" ? "studio.presetChip.status.differs" : "studio.presetChip.status.noVoice")}
+                {r.reason === "modelNotInstalled" && <span className="block text-xs">{t("studio.presetChip.reason.modelNotInstalled")}</span>}
+              </span>
+              <Button type="button" variant="ghost" size="sm" aria-label={t("studio.presetChip.open", { group: t(GROUP_LABEL[g]) })}
+                onClick={() => { setOpen(false); setPanel(panel); }}>
+                {t(PANEL_LABEL[panel as keyof typeof PANEL_LABEL])}<Icons.forward aria-hidden="true" className="size-3.5" />
+              </Button>
+            </li>;
+          })}
+        </ul>}
+        {state !== "none" && state !== "deleted" && <p className="m-0 text-xs text-muted">{t("studio.presetChip.notCompared")}</p>}
+        <p className="m-0 text-xs text-muted">{t("studio.presetChip.batchOnly")}</p>
         <div className="flex flex-wrap justify-end gap-2">
           {showReapply && <Button type="button" variant="outline" size="sm" disabled={locked || reapplying} onClick={() => void reapply()}>{t("studio.presetChip.reapply")}</Button>}
           <Button type="button" variant="outline" size="sm" onClick={() => later(() => setDialog("save"))}>{t("studio.menu.saveAsPreset")}</Button>

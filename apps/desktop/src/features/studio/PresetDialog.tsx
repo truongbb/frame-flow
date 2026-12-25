@@ -13,7 +13,7 @@ import { createPreset, listPresets } from "@/features/presets/api";
 import { presetFromDraft } from "@/features/sources/video-setup-model";
 import { listVoices, type Voice } from "@/features/voices/api";
 import { applyLibraryPreset } from "./apply-library-preset";
-import { missingPresetModels } from "./preset-status";
+import { missingPresetModels, voiceByContent } from "./preset-status";
 import type { StudioState } from "./studio-store";
 import { useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSelector } from "./use-studio-spec";
@@ -91,8 +91,7 @@ function ApplyPreset({ locked, pending, onPending, onClose, onApplied }: {
 function videoLibraryVoice(s: StudioState, voices: Voice[]): Voice | null {
   if (s.reference.file) return voices.find((v) => v.id === s.reference.libraryVoiceId) ?? null;
   const own = s.localization()?.voice;
-  if (!own?.reference_sha256) return null;
-  return voices.find((v) => v.sha256 === own.reference_sha256 && v.transcript === (own.reference_text ?? "")) ?? null;
+  return voiceByContent(voices, own?.reference_sha256, own?.reference_text);
 }
 
 function SaveAsPreset({ pending, onPending, onClose }: { pending: boolean; onPending(pending: boolean): void; onClose(): void }) {
