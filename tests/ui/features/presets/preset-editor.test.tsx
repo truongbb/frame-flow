@@ -265,6 +265,13 @@ describe("preset voice from the library", () => {
     fireEvent.error(player);
     expect(await screen.findByText(/could not be played/)).toBeVisible();
   });
+  it("explains a voice whose clip cannot be fetched with the same playback error", async () => {
+    const api = f5Api(fx.preset({ voice: { provider: "f5", reference_asset_id: "v1" } }))
+      .fail("GET", "/voices/v1/content", { status: 404, code: "NOT_FOUND", message: "missing file" });
+    renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByText(/could not be played/)).toBeVisible();
+    expect(screen.queryByLabelText("Voice sample playback")).toBeNull();
+  });
   it("preset editor links to /voices and has no voice upload", async () => {
     renderApp({ route: "/presets/pr1", api: f5Api() });
     expect(await screen.findByRole("link", { name: "Manage voice samples" })).toHaveAttribute("href", "/voices");

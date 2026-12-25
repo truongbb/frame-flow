@@ -670,6 +670,8 @@ export const en = {
       summarySubtitleBoxUnset: "Not set (draw it per video)",
       summaryVoice: "Voice",
       summaryVoiceNone: "No voice",
+      summaryVoiceLoading: "Loading…",
+      summaryVoiceUnavailable: "Voice library not loaded",
       summaryMaxSpeed: "Max speed",
       summaryMaxSpeedValue: "{value}×",
       summaryAutoRun: "Runs automatically until",

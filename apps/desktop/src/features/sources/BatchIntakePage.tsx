@@ -38,12 +38,12 @@ function needsVoiceClip(p: Preset | null, providers: ProviderSettingsView[] | nu
 }
 
 /** What the chosen preset fills in, in the order a person reads a setup. */
-function PresetSummary({ preset, voiceName }: { preset: Preset; voiceName: string | null }) {
+function PresetSummary({ preset, voiceLabel }: { preset: Preset; voiceLabel: string }) {
   const t = useT();
   const rows: [string, string][] = [
     [t("batch.intake.summaryExtraction"), presetOptionLabel("extraction", preset.extraction_defaults?.mode ?? "")],
     [t("batch.intake.summarySubtitleBox"), t(preset.render_spec_defaults?.subtitle_box ? "batch.intake.summarySubtitleBoxSet" : "batch.intake.summarySubtitleBoxUnset")],
-    [t("batch.intake.summaryVoice"), voiceName ?? t("batch.intake.summaryVoiceNone")],
+    [t("batch.intake.summaryVoice"), voiceLabel],
     [t("batch.intake.summaryMaxSpeed"), t("batch.intake.summaryMaxSpeedValue", { value: preset.fitting?.max_speed ?? "" })],
     [t("batch.intake.summaryAutoRun"), autoRunLabel(preset.auto_run_until)],
     [t("batch.intake.summarySeparation"), presetOptionLabel("separation", preset.separation)],
@@ -95,7 +95,11 @@ export function BatchIntakePage() {
   const chosen = (presets.data ?? []).find((p) => p.id === preset) ?? null;
   const presetVoice = presetVoiceOf(chosen);
   const voiceList = voices.data ?? [];
-  const nameOf = (id: string | null) => voiceList.find((v) => v.id === id)?.name ?? null;
+  // A preset voice the library cannot resolve (loading, failed to load, or deleted) is never shown as "no voice".
+  const presetVoiceFound = presetVoice !== null && voiceList.some((v) => v.id === presetVoice);
+  const presetVoiceLoading = presetVoice !== null && !presetVoiceFound && voices.data === undefined && !voices.error;
+  const unresolvedLabel = presetVoiceLoading ? t("batch.intake.summaryVoiceLoading") : voices.error ? t("batch.intake.summaryVoiceUnavailable") : t("presets.editor.voiceMissing");
+  const presetVoiceLabel = presetVoice === null ? t("batch.intake.summaryVoiceNone") : presetVoiceFound ? voiceList.find((v) => v.id === presetVoice)!.name : unresolvedLabel;
   // No voice at all once the preset's and this batch's choice are combined.
   const effectiveVoice = voiceChoice === null ? presetVoice : voiceChoice || null;
   const voiceOverride = chosen && voiceChoice !== null && (voiceChoice || null) !== presetVoice ? { voice_id: voiceChoice || null } : null;
@@ -184,13 +188,14 @@ export function BatchIntakePage() {
         </NativeSelect>
       </Field>
       {chosen && <>
-        <PresetSummary preset={chosen} voiceName={nameOf(presetVoice)} />
+        <PresetSummary preset={chosen} voiceLabel={presetVoiceLabel} />
         {voices.error
           ? <p className="text-sm text-muted">{t("batch.intake.voiceLoadError")}</p>
           : <Field label={t("batch.intake.voice")} htmlFor={voiceId} help={t("batch.intake.voiceHelp")}>
             <NativeSelect id={voiceId} aria-describedby={`${voiceId}-help`} disabled={voices.data === undefined}
-              value={effectiveVoice && voiceList.some((v) => v.id === effectiveVoice) ? effectiveVoice : ""} onChange={(e) => setVoiceChoice(e.target.value)}>
+              value={effectiveVoice && (voiceList.some((v) => v.id === effectiveVoice) || effectiveVoice === presetVoice) ? effectiveVoice : ""} onChange={(e) => setVoiceChoice(e.target.value)}>
               <option value="">{t("batch.intake.voiceNone")}</option>
+              {presetVoice !== null && !presetVoiceFound && <option value={presetVoice}>{unresolvedLabel}</option>}
               {voiceList.map((v) => {
                 const label = v.id === presetVoice ? t("batch.intake.voiceOfPreset", { name: v.name }) : v.name;
                 return <option key={v.id} value={v.id}>{v.needs_replacement ? `${label} — ${t("presets.editor.voiceNeedsReplacementTag")}` : label}</option>;

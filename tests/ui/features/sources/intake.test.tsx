@@ -288,4 +288,50 @@ describe("batch intake", () => {
     await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
     expect(createBody(api)).not.toHaveProperty("voice_override");
   });
+  it("shows a loading voice as loading, not as no voice, and keeps it selected", async () => {
+    const api = voiceApi();
+    const voices = api.defer("GET", "/voices");
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await addLinkAndPickPreset(user);
+    const summary = within(await screen.findByRole("region", { name: "This preset fills in" }));
+    expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).toHaveTextContent("Loading…");
+    expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).not.toHaveTextContent("No voice");
+    expect(screen.getByLabelText("Voice sample")).toHaveValue("v1");
+    voices.resolve([voice(), voice({ id: "v2", name: "Giọng nam" })]);
+    await waitFor(() => expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).toHaveTextContent("Giọng nữ"));
+  });
+  it("a preset voice deleted from the library is shown as removed; keeping it sends no override, \"No voice\" sends null", async () => {
+    const api = voiceApi({ voice: { provider: "f5", reference_asset_id: "gone" } });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await addLinkAndPickPreset(user);
+    const summary = within(await screen.findByRole("region", { name: "This preset fills in" }));
+    await waitFor(() => expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).toHaveTextContent("Voice removed from the library"));
+    const select = screen.getByLabelText("Voice sample");
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue("gone");
+    expect(within(select).getByRole("option", { name: "Voice removed from the library" })).toHaveValue("gone");
+    expect(screen.queryByText(/voice step will stop/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
+    expect(createBody(api)).not.toHaveProperty("voice_override");
+  });
+  it("sends voice_id null when \"No voice\" is chosen over an unresolvable preset voice", async () => {
+    const api = voiceApi({ voice: { provider: "f5", reference_asset_id: "gone" } });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await addLinkAndPickPreset(user);
+    const select = await screen.findByLabelText("Voice sample");
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, "");
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
+    expect(createBody(api).voice_override).toEqual({ voice_id: null });
+  });
+  it("does not call the preset voice \"No voice\" when the library failed to load", async () => {
+    const api = voiceApi().fail("GET", "/voices", { status: 500, code: "INTERNAL_ERROR", message: "boom" });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await addLinkAndPickPreset(user);
+    const summary = within(await screen.findByRole("region", { name: "This preset fills in" }));
+    await waitFor(() => expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).toHaveTextContent("Voice library not loaded"));
+    expect(summary.getByText("Voice", { selector: "dt" }).nextSibling).not.toHaveTextContent("No voice");
+  });
 });

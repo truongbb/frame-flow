@@ -671,6 +671,8 @@ export const vi = {
       summarySubtitleBoxUnset: "Chưa đặt (vẽ ở từng video)",
       summaryVoice: "Giọng",
       summaryVoiceNone: "Không có giọng",
+      summaryVoiceLoading: "Đang tải…",
+      summaryVoiceUnavailable: "Chưa tải được kho giọng mẫu",
       summaryMaxSpeed: "Tốc độ tối đa",
       summaryMaxSpeedValue: "{value}×",
       summaryAutoRun: "Chạy tự động tới",

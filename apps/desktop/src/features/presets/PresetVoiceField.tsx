@@ -11,10 +11,11 @@ import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { fetchVoiceBlob, listVoices } from "@/features/voices/api";
 
-/** Object URL for a library voice's clip; revoked on change/unmount; null while loading or on error. */
-function useVoiceUrl(voiceId: string | null): string | null {
+/** Object URL for a library voice's clip; revoked on change/unmount. `url` is null while loading or on error; `failed` says the clip could not be fetched. */
+function useVoiceUrl(voiceId: string | null): { url: string | null; failed: boolean } {
   const api = useApi();
   const [state, setState] = useState<{ key: string; url: string } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   useEffect(() => {
     if (!voiceId) return;
     let live = true;
@@ -23,11 +24,11 @@ function useVoiceUrl(voiceId: string | null): string | null {
       if (!live) return;
       url = URL.createObjectURL(blob);
       setState({ key: voiceId, url });
-    }, () => undefined);
+    }, () => { if (live) setFailedKey(voiceId); });
     // Drop the URL from state as it is revoked, so a re-run never hands a dead blob: URL to <audio>.
     return () => { live = false; if (url) { const dead = url; URL.revokeObjectURL(dead); setState((s) => (s?.url === dead ? null : s)); } };
   }, [api, voiceId]);
-  return voiceId && state?.key === voiceId ? state.url : null;
+  return { url: voiceId && state?.key === voiceId ? state.url : null, failed: !!voiceId && failedKey === voiceId };
 }
 
 /**
@@ -43,7 +44,7 @@ export function PresetVoiceField({ value, onChange }: { value: string | null | u
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const list = voices.data ?? [];
   const selected = value ? list.find((v) => v.id === value) ?? null : null;
-  const url = useVoiceUrl(selected?.id ?? null);
+  const { url, failed: loadFailed } = useVoiceUrl(selected?.id ?? null);
   // A voice the library no longer holds (or one still loading) keeps its own option, so the select never shows another voice.
   const unlisted = !!value && !selected && (voices.data !== undefined || voices.loading);
   return <div data-slot="preset-voice-field" className="flex flex-col gap-3">
@@ -58,7 +59,7 @@ export function PresetVoiceField({ value, onChange }: { value: string | null | u
       {selected?.needs_replacement && <p className="text-sm text-danger" role="alert">{t("presets.editor.voiceNeedsReplacement")}</p>}
       {unlisted && voices.data !== undefined && <p className="text-sm text-danger" role="alert">{t("presets.editor.voiceMissingHelp")}</p>}
       {url && <audio key={url} className="w-full" controls preload="metadata" src={url} aria-label={t("presets.editor.voicePlayback")} onError={() => setPlaybackFailed(true)} />}
-      {playbackFailed && <p className="text-sm text-danger">{t("presets.editor.voicePlaybackError")}</p>}
+      {(playbackFailed || loadFailed) && <p className="text-sm text-danger">{t("presets.editor.voicePlaybackError")}</p>}
     </Field>
     <div>
       <Button asChild variant="outline" size="sm">
