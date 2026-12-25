@@ -67,6 +67,34 @@ describe("preset editor", () => {
     expect(lastPut(api).expected_revision).toBe(3);
     expect(lastPut(api).value.fitting!.max_speed).toBe(1.3);
   });
+  it("offers Save only while something is unsaved, and says when it is saved", async () => {
+    const api = presetApi(fx.preset({ revision: 3 }));
+    const save = api.defer("PUT", "/presets/pr1");
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const speed = await screen.findByLabelText("Max speed");
+    const original = (speed as HTMLInputElement).value;
+    const button = () => screen.getByRole("button", { name: "Save" });
+    const bar = within(screen.getByTestId("preset-editor-bar"));
+    expect(button()).toBeDisabled();
+    expect(bar.getByText("Saved")).toBeVisible();
+    await user.clear(speed); await user.type(speed, "1.3");
+    expect(button()).toBeEnabled();
+    expect(bar.getByText("Unsaved changes")).toBeVisible();
+    await user.clear(speed); await user.type(speed, original);
+    expect(button()).toBeDisabled();                                                          // back to what is saved
+    await user.clear(speed); await user.type(speed, "1.3");
+    await user.click(button());
+    await user.clear(speed); await user.type(speed, "1.4");                                   // edited while the save is on its way
+    save.resolve(fx.preset({ revision: 4 }));
+    expect(await screen.findByText(`Preset "${fx.preset().name}" saved.`)).toBeInTheDocument();
+    expect(lastPut(api).value.fitting!.max_speed).toBe(1.3);
+    expect(button()).toBeEnabled();
+    api.on("PUT", "/presets/pr1", fx.preset({ revision: 5 }));
+    await user.click(button());
+    await waitFor(() => expect(lastPut(api).value.fitting!.max_speed).toBe(1.4));
+    await waitFor(() => expect(bar.getByText("Saved")).toBeVisible());
+    expect(button()).toBeDisabled();
+  });
   it("saves which original captions videos with this preset hide", async () => {
     const api = presetApi(fx.preset({ revision: 3 })).on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
     const { user } = renderApp({ route: "/presets/pr1", api });
@@ -151,9 +179,13 @@ describe("preset editor", () => {
   it("shows server field errors next to the fitting section", async () => {
     const api = presetApi().fail("PUT", "/presets/pr1", { status: 422, code: "VALIDATION_FAILED", message: "Invalid preset", field_errors: { "body.value.fitting.max_speed": ["too high for this voice"] } });
     const { user } = renderApp({ route: "/presets/pr1", api });
-    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const speed = await screen.findByLabelText("Max speed");
+    await user.clear(speed); await user.type(speed, "1.4");
+    await user.click(screen.getByRole("button", { name: "Save" }));
     const fitting = screen.getByRole("region", { name: "Fitting" });
     expect(await within(fitting).findByText("too high for this voice")).toBeVisible();
+    expect(await screen.findByText(/^Preset not saved: Some values are not valid/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();                       // still unsaved, so it can be tried again
   });
   it("adjusts the original audio and Vietnamese voice volumes independently", async () => {
     const api = presetApi().on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
@@ -294,7 +326,8 @@ describe("new preset reference voice", () => {
     await user.upload(screen.getByLabelText("Reference audio"), new File(["mp3"], "long.mp3", { type: "audio/mpeg" }));
     await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/preset was saved, but the reference voice was not uploaded: The reference voice must be 3 to 15 seconds long/)).toBeVisible();
+    // Next to the field, and as a toast for someone scrolled elsewhere in the form.
+    expect(await screen.findAllByText(/preset was saved, but the reference voice was not uploaded: The reference voice must be 3 to 15 seconds long/)).toHaveLength(2);
     expect(screen.getByLabelText("Reference transcript")).toHaveValue("Xin chào");
     expect(screen.getByText("Ready to upload: long.mp3")).toBeVisible();
     expect(api.calls.filter((c) => c.method === "PUT")).toHaveLength(0);

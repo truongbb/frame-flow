@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import { paths } from "@/app/paths";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { Field } from "@/components/app/Field";
+import { deepEqual } from "@/features/editor/model";
 import { CoverScopeField } from "@/features/editor/OverlayFields";
 import { FieldPair } from "@/components/app/FieldPair";
 import { Icons } from "@/components/app/icons";
@@ -16,12 +17,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { translate, useLocale, useT } from "@/i18n";
-import { engineText } from "@/i18n/engine";
+import { engineText, errorMessage } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
 import type { CropPreset, Mask, ModelState, Preset, PresetValue, ProviderSettingsView, SourceDetail, Watermark } from "@/lib/api/types";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { fieldMessages } from "@/lib/field-messages";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
@@ -70,6 +72,11 @@ function withMissing(options: string[], current: string | null | undefined): { v
   return out;
 }
 
+/** A loaded value the way the form sends it back, so the two compare equal until something is changed. */
+function asSent(value: PresetValue): PresetValue {
+  return setIn(value, "translation_profile.glossary", glossaryFromRows(rowsFromGlossary(value.translation_profile?.glossary)));
+}
+
 export function PresetEditor() {
   const { presetId = "new" } = useParams();
   const t = useT();
@@ -92,7 +99,8 @@ export function PresetEditor() {
   const [error, setError] = useState<ApiError | null>(null);
   const [conflict, setConflict] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  // What the server holds, as this form would send it: Save is offered only while the form differs from it.
+  const [savedValue, setSavedValue] = useState<PresetValue | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [regionSel, setRegionSel] = useState<string | null>(null);
   const [maskSel, setMaskSel] = useState<string | null>(null);
@@ -122,6 +130,7 @@ export function PresetEditor() {
     setLoadedKey(key);
     setDraft(value);
     setGlossary(rowsFromGlossary(value.translation_profile.glossary));
+    setSavedValue(loaded.data ? asSent(value) : null);
     setRevision(loaded.data?.revision ?? null);
     setSavedId(loaded.data?.id ?? null);
   }
@@ -160,7 +169,7 @@ export function PresetEditor() {
   if (loaded.error) return <div className="flex flex-col gap-6"><PageHeader title={t("presets.editor.title")} back={back} /><ErrorBanner error={loaded.error} onRetry={() => void loaded.reload()} /></div>;
   if (!draft || !payload) return <LoadingState label={t("presets.editor.loading")} />;
 
-  const set = (path: string, value: unknown) => { setSaved(false); setDraft((d) => (d ? setIn(d, path, value) : d)); };
+  const set = (path: string, value: unknown) => { setDraft((d) => (d ? setIn(d, path, value) : d)); };
   const ex = draft.extraction_defaults;
   const spec = draft.render_spec_defaults;
   const masks = spec.masks ?? [];
@@ -171,13 +180,14 @@ export function PresetEditor() {
   const tts = providers.data?.filter((p) => p.role === "tts") ?? [];
   const voiceProvider = tts.find((p) => p.provider_id === draft.voice.provider);
   const showsReference = !!(voiceProvider?.capabilities.requires_reference || voiceProvider?.adapter === "f5_local");
+  const dirty = !savedValue || !deepEqual(payload, savedValue) || (showsReference && !!reference.file);
 
   async function save() {
-    if (!payload || saving || hasClientErrors || referenceUploading) return;
+    if (!payload || !dirty || saving || hasClientErrors || referenceUploading) return;
     const pending = showsReference && reference.file ? reference : null;
     const problem = pending && referenceDraftProblem(pending);
     if (pending && problem) { setReference({ ...pending, error: problem }); return; }
-    setSaving(true); setError(null); setServerErrors({}); setConflict(null); setSaved(false);
+    setSaving(true); setError(null); setServerErrors({}); setConflict(null);
     const gen = currentRoute.current;
     try {
       let id = savedId;
@@ -192,6 +202,8 @@ export function PresetEditor() {
         rev = updated.revision;
         setRevision(updated.revision);
       }
+      // The value that was sent, not the form now: an edit made while saving is still unsaved.
+      if (currentRoute.current === gen) setSavedValue(payload);
       if (pending) {
         // Create/update first (the asset needs a preset), then upload, then select the new reference.
         let assetId: string;
@@ -199,7 +211,9 @@ export function PresetEditor() {
           assetId = (await uploadPresetAsset(api, id, "voice_reference", pending.file!, pending.transcript)).id;
         } catch (e) {
           // Keep the file and transcript so the user can retry (Save again, or "Upload reference voice").
-          setReference({ ...pending, error: t("presets.reference.notUploaded", { reason: referenceUploadMessage(e) }) });
+          const message = t("presets.reference.notUploaded", { reason: referenceUploadMessage(e) });
+          setReference({ ...pending, error: message });
+          notify(message, "error");
           return;
         }
         // Latest form state, not the snapshot taken when Save was clicked: keeps edits made while saving.
@@ -207,12 +221,15 @@ export function PresetEditor() {
         const stillHere = currentRoute.current === gen;
         const latest = stillHere ? latestPayload.current ?? payload : payload;
         if (stillHere) { setReference(EMPTY_REFERENCE_DRAFT); setDraft((d) => (d ? setIn(d, "voice.reference_asset_id", assetId) : d)); }
-        const selected = await updatePreset(api, id, rev!, setIn(latest, "voice.reference_asset_id", assetId));
-        if (stillHere) setRevision(selected.revision);
+        const withReference = setIn(latest, "voice.reference_asset_id", assetId);
+        const selected = await updatePreset(api, id, rev!, withReference);
+        if (stillHere) { setRevision(selected.revision); setSavedValue(withReference); }
       }
-      setSaved(true);
+      notify(t("presets.editor.savedToast", { name: payload.name }));
     } catch (e) {
       const err = toApiError(e);
+      // The details are at the top of a long form; the toast is seen from anywhere in it.
+      notify(t("presets.editor.notSavedToast", { reason: errorMessage(t, err.code, err.message) }), "error");
       if (err.code === "REVISION_CONFLICT") setConflict(typeof err.details?.current_revision === "number" ? err.details.current_revision : -1);
       else if (err.status === 422 && Object.keys(err.fieldErrors).length > 0) { setServerErrors(serverFieldErrors(err.fieldErrors)); setError(err); }
       else setError(err);
@@ -223,7 +240,7 @@ export function PresetEditor() {
     try {
       const fresh = await getPreset(api, savedId);
       const value = valueOf(fresh);
-      setDraft(value); setGlossary(rowsFromGlossary(value.translation_profile.glossary)); setRevision(fresh.revision); setConflict(null);
+      setDraft(value); setGlossary(rowsFromGlossary(value.translation_profile.glossary)); setSavedValue(asSent(value)); setRevision(fresh.revision); setConflict(null);
     } catch (e) { setError(toApiError(e)); }
   }
   async function remove() {
@@ -272,13 +289,17 @@ export function PresetEditor() {
       <PageHeader back={back} title={isNew && !savedId ? t("presets.editor.newTitle") : draft.name || t("presets.editor.title")}
         description={revision !== null ? t("presets.editor.revision", { revision }) : undefined}
         actions={<>
+          {savedId && !saving && <StatusBadge tone={dirty ? "warn" : "ok"} icon={dirty ? undefined : Icons.success}>
+            {t(dirty ? "common.screens.unsavedChanges" : "presets.editor.saved")}
+          </StatusBadge>}
           {savedId && <Button type="button" variant="destructive" size="lg" onClick={() => setConfirmDelete(true)}>
             <Icons.delete aria-hidden="true" />{t("presets.editor.delete")}
           </Button>}
-          <Button type="button" size="lg" disabled={saving || hasClientErrors || referenceUploading} onClick={() => void save()}>
+          <Button type="button" size="lg" disabled={!dirty || saving || hasClientErrors || referenceUploading} onClick={() => void save()}>
             <Icons.save aria-hidden="true" />{saving ? t("common.screens.saving") : t("common.save")}
           </Button>
         </>} />
+      {hasClientErrors && <p className="pt-2 text-right text-sm text-muted">{t("presets.editor.fixFields")}</p>}
     </div>
     {conflict !== null && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-warn-border bg-warn-bg px-4 py-3 text-base text-text">
       <Icons.warning aria-hidden="true" className="size-4 shrink-0 text-warn" />
@@ -289,8 +310,6 @@ export function PresetEditor() {
       </div>
     </div>}
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
-    {hasClientErrors && <p className="text-sm text-muted">{t("presets.editor.fixFields")}</p>}
-    {saved && <div role="status"><StatusBadge tone="ok" icon={Icons.success}>{t("common.screens.saved")}</StatusBadge></div>}
 
     <div data-testid="preset-editor-grid" className="grid gap-4 lg:grid-cols-2">
     <div className={STACK}>
@@ -461,7 +480,7 @@ export function PresetEditor() {
         </Field>
       </FieldPair>
       <h3 className="inline-flex items-center gap-1.5 text-base font-semibold text-text-strong"><Icons.glossary aria-hidden="true" className="size-4 text-muted" />{t("presets.glossary.title")}</h3>
-      <GlossaryEditor rows={glossary} onChange={(rows) => { setSaved(false); setGlossary(rows); }} />
+      <GlossaryEditor rows={glossary} onChange={setGlossary} />
       <SectionErrors errors={errors} paths={["translation_profile"]} />
     </Section>
     <Section icon={Icons.fitting} title={t("presets.sections.fitting")}>

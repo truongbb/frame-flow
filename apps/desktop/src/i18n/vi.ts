@@ -863,6 +863,9 @@ export const vi = {
       reload: "Tải lại",
       keepEditing: "Tiếp tục sửa",
       fixFields: "Hãy sửa các trường được đánh dấu để lưu.",
+      saved: "Đã lưu",
+      savedToast: "Đã lưu preset \"{name}\".",
+      notSavedToast: "Chưa lưu được preset: {reason}",
     },
     sections: {
       name: "Tên",

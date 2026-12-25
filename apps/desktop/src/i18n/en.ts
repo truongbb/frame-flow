@@ -862,6 +862,9 @@ export const en = {
       reload: "Reload",
       keepEditing: "Keep editing",
       fixFields: "Fix the highlighted fields to save.",
+      saved: "Saved",
+      savedToast: "Preset \"{name}\" saved.",
+      notSavedToast: "Preset not saved: {reason}",
     },
     sections: {
       name: "Name",
