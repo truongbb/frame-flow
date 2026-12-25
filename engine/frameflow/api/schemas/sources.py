@@ -9,6 +9,7 @@ from frameflow.domain.enums import ExtractionStatusField, JobStateField
 from frameflow.domain.extraction import Extraction, ExtractionConfig
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
+from frameflow.domain.types import PositiveMs, UUIDStr
 from frameflow.domain.voice_engine import VoiceEngineField
 from frameflow.domain.workflow import WorkflowModeField
 from frameflow.services.source_view import SetupStatus, SourcePhase, SourceSummary, WorkflowStatus
@@ -68,6 +69,9 @@ class SourceSummaryModel(ApiModel):
     phase: SourcePhase
     voice_engine: VoiceEngineField | None
     effective_voice_engine: VoiceEngineField
+    # The preset last applied to this video (also inside ``source``), for the studio's preset chip.
+    preset_id: UUIDStr | None = None
+    preset_revision: PositiveMs | None = None
 
     @classmethod
     def fields_of(cls, s: SourceSummary) -> dict[str, object]:
@@ -88,6 +92,8 @@ class SourceSummaryModel(ApiModel):
             "phase": s.phase,
             "voice_engine": s.voice_engine,
             "effective_voice_engine": s.effective_voice_engine,
+            "preset_id": s.source.preset_id,
+            "preset_revision": s.source.preset_revision,
             "ai_run": SourceAIRunModel.model_validate(asdict(s.ai_run)) if s.ai_run else None,
             "latest_render": LatestRenderModel(
                 job_id=s.latest_render.job_id,

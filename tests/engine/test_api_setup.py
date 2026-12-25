@@ -538,3 +538,67 @@ def test_finished_download_is_not_ready_to_render(
     source = get_source_video(conn, job.source_video_id)
     review = compute_source_review(conn, source)
     assert review.state == "pending"
+
+
+# --- applied preset ----------------------------------------------------------------------
+
+
+def test_applied_preset_records_without_editor_bump(
+    client, project_headers, make_source_video, make_preset, app_db
+):
+    src = make_source_video()
+    preset = make_preset(name="Kênh A")
+    before = get_source_video(app_db.connection(), src.id)
+    assert before.preset_id is None
+
+    r = client.put(
+        f"/sources/{src.id}/applied-preset",
+        json={"preset_id": preset.id, "preset_revision": preset.revision},
+        headers=project_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"preset_id": preset.id, "preset_revision": preset.revision}
+    after = get_source_video(app_db.connection(), src.id)
+    assert (after.preset_id, after.preset_revision) == (preset.id, preset.revision)
+    assert after.editor_revision == before.editor_revision
+    assert after.localization_settings == before.localization_settings
+
+
+def test_applied_preset_unknown_preset_404(client, project_headers, make_source_video, app_db):
+    src = make_source_video()
+    r = client.put(
+        f"/sources/{src.id}/applied-preset",
+        json={"preset_id": new_id(), "preset_revision": 1},
+        headers=project_headers,
+    )
+    assert r.status_code == 404 and r.json()["message"] == "Preset not found"
+    assert get_source_video(app_db.connection(), src.id).preset_id is None
+
+
+def test_applied_preset_unknown_source_404(client, project_headers, make_preset):
+    preset = make_preset()
+    r = client.put(
+        f"/sources/{new_id()}/applied-preset",
+        json={"preset_id": preset.id, "preset_revision": preset.revision},
+        headers=project_headers,
+    )
+    assert r.status_code == 404
+
+
+def test_source_detail_has_preset_fields(client, project, project_headers, make_preset):
+    preset = make_preset(name="Frozen")
+    created = client.post(
+        f"/projects/{project.id}/batches",
+        json={
+            "inputs": [{"kind": "url", "value": "https://www.bilibili.com/video/BV1GJ411x7h7"}],
+            "preset_id": preset.id,
+        },
+        headers=project_headers,
+    )
+    assert created.status_code == 201, created.text
+    batch = created.json()["batch"]
+    source_id = created.json()["items"][0]["source_id"]
+    detail = client.get(f"/sources/{source_id}", headers=project_headers).json()
+    assert detail["preset_id"] == batch["preset_id"] == preset.id
+    assert detail["preset_revision"] == batch["preset_revision"] == preset.revision
+    assert detail["source"]["preset_id"] == preset.id
