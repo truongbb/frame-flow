@@ -43,8 +43,18 @@ def copy_preset_asset(
 
     Returns ``(artifact_id, rel_path, dest)``; a failed copy leaves no file behind.
     """
-    src = resolve_existing_project_file(app_data_dir, asset.rel_path)
-    if src.stat().st_size != asset.size_bytes or sha256_file(src) != asset.sha256:
+    return copy_library_file(
+        app_data_dir, project, rel_path=asset.rel_path, size_bytes=asset.size_bytes,
+        sha256=asset.sha256,
+    )
+
+
+def copy_library_file(
+    app_data_dir: Path, project: Project, *, rel_path: str, size_bytes: int, sha256: str
+) -> tuple[str, str, Path]:
+    """Verify a file under the app data dir against its size and hash, then copy it."""
+    src = resolve_existing_project_file(app_data_dir, rel_path)
+    if src.stat().st_size != size_bytes or sha256_file(src) != sha256:
         raise PresetAssetCorrupt("Preset asset hash mismatch")
     aid = new_id()
     rel = f"assets/{aid}{src.suffix}"
@@ -64,7 +74,7 @@ def copy_preset_asset(
         os.close(reserve)
         reserved = True
         os.replace(tmp, dest)
-        if sha256_file(dest) != asset.sha256:
+        if sha256_file(dest) != sha256:
             raise PresetAssetCorrupt("Copied asset hash mismatch")
     except BaseException:
         if reserved:

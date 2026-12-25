@@ -43,7 +43,7 @@ class VoiceSettings(DomainModel):
     provider: str = "f5"
     model: str = "default"
     voice_id: str = "default"
-    # Preset level: the uploaded reference voice (a voice_reference preset asset).
+    # Preset level: id of a row in the voices library (the chosen reference voice).
     reference_asset_id: UUIDStr | None = None
     # Source level (frozen at batch intake): the project copy, its hash and its transcript.
     reference_artifact_id: UUIDStr | None = None
