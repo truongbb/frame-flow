@@ -18,6 +18,7 @@ export const paths = {
   extraction: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/extraction`,
   editor: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/editor`,
   logs: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/logs`,
+  voices: "/voices" as const,
   presets: "/presets" as const,
   preset: (id: string) => `/presets/${encodeURIComponent(id)}`,
   voices: "/voices" as const,

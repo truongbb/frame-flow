@@ -30,11 +30,12 @@ import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
 import { useProjectStore } from "@/features/projects/project-store";
 import { getSource, listSources } from "@/features/sources/api";
 import { getProviderSettings, listModels } from "@/features/settings/api";
-import { createPreset, deletePreset, getPreset, updatePreset, uploadPresetAsset, usePresetAssetUrl } from "./api";
+import { createPreset, deletePreset, getPreset, updatePreset, usePresetAssetUrl } from "./api";
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary, type GlossaryRow } from "./GlossaryEditor";
 import { AUTO_RUN_VALUES, autoRunLabel } from "./labels";
-import { PresetAssetField, ReferenceVoiceField, referenceUploadMessage } from "./PresetAssetField";
-import { completePresetValue, EMPTY_REFERENCE_DRAFT, newPresetValue, referenceDraftProblem, serverFieldErrors, setIn, validatePresetValue, valueOf, type ReferenceDraft } from "./preset-form";
+import { PresetAssetField } from "./PresetAssetField";
+import { PresetVoiceField } from "./PresetVoiceField";
+import { completePresetValue, newPresetValue, serverFieldErrors, setIn, validatePresetValue, valueOf } from "./preset-form";
 
 type Draft = ReturnType<typeof completePresetValue>;
 /** Short cards stacked beside a tall one; the last card grows so both columns end together. */
@@ -105,23 +106,19 @@ export function PresetEditor() {
   const [regionSel, setRegionSel] = useState<string | null>(null);
   const [maskSel, setMaskSel] = useState<string | null>(null);
   const [wmSel, setWmSel] = useState<string | null>(null);
-  // Reference voice picked before it is uploaded; a new preset uploads it right after its first save.
-  const [reference, setReference] = useState<ReferenceDraft>(EMPTY_REFERENCE_DRAFT);
 
   // A preset created here keeps its draft while the route still says "new": without this the render between
-  // the create and the route change re-adopted a blank draft (and dropped savedId and the picked reference).
+  // the create and the route change re-adopted a blank draft (and dropped savedId).
   const [createdId, setCreatedId] = useState<string | null>(null);
-  // An immediate "Upload reference voice" in flight: Save waits for it (no second upload of the same file).
-  const [referenceUploading, setReferenceUploading] = useState(false);
-  // Route switched to another preset (pr1 → new, pr1 → pr2): a picked reference must not carry over. The one
-  // switch that keeps it is new → the preset just created here, where save() is still uploading it.
+  // Route switched to another preset (pr1 → new, pr1 → pr2): a save still in flight must not touch the new screen.
+  // The one switch that keeps the screen is new → the preset just created here.
   const [routeId, setRouteId] = useState(presetId);
   const [routeGen, setRouteGen] = useState(0);
   if (presetId !== routeId) {
     const justCreated = routeId === "new" && createdId !== null && presetId === createdId;
     setRouteId(presetId);
     setCreatedId(null);
-    if (!justCreated) { setReference(EMPTY_REFERENCE_DRAFT); setReferenceUploading(false); setRouteGen((g) => g + 1); }
+    if (!justCreated) setRouteGen((g) => g + 1);
   }
   // Adopt the loaded preset into a draft once per preset id (never overwrite an existing draft automatically).
   const key = isNew ? (createdId ?? "new") : loaded.data ? `${loaded.data.id}` : null;
@@ -149,10 +146,9 @@ export function PresetEditor() {
   const sampleDetail = sampleId && sample?.source.id === sampleId ? sample : null;
 
   const payload: PresetValue | null = useMemo(() => (draft ? setIn(draft, "translation_profile.glossary", glossaryFromRows(glossary)) : null), [draft, glossary]);
-  // Read by save() after its awaits: the committed form state and which preset the screen is on.
-  const latestPayload = useRef<PresetValue | null>(payload);
+  // Read by save() after its awaits: which preset the screen is on.
   const currentRoute = useRef(routeGen);
-  useEffect(() => { latestPayload.current = payload; currentRoute.current = routeGen; }, [payload, routeGen]);
+  useEffect(() => { currentRoute.current = routeGen; }, [routeGen]);
   const clientErrors = useMemo(() => {
     if (!payload) return {};
     const e = validatePresetValue(payload);
@@ -180,51 +176,23 @@ export function PresetEditor() {
   const tts = providers.data?.filter((p) => p.role === "tts") ?? [];
   const voiceProvider = tts.find((p) => p.provider_id === draft.voice.provider);
   const showsReference = !!(voiceProvider?.capabilities.requires_reference || voiceProvider?.adapter === "f5_local");
-  const dirty = !savedValue || !deepEqual(payload, savedValue) || (showsReference && !!reference.file);
+  const dirty = !savedValue || !deepEqual(payload, savedValue);
 
   async function save() {
-    if (!payload || !dirty || saving || hasClientErrors || referenceUploading) return;
-    const pending = showsReference && reference.file ? reference : null;
-    const problem = pending && referenceDraftProblem(pending);
-    if (pending && problem) { setReference({ ...pending, error: problem }); return; }
+    if (!payload || !dirty || saving || hasClientErrors) return;
     setSaving(true); setError(null); setServerErrors({}); setConflict(null);
     const gen = currentRoute.current;
     try {
-      let id = savedId;
-      let rev = revision;
-      if (id === null) {
+      if (savedId === null) {
         const created = await createPreset(api, payload);
-        id = created.id; rev = created.revision;
         setSavedId(created.id); setRevision(created.revision); setLoadedKey(created.id); setCreatedId(created.id);
         navigate(paths.preset(created.id), { replace: true });
       } else {
-        const updated = await updatePreset(api, id, rev!, payload);
-        rev = updated.revision;
+        const updated = await updatePreset(api, savedId, revision!, payload);
         setRevision(updated.revision);
       }
       // The value that was sent, not the form now: an edit made while saving is still unsaved.
       if (currentRoute.current === gen) setSavedValue(payload);
-      if (pending) {
-        // Create/update first (the asset needs a preset), then upload, then select the new reference.
-        let assetId: string;
-        try {
-          assetId = (await uploadPresetAsset(api, id, "voice_reference", pending.file!, pending.transcript)).id;
-        } catch (e) {
-          // Keep the file and transcript so the user can retry (Save again, or "Upload reference voice").
-          const message = t("presets.reference.notUploaded", { reason: referenceUploadMessage(e) });
-          setReference({ ...pending, error: message });
-          notify(message, "error");
-          return;
-        }
-        // Latest form state, not the snapshot taken when Save was clicked: keeps edits made while saving.
-        // If the user already moved to another preset, select the reference with the snapshot and leave the screen alone.
-        const stillHere = currentRoute.current === gen;
-        const latest = stillHere ? latestPayload.current ?? payload : payload;
-        if (stillHere) { setReference(EMPTY_REFERENCE_DRAFT); setDraft((d) => (d ? setIn(d, "voice.reference_asset_id", assetId) : d)); }
-        const withReference = setIn(latest, "voice.reference_asset_id", assetId);
-        const selected = await updatePreset(api, id, rev!, withReference);
-        if (stillHere) { setRevision(selected.revision); setSavedValue(withReference); }
-      }
       notify(t("presets.editor.savedToast", { name: payload.name }));
     } catch (e) {
       const err = toApiError(e);
@@ -295,7 +263,7 @@ export function PresetEditor() {
           {savedId && <Button type="button" variant="destructive" size="lg" onClick={() => setConfirmDelete(true)}>
             <Icons.delete aria-hidden="true" />{t("presets.editor.delete")}
           </Button>}
-          <Button type="button" size="lg" disabled={!dirty || saving || hasClientErrors || referenceUploading} onClick={() => void save()}>
+          <Button type="button" size="lg" disabled={!dirty || saving || hasClientErrors} onClick={() => void save()}>
             <Icons.save aria-hidden="true" />{saving ? t("common.screens.saving") : t("common.save")}
           </Button>
         </>} />
@@ -463,8 +431,7 @@ export function PresetEditor() {
           </NativeSelect>
         </Field>
       </FieldPair>
-      {showsReference && <ReferenceVoiceField presetId={savedId} assetId={draft.voice.reference_asset_id} onUploaded={(id) => set("voice.reference_asset_id", id || null)}
-        key={routeGen} draft={reference} onDraftChange={setReference} saving={saving} onBusyChange={setReferenceUploading} />}
+      {showsReference && <PresetVoiceField key={routeGen} value={draft.voice.reference_asset_id} onChange={(voiceId) => set("voice.reference_asset_id", voiceId)} />}
       <SectionErrors errors={errors} paths={["voice"]} />
     </Section>
     <div className={STACK}>

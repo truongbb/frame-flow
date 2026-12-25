@@ -8,3 +8,9 @@ export function autoRunLabel(v: AutoRunUntil): string {
   const key = `presets.options.autoRun.${v}`;
   return hasMessage(key) ? translate(key) : v;
 }
+
+/** A preset option in the active locale (`group` is a key under presets.options); a value the catalogue does not know is shown as received. */
+export function presetOptionLabel(group: "extraction" | "separation", value: string): string {
+  const key = `presets.options.${group}.${value}`;
+  return hasMessage(key) ? translate(key) : value;
+}
