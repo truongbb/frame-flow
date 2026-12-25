@@ -114,7 +114,7 @@ function SaveAsPreset({ pending, onPending, onClose }: { pending: boolean; onPen
     try {
       const draft = { render_spec: s.spec(), localization_settings: s.localization(), extraction_mode: form.mode };
       const voice = hasVideoVoice ? videoLibraryVoice(s, voices.data ?? []) : null;
-      const created = await createPreset(api, presetFromDraft(name.trim(), draft, s.detail, voice?.id ?? null));
+      const created = await createPreset(api, presetFromDraft(name.trim(), draft, form, voice?.id ?? null));
       notify(t("studio.menu.presetSaved", { name: created.name }));
       onPending(false);
       onClose();

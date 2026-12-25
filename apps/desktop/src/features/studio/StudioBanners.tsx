@@ -141,7 +141,8 @@ export function StudioBanners() {
   const reload = (part: "setup" | "extraction") => { clearFailure(); void studio.getState().reloadDiscarding(part); };
   const resolveLayout = (choice: "keep_mine" | "take_server") => { clearFailure(); editor.getState().resolveLayoutConflict(choice); };
   const discard = () => {
-    clearFailure();
+    // The applied preset's edits go with the draft, so Save must not record it on the video.
+    studio.setState({ saveFailure: null, appliedPresetPending: null });
     if (asking === "stash") editor.getState().discardDraft();
     else void editor.getState().reloadDiscardingDraft();
   };

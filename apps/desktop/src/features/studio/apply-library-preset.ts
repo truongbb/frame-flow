@@ -26,6 +26,5 @@ export async function applyLibraryPreset(api: ApiLike, studio: StoreApi<StudioSt
     }
   }
   if (!studio.getState().extraction.form) throw new Error(t("studio.save.notLoaded"));
-  if (studio.getState().saving) throw new Error(t("studio.presetChip.busySaving"));
-  studio.getState().applyPresetValue(preset, voice);
+  if (!studio.getState().applyPresetValue(preset, voice)) throw new Error(t("studio.presetChip.busySaving"));
 }

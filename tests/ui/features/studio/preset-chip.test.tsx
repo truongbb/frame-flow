@@ -141,7 +141,44 @@ describe("preset chip", () => {
     await user.click((await open(user, "No preset")).getByRole("button", { name: "Apply preset…" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Apply a preset" }));
     await user.selectOptions(await dialog.findByRole("combobox", { name: "Preset" }), "Kênh A");
-    expect(dialog.getByText("The preset's model ocr-new is not installed, so the video keeps its current model.")).toBeInTheDocument();
+    expect(dialog.getByText("The preset's model ocr-new is not installed, so the video keeps its current model or capture mode.")).toBeInTheDocument();
+  });
+
+  it("does not count the voice while the library cannot be read, and reads it again when opened", async () => {
+    const preset = matching({ voice: { ...matching().voice!, reference_asset_id: "lib-1" } });
+    const video = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice, reference_artifact_id: "art-1", reference_sha256: "sha-1", reference_text: "xin chào" } };
+    const a = studioApi({ editor: { localization_settings: video }, detail: { source: { preset_id: "pr1", preset_revision: 2 } } })
+      .on("GET", "/models", { models: MODELS }).on("GET", "/presets", [preset]).fail("GET", "/voices", { status: 500, code: "INTERNAL_ERROR", message: "down" });
+    const { user } = renderStudio({ api: a });
+    await waitFor(() => expect(a.calls.some((c) => c.path === "/voices")).toBe(true));
+    expect(await chip("Preset: Kênh A")).toBeInTheDocument();
+    const reads = a.calls.filter((c) => c.path === "/voices").length;
+    const popover = await open(user, "Preset: Kênh A");
+    expect(await popover.findByText("Voice library not loaded")).toBeInTheDocument();
+    expect(popover.queryByRole("button", { name: "Re-apply preset" })).toBeNull();
+    await waitFor(() => expect(a.calls.filter((c) => c.path === "/voices").length).toBeGreaterThan(reads));
+  });
+
+  it("says when the presets cannot be read", async () => {
+    const a = studioApi({ detail: { source: { preset_id: "pr1", preset_revision: 2 } } }).fail("GET", "/presets", { status: 500, code: "INTERNAL_ERROR", message: "presets are down" });
+    const { user } = renderStudio({ api: a });
+    const popover = await open(user, /^Preset/);
+    expect(await popover.findByRole("alert")).toHaveTextContent("presets are down");
+  });
+
+  it("Save as preset takes the capture settings as edited, not as last saved", async () => {
+    const preset = matching({ extraction_defaults: { mode: "ocr", region: null, sample_fps: 4, ocr_merge_gap_ms: 750, ocr_model_id: null, asr_model_id: null } });
+    const a = api(preset).on("GET", "/presets/pr1", preset)
+      .on("POST", "/presets", (b) => ({ ...(b as PresetValue), id: "pr2", revision: 1, created_at: "", updated_at: "" }));
+    const { user } = renderStudio({ api: a });
+    await user.click((await open(user, /^Preset: Kênh A · 1 item differs/)).getByRole("button", { name: "Re-apply preset" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click((await open(user, "Preset: Kênh A")).getByRole("button", { name: "Save as preset…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));
+    await user.type(dialog.getByRole("textbox", { name: "Preset name" }), "Mới");
+    await user.click(dialog.getByRole("button", { name: "Save as preset" }));
+    await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
+    expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue).extraction_defaults?.sample_fps).toBe(4);
   });
 
   describe("Save as preset and the voice library", () => {

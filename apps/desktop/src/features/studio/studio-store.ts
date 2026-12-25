@@ -30,12 +30,13 @@ import type { StageMode } from "@/features/editor/preview/geometry";
 import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
 import { rebaseValue, specOwner, type SaveAllResult, type SaveNotice, type SavePart, type SpecOwner } from "./save-model";
 import { putAppliedPreset, type AppliedPreset } from "./api";
-import { isInstalled } from "./preset-status";
+import { isInstalled, resolvedModel } from "./preset-status";
 import { createVoice } from "@/features/voices/api";
 
 /** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
- *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library. */
-export interface PendingReference { file: File | null; transcript: string; libraryVoiceId: string | null }
+ *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library.
+ *  `fromPreset`: an applied preset brought that library voice, so applying another preset drops it. */
+export interface PendingReference { file: File | null; transcript: string; libraryVoiceId: string | null; fromPreset?: true }
 /** What callers pass to `setReference`: no `libraryVoiceId` means a file from outside the library. */
 export type PendingReferenceInput = Omit<PendingReference, "libraryVoiceId"> & { libraryVoiceId?: string | null };
 /** The waiting clip is to be added to the voice library under this name when it is saved (only a clip from outside the library). */
@@ -79,8 +80,8 @@ export interface StudioState {
   setExtraction<K extends Exclude<keyof ExtractionFormValue, "region">>(k: K, v: ExtractionFormValue[K]): void;
   setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReferenceInput): void; setSaveToLibrary(v: SaveToLibrary | null): void;
   /** Fills the drafts from the preset (and `voice`, its library voice already fetched, as the pending reference) and marks
-   *  the preset to be recorded by the next Save. */
-  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null): void;
+   *  the preset to be recorded by the next Save. False when nothing was applied, because the drafts cannot be edited now. */
+  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null): boolean;
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
@@ -182,19 +183,23 @@ export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
 const sameSettings = (a: LocalizationSettings, b: LocalizationSettings | null): boolean =>
   b !== null && deepEqual(JSON.parse(JSON.stringify(a, (_k, v) => v ?? undefined)), JSON.parse(JSON.stringify(b, (_k, v) => v ?? undefined)));
 
-/** The extraction form with the preset's capture settings. A model the preset names but this machine lacks is not taken:
- *  the video keeps its model, or Save would be blocked by it. A null model id is the area's default. */
+/** The extraction form with the preset's capture settings. A preset model that this machine lacks is not taken, or Save would
+ *  be blocked by it: the video keeps its model, and also its mode when it has no installed model for the preset's mode. */
 function formWithPreset(form: ExtractionFormValue, preset: Preset, models: ModelState[]): ExtractionFormValue {
   const d = preset.extraction_defaults;
   if (!d) return form;
-  const next: ExtractionFormValue = { ...form, mode: d.mode, sample_fps: d.sample_fps, ocr_merge_gap_ms: d.ocr_merge_gap_ms };
+  const kept: ExtractionFormValue = { ...form, sample_fps: d.sample_fps, ocr_merge_gap_ms: d.ocr_merge_gap_ms };
   const model = (area: "ocr" | "asr", id: string | null | undefined, current: string | null, used: boolean): string | null => {
-    if (!id) return used ? null : current;
-    return isInstalled(id, models, area) ? id : current;
+    const want = used ? resolvedModel(id, models, area) : id ?? null;
+    return isInstalled(want, models, area) ? want : current;
   };
-  next.ocr_model_id = model("ocr", d.ocr_model_id, form.ocr_model_id, needsOcr(d.mode));
-  next.asr_model_id = model("asr", d.asr_model_id, form.asr_model_id, needsAsr(d.mode));
-  return withDefaultModels(next, models);
+  const next = withDefaultModels({
+    ...kept, mode: d.mode,
+    ocr_model_id: model("ocr", d.ocr_model_id, form.ocr_model_id, needsOcr(d.mode)),
+    asr_model_id: model("asr", d.asr_model_id, form.asr_model_id, needsAsr(d.mode)),
+  }, models);
+  const runs = (!needsOcr(d.mode) || isInstalled(next.ocr_model_id, models, "ocr")) && (!needsAsr(d.mode) || isInstalled(next.asr_model_id, models, "asr"));
+  return runs ? next : kept;
 }
 
 function stripBody(fe: Record<string, string[]>): Record<string, string[]> {
@@ -575,21 +580,27 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         if (get().saving) return;
         const libraryVoiceId = r.libraryVoiceId ?? null;
         // Only a clip from outside the library can be added to it.
-        set({ reference: { ...r, libraryVoiceId }, ...(!r.file || libraryVoiceId ? { saveToLibrary: null } : {}) });
+        const { fromPreset, ...clip } = r;
+        set({ reference: { ...clip, libraryVoiceId, ...(fromPreset && libraryVoiceId ? { fromPreset } : {}) }, ...(!r.file || libraryVoiceId ? { saveToLibrary: null } : {}) });
       },
       setSaveToLibrary(v) { if (!get().saving) set({ saveToLibrary: v }); },
       applyPresetValue(preset, voice = null) {
         const st = get();
         const form = st.extraction.form;
-        if (!form || st.saving) return;
+        // The same moments the editor store refuses an edit, or an edit would race a write: applying half of a preset is worse than none.
+        const e = ed();
+        if (!form || st.saving || st.busy || st.video.busy || e.saving || e.locked || e.unsupportedStash || st.detail?.workflow_status === "ai_running") return false;
         const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
         // A value that is already the video's is not an edit: a preset the video already matches changes nothing but the record.
         if (!deepEqual(next.render_spec, st.spec())) st.editSpec(() => next.render_spec);
         if (next.localization_settings && !sameSettings(next.localization_settings, st.localization())) st.editLocalization(next.localization_settings);
         patchExtraction({ form: formWithPreset(form, preset, st.models), serverErrors: {} });
-        if (voice) st.setReference(voice);
+        if (voice) st.setReference({ ...voice, fromPreset: true });
+        // The voice of the preset applied before this one goes with it; a clip the user picked stays.
+        else if (st.reference.fromPreset) st.setReference(NO_REFERENCE);
         // The revision as of now, not as of Save: a later edit of the preset still shows as "edited since applied".
         set({ appliedPresetPending: { preset_id: preset.id, preset_revision: preset.revision } });
+        return true;
       },
       setUi(patch) { set({ ui: { ...get().ui, ...patch } }); },
 

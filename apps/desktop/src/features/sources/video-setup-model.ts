@@ -7,6 +7,7 @@ import type {
 import type { EditableRect } from "@/lib/ui/RegionEditor";
 import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
 import { translate, type MessageKey } from "@/i18n";
+import type { ExtractionFormValue } from "./extraction-form";
 
 export type SetupBoxKind = "subtitle" | "logo" | "watermark";
 export type SetupBox = EditableRect & { kind: SetupBoxKind };
@@ -196,20 +197,20 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
 }
 
 /** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults.
- *  `libraryVoiceId`: the library voice that is this video's reference voice, if it has one there; the preset then uses it. */
-export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceDetail, libraryVoiceId: string | null = null): PresetValue {
+ *  `libraryVoiceId`: the library voice that is this video's reference voice, if it has one there; the preset then uses it.
+ *  `capture`: the extraction form as edited, like the rest of the draft. */
+export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<ExtractionFormValue, "mode" | "region">, libraryVoiceId: string | null = null): PresetValue {
   const spec = draft.render_spec;
   const settings = draft.localization_settings;
-  const cfg = detail.extraction_config;
   return {
     name,
     extraction_defaults: {
       mode: draft.extraction_mode,
       region: spec.subtitle_box ?? null,
-      sample_fps: cfg?.sample_fps ?? 2,
-      ocr_merge_gap_ms: cfg?.ocr_merge_gap_ms ?? 750,
-      asr_model_id: cfg?.asr_model_id ?? null,
-      ocr_model_id: cfg?.ocr_model_id ?? null,
+      sample_fps: capture.sample_fps,
+      ocr_merge_gap_ms: capture.ocr_merge_gap_ms,
+      asr_model_id: capture.asr_model_id,
+      ocr_model_id: capture.ocr_model_id,
     },
     // Project fonts and image watermarks are project artifacts: they cannot move into the preset library.
     render_spec_defaults: {

@@ -763,9 +763,25 @@ describe("studio store: applying a preset and recording it", () => {
     studio.getState().applyPresetValue({ ...preset, extraction_defaults: { mode: "ocr", region: null, sample_fps: 4, ocr_merge_gap_ms: 900, ocr_model_id: null, asr_model_id: null } },
       { file, transcript: "xin chào", libraryVoiceId: "lib-1" });
     expect(studio.getState().extraction.form).toMatchObject({ sample_fps: 4, ocr_merge_gap_ms: 900, ocr_model_id: "rapidocr-v1" });
-    expect(studio.getState().reference).toEqual({ file, transcript: "xin chào", libraryVoiceId: "lib-1" });
+    expect(studio.getState().reference).toEqual({ file, transcript: "xin chào", libraryVoiceId: "lib-1", fromPreset: true });
     studio.getState().discardAll();
     expect(studio.getState().reference).toEqual({ file: null, transcript: "", libraryVoiceId: null });
+  });
+
+  it.each([["named by the preset", "whisper-a"], ["the default one", null]])("a preset mode whose model is not installed (%s) keeps the video's mode, so Save still works", async (_name, asrId) => {
+    const models = [fx.model(), fx.model({ model_id: "whisper-a", area: "asr", default: true, status: "not_installed" })];
+    const { studio, editor, preset } = await setup({ models });
+    const before = studio.getState().extraction.form!;
+    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { ...preset.extraction_defaults!, mode: "asr", sample_fps: 3, region: null, ocr_model_id: null, asr_model_id: asrId } });
+    expect(studio.getState().extraction.form).toEqual({ ...before, sample_fps: 3 });
+    expect(selectCanSave(studio.getState(), editor.getState())).toBe(true);
+  });
+
+  it("a preset with the default model keeps the video's installed model when the default is not installed", async () => {
+    const models = [fx.model({ default: false }), fx.model({ model_id: "ocr-default", default: true, status: "not_installed" })];
+    const { studio, preset } = await setup({ models });
+    studio.getState().applyPresetValue({ ...preset, extraction_defaults: { ...preset.extraction_defaults!, ocr_model_id: null } });
+    expect(studio.getState().extraction.form?.ocr_model_id).toBe("rapidocr-v1");
   });
 
   it("does not report success when the video's extraction settings have not loaded", async () => {
@@ -806,6 +822,32 @@ describe("studio store: applying a preset and recording it", () => {
       expect(studio.getState().reference.file).toBeNull();
       expect(api.calls.some((c) => c.path === "/voices/lib-1/content")).toBe(false);
       expect(studio.getState().appliedPresetPending).not.toBeNull();
+    });
+
+    it("applying another preset drops the voice of the one applied before, but not a clip the user picked", async () => {
+      const { api, studio, preset } = await setup();
+      api.on("GET", "/voices", [voice]).on("GET", "/voices/lib-1/content", new Blob(["wav"], { type: "audio/wav" }));
+      const noVoice = { ...preset, id: "pr2" };
+      await applyLibraryPreset(api, studio, withVoice(preset), T0);
+      expect(studio.getState().reference.libraryVoiceId).toBe("lib-1");
+      await applyLibraryPreset(api, studio, noVoice, T0);
+      expect(studio.getState().reference).toEqual({ file: null, transcript: "", libraryVoiceId: null });
+      const mine = new File(["x"], "mine.wav");
+      studio.getState().setReference({ file: mine, transcript: "của tôi" });
+      await applyLibraryPreset(api, studio, noVoice, T0);
+      expect(studio.getState().reference.file).toBe(mine);
+      // Replacing an applied preset's clip by one's own makes it the user's.
+      await applyLibraryPreset(api, studio, withVoice(preset), T0);
+      studio.getState().setReference({ ...studio.getState().reference, file: mine, libraryVoiceId: null });
+      await applyLibraryPreset(api, studio, noVoice, T0);
+      expect(studio.getState().reference.file).toBe(mine);
+    });
+
+    it("changes nothing while the editor is saving", async () => {
+      const { api, studio, editor, preset } = await setup();
+      editor.setState({ saving: true });
+      await expect(applyLibraryPreset(api, studio, preset, T0)).rejects.toThrow("Saving. Try again in a moment.");
+      expect(studio.getState().appliedPresetPending).toBeNull();
     });
 
     it("applies the rest when the voice is gone or needs replacing, and changes nothing when the library cannot be read", async () => {

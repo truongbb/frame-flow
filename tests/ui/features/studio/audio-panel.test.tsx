@@ -399,7 +399,7 @@ describe("audio panel: reference voice", () => {
     const { user } = renderStudio({ api, panel: "audio" });
     const demo = await screen.findByRole("option", { name: "Demo" });
     await user.selectOptions(screen.getByLabelText("Choose a voice from the library"), demo);
-    expect(await screen.findByText(/This library voice needs replacing. Open Voices/)).toBeVisible();
+    expect(await screen.findByText(/This library voice needs replacing. Upload a new voice/)).toBeVisible();
     expect(screen.getByLabelText("What the clip says")).toHaveValue("");
     expect(calls(api, "GET", "/voices/v1/content")).toHaveLength(0);
   });

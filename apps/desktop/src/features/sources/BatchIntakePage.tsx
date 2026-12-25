@@ -189,7 +189,7 @@ export function BatchIntakePage() {
       </Field>
       {chosen && <>
         <PresetSummary preset={chosen} voiceLabel={presetVoiceLabel} />
-        {voices.error
+        {voices.error && !voices.data
           ? <p className="text-sm text-muted">{t("batch.intake.voiceLoadError")}</p>
           : <Field label={t("batch.intake.voice")} htmlFor={voiceId} help={t("batch.intake.voiceHelp")}>
             <NativeSelect id={voiceId} aria-describedby={`${voiceId}-help`} disabled={voices.data === undefined}

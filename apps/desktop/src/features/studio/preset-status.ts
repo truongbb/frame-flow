@@ -6,8 +6,9 @@ import { needsAsr, needsOcr, type ExtractionFormValue } from "@/features/sources
 import type { StudioPanel } from "@/app/paths";
 
 export type PresetGroup = "style" | "extraction" | "voice" | "fitting" | "audio";
-/** `presetHasNoVoice`: the preset picks no voice, so there is nothing to compare and the row is not counted. */
-export type GroupStatus = "same" | "differs" | "presetHasNoVoice";
+/** Not counted as differences: `presetHasNoVoice` (the preset picks no voice, so there is nothing to compare) and `unknown`
+ *  (the voice library could not be read). */
+export type GroupStatus = "same" | "differs" | "presetHasNoVoice" | "unknown";
 export interface GroupResult { status: GroupStatus; reason?: "modelNotInstalled" }
 export type PresetGroups = Record<PresetGroup, GroupResult>;
 
@@ -30,14 +31,14 @@ export interface PresetGroupsInput {
   hasPendingReference: boolean;
   /** The library voice that waiting clip was copied from; null for a file from outside the library. */
   pendingLibraryVoiceId: string | null;
-  /** `sha256` of the library voice the preset points to; null when the library has no such voice. */
-  presetVoiceSha256: string | null;
+  /** `sha256` of the library voice the preset points to; null when the library has no such voice, undefined when it could not be read. */
+  presetVoiceSha256: string | null | undefined;
   models: ModelState[];
 }
 
 const defaultModel = (models: ModelState[], area: "ocr" | "asr") => models.find((m) => m.area === area && m.default)?.model_id ?? null;
 /** A null model id means the area's default model, as the extraction form fills it in. */
-const resolvedModel = (id: string | null | undefined, models: ModelState[], area: "ocr" | "asr") => id ?? defaultModel(models, area);
+export const resolvedModel = (id: string | null | undefined, models: ModelState[], area: "ocr" | "asr") => id ?? defaultModel(models, area);
 /** Whether this machine has the model, for that area. */
 export const isInstalled = (id: string | null, models: ModelState[], area: "ocr" | "asr") =>
   id !== null && models.some((m) => m.model_id === id && m.area === area && m.status === "installed");
@@ -47,8 +48,12 @@ export function missingPresetModels(preset: Preset, models: ModelState[]): { are
   const d = preset.extraction_defaults;
   if (!d) return [];
   const out: { area: "ocr" | "asr"; model_id: string }[] = [];
-  if (needsOcr(d.mode) && d.ocr_model_id && !isInstalled(d.ocr_model_id, models, "ocr")) out.push({ area: "ocr", model_id: d.ocr_model_id });
-  if (needsAsr(d.mode) && d.asr_model_id && !isInstalled(d.asr_model_id, models, "asr")) out.push({ area: "asr", model_id: d.asr_model_id });
+  const check = (area: "ocr" | "asr", id: string | null | undefined) => {
+    const model_id = resolvedModel(id, models, area);
+    if (model_id && !isInstalled(model_id, models, area)) out.push({ area, model_id });
+  };
+  if (needsOcr(d.mode)) check("ocr", d.ocr_model_id);
+  if (needsAsr(d.mode)) check("asr", d.asr_model_id);
   return out;
 }
 
@@ -81,7 +86,9 @@ function voiceStatus(i: PresetGroupsInput): GroupResult {
   const wanted = i.preset.voice?.reference_asset_id ?? null;
   if (!wanted) return { status: "presetHasNoVoice" };
   if (i.hasPendingReference) return { status: i.pendingLibraryVoiceId === wanted ? "same" : "differs" };
-  return { status: i.voiceSha256 !== null && i.voiceSha256 === i.presetVoiceSha256 ? "same" : "differs" };
+  if (i.voiceSha256 === null) return { status: "differs" };
+  if (i.presetVoiceSha256 === undefined) return { status: "unknown" };
+  return { status: i.voiceSha256 === i.presetVoiceSha256 ? "same" : "differs" };
 }
 
 function fittingStatus(preset: Preset, localization: LocalizationSettings | null): GroupResult {
@@ -120,7 +127,7 @@ export function presetGroups(i: PresetGroupsInput): PresetGroups {
   };
 }
 
-/** How many groups differ; a preset without a voice adds nothing. */
+/** How many groups differ; a preset without a voice, or an unreadable voice library, adds nothing. */
 export const differingCount = (groups: PresetGroups): number => PRESET_GROUPS.filter((g) => groups[g].status === "differs").length;
 
 export type ChipState =

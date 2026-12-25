@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
@@ -178,6 +178,21 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
     expect(createBody(api)).toMatchObject({ preset_id: "pr1", voice_override: { voice_id: "v2" } });
+  });
+  it("keeps showing the picked voice, and sends it, when reading the library again fails", async () => {
+    const api = voiceApi();
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await addLinkAndPickPreset(user);
+    await waitFor(() => expect(within(screen.getByLabelText("Voice sample")).getAllByRole("option").length).toBeGreaterThan(1));
+    await user.selectOptions(screen.getByLabelText("Voice sample"), "v2");
+    const reads = api.calls.filter((c) => c.path === "/voices").length;
+    api.fail("GET", "/voices", { status: 500, code: "INTERNAL_ERROR", message: "down" });
+    act(() => useConnectionStore.setState((s) => ({ generation: s.generation + 1 })));
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/voices").length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.getByLabelText("Voice sample")).toHaveValue("v2"));
+    expect(screen.queryByText(/The batch will use the preset's voice/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ voice_override: { voice_id: "v2" } }));
   });
   it("sends no voice_override while the preset's own voice stays selected", async () => {
     const api = voiceApi();

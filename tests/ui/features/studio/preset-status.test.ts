@@ -89,6 +89,20 @@ describe("presetGroups", () => {
     expect(missingPresetModels(preset, MODELS.concat(ocr({ model_id: "ocr-new", default: false })))).toEqual([]);
   });
 
+  it("a preset on the default model names it when it is not installed", () => {
+    const preset = presetWith({ extraction_defaults: { mode: "asr", sample_fps: 2, ocr_merge_gap_ms: 750, ocr_model_id: null, asr_model_id: null } });
+    expect(missingPresetModels(preset, [ocr(), asr({ status: "not_installed" })])).toEqual([{ area: "asr", model_id: "asr-a" }]);
+    expect(missingPresetModels(preset, MODELS)).toEqual([]);
+  });
+
+  it("an unreadable voice library is unknown, not a difference", () => {
+    const i = { ...freshFrom(presetWith()), presetVoiceSha256: undefined };
+    expect(presetGroups(i).voice.status).toBe("unknown");
+    expect(differingCount(presetGroups(i))).toBe(0);
+    // A waiting library pick is compared by its id, which needs no library.
+    expect(statuses({ ...i, hasPendingReference: true, pendingLibraryVoiceId: "lib-1" }).voice).toBe("same");
+  });
+
   it("unsaved library pick of the preset voice → voice same", () => {
     const i = freshFrom(presetWith());
     const waiting = { ...i, voiceSha256: "other", hasPendingReference: true, pendingLibraryVoiceId: "lib-1" };
