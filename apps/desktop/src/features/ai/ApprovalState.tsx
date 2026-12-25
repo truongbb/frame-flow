@@ -30,7 +30,7 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
   revision?: number | null;
   /** Why nothing may start from this screen yet (unsaved edits). */
   blockReason?: MessageKey | null;
-  /** The button that makes the voice again, given when the studio last saw a voice that does not match the subtitles.
+  /** Why the voice must be made again and the button for it, given when the studio last saw a voice that does not match the subtitles.
    *  The render waits for it, unless the preview read here already has a current voice (the AI just finished). */
   voiceAction?: ReactNode;
   /** The studio is making the voice or the video: nothing else may start until it ends. */
@@ -175,7 +175,6 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
       </Button>
       {blockReason && <p role="status" className="m-0 text-sm text-warn">{t(blockReason)}</p>}
       {!blockReason && voiceNeeded && <>
-        <p role="status" className="m-0 text-sm text-warn">{t("studio.approval.voiceOld")}</p>
         {/* Never alongside a request sent from this screen: a new AI run would make that voice useless. */}
         <fieldset disabled={busy || blocked} className="m-0 min-w-0 border-0 p-0">{voiceAction}</fieldset>
       </>}

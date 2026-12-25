@@ -1908,6 +1908,11 @@ export const vi = {
       renderFailed: "Render bản cuối thất bại: {reason}",
       unsaved: "Hãy lưu thay đổi trước, để video cuối có cả phần bạn vừa sửa.",
       voiceOld: "Giọng đọc chưa khớp với phụ đề hiện tại. Hãy tạo lại giọng đọc rồi render.",
+      voiceTooLong: {
+        one: "Giọng đọc của {count} câu dài hơn thời gian của câu ({times}). Hãy rút gọn bản dịch hoặc kéo dài thời gian, lưu, rồi tạo lại giọng đọc.",
+        other: "Giọng đọc của {count} câu dài hơn thời gian của câu ({times}). Hãy rút gọn bản dịch hoặc kéo dài thời gian, lưu, rồi tạo lại giọng đọc.",
+      },
+      openLine: "Mở câu này",
       previewStale: "Bạn đã sửa video sau khi có bản preview này. Render final sẽ dùng bản sửa mới nhất đã lưu.",
       renderHint: "Render final mở khi đã có bản preview để bạn xem.",
       note: "Ghi chú cho AI",

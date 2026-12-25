@@ -4,6 +4,7 @@ import { Icons } from "@/components/app/icons";
 import { Section } from "@/components/app/Section";
 import { ApprovalState } from "@/features/ai/ApprovalState";
 import { draftBlock } from "../start-gate";
+import { formatTimecode } from "@/features/editor/SubtitleTimeline";
 import { useJob } from "@/features/jobs/sync-context";
 import { VideoAction } from "../PrimaryActionButton";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
@@ -19,13 +20,27 @@ const BLOCK_REASONS: Partial<Record<MessageKey, MessageKey>> = {
   "studio.ai.blockedUnsaved": "studio.approval.unsaved",
 };
 
+const NO_LINES: string[] = [];
+
 /** Makes the voice again, and says here why it could not: the stage, which shows it otherwise, is hidden on this screen. */
 function VoiceAgain() {
   const video = useStudio((s) => s.video);
   const job = useJob(video.voiceJobId);
+  const { editor, setPanel } = useStudioContext();
+  const t = useT();
+  // Lines whose voice was made but does not fit their time: making it again changes nothing until the line does.
+  const tooLong = useEditorState((e) => {
+    const deps = e.derivedResources?.preview.dependencies;
+    return deps && !deps.voice_missing.length ? deps.voice_failed : NO_LINES;
+  });
+  const times = useEditorState((e) => (e.history?.present.segments ?? []).filter((s) => tooLong.includes(s.id)).map((s) => formatTimecode(s.start_ms)).join(", "));
   return <div className="flex flex-col items-start gap-2">
+    <p role="status" className="m-0 text-sm text-warn">{tooLong.length ? t.plural("studio.approval.voiceTooLong", tooLong.length, { times }) : t("studio.approval.voiceOld")}</p>
+    {tooLong.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => { editor.getState().select({ segmentId: tooLong[0] }); setPanel("subtitles"); }}>
+      <Icons.subtitles aria-hidden="true" />{t("studio.approval.openLine")}
+    </Button>}
     <VideoAction kind="generateVoice" />
-    {video.error ? <p role="alert" className="m-0 text-sm text-danger wrap-anywhere">{video.error}</p> : <VoiceJob job={job} running={false} />}
+    {video.error ? <p role="alert" className="m-0 text-sm text-danger wrap-anywhere">{video.error}</p> : !tooLong.length && <VoiceJob job={job} running={false} />}
   </div>;
 }
 

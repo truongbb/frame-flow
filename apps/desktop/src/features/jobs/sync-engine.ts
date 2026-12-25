@@ -191,6 +191,7 @@ export class SyncEngine {
     const project = scope.project;
     const batchIds = project === null ? [] : [...this.#batches.keys()];
     const jobIds = project === null ? [] : [...this.#jobs.keys()];
+    const before = useSyncStore.getState().batches;
     const results = await Promise.allSettled([
       ...batchIds.map((id) => getBatch(this.#deps.api, project!, id)),
       ...jobIds.map((id) => getJob(this.#deps.api, project!, id)),
@@ -225,7 +226,12 @@ export class SyncEngine {
     const store = useSyncStore.getState();
     results.forEach((r, i) => {
       if (r.status !== "fulfilled") return;
-      if (i < batchIds.length) store.applyBatchSnapshot(r.value as BatchView);
+      if (i < batchIds.length) {
+        const view = r.value as BatchView;
+        // A batch replaced since was asked for after this answer: of the same revision, it is the newer one.
+        const now = useSyncStore.getState().batches[view.batch.id];
+        if (now === before[view.batch.id] || view.batch.revision > now.revision) store.applyBatchSnapshot(view);
+      }
       else store.applyJobSnapshot(r.value as JobView);
     });
     this.#buffering = false;

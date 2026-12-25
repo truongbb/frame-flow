@@ -1907,6 +1907,11 @@ export const en = {
       renderFailed: "Final render failed: {reason}",
       unsaved: "Save your changes first, so the final video includes them.",
       voiceOld: "The voice does not match the current subtitles. Generate it again, then render.",
+      voiceTooLong: {
+        one: "The voice of {count} line is longer than the line ({times}). Shorten its translation or give it more time, save, then generate the voice again.",
+        other: "The voices of {count} lines are longer than the lines ({times}). Shorten their translations or give them more time, save, then generate the voice again.",
+      },
+      openLine: "Open this line",
       previewStale: "You edited the video after this preview. Render final uses your latest saved edits.",
       renderHint: "Render final opens once there is a rendered preview for you to watch.",
       note: "Note for the AI",

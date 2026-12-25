@@ -175,6 +175,25 @@ describe("the Review video screen", () => {
     expect(screen.queryByRole("button", { name: "Generate voice" })).toBeNull();
   });
 
+  it("leads to the line whose voice is too long, since making it again changes nothing", async () => {
+    const api = video("awaiting_approval", "completed");
+    const preview = await api.get<PreviewManifest>("/sources/s1/preview");
+    const deps = { ...preview.dependencies, voice_track: { ...preview.dependencies.voice_track, state: "stale" as const }, voice_failed: ["c"] };
+    api.on("GET", "/sources/s1/preview", { ...preview, dependencies: { ...deps, voice_missing: ["a"] } });
+    const first = renderStudio({ api, panel: "review" });
+    // Another line still needs its voice: making the voice comes first.
+    expect(await screen.findByText(/The voice does not match the current subtitles/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open this line" })).toBeNull();
+    first.unmount();
+    resetStores();
+    api.on("GET", "/sources/s1/preview", { ...preview, dependencies: { ...deps, voice_missing: [] } });
+    const { user, location } = renderStudio({ api, panel: "review" });
+    expect(await screen.findByText(/The voice of 1 line is longer than the line \(.*2\.5/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Render final" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Open this line" }));
+    expect(location()).toBe("/projects/p1/sources/s1?panel=subtitles");
+  });
+
   it("says so when there is nothing to review", async () => {
     const { user, location } = renderStudio({ api: video("ai_running", "running"), panel: "review" });
     expect(await screen.findByText(/nothing to review yet/)).toBeVisible();

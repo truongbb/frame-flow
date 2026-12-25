@@ -63,7 +63,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
   applyBatchSnapshot(v) {
     const stored = get().batches[v.batch.id];
     // The same revision still replaces: what is derived per video (its phase, whether it can be exported) changes with
-    // edits that do not touch the batch, and one batch's requests never overlap, so this answer is the newer one.
+    // edits that do not touch the batch. SyncEngine applies one batch's answers in the order they were asked for.
     if (stored && v.batch.revision < stored.revision) return false;
     set((s) => ({ batches: { ...s.batches, [v.batch.id]: { revision: v.batch.revision, view: v } } }));
     for (const item of v.sources) get().applyReviewRef(item.review);

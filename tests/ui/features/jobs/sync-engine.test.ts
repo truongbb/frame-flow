@@ -203,6 +203,27 @@ describe("SyncEngine reconnect protocol", () => {
     }
   });
 
+  it("keeps a batch asked for during the reconnect sync over the sync's older answer", async () => {
+    const { api, events, engine } = setup();
+    const answer = (revision: number, exportable: boolean) => fx.batchView({ batch: { revision }, sources: [fx.batchItem({ review: { state: "ready", exportable } })] });
+    const shown = () => useSyncStore.getState().batches.b1.view.sources[0].review.exportable;
+    engine.trackBatch("b1");
+    engine.trackJob("j1");
+    const older = api.defer("GET", "/batches/b1");
+    const job = api.defer("GET", "/jobs/j1");
+    engine.start();
+    events.sockets[0].authenticate();
+    older.resolve(answer(2, false));
+    api.on("GET", "/batches/b1", answer(2, true));
+    await engine.refetchBatch("b1");
+    expect(shown()).toBe(true);
+    job.resolve(fx.jobView({ revision: 1, state: "completed" }));   // only now does the sync apply its answers
+    await flush();
+    expect(engine.status).toBe("live");
+    expect(shown()).toBe(true);
+    engine.stop();
+  });
+
   it("calls refreshConnection before reconnecting after 4401", async () => {
     const { events, engine, refreshConnection } = setup();
     engine.start();
