@@ -15,15 +15,46 @@ import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
-import type { IntakeItem } from "@/lib/api/types";
+import type { IntakeItem, Preset, ProviderSettingsView } from "@/lib/api/types";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useCurrentProject } from "@/features/projects/project-store";
 import { listPresets } from "@/features/presets/api";
+import { autoRunLabel, presetOptionLabel } from "@/features/presets/labels";
+import { getProviderSettings } from "@/features/settings/api";
+import { listVoices } from "@/features/voices/api";
 import { startBatch } from "@/features/jobs/api";
-import { createBatch } from "./api";
+import { createBatch, type BatchCreateBody } from "./api";
 import { toEnvelope, type BatchRouteState } from "./batch-route-state";
 import { intakeOutcomeDetail, intakeOutcomeLabel, parseUrlLines, validateRows, type IntakeRow } from "./intake-rows";
+
+/** The preset's own voice setting: the id of a library voice, or null for none. */
+const presetVoiceOf = (p: Preset | null): string | null => p?.voice?.reference_asset_id ?? null;
+
+/** The voice step of this preset needs a voice clip to clone (F5 and other reference-based engines). */
+function needsVoiceClip(p: Preset | null, providers: ProviderSettingsView[] | null | undefined): boolean {
+  const provider = providers?.find((x) => x.role === "tts" && x.provider_id === p?.voice?.provider);
+  return !!(provider?.capabilities.requires_reference || provider?.adapter === "f5_local");
+}
+
+/** What the chosen preset fills in, in the order a person reads a setup. */
+function PresetSummary({ preset, voiceName }: { preset: Preset; voiceName: string | null }) {
+  const t = useT();
+  const rows: [string, string][] = [
+    [t("batch.intake.summaryExtraction"), presetOptionLabel("extraction", preset.extraction_defaults?.mode ?? "")],
+    [t("batch.intake.summarySubtitleBox"), t(preset.render_spec_defaults?.subtitle_box ? "batch.intake.summarySubtitleBoxSet" : "batch.intake.summarySubtitleBoxUnset")],
+    [t("batch.intake.summaryVoice"), voiceName ?? t("batch.intake.summaryVoiceNone")],
+    [t("batch.intake.summaryMaxSpeed"), t("batch.intake.summaryMaxSpeedValue", { value: preset.fitting?.max_speed ?? "" })],
+    [t("batch.intake.summaryAutoRun"), autoRunLabel(preset.auto_run_until)],
+    [t("batch.intake.summarySeparation"), presetOptionLabel("separation", preset.separation)],
+  ];
+  return <section aria-label={t("batch.intake.presetSummary")} className="flex flex-col gap-2 rounded-lg border border-border bg-surface-2 px-4 py-3">
+    <h3 className="text-sm font-medium text-text-strong">{t("batch.intake.presetSummary")}</h3>
+    <dl className="flex flex-col gap-1 text-sm">
+      {rows.map(([label, value]) => <div key={label} className="flex gap-3"><dt className="w-44 shrink-0 text-muted">{label}</dt><dd className="min-w-0 text-text wrap-anywhere">{value}</dd></div>)}
+    </dl>
+  </section>;
+}
 
 let nextRow = 0;
 const rowOf = (kind: IntakeRow["kind"], value: string): IntakeRow => ({ id: `row-${++nextRow}`, kind, value, error: null });
@@ -36,15 +67,20 @@ export function BatchIntakePage() {
   const native = useNative();
   const navigate = useNavigate();
   const presets = useResource(() => listPresets(api), [api, generation]);
+  const voices = useResource(() => listVoices(api), [api, generation]);
+  const providers = useResource(() => getProviderSettings(api).then((r) => r.providers).catch(() => null), [api, generation]);
   const pasteId = useId();
   const presetId = useId();
   const helpId = useId();
+  const voiceId = useId();
   const [batchName, setBatchName] = useState("");
   const [paste, setPaste] = useState("");
   const [rows, setRows] = useState<IntakeRow[]>([]);
   // Per row: the engine's intake item (translated at render) or a field-error text.
   const [serverRowErrors, setServerRowErrors] = useState<Record<string, IntakeItem | string>>({});
   const [preset, setPreset] = useState("");
+  // The voice picked here for the whole batch: null follows the preset, "" is "no voice", otherwise a library voice id.
+  const [voiceChoice, setVoiceChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -56,6 +92,15 @@ export function BatchIntakePage() {
     return { ...r, error: r.error ?? serverText, detail };
   });
   const blocked = validated.length === 0 || validated.some((r) => r.error);
+  const chosen = (presets.data ?? []).find((p) => p.id === preset) ?? null;
+  const presetVoice = presetVoiceOf(chosen);
+  const voiceList = voices.data ?? [];
+  const nameOf = (id: string | null) => voiceList.find((v) => v.id === id)?.name ?? null;
+  // No voice at all once the preset's and this batch's choice are combined.
+  const effectiveVoice = voiceChoice === null ? presetVoice : voiceChoice || null;
+  const voiceOverride = chosen && voiceChoice !== null && (voiceChoice || null) !== presetVoice ? { voice_id: voiceChoice || null } : null;
+  const warnNoVoice = !!chosen && effectiveVoice === null && needsVoiceClip(chosen, providers.data)
+    && (chosen.auto_run_until === "voiced" || chosen.auto_run_until === "preview_rendered");
 
   const addRows = (next: IntakeRow[]) => { setRows((rs) => [...rs, ...next]); setServerRowErrors({}); };
   async function submit() {
@@ -63,7 +108,9 @@ export function BatchIntakePage() {
     inFlight.current = true; setBusy(true); setError(null); setServerRowErrors({});
     const sent = validated;
     try {
-      const created = await createBatch(api, project.id, { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null });
+      const body: BatchCreateBody = { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null };
+      if (voiceOverride) body.voice_override = voiceOverride;
+      const created = await createBatch(api, project.id, body);
       const state: BatchRouteState = { intakeItems: created.items };
       try { state.startResult = await startBatch(api, project.id, created.batch.id, { downloadOnly: true }); }
       catch (e) { state.startError = toEnvelope(toApiError(e)); }
@@ -131,11 +178,29 @@ export function BatchIntakePage() {
         </table>
       </div>}
       <Field label={t("batch.intake.preset")} htmlFor={presetId}>
-        <NativeSelect id={presetId} value={preset} onChange={(e) => setPreset(e.target.value)}>
+        <NativeSelect id={presetId} value={preset} onChange={(e) => { setPreset(e.target.value); setVoiceChoice(null); }}>
           <option value="">{t("batch.intake.noPreset")}</option>
           {(presets.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </NativeSelect>
       </Field>
+      {chosen && <>
+        <PresetSummary preset={chosen} voiceName={nameOf(presetVoice)} />
+        {voices.error
+          ? <p className="text-sm text-muted">{t("batch.intake.voiceLoadError")}</p>
+          : <Field label={t("batch.intake.voice")} htmlFor={voiceId} help={t("batch.intake.voiceHelp")}>
+            <NativeSelect id={voiceId} aria-describedby={`${voiceId}-help`} disabled={voices.data === undefined}
+              value={effectiveVoice && voiceList.some((v) => v.id === effectiveVoice) ? effectiveVoice : ""} onChange={(e) => setVoiceChoice(e.target.value)}>
+              <option value="">{t("batch.intake.voiceNone")}</option>
+              {voiceList.map((v) => {
+                const label = v.id === presetVoice ? t("batch.intake.voiceOfPreset", { name: v.name }) : v.name;
+                return <option key={v.id} value={v.id}>{v.needs_replacement ? `${label} — ${t("presets.editor.voiceNeedsReplacementTag")}` : label}</option>;
+              })}
+            </NativeSelect>
+          </Field>}
+        {warnNoVoice && <p role="status" className="flex items-start gap-2 rounded-lg border border-warn-border bg-warn-bg px-4 py-3 text-sm text-text">
+          <Icons.warning aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />{t("batch.intake.cloneNoVoiceWarning")}
+        </p>}
+      </>}
       <div className="flex flex-col items-start gap-2">
         <Button type="button" size="lg" disabled={blocked || busy} aria-describedby={helpId} onClick={() => void submit()}>
           <Icons.download aria-hidden="true" />{busy ? t("batch.intake.creating") : t("batch.intake.downloadAll")}

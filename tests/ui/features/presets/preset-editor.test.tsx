@@ -7,6 +7,7 @@ import { stubRect } from "../../setup";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import type { PresetUpdate, PresetValue } from "@/lib/api/types";
+import type { Voice } from "@/features/voices/api";
 import { translateIn } from "@/i18n";
 
 beforeEach(() => {
@@ -19,15 +20,8 @@ function presetApi(preset = fx.preset({ revision: 3 })): MockApi {
   return createMockApi().on("GET", `/presets/${preset.id}`, preset).on("GET", "/settings/providers", fx.providers())
     .on("GET", "/models", { models: [fx.model()] });
 }
-const f5Provider = () => fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } });
-/** A preset whose library reference voice is outside 3–15 s (`needs_replacement: true`), as in the :183 test. */
-function needsReplacementApi(): MockApi {
-  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "old1" } });
-  return presetApi(preset)
-    .on("GET", "/settings/providers", { providers: [f5Provider()] })
-    .on("GET", "/presets/pr1/assets", [{ id: "old1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/old1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào", created_at: "2026-01-01T00:00:00Z", needs_replacement: true }])
-    .on("GET", "/presets/pr1/assets/old1/content", new Blob(["wav"], { type: "audio/wav" }));
-}
+
+const voice = (o: Partial<Voice> = {}): Voice => ({ id: "v1", name: "Giọng nữ", transcript: "xin chào", sha256: "a".repeat(64), duration_ms: 5000, needs_replacement: false, used_by: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...o });
 const lastPut = (api: MockApi) => api.calls.filter((c) => c.method === "PUT").at(-1)?.body as PresetUpdate;
 function drag(el: Element, from: [number, number], to: [number, number]) {
   stubRect(el, { left: 0, top: 0, width: 1000, height: 500 });
@@ -211,66 +205,11 @@ describe("preset editor", () => {
   });
 });
 
-it("uploads reference audio with transcript and saves the selected voice", async () => {
-  const preset = fx.preset({ voice: { provider: "f5" } });
-  const api = presetApi(preset).on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] })
-    .on("POST", "/presets/pr1/assets", { id: "ref1", kind: "voice_reference", transcript: "Xin chào" })
-    .on("GET", "/presets/pr1/assets/ref1/content", new Blob(["wav"], { type: "audio/wav" }))
-    .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
-  const { user } = renderApp({ route: "/presets/pr1", api });
-  const upload = await screen.findByLabelText("Reference audio");
-  await user.upload(upload, new File(["wav"], "voice.wav", { type: "audio/wav" }));
-  await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
-  expect(await screen.findByText(/Enter the exact transcript/)).toBeVisible();
-  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-  await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
-  await waitFor(() => expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ref1"));
-  expect(await screen.findByLabelText("Reference voice playback")).toBeVisible();
-  const call = api.calls.find((c) => c.method === "POST")!;
-  expect((call.body as FormData).get("kind")).toBe("voice_reference");
-  expect((call.body as FormData).get("transcript")).toBe("Xin chào");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBe("ref1"));
-  await user.click(screen.getByRole("button", { name: "Remove reference voice" }));
-  expect(screen.queryByLabelText("Reference voice playback")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBeNull());
-});
-
-it("marks a library reference voice outside 3–15 s as needing replacement", async () => {
-  // I6 / spec §5.4: GET /presets/{id}/assets flags old references that TTS would refuse.
-  renderApp({ route: "/presets/pr1", api: needsReplacementApi() });
-  expect(await screen.findByRole("option", { name: /— needs replacement/ })).toHaveValue("old1");
-  expect(screen.getByRole("alert")).toHaveTextContent("Needs replacement: this reference voice is outside the 3–15 second limit, so voice generation will reject it. Upload a new clip.");
-});
-
-it("marks a reference voice outside 3–15 s in Vietnamese", async () => {
-  renderApp({ route: "/presets/pr1", api: needsReplacementApi(), locale: "vi" });
-  expect(await screen.findByRole("option", { name: new RegExp(translateIn("vi", "presets.reference.needsReplacementTag")) })).toHaveValue("old1");
-  expect(screen.getByRole("alert")).toHaveTextContent(translateIn("vi", "presets.reference.needsReplacement"));
-  // Still fails after Step 3 adds the keys: the section titles are English literals until Step 4 (PresetEditor.tsx:332 "Voice").
-  expect(screen.getByRole("region", { name: translateIn("vi", "presets.sections.voice") })).toBeVisible();
-});
-
-it("does not mark a usable reference voice", async () => {
-  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "ok1" } });
-  const api = presetApi(preset).on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] })
-    .on("GET", "/presets/pr1/assets", [{ id: "ok1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/ok1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào", created_at: "2026-01-01T00:00:00Z", needs_replacement: false }])
-    .on("GET", "/presets/pr1/assets/ok1/content", new Blob(["wav"], { type: "audio/wav" }));
-  renderApp({ route: "/presets/pr1", api });
-  expect(await screen.findByRole("option", { name: "Saved reference voice" })).toBeInTheDocument();
-  await waitFor(() => expect(api.calls.some((c) => c.path === "/presets/pr1/assets")).toBe(true));
-  expect(screen.queryByText(/needs replacement/i)).toBeNull();
-});
-
 const f5Providers = { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] };
 function newPresetApi(): MockApi {
   return createMockApi().on("GET", "/settings/providers", f5Providers).on("GET", "/models", { models: [] })
     .on("POST", "/presets", (body: unknown) => ({ ...(body as PresetValue), id: "pr1", revision: 1, created_at: "", updated_at: "" }))
-    .on("GET", "/presets/pr1", fx.preset({ revision: 1, voice: { provider: "f5" } }))
-    .on("GET", "/presets/pr1/assets", [])
-    .on("GET", "/presets/pr1/assets/ref1/content", new Blob(["wav"], { type: "audio/wav" }))
+    .on("GET", "/presets/pr1", fx.preset({ revision: 1, voice: { provider: "f5" } })).on("GET", "/voices", [])
     .on("PUT", "/presets/pr1", (body: unknown) => ({ ...fx.preset(), ...(body as PresetUpdate).value, id: "pr1", revision: (body as PresetUpdate).expected_revision + 1 }));
 }
 async function pickF5(user: ReturnType<typeof renderApp>["user"]) {
@@ -278,88 +217,76 @@ async function pickF5(user: ReturnType<typeof renderApp>["user"]) {
   await user.selectOptions(screen.getByLabelText("TTS provider"), "f5");
 }
 
-it("shows a saved voice's transcript and folds the form for replacing it", async () => {
-  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "ok1" } });
-  const api = presetApi(preset).on("GET", "/settings/providers", f5Providers)
-    .on("GET", "/presets/pr1/assets", [{ id: "ok1", kind: "voice_reference", owner_preset_id: "pr1", rel_path: "preset-assets/ok1.wav", sha256: "a".repeat(64), size_bytes: 10, transcript: "xin chào các bạn", created_at: "2026-01-01T00:00:00Z", needs_replacement: false }])
-    .on("GET", "/presets/pr1/assets/ok1/content", new Blob(["wav"], { type: "audio/wav" }));
-  const { user } = renderApp({ route: "/presets/pr1", api });
-  expect(await screen.findByRole("group", { name: "Transcript of this voice" })).toHaveTextContent("xin chào các bạn");
-  expect(screen.queryByLabelText("Reference audio")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Use another voice clip" }));
-  expect(screen.getByLabelText("Reference audio")).toBeEnabled();
-  await user.type(screen.getByLabelText("Reference transcript"), "khác");
-  await user.click(screen.getByRole("button", { name: "Keep the saved voice" }));
-  expect(screen.queryByLabelText("Reference transcript")).toBeNull();
-  expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ok1");
-});
+describe("preset voice from the library", () => {
+  const f5Api = (preset = fx.preset({ voice: { provider: "f5" } }), voices: Voice[] = [voice(), voice({ id: "v2", name: "Giọng nam" })]) =>
+    presetApi(preset).on("GET", "/settings/providers", f5Providers).on("GET", "/voices", voices)
+      .on("GET", "/voices/v1/content", new Blob(["wav"], { type: "audio/wav" })).on("GET", "/voices/v2/content", new Blob(["wav"], { type: "audio/wav" }))
+      .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
 
-describe("new preset reference voice", () => {
-  it("lets a new preset choose the audio and transcript, then uploads and selects it on the first save", async () => {
-    const api = newPresetApi().on("POST", "/presets/pr1/assets", { id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
+  it("preset voice is chosen from the library, with \"Không chọn giọng\"", async () => {
+    const api = f5Api();
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const select = await screen.findByLabelText("Voice sample");
+    await waitFor(() => expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["No voice", "Giọng nữ", "Giọng nam"]));
+    expect(select).toHaveValue("");
+    await user.selectOptions(select, "v2");
+    expect(await screen.findByLabelText("Voice sample playback")).toHaveAttribute("src", "blob:preview-1");
+    expect(api.calls.some((c) => c.path === "/voices/v2/content")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api)).toBeDefined());
+    expect(lastPut(api).value.voice?.reference_asset_id).toBe("v2");
+    await user.selectOptions(select, "");
+    expect(screen.queryByLabelText("Voice sample playback")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api).value.voice?.reference_asset_id).toBeNull());
+  });
+  it("names the empty choice \"Không chọn giọng\" in Vietnamese", async () => {
+    renderApp({ route: "/presets/pr1", api: f5Api(), locale: "vi" });
+    const select = await screen.findByLabelText(translateIn("vi", "presets.editor.voiceSample"));
+    expect(within(select).getAllByRole("option")[0]).toHaveTextContent("Không chọn giọng");
+  });
+  it("shows the saved voice selected and marks one that needs replacement", async () => {
+    const api = f5Api(fx.preset({ voice: { provider: "f5", reference_asset_id: "v2" } }), [voice(), voice({ id: "v2", name: "Giọng nam", needs_replacement: true })]);
+    renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByRole("option", { name: "Giọng nam — needs replacement" })).toHaveValue("v2");
+    await waitFor(() => expect(screen.getByLabelText("Voice sample")).toHaveValue("v2"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Needs replacement: this voice is outside the 3–15 second limit");
+  });
+  it("keeps a voice the library no longer holds visible instead of showing another one", async () => {
+    const api = f5Api(fx.preset({ voice: { provider: "f5", reference_asset_id: "gone" } }));
+    renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByRole("option", { name: "Voice removed from the library" })).toHaveValue("gone");
+    expect(screen.getByLabelText("Voice sample")).toHaveValue("gone");
+    expect(screen.getByRole("alert")).toHaveTextContent("no longer in the library");
+  });
+  it("explains a voice that the player cannot play", async () => {
+    renderApp({ route: "/presets/pr1", api: f5Api(fx.preset({ voice: { provider: "f5", reference_asset_id: "v1" } })) });
+    const player = await screen.findByLabelText("Voice sample playback");
+    fireEvent.error(player);
+    expect(await screen.findByText(/could not be played/)).toBeVisible();
+  });
+  it("preset editor links to /voices and has no voice upload", async () => {
+    renderApp({ route: "/presets/pr1", api: f5Api() });
+    expect(await screen.findByRole("link", { name: "Manage voice samples" })).toHaveAttribute("href", "/voices");
+    expect(screen.queryByLabelText(/Reference audio/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upload reference voice/ })).toBeNull();
+    expect(document.querySelector('input[type="file"][accept*="audio"]')).toBeNull();
+  });
+  it("has no voice field when the engine does not clone a voice", async () => {
+    renderApp({ route: "/presets/pr1", api: presetApi().on("GET", "/voices", [voice()]) });
+    await screen.findByLabelText("TTS provider");
+    expect(screen.queryByLabelText("Voice sample")).toBeNull();
+  });
+  it("saves a new preset with the voice picked from the library", async () => {
+    const api = newPresetApi().on("GET", "/voices", [voice()]).on("GET", "/voices/v1/content", new Blob(["wav"], { type: "audio/wav" }));
     const { user, location } = renderApp({ route: "/presets/new", api });
     await pickF5(user);
-    const audio = screen.getByLabelText("Reference audio");
-    expect(audio).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Upload reference voice" })).toBeNull();
-    await user.upload(audio, new File(["mp3"], "voice.mp3", { type: "audio/mpeg" }));
-    expect(screen.getByText("Uploads when you save the preset: voice.mp3")).toBeVisible();
-    await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Voice sample" }), "v1");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(location()).toBe("/presets/pr1"));
-    await waitFor(() => expect(lastPut(api)?.value.voice?.reference_asset_id).toBe("ref1"));
-    const order = api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
-    expect(order).toEqual(["POST /presets", "POST /presets/pr1/assets", "PUT /presets/pr1"]);
-    const upload = api.calls.find((c) => c.path === "/presets/pr1/assets" && c.method === "POST")!;
-    expect((upload.body as FormData).get("transcript")).toBe("Xin chào");
-    expect(((upload.body as FormData).get("file") as File).name).toBe("voice.mp3");
-    expect(lastPut(api).expected_revision).toBe(1);
-    expect(await screen.findByLabelText("Selected reference voice")).toHaveValue("ref1");
-    expect(await screen.findByLabelText("Reference voice playback")).toBeVisible();
-    expect(screen.queryByLabelText("Reference transcript")).toBeNull();   // the upload form folds once a voice is saved
-  });
-
-  it("keeps the file and transcript after a failed upload so the user can retry", async () => {
-    const api = newPresetApi().fail("POST", "/presets/pr1/assets", { status: 422, code: "ASSET_INVALID", message: "The reference voice must be 3 to 15 seconds long" });
-    const { user } = renderApp({ route: "/presets/new", api });
-    await pickF5(user);
-    await user.upload(screen.getByLabelText("Reference audio"), new File(["mp3"], "long.mp3", { type: "audio/mpeg" }));
-    await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    // Next to the field, and as a toast for someone scrolled elsewhere in the form.
-    expect(await screen.findAllByText(/preset was saved, but the reference voice was not uploaded: The reference voice must be 3 to 15 seconds long/)).toHaveLength(2);
-    expect(screen.getByLabelText("Reference transcript")).toHaveValue("Xin chào");
-    expect(screen.getByText("Ready to upload: long.mp3")).toBeVisible();
-    expect(api.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
-    // Retry from the field once the engine accepts it.
-    api.on("POST", "/presets/pr1/assets", { id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
-    await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
-    await waitFor(() => expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ref1"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(lastPut(api)?.value.voice?.reference_asset_id).toBe("ref1"));
-  });
-
-  it("does not create the preset when a chosen reference has no transcript", async () => {
-    const api = newPresetApi();
-    const { user } = renderApp({ route: "/presets/new", api });
-    await pickF5(user);
-    await user.upload(screen.getByLabelText("Reference audio"), new File(["mp3"], "voice.mp3", { type: "audio/mpeg" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/Enter the exact transcript/)).toBeVisible();
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  });
-
-  it("loads the transcript from a UTF-8 .txt file and keeps the first 500 characters", async () => {
-    const { user } = renderApp({ route: "/presets/new", api: newPresetApi() });
-    await pickF5(user);
-    const loader = screen.getByLabelText("Load transcript from .txt");
-    await user.upload(loader, new File(["\uFEFFXin chào các bạn\n"], "script.txt", { type: "text/plain" }));
-    await waitFor(() => expect(screen.getByLabelText("Reference transcript")).toHaveValue("Xin chào các bạn"));
-    await user.upload(loader, new File(["a".repeat(3107)], "long.txt", { type: "text/plain" }));
-    await waitFor(() => expect(screen.getByLabelText("Reference transcript")).toHaveValue("a".repeat(500)));
+    expect((api.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue).voice?.reference_asset_id).toBe("v1");
   });
 });
-
 describe("preset editor layout", () => {
   it("keeps Save and Delete in the sticky action bar and lays the sections out in the responsive grid", async () => {
     renderApp({ route: "/presets/pr1", api: presetApi() });
@@ -378,93 +305,4 @@ describe("preset editor layout", () => {
     expect(within(bar).getByRole("button", { name: "Save" })).toBeVisible();
     expect(screen.getByTestId("preset-editor-grid")).toBeInTheDocument();
   });
-});
-
-it("explains a reference voice that the player cannot play instead of a bare error", async () => {
-  const preset = fx.preset({ voice: { provider: "f5", reference_asset_id: "ok1" } });
-  const api = presetApi(preset).on("GET", "/settings/providers", f5Providers)
-    .on("GET", "/presets/pr1/assets", [])
-    .on("GET", "/presets/pr1/assets/ok1/content", new Blob(["wav"], { type: "audio/wav" }));
-  renderApp({ route: "/presets/pr1", api });
-  const player = await screen.findByLabelText("Reference voice playback");
-  expect(player).toHaveAttribute("src", "blob:preview-1");
-  fireEvent.error(player);
-  expect(await screen.findByText(/could not be played/)).toBeVisible();
-});
-
-describe("reference voice review fixes", () => {
-  it("locks Save while an immediate reference upload is in flight, so the file is uploaded once", async () => {
-    const preset = fx.preset({ voice: { provider: "f5" } });
-    const api = presetApi(preset).on("GET", "/settings/providers", f5Providers).on("GET", "/presets/pr1/assets", [])
-      .on("GET", "/presets/pr1/assets/ref1/content", new Blob(["wav"], { type: "audio/wav" }))
-      .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
-    const upload = api.defer("POST", "/presets/pr1/assets");
-    const { user } = renderApp({ route: "/presets/pr1", api });
-    await user.upload(await screen.findByLabelText("Reference audio"), new File(["wav"], "voice.wav", { type: "audio/wav" }));
-    await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-    await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
-    const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeDisabled());
-    fireEvent.click(save);
-    upload.resolve({ id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
-    await waitFor(() => expect(screen.getByLabelText("Selected reference voice")).toHaveValue("ref1"));
-    await waitFor(() => expect(save).toBeEnabled());
-    await user.click(save);
-    await waitFor(() => expect(lastPut(api)?.value.voice?.reference_asset_id).toBe("ref1"));
-    expect(api.calls.filter((c) => c.method === "POST" && c.path === "/presets/pr1/assets")).toHaveLength(1);
-  });
-
-  it("drops a picked reference when the route moves to another preset", async () => {
-    const preset = fx.preset({ voice: { provider: "f5" } });
-    const api = presetApi(preset).on("GET", "/settings/providers", f5Providers).on("GET", "/presets/pr1/assets", [])
-      .on("GET", "/presets", [preset]);
-    const { user, location } = renderApp({ route: "/presets/pr1", api });
-    await user.upload(await screen.findByLabelText("Reference audio"), new File(["wav"], "voice.wav", { type: "audio/wav" }));
-    await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-    expect(screen.getByText("Ready to upload: voice.wav")).toBeVisible();
-    await user.click(screen.getByRole("link", { name: "All presets" }));
-    await user.click(await screen.findByRole("link", { name: "New preset" }));
-    await waitFor(() => expect(location()).toBe("/presets/new"));
-    await user.selectOptions(await screen.findByLabelText("TTS provider"), "f5");
-    expect(screen.getByLabelText("Reference transcript")).toHaveValue("");
-    expect(screen.queryByText(/voice\.wav/)).toBeNull();
-  });
-
-  it("selects the uploaded reference with the latest form state, keeping edits made during the save", async () => {
-    const api = newPresetApi();
-    const upload = api.defer("POST", "/presets/pr1/assets");
-    const { user } = renderApp({ route: "/presets/new", api });
-    await pickF5(user);
-    await user.upload(screen.getByLabelText("Reference audio"), new File(["mp3"], "voice.mp3", { type: "audio/mpeg" }));
-    await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/presets/pr1/assets")).toBe(true));
-    const speed = screen.getByLabelText("Max speed");
-    await user.clear(speed); await user.type(speed, "1.3");
-    upload.resolve({ id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
-    await waitFor(() => expect(lastPut(api)?.value.voice?.reference_asset_id).toBe("ref1"));
-    expect(lastPut(api).value.fitting!.max_speed).toBe(1.3);
-  });
-});
-
-it("releases the Save lock when the reference field goes away mid-upload (provider switched away from F5)", async () => {
-  const preset = fx.preset({ voice: { provider: "f5" } });
-  const providers = { providers: [...f5Providers.providers, fx.providerView({ provider_id: "azure", role: "tts", adapter: "azure", capabilities: { local: false, requires_key: true, requires_reference: false } })] };
-  const api = presetApi(preset).on("GET", "/settings/providers", providers).on("GET", "/presets/pr1/assets", [])
-    .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
-  const upload = api.defer("POST", "/presets/pr1/assets");
-  const { user } = renderApp({ route: "/presets/pr1", api });
-  await user.upload(await screen.findByLabelText("Reference audio"), new File(["wav"], "voice.wav", { type: "audio/wav" }));
-  await user.type(screen.getByLabelText("Reference transcript"), "Xin chào");
-  await user.click(screen.getByRole("button", { name: "Upload reference voice" }));
-  const save = screen.getByRole("button", { name: "Save" });
-  await waitFor(() => expect(save).toBeDisabled());
-  await user.selectOptions(screen.getByLabelText("TTS provider"), "azure");
-  expect(screen.queryByLabelText("Reference audio")).toBeNull();
-  await waitFor(() => expect(save).toBeEnabled());
-  upload.resolve({ id: "ref1", kind: "voice_reference", transcript: "Xin chào" });
-  await user.click(save);
-  await waitFor(() => expect(lastPut(api)).toBeDefined());
-  expect(lastPut(api).value.voice?.provider).toBe("azure");
-  expect(lastPut(api).value.voice?.reference_asset_id ?? null).toBeNull();
 });
