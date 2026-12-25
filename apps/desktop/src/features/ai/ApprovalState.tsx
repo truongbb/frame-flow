@@ -176,7 +176,8 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
       {blockReason && <p role="status" className="m-0 text-sm text-warn">{t(blockReason)}</p>}
       {!blockReason && voiceNeeded && <>
         <p role="status" className="m-0 text-sm text-warn">{t("studio.approval.voiceOld")}</p>
-        {voiceAction}
+        {/* Never alongside a request sent from this screen: a new AI run would make that voice useless. */}
+        <fieldset disabled={busy || blocked} className="m-0 min-w-0 border-0 p-0">{voiceAction}</fieldset>
       </>}
       {!blocked && !blockReason && !voiceNeeded && previewUrl && previewStale && <p className="m-0 text-sm text-muted">{t("studio.approval.previewStale")}</p>}
       {!blocked && !previewUrl && <p className="m-0 text-sm text-muted">{t("studio.approval.renderHint")}</p>}

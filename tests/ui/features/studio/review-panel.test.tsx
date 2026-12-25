@@ -160,6 +160,13 @@ describe("the Review video screen", () => {
     snapshot("failed", 3);
     expect(await review.findByText(/Voice model missing/)).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Generate voice" })).toBeEnabled();
+    // Nor may the voice be made while a request to the AI is on its way.
+    api.defer("POST", "/sources/s1/ai-runs/continue");
+    await user.type(review.getByRole("textbox"), "Slower");
+    await user.click(screen.getByRole("button", { name: "Ask AI to keep fixing" }));
+    await waitFor(() => expect(api.calls.some((call) => call.path === "/sources/s1/ai-runs/continue")).toBe(true));
+    expect(screen.getByRole("button", { name: "Generate voice" })).toBeDisabled();
     unmount();
     resetStores();
     api.on("GET", "/sources/s1/preview", withVoice("current"));
