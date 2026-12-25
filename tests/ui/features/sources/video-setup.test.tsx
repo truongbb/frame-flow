@@ -80,6 +80,12 @@ describe("video setup model", () => {
     expect(next.render_spec.masks).toEqual([logo, expect.objectContaining({ id: next.render_spec.subtitle_box_mask_id, rect: region })]);
     expect(setupErrors(next)).toEqual([]);
   });
+  it("saves a preset that points at the video's library voice, or at none", () => {
+    const draft = draftWith();
+    const detail = fx.sourceDetail();
+    expect(presetFromDraft("P", draft, detail).voice?.reference_asset_id).toBeNull();
+    expect(presetFromDraft("P", draft, detail, "lib-1").voice).toMatchObject({ reference_asset_id: "lib-1", reference_sha256: null, reference_text: null });
+  });
   it("derives a font size from the box height", () => {
     expect(fontSizeForBox(130)).toBe(52);
     expect(fontSizeForBox(10)).toBe(16);

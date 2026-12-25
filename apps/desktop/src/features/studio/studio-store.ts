@@ -5,7 +5,7 @@ import { readTimelineSide, type TimelineSide } from "./timeline-side";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, Preset, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -21,16 +21,21 @@ import {
   applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
 } from "@/features/sources/video-setup-model";
 import {
-  formFromConfig, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
+  formFromConfig, needsAsr, needsOcr, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
 } from "@/features/sources/extraction-form";
 import type { PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { completeRenderSpec, deepEqual, isDirty, setLocalization, withServerReference, type DraftRenderSpec } from "@/features/editor/model";
 import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
 import type { StageMode } from "@/features/editor/preview/geometry";
 import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
-import { rebaseValue, specOwner, type SaveAllResult, type SavePart, type SpecOwner } from "./save-model";
+import { rebaseValue, specOwner, type SaveAllResult, type SaveNotice, type SavePart, type SpecOwner } from "./save-model";
+import { putAppliedPreset, type AppliedPreset } from "./api";
 
-export interface PendingReference { file: File | null; transcript: string }
+/** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
+ *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library. */
+export interface PendingReference { file: File | null; transcript: string; libraryVoiceId: string | null }
+/** What callers pass to `setReference`: no `libraryVoiceId` means a file from outside the library. */
+export type PendingReferenceInput = Omit<PendingReference, "libraryVoiceId"> & { libraryVoiceId?: string | null };
 /** What the Subtitles panel shows after an extraction request: the job it queued, or why nothing happened. */
 export interface ExtractionRequestResult { jobId?: string; notice?: MessageKey; error?: ApiError }
 /** One drawing target: the OCR search area is the subtitle box (see extractionValue), so there is no separate OCR target. */
@@ -50,6 +55,8 @@ export interface StudioState {
   extraction: { form: ExtractionFormValue | null; baseline: ExtractionFormValue | null; savedRevision: number | null;
                 serverErrors: Record<string, string[]>; conflict: number | null };
   engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
+  /** The preset the last Apply chose, with its revision at that moment, until Save records it (spec §6.3). */
+  appliedPresetPending: AppliedPreset | null;
   saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
   /** `sample`: the stage shows a sample subtitle over the whole video instead of the real ones. */
   ui: { stageMode: StageMode; draw: DrawTarget | null; sample: boolean; boxKind: SetupBoxKind; selectedBoxId: string | null;
@@ -61,8 +68,10 @@ export interface StudioState {
   editSpec(fn: (s: DraftRenderSpec) => DraftRenderSpec, key?: string): void;
   editLocalization(s: LocalizationSettings): void;
   setExtraction<K extends Exclude<keyof ExtractionFormValue, "region">>(k: K, v: ExtractionFormValue[K]): void;
-  setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReference): void;
-  applyPresetValue(p: PresetValue): void;
+  setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReferenceInput): void;
+  /** Fills the drafts from the preset (and `voice`, its library voice already fetched, as the pending reference) and marks
+   *  the preset to be recorded by the next Save. */
+  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null): void;
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
@@ -80,7 +89,7 @@ export interface StudioState {
   dispose(): void;
 }
 
-const NO_REFERENCE: PendingReference = { file: null, transcript: "" };
+const NO_REFERENCE: PendingReference = { file: null, transcript: "", libraryVoiceId: null };
 /** The states editor/store.ts:384 refreshes on. */
 const ENDED = new Set(["completed", "failed", "cancelled", "waiting_review"]);
 
@@ -144,9 +153,9 @@ export function selectDirtyOutsideEditor(s: StudioState, e: EditorStoreState): b
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
   return selectDirtyOutsideEditor(s, e) || (!!e.history && isDirty(e.history.present));
 }
-/** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
+/** selectDirty, a changed AI note, or an applied preset that Save has yet to record (that alone does not block Start). Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
 export function selectUnsaved(s: StudioState, e: EditorStoreState): boolean {
-  return selectDirty(s, e) || noteChanged(s);
+  return selectDirty(s, e) || noteChanged(s) || s.appliedPresetPending !== null;
 }
 export function selectConflict(s: StudioState, e: EditorStoreState): boolean {
   return s.setup.conflict || s.extraction.conflict !== null || !!e.conflict || !!e.layoutConflict || !!e.unsupportedStash;
@@ -158,6 +167,25 @@ export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
   const { draft } = s.setup;
   if (pendingSetup(s) && draft && setupErrors({ ...draft, extraction_mode: s.extraction.form?.mode ?? draft.extraction_mode }).length) return false;
   return !extractionChanged(s, e) || valid;
+}
+
+/** Equal settings, a missing key and a null being the same (applying a preset writes nulls the server value leaves out). */
+const sameSettings = (a: LocalizationSettings, b: LocalizationSettings | null): boolean =>
+  b !== null && deepEqual(JSON.parse(JSON.stringify(a, (_k, v) => v ?? undefined)), JSON.parse(JSON.stringify(b, (_k, v) => v ?? undefined)));
+
+/** The extraction form with the preset's capture settings. A model the preset names but this machine lacks is not taken:
+ *  the video keeps its model, or Save would be blocked by it. A null model id is the area's default. */
+function formWithPreset(form: ExtractionFormValue, preset: Preset, models: ModelState[]): ExtractionFormValue {
+  const d = preset.extraction_defaults;
+  if (!d) return form;
+  const next: ExtractionFormValue = { ...form, mode: d.mode, sample_fps: d.sample_fps, ocr_merge_gap_ms: d.ocr_merge_gap_ms };
+  const model = (area: "ocr" | "asr", id: string | null | undefined, current: string | null, used: boolean): string | null => {
+    if (!id) return used ? null : current;
+    return models.some((m) => m.model_id === id && m.area === area && m.status === "installed") ? id : current;
+  };
+  next.ocr_model_id = model("ocr", d.ocr_model_id, form.ocr_model_id, needsOcr(d.mode));
+  next.asr_model_id = model("asr", d.asr_model_id, form.asr_model_id, needsAsr(d.mode));
+  return withDefaultModels(next, models);
 }
 
 function stripBody(fe: Record<string, string[]>): Record<string, string[]> {
@@ -350,7 +378,21 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           if (out?.kind === "invalid") return fail("editor", translate("studio.save.invalid"));
         } catch (err) { return fail("editor", err); }
       }
-      return { ok: true, referenceWaiting };
+
+      // 6. the applied preset, last: nothing before it failed, so the video really follows what was applied.
+      let notice: SaveNotice | undefined;
+      const applied = get().appliedPresetPending;
+      if (applied) {
+        try {
+          await putAppliedPreset(api, p, s, applied);
+        } catch (err) {
+          // The preset was deleted meanwhile: everything else is saved, so this is a success that says so.
+          if (toApiError(err).status !== 404) return fail("preset", err);
+          notice = "presetDeleted";
+        }
+        set({ appliedPresetPending: null });
+      }
+      return { ok: true, referenceWaiting, ...(notice ? { notice } : {}) };
     }
 
     async function runSave(): Promise<SaveAllResult> {
@@ -374,7 +416,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       ed().refreshResources();
       if (result.ok) {
         if (result.referenceWaiting) notify(translate("studio.save.referenceWaiting"), "warning");
-        else notify(translate("studio.save.saved"));
+        if (result.notice === "presetDeleted") notify(translate("studio.save.presetDeleted"), "warning");
+        else if (!result.referenceWaiting) notify(translate("studio.save.saved"));
       }
       return result;
     }
@@ -448,7 +491,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       status: "loading", error: null, detail: null, models: [],
       setup: { draft: null, baseline: null, conflict: false },
       extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
-      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
+      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, appliedPresetPending: null,
       saving: false, saveFailure: null, busy: false,
       ui: { stageMode: "output", draw: null, sample: false, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
       video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
@@ -506,15 +549,19 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         } else set({ engineEdit: engine });
       },
       setNote(n) { if (!get().saving) set({ noteEdit: n }); },
-      setReference(r) { if (!get().saving) set({ reference: r }); },
-      applyPresetValue(preset) {
+      setReference(r) { if (!get().saving) set({ reference: { ...r, libraryVoiceId: r.libraryVoiceId ?? null } }); },
+      applyPresetValue(preset, voice = null) {
         const st = get();
         const form = st.extraction.form;
         if (!form || st.saving) return;
         const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
-        st.editSpec(() => next.render_spec);
-        if (next.localization_settings) st.editLocalization(next.localization_settings);
-        st.setExtraction("mode", next.extraction_mode);
+        // A value that is already the video's is not an edit: a preset the video already matches changes nothing but the record.
+        if (!deepEqual(next.render_spec, st.spec())) st.editSpec(() => next.render_spec);
+        if (next.localization_settings && !sameSettings(next.localization_settings, st.localization())) st.editLocalization(next.localization_settings);
+        patchExtraction({ form: formWithPreset(form, preset, st.models), serverErrors: {} });
+        if (voice) st.setReference(voice);
+        // The revision as of now, not as of Save: a later edit of the preset still shows as "edited since applied".
+        set({ appliedPresetPending: { preset_id: preset.id, preset_revision: preset.revision } });
       },
       setUi(patch) { set({ ui: { ...get().ui, ...patch } }); },
 
@@ -531,7 +578,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         set({
           setup: { ...st.setup, draft: st.setup.baseline },
           extraction: { ...st.extraction, form: st.extraction.baseline, serverErrors: {} },
-          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveFailure: null,
+          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, appliedPresetPending: null, saveFailure: null,
         });
         if (!ed().saving) ed().discardDraft();
       },
@@ -539,11 +586,12 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         if (get().saving) return;
         if (part === "setup") {
           // Also reloads the editor state the setup draft is built on.
-          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined });
+          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined, appliedPresetPending: null });
           adoptedEditor = null;
           ed().refreshResources();
         } else {
           patchExtraction({ form: null, baseline: null, conflict: null, serverErrors: {} });
+          set({ appliedPresetPending: null });
           adoptedDetail = null;
         }
         await get().reloadDetail();

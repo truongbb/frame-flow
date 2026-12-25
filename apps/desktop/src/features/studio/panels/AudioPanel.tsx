@@ -28,8 +28,6 @@ import { ReferenceVoice } from "./ReferenceVoice";
 
 /** Jobs that write the video or its voice: a voice action waits for them. */
 const VIDEO_JOB_KINDS = ["render", "preview_render", "tts"];
-/** Which library voice a pending clip came from, so the pick shows for as long as that clip waits. */
-const libraryPicks = new WeakMap<File, string>();
 
 /** The Audio & voice panel: the mix, the voice and its settings, the reference voice, and the generated voice track. */
 export function AudioPanel() {
@@ -148,8 +146,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
       // The store ignores a reference set while a Save runs.
       if (studio.getState().saving) { setError(t("studio.audio.libraryRetry")); return; }
       const file = new File([blob], `${preset.name}.wav`, { type: blob.type || "audio/wav" });
-      libraryPicks.set(file, presetId);
-      studio.getState().setReference({ file, transcript: asset.transcript });
+      studio.getState().setReference({ file, transcript: asset.transcript, libraryVoiceId: presetId });
     } catch (e) { fail(toApiError(e)); } finally { setPicking(false); }
   };
   const write = async (action: Promise<ApiError | null>) => {
@@ -161,8 +158,13 @@ function Reference({ detail }: { detail: SourceDetail }) {
   return <Section icon={Icons.voice} title={t("studio.audio.reference")}>
     <ErrorBanner error={presets.error} onRetry={() => void presets.reload()} />
     <ReferenceVoice projectId={projectId} voice={saved ?? null} cloneVoice={isCloneVoice(settings)}
-      pending={pending} onPending={(patch) => { setError(null); studio.getState().setReference({ ...studio.getState().reference, ...patch }); }}
-      library={presets.data ?? null} selectedLibraryId={pending.file ? libraryPicks.get(pending.file) ?? null : match.data ?? null}
+      pending={pending} onPending={(patch) => {
+        setError(null);
+        // A new file is from outside the library, whatever the previous one was.
+        const reference = studio.getState().reference;
+        studio.getState().setReference({ ...reference, ...("file" in patch ? { libraryVoiceId: null } : {}), ...patch });
+      }}
+      library={presets.data ?? null} selectedLibraryId={pending.file ? pending.libraryVoiceId : match.data ?? null}
       libraryBusy={picking} onSelectLibrary={(presetId) => void pick(presetId)}
       canRemove={!blocked && !dirty && !conflict && !picking} removeHint={dirty ? t("studio.audio.removeSaveFirst") : null}
       onRemove={() => void write(studio.getState().clearReference())}
