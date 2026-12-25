@@ -18,7 +18,9 @@ def url(v):
     return SourceInput(kind="url", value=v)
 
 
-def intake(app_db, project, app_data_dir, inputs, preset_id=None, disabled=frozenset()):
+def intake(
+    app_db, project, app_data_dir, inputs, preset_id=None, disabled=frozenset(), voice_override=None
+):
     return create_batch_from_inputs(
         app_db,
         project=project,
@@ -26,6 +28,7 @@ def intake(app_db, project, app_data_dir, inputs, preset_id=None, disabled=froze
         preset_id=preset_id,
         app_data_dir=app_data_dir,
         disabled_platforms=disabled,
+        voice_override=voice_override,
     )
 
 
@@ -249,3 +252,80 @@ def test_review_uses_latest_chain(app_db, make_source_video, frozen_clock):
     newer = _chain(app_db, s, [("translate", "running")])
     r = compute_source_review(app_db.connection(), s)
     assert (r.state, r.job_id, r.job_kind) == ("processing", newer[0], "translate")
+
+
+def _voice(app_db, app_data_dir, transcript, content):
+    from frameflow.db.repositories.voices import insert_voice
+    from frameflow.domain.hashing import sha256_bytes
+    from frameflow.domain.types import new_id
+    from frameflow.domain.voice import Voice
+
+    vid = new_id()
+    rel = f"voices/{vid}.wav"
+    (app_data_dir / "voices").mkdir(parents=True, exist_ok=True)
+    (app_data_dir / rel).write_bytes(content)
+    with app_db.transaction() as tx:
+        return insert_voice(
+            tx,
+            Voice(
+                id=vid,
+                name="v",
+                rel_path=rel,
+                sha256=sha256_bytes(content),
+                size_bytes=len(content),
+                transcript=transcript,
+                created_at=tx.now_iso,
+                updated_at=tx.now_iso,
+            ),
+        )
+
+
+def test_intake_voice_override_three_forms(app_db, project, make_preset, app_data_dir):
+    from frameflow.api.schemas.batches import VoiceOverride
+    from frameflow.domain.preset import VoiceSettings
+
+    mine = _voice(app_db, app_data_dir, "giọng của preset", b"mine-bytes")
+    other = _voice(app_db, app_data_dir, "giọng khác", b"other-bytes")
+    p = make_preset(voice=VoiceSettings(reference_asset_id=mine.id))
+
+    def voice_of(res):
+        return get_source_video(app_db.connection(), res.items[0].source_id).localization_settings.voice
+
+    kept = intake(app_db, project, app_data_dir, [url(BV)], preset_id=p.id)
+    assert voice_of(kept).reference_text == "giọng của preset"
+    assert kept.batch.applied_preset.voice.reference_text == "giọng của preset"
+    none = intake(
+        app_db, project, app_data_dir, [url(BV2)], preset_id=p.id,
+        voice_override=VoiceOverride(voice_id=None),
+    )
+    assert voice_of(none).reference_artifact_id is None and voice_of(none).reference_text is None
+    picked = intake(
+        app_db, project, app_data_dir, [SourceInput(kind="url", value="https://v.douyin.com/iRNBho6/")],
+        preset_id=p.id, voice_override=VoiceOverride(voice_id=other.id),
+    )
+    assert voice_of(picked).reference_text == "giọng khác"
+    assert picked.batch.applied_preset.voice.reference_text == "giọng khác"
+
+
+def test_intake_unknown_override_voice_is_a_validation_error(
+    app_db, project, make_preset, app_data_dir
+):
+    from frameflow.api.schemas.batches import VoiceOverride
+    from frameflow.domain.types import new_id
+
+    p = make_preset()
+    with pytest.raises(ValidationFailed):
+        intake(
+            app_db, project, app_data_dir, [url(BV)], preset_id=p.id,
+            voice_override=VoiceOverride(voice_id=new_id()),
+        )
+
+
+def test_intake_voice_override_without_preset_422(app_db, project, app_data_dir):
+    from frameflow.api.schemas.batches import VoiceOverride
+
+    with pytest.raises(ValidationFailed):
+        intake(
+            app_db, project, app_data_dir, [url(BV)],
+            voice_override=VoiceOverride(voice_id=None),
+        )

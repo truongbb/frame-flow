@@ -1,10 +1,12 @@
 """Freeze reusable presets into project-owned, immutable batch values."""
 
+from __future__ import annotations
+
 import os
 import shutil
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.artifacts import insert_artifact
@@ -13,6 +15,7 @@ from frameflow.db.repositories.extractions import upsert_extraction_config
 from frameflow.db.repositories.presets import get_preset, get_preset_asset
 from frameflow.db.repositories.render_specs import upsert_render_spec
 from frameflow.db.repositories.sources import set_localization_settings, update_source_video
+from frameflow.db.repositories.voices import get_voice
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.batch import Batch
 from frameflow.domain.enums import ArtifactKind
@@ -24,12 +27,22 @@ from frameflow.domain.render import RenderSpec
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
-from frameflow.errors import NotFound, PresetAssetCorrupt, RevisionConflict, ValidationFailed
+from frameflow.domain.voice import Voice
+from frameflow.errors import (
+    FrameFlowError,
+    NotFound,
+    PresetAssetCorrupt,
+    RevisionConflict,
+    ValidationFailed,
+)
 from frameflow.security.paths import (
     normalize_rel_path,
     resolve_existing_project_file,
     resolve_project_path,
 )
+
+if TYPE_CHECKING:
+    from frameflow.api.schemas.batches import VoiceOverride
 
 
 def preset_asset_file(app_data_dir: Path, asset: PresetAsset) -> Path:
@@ -93,12 +106,20 @@ class PreparedFreeze:
         frozen: Preset,
         artifacts: list[Artifact],
         files: list[Path],
+        *,
+        voice_id: str | None = None,
+        voice_sha256: str | None = None,
+        voice_updated_at: str | None = None,
     ) -> None:
         self.preset_id = preset_id
         self.preset_revision = preset_revision
         self.frozen = frozen
         self.artifacts = artifacts
         self.files = files
+        # The library voice this freeze copied, as read at prepare time: commit re-reads it.
+        self.voice_id = voice_id
+        self.voice_sha256 = voice_sha256
+        self.voice_updated_at = voice_updated_at
         self.committed = False
 
     def mark_committed(self) -> None:
@@ -122,8 +143,18 @@ class PreparedFreeze:
 
 
 def prepare_preset_freeze(
-    db: Database, *, preset_id: str, project: Project, app_data_dir: Path
+    db: Database,
+    *,
+    preset_id: str,
+    project: Project,
+    app_data_dir: Path,
+    voice_override: VoiceOverride | None = None,
 ) -> PreparedFreeze:
+    """Copy the preset's files (and its library voice) into the project.
+
+    ``voice_override`` replaces the preset's voice: ``None`` keeps it, ``voice_id=None`` drops
+    it, and an id picks that voice from the library.
+    """
     with db.read() as conn:
         preset = get_preset(conn, preset_id)
         if preset is None:
@@ -135,8 +166,6 @@ def prepare_preset_freeze(
         refs.extend(
             (w.image_artifact_id, "watermark") for w in value.watermarks if w.image_artifact_id
         )
-        if preset.voice.reference_asset_id:
-            refs.append((preset.voice.reference_asset_id, "voice_reference"))
         assets = []
         seen = set()
         for aid, kind in refs:
@@ -144,15 +173,28 @@ def prepare_preset_freeze(
             if asset is None or asset.kind != kind:
                 raise ValidationFailed(
                     "Unknown or incorrect preset asset",
-                    field_errors={
-                        "voice" if kind == "voice_reference" else "render_spec_defaults": [
-                            "unknown preset asset or wrong kind"
-                        ]
-                    },
+                    field_errors={"render_spec_defaults": ["unknown preset asset or wrong kind"]},
                 )
             if aid not in seen:
                 assets.append(asset)
                 seen.add(aid)
+        voice_id = (
+            preset.voice.reference_asset_id
+            if voice_override is None
+            else voice_override.voice_id
+        )
+        library_voice: Voice | None = None
+        if voice_id is not None:
+            library_voice = get_voice(conn, voice_id)
+            if library_voice is None:
+                raise ValidationFailed(
+                    "Unknown voice",
+                    field_errors={
+                        "body.voice_override" if voice_override is not None else "voice": [
+                            "unknown voice in the voice library"
+                        ]
+                    },
+                )
     files: list[Path] = []
     artifacts: list[Artifact] = []
     remap: dict[str, str] = {}
@@ -192,16 +234,39 @@ def prepare_preset_freeze(
             for w in spec.watermarks
         ]
         voice = preset.voice
-        if voice.reference_asset_id is not None:
-            # The project copy replaces the library asset: synthesis never reads the preset
+        if library_voice is None:
+            voice = voice.model_copy(update={"reference_asset_id": None})
+        else:
+            # The project copy replaces the library voice: synthesis never reads the voice
             # library, and the source carries the copy, its hash and its transcript.
-            asset = next(a for a in assets if a.id == voice.reference_asset_id)
+            aid, rel, dest = _copy_voice(db, app_data_dir, project, library_voice, preset)
+            files.append(dest)
+            artifacts.append(
+                Artifact(
+                    id=aid,
+                    project_id=project.id,
+                    source_video_id=None,
+                    kind=ArtifactKind.voice_reference,
+                    path=rel,
+                    sha256=library_voice.sha256,
+                    size_bytes=library_voice.size_bytes,
+                    producer_step="preset_freeze",
+                    producer_config_hash=sha256_json(
+                        {
+                            "preset_id": preset_id,
+                            "preset_revision": preset.revision,
+                            "voice_id": library_voice.id,
+                        }
+                    ),
+                    created_at=format_utc(db.clock.now()),
+                )
+            )
             voice = voice.model_copy(
                 update={
                     "reference_asset_id": None,
-                    "reference_artifact_id": remap[asset.id],
-                    "reference_sha256": asset.sha256,
-                    "reference_text": asset.transcript,
+                    "reference_artifact_id": aid,
+                    "reference_sha256": library_voice.sha256,
+                    "reference_text": library_voice.transcript,
                 }
             )
         frozen = preset.model_copy(
@@ -213,10 +278,33 @@ def prepare_preset_freeze(
             },
             deep=True,
         )
-        return PreparedFreeze(preset_id, preset.revision, frozen, artifacts, files)
+        return PreparedFreeze(
+            preset_id,
+            preset.revision,
+            frozen,
+            artifacts,
+            files,
+            voice_id=library_voice.id if library_voice else None,
+            voice_sha256=library_voice.sha256 if library_voice else None,
+            voice_updated_at=library_voice.updated_at if library_voice else None,
+        )
     except BaseException:
         for file in files:
             file.unlink(missing_ok=True)
+        raise
+
+
+def _copy_voice(
+    db: Database, app_data_dir: Path, project: Project, voice: Voice, preset: Preset
+) -> tuple[str, str, Path]:
+    from frameflow.services.voices import copy_library_voice
+
+    try:
+        return copy_library_voice(app_data_dir, project, voice)
+    except FrameFlowError:
+        # A voice deleted while its file was being copied is a conflict, not a broken file.
+        if get_voice(db.connection(), voice.id) is None:
+            raise RevisionConflict(current_revision=preset.revision) from None
         raise
 
 
@@ -227,6 +315,14 @@ def commit_preset_freeze(tx: Transaction, prepared: PreparedFreeze) -> Preset:
         raise NotFound("Preset not found")
     if current.revision != prepared.preset_revision:
         raise RevisionConflict(current_revision=current.revision)
+    if prepared.voice_id is not None:
+        voice = get_voice(tx.conn, prepared.voice_id)
+        if (
+            voice is None
+            or voice.sha256 != prepared.voice_sha256
+            or voice.updated_at != prepared.voice_updated_at
+        ):
+            raise RevisionConflict(current_revision=current.revision)
     for artifact in prepared.artifacts:
         insert_artifact(tx, artifact)
     return prepared.frozen

@@ -16,17 +16,16 @@ from frameflow.ai import media_bridge as media
 from frameflow.ai.runs import assert_run_write, leased_run, update_step
 from frameflow.db.repositories.extractions import get_extraction_config, upsert_extraction_config
 from frameflow.db.repositories.jobs import get_job
-from frameflow.db.repositories.presets import list_presets
 from frameflow.db.repositories.render_specs import get_render_spec
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project
-from frameflow.db.rows import select
+from frameflow.db.repositories.voices import list_voices
 from frameflow.domain.enums import ExtractionMode
 from frameflow.domain.extraction import ExtractionConfig
-from frameflow.domain.preset import PresetAsset
 from frameflow.domain.render import default_render_spec_value
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import NormalizedRect, new_id
+from frameflow.domain.voice import Voice
 from frameflow.errors import ErrorCode, FrameFlowError, NotFound, ValidationFailed
 from frameflow.media.voice_reference import (
     DURATION_TOLERANCE_MS,
@@ -34,7 +33,7 @@ from frameflow.media.voice_reference import (
     MIN_REFERENCE_MS,
     reference_duration_ms,
 )
-from frameflow.security.paths import resolve_existing_project_file
+from frameflow.services.voices import voice_file
 from pydantic import ValidationError
 
 if TYPE_CHECKING:
@@ -51,7 +50,7 @@ _PENDING = ("created", "queued", "running")
 def _voice_library_empty() -> dict[str, Any]:
     return {
         "status": "waiting_review",
-        "issues": [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the library"}],
+        "issues": [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the voice library"}],
     }
 
 
@@ -281,23 +280,14 @@ def _use_separation_in_mix(ctx: AppContext, run: dict[str, Any], source_id: str,
     return mode
 
 
-def _library(ctx: AppContext) -> list[tuple[PresetAsset, dict[str, Any]]]:
-    """Library voices usable as a clone reference (3-15 s, with a transcript).
-
-    Only a preset's selected reference counts: an upload the user replaced stays on disk
-    for history but is not offered again.
-    """
+def _library(ctx: AppContext) -> list[tuple[Voice, dict[str, Any]]]:
+    """Voice-library voices usable as a clone reference (3-15 s, with a transcript)."""
     conn = ctx.db.connection()
-    presets = list_presets(conn)
-    names = {p.id: p.name for p in presets}
-    referenced = {p.voice.reference_asset_id: p.name for p in presets if p.voice.reference_asset_id}
     usable = []
     root = Path(ctx.settings.app_data_dir)
-    for asset in select(conn, "preset_assets", PresetAsset, "kind=?", ("voice_reference",)):
-        if asset.id not in referenced:
-            continue
+    for voice in list_voices(conn):
         try:
-            duration = reference_duration_ms(resolve_existing_project_file(root, asset.rel_path))
+            duration = reference_duration_ms(voice_file(root, voice))
         except (FrameFlowError, OSError, EOFError, wave.Error):
             continue
         # Same tolerance as upload: a 15.000 s clip may store a few milliseconds longer.
@@ -305,17 +295,16 @@ def _library(ctx: AppContext) -> list[tuple[PresetAsset, dict[str, Any]]]:
             MIN_REFERENCE_MS - DURATION_TOLERANCE_MS,
             MAX_REFERENCE_MS + DURATION_TOLERANCE_MS,
         )
-        if not asset.transcript or not low <= duration <= high:
+        if not voice.transcript or not low <= duration <= high:
             continue
-        name = names.get(asset.owner_preset_id or "") or referenced.get(asset.id)
         usable.append(
             (
-                asset,
+                voice,
                 {
-                    "asset_id": asset.id,
-                    "preset_name": name,
+                    "asset_id": voice.id,
+                    "name": voice.name,
                     "duration_ms": duration,
-                    "transcript": asset.transcript,
+                    "transcript": voice.transcript,
                 },
             )
         )
@@ -334,8 +323,8 @@ def select_voice_reference(
 ) -> dict[str, Any]:
     """Copy a library voice into the project and use it with the frozen engine (Setup → Voice semantics)."""
     from frameflow.ai.runs import run_voice_engine
-    from frameflow.services.presets import copy_preset_asset
     from frameflow.services.setup import freeze_source_voice_reference
+    from frameflow.services.voices import copy_library_voice
 
     project, source = media.scoped_source(ctx, run)
     library = {asset.id: asset for asset, _ in _library(ctx)}
@@ -357,7 +346,7 @@ def select_voice_reference(
         raise ValidationFailed(
             "Keep the video's saved reference voice. Use Setup to replace it explicitly."
         )
-    artifact_id, rel, dest = copy_preset_asset(Path(ctx.settings.app_data_dir), project, asset)
+    artifact_id, rel, dest = copy_library_voice(Path(ctx.settings.app_data_dir), project, asset)
     try:
         with ctx.db.transaction() as tx:
             source = assert_run_write(tx, run)

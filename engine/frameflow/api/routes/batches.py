@@ -64,6 +64,7 @@ def create_batch(
         app_data_dir=ctx.settings.app_data_dir,
         disabled_platforms=ctx.settings.disabled_platforms,
         name=body.name,
+        voice_override=body.voice_override,
     )
     return BatchCreateResponse(
         batch=result.batch,
