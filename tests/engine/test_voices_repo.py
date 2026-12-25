@@ -162,3 +162,16 @@ def test_copy_library_voice_hash_mismatch_leaves_no_file(app_db, app_data_dir, p
         copy_library_voice(app_data_dir, project, voice)
     assets = Path(project.root_path) / "assets"
     assert not assets.exists() or list(assets.iterdir()) == []
+
+
+def test_copy_library_voice_refuses_a_file_outside_the_voice_roots(app_db, app_data_dir, project):
+    with app_db.transaction() as tx:
+        voice = _voice(tx)
+    outside = app_data_dir / "logs" / "x.wav"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_bytes(WAV)
+    row = voice.model_copy(update={"rel_path": "logs/x.wav"})
+    with pytest.raises(PresetAssetCorrupt):
+        copy_library_voice(app_data_dir, project, row)
+    assets = Path(project.root_path) / "assets"
+    assert not assets.exists() or list(assets.iterdir()) == []

@@ -286,6 +286,28 @@ def test_commit_conflict_when_voice_deleted(
             create_batch(tx, project=project, input_count=1, prepared=prepared)
 
 
+def test_voice_deleted_during_copy_is_a_conflict_not_a_server_error(
+    app_db, project, make_preset, make_library_voice, app_data_dir, monkeypatch
+):
+    from frameflow.db.repositories.voices import delete_voice
+    from frameflow.services import voices as voices_service
+
+    voice = make_library_voice()
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+
+    def vanish(*_args, **_kwargs):
+        with app_db.transaction() as tx:
+            delete_voice(tx, voice.id)
+        raise FileNotFoundError("voice file unlinked between resolve and open")
+
+    monkeypatch.setattr(voices_service, "copy_library_voice", vanish)
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir),
+    ):
+        pass
+
+
 def test_freeze_override_none_drops_and_override_id_swaps_the_voice(
     app_db, project, make_preset, make_library_voice, app_data_dir
 ):

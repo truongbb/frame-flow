@@ -49,8 +49,7 @@ def _refs(preset: Preset) -> set[str]:
     v = preset.render_spec_defaults
     return {
         x
-        for x in [v.subtitle_style.font_artifact_id]
-        + [w.image_artifact_id for w in v.watermarks]
+        for x in [v.subtitle_style.font_artifact_id] + [w.image_artifact_id for w in v.watermarks]
         if x
     }
 

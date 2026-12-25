@@ -5,7 +5,7 @@ from pathlib import Path
 
 from frameflow.domain.project import Project
 from frameflow.domain.voice import Voice
-from frameflow.errors import PathOutsideProject
+from frameflow.errors import PathOutsideProject, PresetAssetCorrupt
 from frameflow.media.voice_reference import reference_duration_ms
 from frameflow.security.paths import normalize_rel_path
 from frameflow.services.presets import copy_library_file
@@ -44,8 +44,11 @@ def voice_duration_ms(path: Path) -> int | None:
 def copy_library_voice(app_data_dir: Path, project: Project, voice: Voice) -> tuple[str, str, Path]:
     """Copy a verified library voice into the project as ``assets/<new id><suffix>``.
 
-    Returns ``(artifact_id, rel_path, dest)``; a failed copy leaves no file behind.
+    Returns ``(artifact_id, rel_path, dest)``; a failed copy leaves no file behind. A row whose
+    ``rel_path`` is malformed or outside ``presets/`` and ``voices/`` is a corrupt library entry.
     """
+    if safe_voice_file(app_data_dir, voice) is None:
+        raise PresetAssetCorrupt("Voice file is outside the voice library")
     return copy_library_file(
         app_data_dir,
         project,

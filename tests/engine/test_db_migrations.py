@@ -241,6 +241,17 @@ def test_0019_two_presets_one_voice_single_row_min_name(tmp_path):
     db.close()
 
 
+def test_0019_blank_sibling_name_does_not_win_over_a_real_one(tmp_path):
+    db, conn = _v18(tmp_path)
+    aid = _v18_voice_asset(conn, None)
+    _v18_preset(conn, "   ", _ref(aid))
+    _v18_preset(conn, "Nam", _ref(aid))
+    migrate(db)
+    rows = conn.execute("SELECT id, name FROM voices").fetchall()
+    assert [(r["id"], r["name"]) for r in rows] == [(aid, "Nam")]
+    db.close()
+
+
 def test_0019_long_or_blank_preset_name(tmp_path):
     db, conn = _v18(tmp_path)
     long_id = _v18_voice_asset(conn, None)

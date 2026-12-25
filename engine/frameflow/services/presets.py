@@ -57,7 +57,10 @@ def copy_preset_asset(
     Returns ``(artifact_id, rel_path, dest)``; a failed copy leaves no file behind.
     """
     return copy_library_file(
-        app_data_dir, project, rel_path=asset.rel_path, size_bytes=asset.size_bytes,
+        app_data_dir,
+        project,
+        rel_path=asset.rel_path,
+        size_bytes=asset.size_bytes,
         sha256=asset.sha256,
     )
 
@@ -179,9 +182,7 @@ def prepare_preset_freeze(
                 assets.append(asset)
                 seen.add(aid)
         voice_id = (
-            preset.voice.reference_asset_id
-            if voice_override is None
-            else voice_override.voice_id
+            preset.voice.reference_asset_id if voice_override is None else voice_override.voice_id
         )
         library_voice: Voice | None = None
         if voice_id is not None:
@@ -301,7 +302,7 @@ def _copy_voice(
 
     try:
         return copy_library_voice(app_data_dir, project, voice)
-    except FrameFlowError:
+    except (FrameFlowError, OSError):
         # A voice deleted while its file was being copied is a conflict, not a broken file.
         if get_voice(db.connection(), voice.id) is None:
             raise RevisionConflict(current_revision=preset.revision) from None
@@ -329,14 +330,19 @@ def commit_preset_freeze(tx: Transaction, prepared: PreparedFreeze) -> Preset:
 
 
 def create_batch(
-    tx: Transaction, *, project: Project, input_count: int, prepared: PreparedFreeze | None,
+    tx: Transaction,
+    *,
+    project: Project,
+    input_count: int,
+    prepared: PreparedFreeze | None,
     name: str | None = None,
 ) -> Batch:
     frozen = commit_preset_freeze(tx, prepared) if prepared else None
     batch = Batch(
         id=new_id(),
         project_id=project.id,
-        name=(name or "").strip() or f"Batch {tx.conn.execute('SELECT COUNT(*)+1 FROM batches WHERE project_id=?', (project.id,)).fetchone()[0]}",
+        name=(name or "").strip()
+        or f"Batch {tx.conn.execute('SELECT COUNT(*)+1 FROM batches WHERE project_id=?', (project.id,)).fetchone()[0]}",
         preset_id=prepared.preset_id if prepared else None,
         preset_revision=prepared.preset_revision if prepared else None,
         applied_preset=frozen,

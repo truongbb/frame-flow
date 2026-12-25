@@ -159,9 +159,7 @@ def test_batches_expose_and_filter_by_phase(
     for i in range(5):
         batch = make_batch(name=f"Run {i}", status="running")
         batches.append(batch)
-        done = make_source_video(
-            batch_id=batch.id, source_ref=f"a{i}", source_status="downloaded"
-        )
+        done = make_source_video(batch_id=batch.id, source_ref=f"a{i}", source_status="downloaded")
         make_job(source_video_id=done.id, kind="download", state="completed")
         if i % 2 == 0:
             make_job(source_video_id=done.id, kind="render", state="completed")
@@ -175,7 +173,11 @@ def test_batches_expose_and_filter_by_phase(
 
     items = {b["id"]: b for b in get()["items"]}
     assert [(items[b.id]["phase"], items[b.id]["rendered_count"]) for b in batches] == [
-        ("completed", 1), ("downloaded", 0), ("completed", 1), ("downloaded", 0), ("completed", 1)
+        ("completed", 1),
+        ("downloaded", 0),
+        ("completed", 1),
+        ("downloaded", 0),
+        ("completed", 1),
     ]
     assert items[batches[1].id]["status"] == "running"
     assert (items[empty.id]["phase"], items[empty.id]["rendered_count"]) == ("waiting", 0)

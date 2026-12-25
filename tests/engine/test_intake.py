@@ -289,19 +289,29 @@ def test_intake_voice_override_three_forms(app_db, project, make_preset, app_dat
     p = make_preset(voice=VoiceSettings(reference_asset_id=mine.id))
 
     def voice_of(res):
-        return get_source_video(app_db.connection(), res.items[0].source_id).localization_settings.voice
+        return get_source_video(
+            app_db.connection(), res.items[0].source_id
+        ).localization_settings.voice
 
     kept = intake(app_db, project, app_data_dir, [url(BV)], preset_id=p.id)
     assert voice_of(kept).reference_text == "giọng của preset"
     assert kept.batch.applied_preset.voice.reference_text == "giọng của preset"
     none = intake(
-        app_db, project, app_data_dir, [url(BV2)], preset_id=p.id,
+        app_db,
+        project,
+        app_data_dir,
+        [url(BV2)],
+        preset_id=p.id,
         voice_override=VoiceOverride(voice_id=None),
     )
     assert voice_of(none).reference_artifact_id is None and voice_of(none).reference_text is None
     picked = intake(
-        app_db, project, app_data_dir, [SourceInput(kind="url", value="https://v.douyin.com/iRNBho6/")],
-        preset_id=p.id, voice_override=VoiceOverride(voice_id=other.id),
+        app_db,
+        project,
+        app_data_dir,
+        [SourceInput(kind="url", value="https://v.douyin.com/iRNBho6/")],
+        preset_id=p.id,
+        voice_override=VoiceOverride(voice_id=other.id),
     )
     assert voice_of(picked).reference_text == "giọng khác"
     assert picked.batch.applied_preset.voice.reference_text == "giọng khác"
@@ -316,7 +326,11 @@ def test_intake_unknown_override_voice_is_a_validation_error(
     p = make_preset()
     with pytest.raises(ValidationFailed):
         intake(
-            app_db, project, app_data_dir, [url(BV)], preset_id=p.id,
+            app_db,
+            project,
+            app_data_dir,
+            [url(BV)],
+            preset_id=p.id,
             voice_override=VoiceOverride(voice_id=new_id()),
         )
 
@@ -326,6 +340,9 @@ def test_intake_voice_override_without_preset_422(app_db, project, app_data_dir)
 
     with pytest.raises(ValidationFailed):
         intake(
-            app_db, project, app_data_dir, [url(BV)],
+            app_db,
+            project,
+            app_data_dir,
+            [url(BV)],
             voice_override=VoiceOverride(voice_id=None),
         )

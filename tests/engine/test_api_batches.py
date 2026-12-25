@@ -19,8 +19,13 @@ def make_voice_for_batch(app_db, app_data_dir):
             return insert_voice(
                 tx,
                 Voice(
-                    id=vid, name="v", rel_path=rel, sha256=sha256_bytes(b"voice-bytes"),
-                    size_bytes=11, transcript="xin chào", created_at=tx.now_iso,
+                    id=vid,
+                    name="v",
+                    rel_path=rel,
+                    sha256=sha256_bytes(b"voice-bytes"),
+                    size_bytes=11,
+                    transcript="xin chào",
+                    created_at=tx.now_iso,
                     updated_at=tx.now_iso,
                 ),
             )
@@ -133,8 +138,11 @@ def test_post_batch_voice_override_none_clears_the_preset_voice(
     kept = post_batch(api_client, project, project_headers, [BV], preset_id=p.id)
     assert kept.json()["batch"]["applied_preset"]["voice"]["reference_text"] == voice.transcript
     r = post_batch(
-        api_client, project, project_headers,
-        ["https://www.bilibili.com/video/BV1Q541167Qg"], preset_id=p.id,
+        api_client,
+        project,
+        project_headers,
+        ["https://www.bilibili.com/video/BV1Q541167Qg"],
+        preset_id=p.id,
         voice_override={"voice_id": None},
     )
     assert r.status_code == 201, r.text
