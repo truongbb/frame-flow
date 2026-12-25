@@ -90,7 +90,7 @@ export function specOf(
 }
 
 /** One step of the studio's Save sequence; a failure names the step that failed. */
-export type SavePart = "setup" | "reference" | "extraction" | "editor" | "preset";
+export type SavePart = "setup" | "library" | "reference" | "extraction" | "editor" | "preset";
 
 /** A Save that succeeded in part: every change was saved, but this is worth telling. Not a failure, so not a SavePart. */
 export type SaveNotice = "presetDeleted";
