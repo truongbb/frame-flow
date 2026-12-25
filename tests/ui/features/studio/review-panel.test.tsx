@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useConnectionStore } from "@/lib/connection-store";
 import type { PreviewManifest, SourceDetail } from "@/lib/api/types";
-import type { DeepPartial } from "../../support/fixtures";
+import { fx, type DeepPartial } from "../../support/fixtures";
 import { fixtureEditorState } from "../editor/fixtures";
 import { renderStudio, studioApi } from "./support";
 
@@ -142,9 +142,26 @@ describe("the Review video screen", () => {
     const { user, unmount } = renderStudio({ api, panel: "review" });
     expect(await screen.findByText("The voice does not match the current subtitles. Generate it again, then render.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Render final" })).toBeDisabled();
+    const review = within(screen.getByRole("region", { name: "Review AI result" }));
+    // A refused request says why here: the stage's messages are hidden on this screen.
+    api.fail("POST", "/sources/s1/voice", { status: 409, code: "CUSTOM", message: "No reference voice" });
     await user.click(screen.getByRole("button", { name: "Generate voice" }));
-    await waitFor(() => expect(api.calls.some((call) => call.method === "POST" && !call.path.includes("ai-runs"))).toBe(true));
+    expect(await review.findByText(/No reference voice/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeEnabled();
+    // While the voice is made, neither the render nor another AI run may start.
+    api.on("POST", "/sources/s1/voice", { job_id: "jv", segment_ids: ["a"] });
+    await user.click(screen.getByRole("button", { name: "Generate voice" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeDisabled());
+    expect(review.queryByText(/No reference voice/)).toBeNull();
+    const snapshot = (state: "running" | "failed", revision: number) => act(() => { useSyncStore.getState().applyJobSnapshot(
+      fx.jobView({ id: "jv", kind: "tts", state, revision, ...(state === "failed" ? { error_code: "CUSTOM", error_detail: "Voice model missing" } : {}) })); });
+    snapshot("running", 2);
+    expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeDisabled();
+    snapshot("failed", 3);
+    expect(await review.findByText(/Voice model missing/)).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeEnabled());
     unmount();
+    resetStores();
     api.on("GET", "/sources/s1/preview", withVoice("current"));
     renderStudio({ api, panel: "review" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Render final" })).toBeEnabled());

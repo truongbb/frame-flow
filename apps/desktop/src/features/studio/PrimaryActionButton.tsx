@@ -94,7 +94,7 @@ export function VideoAction({ kind }: { kind: "generateVoice" | "export" }) {
   const run = async () => {
     const before = studio.getState().video.jobId;
     await (kind === "export" ? studio.getState().exportFull() : studio.getState().generateVoice());
-    if (studio.getState().video.jobId === before) return;                 // failed: StageActions shows video.error
+    if (studio.getState().video.jobId === before) return;                 // failed: StageStatus or the review screen shows video.error
     if (kind === "generateVoice") notify(t("studio.primary.voiceQueued"));
     await studio.getState().reloadDetail();                               // the queued job's progress and Cancel take over
   };

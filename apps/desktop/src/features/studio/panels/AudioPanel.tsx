@@ -233,7 +233,7 @@ function VoiceTrack({ detail }: { detail: SourceDetail }) {
 }
 
 /** The followed voice job: its progress while it runs, or why it stopped. */
-function VoiceJob({ job, running }: { job: JobEntry | null; running: boolean }) {
+export function VoiceJob({ job, running }: { job: JobEntry | null; running: boolean }) {
   const t = useT();
   if (running) {
     const label = job?.step ? jobStepLabel(t, job.step) : t("studio.audio.queued");

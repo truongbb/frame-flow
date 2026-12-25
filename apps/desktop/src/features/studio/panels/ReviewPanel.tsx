@@ -4,10 +4,13 @@ import { Icons } from "@/components/app/icons";
 import { Section } from "@/components/app/Section";
 import { ApprovalState } from "@/features/ai/ApprovalState";
 import { draftBlock } from "../start-gate";
+import { useJob } from "@/features/jobs/sync-context";
 import { VideoAction } from "../PrimaryActionButton";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useReviewState } from "../use-review-state";
 import { useStudioSelector } from "../use-studio-spec";
+import { useVideoBlocked } from "../use-video-blocked";
+import { VoiceJob } from "./AudioPanel";
 
 /** `draftBlock`'s reasons, worded for this screen. Rendering or asking the AI now would leave the user's edits out. */
 const BLOCK_REASONS: Partial<Record<MessageKey, MessageKey>> = {
@@ -16,6 +19,16 @@ const BLOCK_REASONS: Partial<Record<MessageKey, MessageKey>> = {
   "studio.ai.blockedUnsaved": "studio.approval.unsaved",
 };
 
+/** Makes the voice again, and says here why it could not: the stage, which shows it otherwise, is hidden on this screen. */
+function VoiceAgain() {
+  const video = useStudio((s) => s.video);
+  const job = useJob(video.voiceJobId);
+  return <div className="flex flex-col items-start gap-2">
+    <VideoAction kind="generateVoice" />
+    {video.error ? <p role="alert" className="m-0 text-sm text-danger wrap-anywhere">{video.error}</p> : <VoiceJob job={job} running={false} />}
+  </div>;
+}
+
 /** The "Review video" screen: watch the AI's preview, then render the final video or ask for changes. */
 export function ReviewPanel({ note, onNoteChange }: { note: string; onNoteChange(note: string): void }) {
   const t = useT();
@@ -23,6 +36,7 @@ export function ReviewPanel({ note, onNoteChange }: { note: string; onNoteChange
   const state = useReviewState();
   const busy = useStudioSelector((s, e) => s.saving || s.busy || !!s.video.busy || e.saving);
   const block = useStudioSelector(draftBlock);
+  const working = useVideoBlocked() && !block;
   const revision = useStudio((s) => s.detail?.source.editor_revision ?? null);
   // The final video is refused while a voiced line has no voice of its current text.
   const voiceOld = useEditorState((e) => {
@@ -39,7 +53,7 @@ export function ReviewPanel({ note, onNoteChange }: { note: string; onNoteChange
     {/* A new run takes the video back: follow it in the AI panel. */}
     <ApprovalState api={api} projectId={projectId} sourceId={sourceId} note={note} onNoteChange={onNoteChange}
       revision={revision} blockReason={block && BLOCK_REASONS[block]}
-      voiceAction={voiceOld ? <VideoAction kind="generateVoice" /> : null}
+      voiceAction={voiceOld ? <VoiceAgain /> : null} working={working}
       onRunStarted={() => { setPanel("ai"); void studio.getState().reloadDetail(); }} />
   </fieldset>;
 }

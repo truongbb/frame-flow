@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
 import { engineText } from "@/i18n/engine";
@@ -22,7 +22,7 @@ const entryText = (entry: Record<string, unknown>) =>
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
 /** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes. */
-export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, revision = null, blockReason = null, voiceAction = null, onRunStarted }: {
+export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, revision = null, blockReason = null, voiceAction = null, working = false, onRunStarted }: {
   api: ApiLike; projectId: string; sourceId: string;
   /** What to tell the AI. The owner keeps it, so it survives leaving this screen. */
   note: string; onNoteChange(note: string): void;
@@ -33,6 +33,8 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
   /** The button that makes the voice again, given when the studio last saw a voice that does not match the subtitles.
    *  The render waits for it, unless the preview read here already has a current voice (the AI just finished). */
   voiceAction?: ReactNode;
+  /** The studio is making the voice or the video: nothing else may start until it ends. */
+  working?: boolean;
   /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */
   onRunStarted?(): void;
 }) {
@@ -63,7 +65,7 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
   const renderFailed = renderJob?.state === "failed" ? renderJob : null;
   const renderPending = !!renderJobId && (!renderJob || !["completed", "failed", "cancelled"].includes(renderJob.state));
   const sourceJobPending = !!source.data?.jobs.some((j) => ["render", "preview_render", "tts"].includes(j.kind) && ["created", "queued", "running"].includes(j.state));
-  const blocked = running || runActive || renderPending || sourceJobPending;
+  const blocked = working || running || runActive || renderPending || sourceJobPending;
   const polling = running || renderPending || sourceJobPending || !!runs.data?.runs.some((r) =>
     ["queued", "running", "waiting_media", "waiting_job"].includes(r.state));
   const reloadSource = source.reload;
@@ -80,6 +82,12 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
     let timer = window.setTimeout(() => void refresh(), 2000);
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [polling, reloadSource, reloadRuns, reloadSummary, reloadPreview]);
+  // A voice made in the studio leaves the revision as it is: read the video and its preview again when it ends.
+  const wasWorking = useRef(working);
+  useEffect(() => {
+    if (wasWorking.current && !working) { void reloadSource(); void reloadPreview(); }
+    wasWorking.current = working;
+  }, [working, reloadSource, reloadPreview]);
 
   async function act(action: () => Promise<string>) {
     if (busy) return;
