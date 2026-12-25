@@ -83,6 +83,7 @@ export const STEP_KEYS: Record<string, MessageKey> = {
   "Fixing issues": "steps.repair",
   "Checking quality": "steps.gate",
   "Needs your review": "steps.reviewRequired",
+  "Could not reach the AI": "steps.aiUnreachable",
   "Generating voice": "steps.generatingVoice",
   "Rendering video": "steps.renderingVideo",
   "Rendering preview": "steps.renderingPreview",

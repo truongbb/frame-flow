@@ -44,3 +44,11 @@ export function startReasons(s: StudioState, e: EditorStoreState): MessageKey[] 
 export function selectRunBusy(s: StudioState, e: EditorStoreState): boolean {
   return s.saving || s.busy || !!s.video.busy || e.saving;
 }
+
+/** Why the AI run cannot start or resume over the editor draft; null when it can. */
+export function draftBlock(s: StudioState, e: EditorStoreState): MessageKey | null {
+  if (s.saving || e.saving) return "studio.ai.blockedSaving";
+  if (selectConflict(s, e) || e.serverAhead) return "studio.ai.blockedConflict";
+  if (selectDirty(s, e)) return "studio.ai.blockedUnsaved";
+  return null;
+}

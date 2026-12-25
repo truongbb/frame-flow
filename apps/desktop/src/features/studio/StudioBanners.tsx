@@ -15,7 +15,7 @@ import { changeAIRun } from "@/features/ai/ai-api";
 import { attentionLabel } from "@/features/jobs/states";
 import { paths } from "@/app/paths";
 import { CONFLICT_BANNER } from "./conflict-focus";
-import { selectDirty } from "./studio-store";
+import { draftBlock } from "./start-gate";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { usePrimaryAction } from "./use-primary-action";
 import { useStudioSelector } from "./use-studio-spec";
@@ -63,15 +63,18 @@ function AIStoppedBanner() {
   const { api, projectId, studio, editor, setPanel } = useStudioContext();
   const run = useStudio((s) => (s.detail && s.detail.effective_workflow_mode !== "manual" ? s.detail.ai_run : null));
   const revision = useStudio((s) => s.detail?.source.editor_revision);
-  const blocked = useStudioSelector((s, e) => s.saving || s.busy || e.saving);
-  const dirty = useStudioSelector((s, e) => selectDirty(s, e));
+  const busy = useStudioSelector((s, e) => s.saving || s.busy || e.saving);
+  const block = useStudioSelector(draftBlock);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   if (!run?.error) return null;
   const failed = run.state === "failed";
   if (failed && dismissed === run.id) return null;
-  const canResume = !failed && resumesAsIs(run);
+  const paused = !failed && resumesAsIs(run);
+  // Out of turns: the limit is raised in the AI panel.
+  const outOfTurns = paused && run.turn_count >= run.max_turns;
+  const canResume = paused && !outOfTurns;
   const resume = async () => {
     if (resuming) return;
     setResuming(true); setError(null);
@@ -85,14 +88,14 @@ function AIStoppedBanner() {
   };
   return <>
     <Banner tone={failed ? "danger" : "warn"} icon={failed ? Icons.error : Icons.warning} role="alert" actions={<>
-      {canResume && <BannerButton disabled={blocked || dirty || resuming} onClick={() => void resume()}>{t("studio.banners.aiResume")}</BannerButton>}
+      {canResume && <BannerButton disabled={busy || block !== null || resuming} onClick={() => void resume()}>{t("studio.banners.aiResume")}</BannerButton>}
       {run.state === "waiting_auth" && <Button asChild variant="outline" size="sm"><Link to={`${paths.settings}?section=workflow&show=ai`}>{t("studio.banners.aiOpenSettings")}</Link></Button>}
       <BannerButton onClick={() => setPanel("ai")}>{t("studio.banners.aiOpenPanel")}</BannerButton>
       {failed && <BannerButton onClick={() => setDismissed(run.id)}>{t("studio.banners.dismiss")}</BannerButton>}
     </>}>
       <strong>{t(failed ? "studio.banners.aiStopped" : "studio.banners.aiPaused")}</strong> <span>{engineText(t, run.error)}</span>
-      {run.step === "connection_failed" && <> <span>{t("studio.banners.aiNetworkHelp")}</span></>}
-      {canResume && dirty && <> <span>{t("studio.banners.aiSaveFirst")}</span></>}
+      {outOfTurns ? <> <span>{t("studio.banners.aiOutOfTurns")}</span></> : run.step === "connection_failed" && <> <span>{t("studio.banners.aiNetworkHelp")}</span></>}
+      {canResume && block && <> <span>{t(block === "studio.ai.blockedUnsaved" ? "studio.banners.aiSaveFirst" : block)}</span></>}
     </Banner>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
   </>;

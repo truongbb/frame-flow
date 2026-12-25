@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useT, type MessageKey } from "@/i18n";
+import { useT } from "@/i18n";
 import { useResource } from "@/lib/use-resource";
 import { getWorkflowSettings } from "@/features/settings/api";
 import { AIRunPanel } from "@/features/ai/AIRunPanel";
@@ -7,18 +7,10 @@ import { WorkflowConnection } from "@/features/ai/WorkflowConnection";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { WorkflowModePicker } from "@/features/sources/WorkflowModePicker";
-import type { EditorStoreState } from "@/features/editor/store";
-import { selectCanSave, selectConflict, selectDirty, type StudioState } from "../studio-store";
+import { draftBlock } from "../start-gate";
+import { selectCanSave } from "../studio-store";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector } from "../use-studio-spec";
-
-/** Why the AI run cannot start or resume over the editor draft; null when it can. */
-function draftBlock(s: StudioState, e: EditorStoreState): MessageKey | null {
-  if (s.saving || e.saving) return "studio.ai.blockedSaving";
-  if (selectConflict(s, e) || e.serverAhead) return "studio.ai.blockedConflict";
-  if (selectDirty(s, e)) return "studio.ai.blockedUnsaved";
-  return null;
-}
 
 /** The AI panel: the way to Review video once the AI is done, then one block with the mode, the note, the AI connection and the AI run. */
 export function AIPanel() {

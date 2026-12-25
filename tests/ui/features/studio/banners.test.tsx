@@ -95,6 +95,22 @@ describe("AI lock", () => {
     await user.click(within(banner).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/ai-runs/run-1/resume")).toBe(true));
   });
+  it("sends a run that is out of turns to the AI tab instead of continuing it", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you",
+      ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", turn_count: 40, error: "Could not connect to the API endpoint" } };
+    renderStudio({ api: studioApi({ detail: paused as never }) });
+    const banner = (await screen.findByText("Could not connect to the AI service.")).closest<HTMLElement>("[role=alert]")!;
+    expect(banner).toHaveTextContent("Raise the limit in the AI tab");
+    expect(within(banner).queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(within(banner).getByRole("button", { name: "Open AI" })).toBeEnabled();
+  });
+  it("does not continue the AI over edits that are not saved", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you",
+      ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", error: "Could not connect to the API endpoint" } };
+    renderStudio({ api: studioApi({ preview: "playable", detail: paused as never }), panel: "subtitles" });
+    await changeText("Của tôi");
+    expect(await screen.findByRole("button", { name: "Continue" })).toBeDisabled();
+  });
   it("keeps showing why a run failed until it is dismissed", async () => {
     const failed = { ...RUNNING, workflow_status: "none",
       ai_run: { ...RUNNING.ai_run, state: "failed", step: "failed", error: "API request rejected (HTTP 400)" } };
