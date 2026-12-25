@@ -45,7 +45,7 @@ function VoiceAgain() {
   return <div className="flex flex-col items-start gap-2">
     <p role="status" className="m-0 text-sm text-warn">{tooLong.length ? t.plural("studio.approval.voiceTooLong", tooLong.length, { times }) : t("studio.approval.voiceOld")}</p>
     {tooLong.length > 0 && <Button type="button" variant="outline" size="sm" onClick={openLine}>
-      <Icons.subtitles aria-hidden="true" />{t("studio.approval.openLine")}
+      <Icons.subtitles aria-hidden="true" />{t.plural("studio.approval.openLines", tooLong.length)}
     </Button>}
     <VideoAction kind="generateVoice" />
     {video.error ? <p role="alert" className="m-0 text-sm text-danger wrap-anywhere">{video.error}</p> : !tooLong.length && <VoiceJob job={job} running={false} />}

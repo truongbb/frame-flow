@@ -7,6 +7,7 @@ import { SubtitleInspector } from "@/features/editor/SubtitleInspector";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { ExtractionSection } from "./ExtractionSection";
 import { PendingExtraction } from "./PendingExtraction";
+import { TooLongLines } from "./TooLongLines";
 
 /** One extraction request at a time across the panel: start, use new subtitles, keep current subtitles. */
 export interface PanelAction {
@@ -50,11 +51,12 @@ function Segments() {
   );
 }
 
-/** The Subtitles panel: a pending replacement, the extraction settings, and the selected subtitle. */
+/** The Subtitles panel: lines whose voice does not fit, a pending replacement, the extraction settings, and the selected subtitle. */
 export function SubtitlesPanel() {
   const action = usePanelAction();
   return (
     <div className="flex flex-col gap-3">
+      <TooLongLines />
       <PendingExtraction action={action} />
       <ExtractionSection action={action} />
       <Segments />

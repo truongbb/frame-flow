@@ -1,5 +1,6 @@
 import { useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type JSX,
@@ -8,6 +9,7 @@ import { useCallback,
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStoreState } from "./store";
 import { deleteSegment, isRepeat, mergeAllRepeats, mergeRepeat, patchSegment, repeatRuns } from "./model";
+import { tooLongLines } from "./too-long";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/app/IconButton";
@@ -58,6 +60,9 @@ export interface SubtitleTimelineProps {
   /** Beside the video (wide windows) the list takes the height it is given instead of its own. */
   fill?: boolean;
 }
+const MARKER_COLOR: Record<string, "ok" | "warn" | "danger" | "info" | "accent"> = {
+  approved: "ok", needs_review: "warn", stale: "warn", context_stale: "warn", failed: "danger", voice_failed: "danger", pending: "info", edited: "accent",
+};
 export function SubtitleTimeline({
   store,
   currentMs,
@@ -175,6 +180,8 @@ export function SubtitleTimeline({
   const canApprove = (s: typeof segments[number]) => !!s.translated_text?.trim() && (s.review_status !== "approved" || needsConfirmation(s));
   const untranslated = segments.length > 0 && !segments.some((s) => s.translated_text?.trim());
   const repeats = repeatRuns(segments).reduce((n, run) => n + run.length - 1, 0);
+  const present = state.history?.present;
+  const tooLong = useMemo(() => new Set(present ? tooLongLines(present).map((line) => line.segment.id) : []), [present]);
   const marker = (m: string) => { const key = `studio.timeline.markers.${m}`; return hasMessage(key) ? t(key) : m; };
   return (
     <>
@@ -207,9 +214,9 @@ export function SubtitleTimeline({
           const next = segments[range.start + i + 1];
           const row = range.start + i + 1;
           const duplicate = next && isRepeat(s, next);
-          const markers = [s.translation_status, s.review_status].filter(
-            (x) => x !== "complete" && x !== "untouched",
-          );
+          // The row has room for little: a voice that does not fit comes first, and a line without a translation has nothing to review.
+          const statuses: string[] = tooLong.has(id) ? ["voice_failed"] : s.translation_status === "pending" ? ["pending"] : [s.translation_status, s.review_status];
+          const markers = statuses.filter((x) => x !== "complete" && x !== "untouched");
           return (
             <div
               key={id}
@@ -218,7 +225,7 @@ export function SubtitleTimeline({
               aria-rowindex={row}
               aria-selected={id === selected}
               onClick={() => select(id)}
-              className="absolute inset-x-0 flex cursor-pointer flex-col justify-center gap-1 border-b border-border px-3 py-1.5 hover:bg-surface-2 aria-selected:bg-accent-tint"
+              className="absolute inset-x-0 flex cursor-pointer flex-col justify-center gap-1 border-b border-border px-3 py-1.5 hover:bg-surface-2 aria-selected:bg-accent-tint-strong aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-1 aria-selected:before:bg-accent"
               style={{ top: (range.start + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
             >
               <div className="flex min-w-0 items-start gap-2">
@@ -252,7 +259,7 @@ export function SubtitleTimeline({
                   }} />)}
               </div>
               <div role="gridcell" className="flex min-w-0 items-center gap-1">
-                {markers.map((m) => <Badge variant="neutral" key={m} title={marker(m)} className="min-w-0 shrink px-1.5"><span className="truncate">{marker(m)}</span></Badge>)}
+                {markers.map((m) => <Badge variant={MARKER_COLOR[m] ?? "neutral"} key={m} title={marker(m)} className="min-w-0 shrink px-1.5"><span className="truncate">{marker(m)}</span></Badge>)}
               </div>
               </div>
             </div>

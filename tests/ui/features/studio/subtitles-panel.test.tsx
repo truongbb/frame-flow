@@ -485,3 +485,36 @@ describe("subtitles panel: segments", () => {
     studio.getState().dispose();
   });
 });
+
+describe("subtitles panel: voices longer than their lines", () => {
+  const failed = (duration_ms: number) => ({ state: "failed" as const, voice_artifact_id: "v", artifact_id: "a", duration_ms });
+  const lines = [
+    { ...fixtureSegment("a", 0, 1000, 3500, "甲", "một"), voice: failed(2867) },    // 1 s of silence before it
+    { ...fixtureSegment("b", 1, 3500, 5000, "乙", "hai"), voice: failed(1700) },     // none, but 1.4× fits
+    { ...fixtureSegment("c", 2, 5000, 6000, "丙", "ba"), voice: failed(3000) },      // too long at any speed
+    { ...fixtureSegment("d", 3, 6000, 9000, "丁", "bốn") },
+  ];
+
+  it("lists every such line, leads to each, and makes room for those it can", async () => {
+    const api = panelApi({ source: { active_extraction_id: "e1" }, extraction_config: config() }, { editor: { segments: lines, duration_ms: 9000 } });
+    const { editor, user } = await renderPanel(api, { timeline: true });
+    const card = within(screen.getByRole("region", { name: "Voice too long for its line" }));
+    expect(card.getAllByRole("listitem")).toHaveLength(3);
+    const list = within(screen.getByRole("grid"));
+    expect(list.getAllByText("Voice too long")).toHaveLength(3);
+    await user.click(card.getByRole("button", { name: /hai/ }));
+    expect(editor.getState().selection.segmentId).toBe("b");
+
+    await user.click(card.getByRole("button", { name: "Start 1 line earlier" }));
+    expect(editor.getState().history?.present.segments[0].start_ms).toBeLessThan(1000);
+    expect(card.getAllByRole("listitem")).toHaveLength(2);
+    await user.click(card.getByRole("button", { name: /Speak faster, up to 1\.4/ }));
+    expect(card.getAllByRole("listitem")).toHaveLength(1);
+    expect(card.queryByRole("button", { name: /Speak faster/ })).toBeNull();
+    expect(card.getByText(/too long even at 1\.5×/)).toBeVisible();
+
+    act(() => editor.getState().apply((d) => patchSegment(d, "c", { translated_text: "gọn" })));
+    expect(card.getByText(/Every line now has enough room/)).toBeVisible();
+    expect(list.queryByText("Voice too long")).toBeNull();
+  });
+});
