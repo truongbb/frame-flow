@@ -34,6 +34,16 @@ def _median(values: list[float]) -> float:
     return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def _inside(rect: NormalizedRect, box: NormalizedRect) -> bool:
+    slack = 0.005
+    return (
+        rect.x >= box.x - slack
+        and rect.y >= box.y - slack
+        and rect.x + rect.width <= box.x + box.width + slack
+        and rect.y + rect.height <= box.y + box.height + slack
+    )
+
+
 def main_caption_group(keyframes: tuple[MaskKeyframe, ...]) -> list[MaskKeyframe]:
     """The keyframes of the caption position that is on screen the longest.
 
@@ -86,7 +96,10 @@ def main_region_keyframes(
     if not group:
         return None
     region = main_caption_region(group)
-    return region, [MaskKeyframe(start_ms=k.start_ms, end_ms=k.end_ms, rect=region) for k in group]
+    # A caption slightly off the main position but still in the box is hidden by it as well.
+    shown = [k for k in keyframes if k in group or _inside(k.rect, region)]
+    shown.sort(key=lambda k: k.start_ms)
+    return region, [MaskKeyframe(start_ms=k.start_ms, end_ms=k.end_ms, rect=region) for k in shown]
 
 
 def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyframe, ...]:
@@ -104,16 +117,6 @@ def source_keyframes(
     return stored_keyframes(extraction.confidence_summary) if extraction else ()
 
 
-def _inside(rect: NormalizedRect, box: NormalizedRect) -> bool:
-    slack = 0.005
-    return (
-        rect.x >= box.x - slack
-        and rect.y >= box.y - slack
-        and rect.x + rect.width <= box.x + box.width + slack
-        and rect.y + rect.height <= box.y + box.height + slack
-    )
-
-
 def apply_cover_scope(
     value: RenderSpecValue, detected: tuple[MaskKeyframe, ...]
 ) -> RenderSpecValue:
@@ -127,7 +130,7 @@ def apply_cover_scope(
         extra: list[MaskKeyframe] = []
         for k in sorted(detected, key=lambda k: k.start_ms):
             taken = [*main, *extra[-1:]]
-            if _inside(k.rect, box) or any(
+            if (not main and _inside(k.rect, box)) or any(
                 k.start_ms < o.end_ms and o.start_ms < k.end_ms for o in taken
             ):
                 continue

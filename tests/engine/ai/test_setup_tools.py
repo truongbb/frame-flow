@@ -22,6 +22,7 @@ from frameflow.domain.types import new_id
 from frameflow.media.extraction.cover import (
     apply_cover_scope,
     expand_subtitle_cover,
+    main_region_keyframes,
     stored_keyframes,
 )
 from frameflow.media.voice_reference import reference_duration_ms
@@ -827,5 +828,9 @@ def test_the_ai_cannot_change_which_captions_are_hidden(run_context, source_with
     extra = [k for k in everywhere.masks[0].keyframes if k.elsewhere]
     assert [(k.start_ms, k.rect.y) for k in extra] == [(3000, 0.3), (4000, 0.3)]
     assert apply_cover_scope(everywhere, detected) == everywhere
+    # A caption a little off the main position but still in the box times the box too.
+    near = [*frames, frame(5000, 0.72)]
+    _, timed = main_region_keyframes(stored_keyframes({"subtitle_keyframes": near}))
+    assert [k.start_ms for k in timed] == [0, 1000, 2000, 5000]
     back = apply_cover_scope(everywhere.model_copy(update={"subtitle_cover": "main"}), detected)
     assert back == saved
