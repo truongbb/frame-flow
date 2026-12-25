@@ -54,7 +54,7 @@ export function TopBar() {
   const t = useT();
   const { studio, editor } = useStudioContext();
   const { saving, unsaved, canSave, blocker, canUndo, canRedo } = useTopBarView();
-  const { action, running, retry } = usePrimaryAction();
+  const { action, behind, retry } = usePrimaryAction();
   return (
     <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 py-1">
       <ModeSelect />
@@ -75,7 +75,7 @@ export function TopBar() {
           disabledReason={blocker ? t(blocker) : null} onClick={() => void studio.getState().saveAll()} />}
         <MoreMenu />
         <ExportMenu />
-        {running && <PrimaryActionButton action={running} />}
+        {behind && <PrimaryActionButton action={behind} secondary />}
         {retry && <RetryAction {...retry} />}
         <PrimaryActionButton action={action} />
       </Toolbar>

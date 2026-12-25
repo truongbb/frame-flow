@@ -3,8 +3,9 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useSyncStore } from "@/features/jobs/sync-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useConnectionStore } from "@/lib/connection-store";
-import type { SourceDetail } from "@/lib/api/types";
+import type { PreviewManifest, SourceDetail } from "@/lib/api/types";
 import type { DeepPartial } from "../../support/fixtures";
+import { fixtureEditorState } from "../editor/fixtures";
 import { renderStudio, studioApi } from "./support";
 
 const resetStores = () => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); };
@@ -95,6 +96,39 @@ describe("the Review video screen", () => {
     expect(screen.queryByLabelText("Note for the AI")).toBeNull();
     await user.click(bar.getByRole("button", { name: "Review video" }));
     expect(await screen.findByLabelText("Note for the AI")).toHaveValue("Line 3 is rushed");
+  });
+
+  it("stays reachable next to Save over unsaved edits, and renders only once they are saved", async () => {
+    const api = video("awaiting_approval", "completed");
+    const detail = await api.get<SourceDetail>("/sources/s1");
+    const preview = await api.get<PreviewManifest>("/sources/s1/preview");
+    const rendered = (state: "current" | "stale") => ({ ...preview, dependencies: { ...preview.dependencies,
+      preview_render: { ...preview.dependencies.preview_render, state, artifact_id: "pv1", editor_revision: 4 } } });
+    api.on("GET", "/sources/s1/preview", rendered("current"));
+    api.on("PUT", "/sources/s1/editor", () => {
+      const state = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 5, active_extraction_id: null });
+      state.segments[0].translated_text = "Đổi";
+      api.on("GET", "/sources/s1/editor", state);
+      api.on("GET", "/sources/s1/preview", rendered("stale"));
+      api.on("GET", "/sources/s1", { ...detail, source: { ...detail.source, editor_revision: 5 } });
+      return { state, id_map: {} };
+    });
+    const { user } = renderStudio({ api, panel: "subtitles" });
+    fireEvent.change(await screen.findByLabelText("Translated text"), { target: { value: "Đổi" } });
+    const top = within(await screen.findByRole("toolbar", { name: "Video actions" }));
+    expect(top.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.click(top.getByRole("button", { name: "Review AI result" }));
+    const render = await screen.findByRole("button", { name: "Render final" });
+    expect(await screen.findByText("Save your changes first, so the final video includes them.")).toBeVisible();
+    expect(render).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask AI to keep fixing" })).toBeDisabled();
+    await user.click(top.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/You edited the video after this preview/)).toBeVisible();
+    await waitFor(() => expect(render).toBeEnabled());
+    // The render uses the revision that was just saved, not the one this screen opened with.
+    api.on("POST", "/sources/s1/render", { snapshot_id: "snap", job_id: "r1", job_revision: 1 });
+    await user.click(render);
+    await waitFor(() => expect(api.calls.find((call) => call.path === "/sources/s1/render")?.body).toMatchObject({ expected_editor_revision: 5 }));
   });
 
   it("says so when there is nothing to review", async () => {

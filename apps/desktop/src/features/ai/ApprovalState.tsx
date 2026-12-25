@@ -6,7 +6,7 @@ import { attentionLabel } from "@/features/jobs/states";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useMediaUrl } from "@/lib/media-url";
 import { toApiError, useResource } from "@/lib/use-resource";
-import { translate, useT } from "@/i18n";
+import { translate, useT, type MessageKey } from "@/i18n";
 import { Section } from "@/components/app/Section";
 import { Field } from "@/components/app/Field";
 import { Icons } from "@/components/app/icons";
@@ -22,16 +22,20 @@ const entryText = (entry: Record<string, unknown>) =>
 const SUBHEADING = "m-0 text-sm font-semibold text-text-strong";
 
 /** Approve the AI's preview (render final) or ask the AI to keep fixing. Uses only data the engine already exposes. */
-export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, onRunStarted }: {
+export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, revision = null, blockReason = null, onRunStarted }: {
   api: ApiLike; projectId: string; sourceId: string;
   /** What to tell the AI. The owner keeps it, so it survives leaving this screen. */
   note: string; onNoteChange(note: string): void;
+  /** The video's saved revision: a new one (the user saved an edit here) re-reads the video and its preview. */
+  revision?: number | null;
+  /** Why nothing may start from this screen yet (unsaved edits). */
+  blockReason?: MessageKey | null;
   /** Called once "Ask AI to keep fixing" has started a new run, so the owner can re-read the video. */
   onRunStarted?(): void;
 }) {
   const t = useT();
   const noteId = useId();
-  const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId]);
+  const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId, revision]);
   const runs = useResource(() => listAIRuns(api, projectId, sourceId), [api, projectId, sourceId]);
   const last = runs.data?.runs.find((r) => r.mode !== "manual_tab"); // newest AI-mode run (engine uses the same rule)
   const runActive = !!runs.data?.runs.some((r) => !["completed", "failed", "cancelled"].includes(r.state));
@@ -41,10 +45,11 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, on
     [api, projectId, lastId],
   );
   const preview = useResource(
-    () => api.get<{ dependencies: { preview_render: { artifact_id?: string | null } } }>(`/sources/${encodeURIComponent(sourceId)}/preview`, { projectId }),
-    [api, projectId, sourceId],
+    () => api.get<{ dependencies: { preview_render: { artifact_id?: string | null; state?: string } } }>(`/sources/${encodeURIComponent(sourceId)}/preview`, { projectId }),
+    [api, projectId, sourceId, revision],
   );
   const previewUrl = useMediaUrl(projectId, preview.data?.dependencies.preview_render.artifact_id ?? null);
+  const previewStale = preview.data?.dependencies.preview_render.state === "stale";
   const [busy, setBusy] = useState(false);
   const [renderJobId, setRenderJobId] = useState<string | null>(null);
   const renderJob = useJob(renderJobId);
@@ -153,9 +158,11 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, on
     {message && !renderFailed && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
     <div className="flex flex-col items-start gap-1.5">
       {!blocked && source.data.workflow_status === "none" && <p role="status" className="m-0 text-sm text-ok">{t("studio.approval.finalDone")}</p>}
-      <Button type="button" disabled={busy || blocked || !previewUrl} onClick={finalRender}>
+      <Button type="button" disabled={busy || blocked || !!blockReason || !previewUrl} onClick={finalRender}>
         <Icons.render aria-hidden="true" />{t("studio.approval.renderFinal")}
       </Button>
+      {blockReason && <p role="status" className="m-0 text-sm text-warn">{t(blockReason)}</p>}
+      {!blocked && !blockReason && previewUrl && previewStale && <p className="m-0 text-sm text-muted">{t("studio.approval.previewStale")}</p>}
       {!blocked && !previewUrl && <p className="m-0 text-sm text-muted">{t("studio.approval.renderHint")}</p>}
     </div>
     <form className="flex flex-col items-start gap-2" onSubmit={continueRun}>
@@ -164,7 +171,7 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, on
           <Textarea id={noteId} value={note} maxLength={2000} onChange={(e) => onNoteChange(e.target.value)} />
         </Field>
       </div>
-      <Button type="submit" variant="outline" disabled={busy || blocked}>{t("studio.approval.askAI")}</Button>
+      <Button type="submit" variant="outline" disabled={busy || blocked || !!blockReason}>{t("studio.approval.askAI")}</Button>
       {(running || runActive) && <p className="m-0 text-sm text-muted">{t("studio.approval.runActive")}</p>}
       {(renderPending || sourceJobPending) && <p role="status" className="m-0 text-sm text-muted">{t("studio.approval.processing")}</p>}
     </form>

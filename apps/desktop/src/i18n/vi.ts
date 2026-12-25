@@ -1905,6 +1905,8 @@ export const vi = {
       renderFinal: "Render final",
       renderQueued: "Đã xếp hàng render final.",
       renderFailed: "Render bản cuối thất bại: {reason}",
+      unsaved: "Hãy lưu thay đổi trước, để video cuối có cả phần bạn vừa sửa.",
+      previewStale: "Bạn đã sửa video sau khi có bản preview này. Render final sẽ dùng bản sửa mới nhất đã lưu.",
       renderHint: "Render final mở khi đã có bản preview để bạn xem.",
       note: "Ghi chú cho AI",
       askAI: "Yêu cầu AI sửa tiếp",

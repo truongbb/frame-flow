@@ -1904,6 +1904,8 @@ export const en = {
       renderFinal: "Render final",
       renderQueued: "Render final queued.",
       renderFailed: "Final render failed: {reason}",
+      unsaved: "Save your changes first, so the final video includes them.",
+      previewStale: "You edited the video after this preview. Render final uses your latest saved edits.",
       renderHint: "Render final opens once there is a rendered preview for you to watch.",
       note: "Note for the AI",
       askAI: "Ask AI to keep fixing",

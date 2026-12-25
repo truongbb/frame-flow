@@ -20,8 +20,8 @@ import { useStartPipeline } from "./use-start-pipeline";
 import { useStudioSelector } from "./use-studio-spec";
 import { useVideoBlocked } from "./use-video-blocked";
 
-/** The studio's one primary action, as `primaryAction` picked it. */
-export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+/** The studio's one primary action, as `primaryAction` picked it; `secondary` when it stands next to that one. */
+export function PrimaryActionButton({ action, secondary = false }: { action: PrimaryAction; secondary?: boolean }) {
   const t = useT();
   const { panel, setPanel } = useStudioContext();
   const openOutput = useOpenOutput();
@@ -34,7 +34,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     case "cancel": return <JobStatus key={action.jobId} jobId={action.jobId} kind={action.jobKind} cancellable={action.cancellable} />;
     case "reviewSubtitles": return <ActionButton icon={Icons.subtitles} label="studio.primary.reviewSubtitles" onClick={() => setPanel("subtitles")} />;
     case "retry": return <RetryAction jobId={action.jobId} jobState={action.jobState} errorCode={action.errorCode} />;
-    case "reviewAI": return panel === "review" ? null : <ActionButton icon={Icons.approve} label="studio.primary.reviewAI" onClick={() => setPanel("review")} />;
+    case "reviewAI": return panel === "review" ? null : <ActionButton icon={Icons.approve} label="studio.primary.reviewAI" secondary={secondary} onClick={() => setPanel("review")} />;
     case "start": return <StartAction />;
     case "generateVoice": return <VideoAction kind="generateVoice" />;
     case "export": return <VideoAction kind="export" />;
@@ -51,8 +51,8 @@ export function RetryAction({ jobId, jobState, errorCode }: { jobId: string; job
 }
 
 /** A labelled action. While disabled it can say why, in a tooltip on a focusable wrapper (as IconButton's `disabledReason`). */
-function ActionButton({ icon: Icon, label, disabled = false, reasons = [], shortcut, onClick }: {
-  icon: LucideIcon; label: MessageKey; disabled?: boolean; reasons?: MessageKey[]; shortcut?: string; onClick(): void;
+function ActionButton({ icon: Icon, label, disabled = false, secondary = false, reasons = [], shortcut, onClick }: {
+  icon: LucideIcon; label: MessageKey; disabled?: boolean; secondary?: boolean; reasons?: MessageKey[]; shortcut?: string; onClick(): void;
 }) {
   const t = useT();
   const explain = disabled && reasons.length > 0;
@@ -60,7 +60,7 @@ function ActionButton({ icon: Icon, label, disabled = false, reasons = [], short
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={explain ? 0 : undefined} className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
-          <Button type="button" size="lg" disabled={disabled} aria-keyshortcuts={shortcut} onClick={onClick}>
+          <Button type="button" size="lg" variant={secondary ? "outline" : "default"} disabled={disabled} aria-keyshortcuts={shortcut} onClick={onClick}>
             <Icon aria-hidden="true" />{t(label)}
           </Button>
         </span>
