@@ -86,6 +86,13 @@ describe("AI lock", () => {
     expect(api.calls.find((c) => c.path === "/ai-runs/run-1/cancel")).toMatchObject({ method: "POST", projectId: "p1" });
     await waitFor(() => expect(api.calls.filter((c) => c.path === "/sources/s1").length).toBeGreaterThan(reads));
   });
+  it("says what a paused run has left to check", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you", ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "review_required",
+      error: "The AI run exhausted its repair limit.", pending: { audio_review_required: 1 } } };
+    renderStudio({ api: studioApi({ detail: paused as never }) });
+    const banner = (await screen.findByText("The AI used all of its repairs before finishing.")).closest<HTMLElement>("[role=alert]")!;
+    expect(banner).toHaveTextContent("Still missing: the AI has not listened to 1 voice line.");
+  });
   it("says the AI could not be reached and continues the same run", async () => {
     const paused = { ...RUNNING, workflow_status: "ai_needs_you",
       ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", error: "Could not connect to the API endpoint" } };

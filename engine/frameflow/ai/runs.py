@@ -399,6 +399,19 @@ def cancel_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
         return AIRunView.model_validate(_scoped(tx.conn, project_id, run_id))
 
 
+def pending_checks(issues: list[dict[str, Any]]) -> list[str]:
+    """Each outstanding check with its subject, so clearing one clip of many is visible."""
+    return sorted(
+        {
+            ":".join(
+                str(issue.get(key) or "")
+                for key in ("type", "code", "candidate_id", "utterance_id")
+            )
+            for issue in issues
+        }
+    )
+
+
 def resume_run(
     ctx: AppContext, project_id: str, run_id: str, body: AIRunResume | None = None
 ) -> AIRunView:
@@ -465,6 +478,8 @@ def resume_run(
         )
         if exhausted or run["state"] == "waiting_review":
             checkpoint.pop("repair_signature", None)
+        # Runs saved before the coordinator kept this measure progress from where they stopped.
+        checkpoint.setdefault("pending_checks", pending_checks(run["issues"]))
         step = run["step"]
         if exhausted or retry_model or run["state"] == "waiting_review":
             step = "request"

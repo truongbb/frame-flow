@@ -299,7 +299,10 @@ class AICoordinator:
             }
         )
         issues = payload.get("issues") or []
-        if status != "ok":
+        if "completion_status" in payload and status != "ok":
+            # Finishing too early is the completion check failing, not a broken tool call.
+            checkpoint["finish_refused"] = True
+        elif status != "ok":
             checkpoint["tool_failures"].extend(issues or [{"code": status, "tool": call["name"]}])
         changes: list[dict[str, Any]] = run["changes"]
         if any(key in payload for key in ("applied_revision", "artifacts", "job_id")):
@@ -348,9 +351,10 @@ class AICoordinator:
                     }
                 )
             checkpoint["messages"].extend(checkpoint.pop("media_messages"))
+            finish_refused = checkpoint.pop("finish_refused", False)
             if checkpoint["tool_failures"]:
                 next_step = "repair"
-            elif halt or run["turn_count"] >= run["max_turns"]:
+            elif finish_refused or halt or run["turn_count"] >= run["max_turns"]:
                 next_step = "gate"
             else:
                 next_step = "request"
@@ -385,6 +389,14 @@ class AICoordinator:
         from frameflow.ai.content import get_speech_plan
 
         checkpoint = run["checkpoint"]
+        progressed = False
+        if origin == "completion":
+            # A long video is reviewed over many turns and the gate runs whenever the model
+            # answers in text. Fewer outstanding checks than last time is work getting done,
+            # not a repair; the turn limit still bounds it.
+            pending = runs.pending_checks(issues)
+            progressed = set(pending) < set(checkpoint.get("pending_checks") or [])
+            checkpoint["pending_checks"] = pending
         issue_keys = sorted(
             {
                 str(
@@ -407,19 +419,17 @@ class AICoordinator:
             "editor_revision": run["expected_editor_revision"],
             "speech_revision": get_speech_plan(self.ctx, run)["revision"],
         }
-        if run["repair_count"] >= run["max_repairs"]:
-            self._pause(
-                run, "The AI run exhausted its repair limit.", step="review_required", issues=issues
-            )
-            return
-        if checkpoint.get("repair_signature") == signature:
-            self._pause(
-                run,
-                "The latest repair did not resolve the reported issues.",
-                step="review_required",
-                issues=issues,
-            )
-            return
+        if not progressed:
+            stopped = None
+            if run["repair_count"] >= run["max_repairs"]:
+                stopped = "The AI run exhausted its repair limit."
+            elif checkpoint.get("repair_signature") == signature:
+                stopped = "The latest repair did not resolve the reported issues."
+            if stopped:
+                self._pause(
+                    run, stopped, step="review_required", checkpoint=checkpoint, issues=issues
+                )
+                return
         checkpoint["repair_signature"] = signature
         checkpoint["messages"].append(
             {
@@ -433,7 +443,7 @@ class AICoordinator:
             "request",
             checkpoint=checkpoint,
             issues=issues,
-            repair_count=run["repair_count"] + 1,
+            repair_count=run["repair_count"] + (not progressed),
         )
 
     def _gate(self, run: dict[str, Any]) -> None:

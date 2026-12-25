@@ -48,6 +48,7 @@ class SourceAIRunModel(ApiModel):
     max_turns: int
     detail: str | None
     error: str | None
+    pending: dict[str, int]
 
 
 class SourceSummaryModel(ApiModel):

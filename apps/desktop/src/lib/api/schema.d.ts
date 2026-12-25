@@ -3394,6 +3394,10 @@ export interface components {
             max_turns: number;
             /** Mode */
             mode: string;
+            /** Pending */
+            pending: {
+                [key: string]: number;
+            };
             /** State */
             state: string;
             /** Step */

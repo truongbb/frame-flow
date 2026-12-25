@@ -15,6 +15,7 @@ import { changeAIRun } from "@/features/ai/ai-api";
 import { attentionLabel } from "@/features/jobs/states";
 import { paths } from "@/app/paths";
 import { CONFLICT_BANNER } from "./conflict-focus";
+import { pendingChecks } from "@/features/ai/pending-checks";
 import { draftBlock } from "./start-gate";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { usePrimaryAction } from "./use-primary-action";
@@ -77,6 +78,7 @@ function AIStoppedBanner() {
   }, [run, t]);
   if (!run?.error) return null;
   const failed = run.state === "failed";
+  const left = pendingChecks(t, run.pending);
   if (failed && dismissed === run.id) return null;
   const paused = !failed && resumesAsIs(run);
   // Out of turns: the limit is raised in the AI panel.
@@ -107,6 +109,7 @@ function AIStoppedBanner() {
       {failed && <BannerButton onClick={() => setDismissed(run.id)}>{t("studio.banners.dismiss")}</BannerButton>}
     </>}>
       <strong>{t(failed ? "studio.banners.aiStopped" : "studio.banners.aiPaused")}</strong> <span>{engineText(t, run.error)}</span>
+      {left.length > 0 && <> <span>{t("studio.ai.pending.summary", { items: left.join("; ") })}</span></>}
       {outOfTurns ? <> <span>{t("studio.banners.aiOutOfTurns")}</span></> : run.step === "connection_failed" && <> <span>{t("studio.banners.aiNetworkHelp")}</span></>}
       {canResume && block && <> <span>{t(block === "studio.ai.blockedUnsaved" ? "studio.banners.aiSaveFirst" : block)}</span></>}
     </Banner>

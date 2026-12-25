@@ -17,7 +17,7 @@ import { fx } from "../../support/fixtures";
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
 
 type Run = NonNullable<SourceSummaryModel["ai_run"]>;
-const run = (o: Partial<Run> = {}): Run => ({ id: "r1", mode: "ai_auto", state: "running", step: "tool", detail: "AI đang tạo voice · 12/26", turn_count: 7, max_turns: 40, error: null, ...o });
+const run = (o: Partial<Run> = {}): Run => ({ id: "r1", mode: "ai_auto", state: "running", step: "tool", detail: "AI đang tạo voice · 12/26", turn_count: 7, max_turns: 40, error: null, pending: {}, ...o });
 const aiSummary = (mode: WorkflowMode, o: Parameters<typeof fx.sourceSummary>[0] = {}) =>
   fx.sourceSummary({ effective_workflow_mode: mode, workflow_mode: mode, active_extraction_status: "complete", ...o });
 const draw = (summary: SourceSummaryModel) => renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
@@ -90,6 +90,12 @@ describe("workflow status pill", () => {
     cleanup();
     draw(aiSummary("manual", { ai_run: stopped }));
     expect(screen.queryByText(/^AI stopped/)).toBeNull();
+  });
+  it("says what a paused run has left to check", () => {
+    draw(aiSummary("ai_auto", { workflow_status: "ai_needs_you", ai_run: run({ state: "waiting_review", step: "review_required",
+      error: "The AI run exhausted its repair limit.", pending: { audio_review_required: 3, preview_review_required: 1 } }) }));
+    expect(screen.getByText(/^AI stopped/)).toHaveTextContent(
+      "The AI used all of its repairs before finishing. Still missing: the AI has not listened to 3 voice lines; the AI has not checked the preview.");
   });
   it("links AI setup needed to Settings → Workflow", () => {
     draw(aiSummary("ai_auto", { workflow_status: "ai_config_missing" }));

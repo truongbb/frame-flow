@@ -6449,6 +6449,13 @@
             "title": "Mode",
             "type": "string"
           },
+          "pending": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Pending",
+            "type": "object"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -6470,7 +6477,8 @@
           "turn_count",
           "max_turns",
           "detail",
-          "error"
+          "error",
+          "pending"
         ],
         "title": "SourceAIRunModel",
         "type": "object"

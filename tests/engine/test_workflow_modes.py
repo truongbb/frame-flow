@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from frameflow.ai import runs
 from frameflow.db.repositories.workflow import (
@@ -175,6 +177,14 @@ def test_workflow_status_derivation(
         got = _summary(api_client, project_headers, sid)
         assert got["workflow_status"] == "ai_needs_you", state
         assert got["ai_run"]["state"] == state
+
+    # A paused run says what is left, by type; findings the model wrote without one still count.
+    left = [{"type": "audio_review_required", "candidate_id": c} for c in "ab"] + [{"summary": "x"}]
+    _set_run(app_db, run_id, state="waiting_review", issues=json.dumps(left))
+    got = _summary(api_client, project_headers, sid)
+    assert got["ai_run"]["pending"] == {"audio_review_required": 2, "other": 1}
+    _set_run(app_db, run_id, state="running")
+    assert _summary(api_client, project_headers, sid)["ai_run"]["pending"] == {}
 
     # A finished run awaits approval until a final render matches the current editor revision.
     _set_run(app_db, run_id, state="completed", step="completed")

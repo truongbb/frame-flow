@@ -34,6 +34,7 @@ import bilibiliLogo from "@/assets/platforms/bilibili.svg";
 import douyinLogo from "@/assets/platforms/douyin.svg";
 import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } from "./pipeline-stages";
 import { StageRing } from "./StageRing";
+import { pendingChecks } from "@/features/ai/pending-checks";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
@@ -120,6 +121,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   // The review frontier points at the failed job even after a later job (for example a
   // preview render) becomes current. Preserve the server's actionable admission detail.
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
+  const aiLeft = pendingChecks(t, summary.ai_run?.pending);
   const issues = review.reasons.map((reason) =>
     (reason === "TTS_LOCAL_OOM" || reason === "TTS_LOCAL_FAILED" || reason === "LOCAL_PROVIDER_UNAVAILABLE") && reason === errorCode && frontierDetail
       ? engineText(t, frontierDetail) : attentionLabel(reason));
@@ -339,7 +341,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         })}
       </ol>
       {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
-      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: engineText(t, summary.ai_run.error) })}</p>}
+      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: engineText(t, summary.ai_run.error) })}
+        {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
       {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}

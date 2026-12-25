@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, get_args
 
 from frameflow.db.repositories.artifacts import get_artifact_by_path
@@ -170,6 +171,8 @@ class AIRunSummary:
     max_turns: int
     detail: str | None
     error: str | None = None  # why it failed or paused
+    # What a paused run still has to check or fix, counted by issue type.
+    pending: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -336,9 +339,19 @@ def _run_detail(run: sqlite3.Row, jobs: list[Job]) -> str | None:
     return _RUN_STEP_LABELS.get(step) or step.replace("_", " ").capitalize()
 
 
+def _pending_counts(issues: str) -> dict[str, int]:
+    """Open issues by type; findings a model wrote without one count as "other"."""
+    return dict(
+        Counter(
+            str((i.get("type") or i.get("code") or "other") if isinstance(i, dict) else "other")
+            for i in json.loads(issues)
+        )
+    )
+
+
 def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
     row = conn.execute(
-        "SELECT id, mode, state, step, turn_count, max_turns, job_id, error_detail FROM ai_runs "
+        "SELECT id, mode, state, step, turn_count, max_turns, job_id, error_detail, issues FROM ai_runs "
         "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (source_id,),
     ).fetchone()
@@ -353,6 +366,7 @@ def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> 
         row["max_turns"],
         _run_detail(row, jobs),
         row["error_detail"] if row["state"] in ("failed", *_AI_NEEDS_YOU) else None,
+        _pending_counts(row["issues"]) if row["state"] == "waiting_review" else {},
     )
 
 
