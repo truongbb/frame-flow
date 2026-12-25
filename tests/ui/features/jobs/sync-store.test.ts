@@ -25,6 +25,13 @@ describe("revision store", () => {
     expect(useSyncStore.getState().jobs.j).toMatchObject({ complete: true, progress: 0.3, job: { error_code: "X" } });
     expect(s.applyJobSnapshot(fx.jobView({ id: "j", revision: 5, state: "failed", error_code: "Y" }))).toBe(false);
   });
+  it("takes what a video can do now from a batch snapshot of the same revision", () => {
+    const s = useSyncStore.getState();
+    const snapshot = (exportable: boolean) => fx.batchView({ batch: { revision: 7 }, sources: [fx.batchItem({ review: { state: "ready", exportable } })] });
+    s.applyBatchSnapshot(snapshot(false));
+    expect(s.applyBatchSnapshot(snapshot(true))).toBe(true);
+    expect(useSyncStore.getState().batches.b1.view.sources[0].review.exportable).toBe(true);
+  });
   it("rejects an older batch snapshot", () => {
     const s = useSyncStore.getState();
     expect(s.applyBatchSnapshot(fx.batchView({ batch: { revision: 7, status: "running" } }))).toBe(true);
