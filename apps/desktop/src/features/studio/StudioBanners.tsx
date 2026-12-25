@@ -102,7 +102,7 @@ function AIStoppedBanner() {
   return <>
     <Banner tone={failed ? "danger" : "warn"} icon={failed ? Icons.error : Icons.warning} role="alert" actions={<>
       {canResume && <BannerButton disabled={busy || block !== null || resuming} onClick={() => void resume()}>{t("studio.banners.aiResume")}</BannerButton>}
-      {run.state === "waiting_auth" && <Button asChild variant="outline" size="sm"><Link to={`${paths.settings}?section=workflow&show=ai`}>{t("studio.banners.aiOpenSettings")}</Link></Button>}
+      {run.state === "waiting_auth" && <Button asChild variant="outline" size="sm"><Link to={`${paths.settings}?section=ai-connections`}>{t("studio.banners.aiOpenSettings")}</Link></Button>}
       <BannerButton onClick={() => setPanel("ai")}>{t("studio.banners.aiOpenPanel")}</BannerButton>
       {failed && <BannerButton onClick={() => setDismissed(run.id)}>{t("studio.banners.dismiss")}</BannerButton>}
     </>}>

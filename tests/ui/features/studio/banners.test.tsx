@@ -112,6 +112,14 @@ describe("AI lock", () => {
     await user.click(button);
     expect(await screen.findByText("AI is running")).toBeInTheDocument();
   });
+  it("sends a rejected API key to the AI connections", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you",
+      ai_run: { ...RUNNING.ai_run, state: "waiting_auth", step: "request", error: "API credential rejected" } };
+    renderStudio({ api: studioApi({ detail: paused as never }) });
+    const banner = (await screen.findByText("The AI service rejected the API key.")).closest<HTMLElement>("[role=alert]")!;
+    expect(within(banner).getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", "/settings?section=ai-connections");
+    expect(within(banner).getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
   it("sends a run that is out of turns to the AI tab instead of continuing it", async () => {
     const paused = { ...RUNNING, workflow_status: "ai_needs_you",
       ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", turn_count: 40, error: "Could not connect to the API endpoint" } };
