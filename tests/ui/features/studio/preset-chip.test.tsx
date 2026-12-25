@@ -159,6 +159,19 @@ describe("preset chip", () => {
     await waitFor(() => expect(a.calls.filter((c) => c.path === "/voices").length).toBeGreaterThan(reads));
   });
 
+  it("cannot start applying another preset while one is being re-applied", async () => {
+    const preset = matching({ extraction_defaults: { mode: "ocr", region: null, sample_fps: 4, ocr_merge_gap_ms: 750, ocr_model_id: null, asr_model_id: null } });
+    const a = api(preset);
+    const reading = a.defer("GET", "/presets/pr1");
+    const { user } = renderStudio({ api: a });
+    const popover = await open(user, /^Preset: Kênh A · 1 item differs/);
+    await user.click(popover.getByRole("button", { name: "Re-apply preset" }));
+    expect(popover.getByRole("button", { name: "Apply another preset…" })).toBeDisabled();
+    reading.resolve(preset);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await open(user, "Preset: Kênh A")).getByRole("button", { name: "Apply another preset…" })).toBeEnabled();
+  });
+
   it("says when the presets cannot be read", async () => {
     const a = studioApi({ detail: { source: { preset_id: "pr1", preset_revision: 2 } } }).fail("GET", "/presets", { status: 500, code: "INTERNAL_ERROR", message: "presets are down" });
     const { user } = renderStudio({ api: a });

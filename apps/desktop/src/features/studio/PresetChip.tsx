@@ -119,7 +119,7 @@ export function PresetChip() {
         onCloseAutoFocus={() => { const run = afterClose.current; afterClose.current = null; run?.(); }}>
         <div className="flex items-center justify-between gap-2">
           <strong className="min-w-0 truncate text-sm">{label}</strong>
-          <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => later(() => setDialog("apply"))}>
+          <Button type="button" variant="outline" size="sm" disabled={locked || reapplying} onClick={() => later(() => setDialog("apply"))}>
             {t(state === "none" || state === "deleted" ? "studio.menu.applyPreset" : "studio.presetChip.applyOther")}
           </Button>
         </div>

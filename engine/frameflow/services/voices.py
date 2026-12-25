@@ -19,13 +19,13 @@ def safe_voice_file(app_data_dir: Path, voice: Voice) -> Path | None:
     Returns the resolved path (the file itself may be missing), or ``None`` for a malformed or
     out-of-root ``rel_path`` (traversal, symlink escape). Never raises ``PathOutsideProject``.
     """
-    base = Path(app_data_dir)
     try:
+        # Only the app data dir itself may be a link: a library folder linked elsewhere is not trusted.
+        base = Path(app_data_dir).resolve()
         resolved = (base / normalize_rel_path(voice.rel_path)).resolve()
-        roots = [(base / root).resolve() for root in VOICE_ROOTS]
     except (PathOutsideProject, OSError, RuntimeError):
         return None
-    return resolved if any(resolved.is_relative_to(root) for root in roots) else None
+    return resolved if any(resolved.is_relative_to(base / root) for root in VOICE_ROOTS) else None
 
 
 def voice_duration_ms(path: Path) -> int | None:

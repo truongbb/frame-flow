@@ -99,6 +99,8 @@ describe("presetGroups", () => {
     const i = { ...freshFrom(presetWith()), presetVoiceSha256: undefined };
     expect(presetGroups(i).voice.status).toBe("unknown");
     expect(differingCount(presetGroups(i))).toBe(0);
+    // A video without any voice lacks the preset's, whatever the library holds.
+    expect(statuses({ ...i, voiceSha256: null }).voice).toBe("differs");
     // A waiting library pick is compared by its id, which needs no library.
     expect(statuses({ ...i, hasPendingReference: true, pendingLibraryVoiceId: "lib-1" }).voice).toBe("same");
   });

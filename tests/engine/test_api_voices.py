@@ -255,6 +255,21 @@ def test_delete_does_not_follow_a_symlink_out_of_the_roots(api_client, app_db, a
     assert target.is_file()
 
 
+def test_a_library_folder_linked_elsewhere_is_not_trusted(api_client, app_db, app_data_dir, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    target = outside / "target.wav"
+    target.write_bytes(wav_bytes(5.0))
+    root = app_data_dir / "voices"
+    if root.exists():
+        root.rmdir()
+    root.symlink_to(outside, target_is_directory=True)
+    row = insert_voice_row(app_db, app_data_dir, rel="voices/target.wav", write=False)
+    assert api_client.get(f"/voices/{row.id}/content").status_code == 404
+    assert api_client.delete(f"/voices/{row.id}").status_code == 204
+    assert target.is_file()
+
+
 def test_content_404_for_missing_or_changed_file(api_client, app_db, app_data_dir):
     gone = insert_voice_row(app_db, app_data_dir, write=False)
     assert api_client.get(f"/voices/{gone.id}/content").status_code == 404
