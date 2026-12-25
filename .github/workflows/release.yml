@@ -3,8 +3,9 @@ name: FrameFlow release
 on:
   push:
     tags: ['v*.*.*']
-  # Pull requests build both platforms without publishing a release. Manual runs put the files in a
-  # draft release: only people who can write to the repository see it, and no tag is created.
+  # Pull requests build both platforms without a release. Tags and manual runs put the files in a
+  # draft release, which only people who can write to the repository see. A tag's draft is published
+  # once both platforms are in it; a manual run's stays a draft, and no tag is created.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   # One job creates the draft, so the two platform jobs do not race to create it.
   draft:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.create.outputs.tag }}
@@ -25,20 +26,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Not v*.*.*: publishing the draft later must not start this workflow again.
-          tag="build-$GITHUB_RUN_NUMBER-${GITHUB_SHA::7}"
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$tag" --draft \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "FrameFlow $tag" \
-              --notes "Manual build of $GITHUB_REF_NAME at $GITHUB_SHA."
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tag="$GITHUB_REF_NAME"
+            options=(--verify-tag --generate-notes)
+          else
+            # Not v*.*.*: publishing the draft later must not start this workflow again.
+            tag="build-$GITHUB_RUN_NUMBER-${GITHUB_SHA::7}"
+            options=(--target "$GITHUB_SHA" --notes "Manual build of $GITHUB_REF_NAME at $GITHUB_SHA.")
+          fi
+          if ! is_draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)"; then
+            gh release create "$tag" --draft --repo "$GITHUB_REPOSITORY" --title "FrameFlow $tag" "${options[@]}"
+          elif [ "$is_draft" != "true" ]; then
+            echo "::error::Release $tag is already published."
+            exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     needs: draft
-    # The draft job is skipped for tags and pull requests; the build must still run.
+    # The draft job is skipped for pull requests; the build must still run.
     if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
@@ -139,7 +145,7 @@ jobs:
 
       - name: Upload to draft release
         # Release files do not count towards the Actions artifact storage quota.
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,36 +158,31 @@ jobs:
           fi
           gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
 
-      - name: Upload release asset
-        if: github.event_name != 'workflow_dispatch'
-        # A pull request is judged by its build: full artifact storage must not fail it. A release needs every file.
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+      - name: Upload pull request build
+        if: github.event_name == 'pull_request'
+        # A pull request is judged by its build: full artifact storage must not fail it.
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.os }}
           path: release-assets/*
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+          retention-days: 1
 
   publish:
-    needs: build
-    # !cancelled(): the skipped draft job would otherwise skip this one too.
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [draft, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download release assets
-        uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          path: release-assets
-          merge-multiple: true
-
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.draft.outputs.tag }}
         run: |
-          sha256sum release-assets/* > release-assets/SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "FrameFlow $GITHUB_REF_NAME" \
-            --generate-notes
+          mkdir release-assets
+          cd release-assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --pattern '*.dmg'
+          # Fails when either platform's file is missing, so a half-filled draft is never published.
+          sha256sum *.zip *.dmg > SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
