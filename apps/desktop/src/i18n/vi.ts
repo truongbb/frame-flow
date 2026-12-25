@@ -1279,6 +1279,7 @@ export const vi = {
       aiNetworkHelp: "Hãy kiểm tra mạng hoặc chuyển sang mạng khác rồi bấm tiếp tục. Phần đã làm vẫn được giữ.",
       aiResume: "Tiếp tục",
       aiSaveFirst: "Hãy lưu thay đổi trước khi tiếp tục.",
+      aiStoppedAgain: "Đã thử lại nhưng AI vẫn dừng: {reason}",
       aiOutOfTurns: "Lượt chạy này đã dùng hết số lượt. Hãy tăng giới hạn trong tab AI để tiếp tục.",
       aiOpenPanel: "Mở tab AI",
       aiOpenSettings: "Mở Cài đặt",
@@ -1315,6 +1316,7 @@ export const vi = {
       startedAi: "Đã bắt đầu: AI sẽ làm và dừng ở preview chờ bạn duyệt.",
       startedTranslated: "Đã bắt đầu: trích xuất → dịch → duyệt Vietsub. Giọng đọc chờ bạn tiếp tục.",
       startedPreview: "Đã bắt đầu: trích xuất → dịch → giọng đọc → preview.",
+      aiPaused: "AI đang tạm dừng ở video này. Hãy tiếp tục hoặc hủy lượt chạy trong tab AI.",
       alreadyRunning: "Video này đang được xử lý.",
     },
     video: {

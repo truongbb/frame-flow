@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { translate, useT, type T } from "@/i18n";
 import { engineText, errorMessage } from "@/i18n/engine";
@@ -68,6 +68,13 @@ function AIStoppedBanner() {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  // Continuing can stop again at once on the same notice: say so, or the button looks dead.
+  const resumed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!run?.error || resumed.current !== run.id) return;
+    resumed.current = null;
+    notify(t("studio.banners.aiStoppedAgain", { reason: engineText(t, run.error) }), "error");
+  }, [run, t]);
   if (!run?.error) return null;
   const failed = run.state === "failed";
   if (failed && dismissed === run.id) return null;
@@ -80,6 +87,7 @@ function AIStoppedBanner() {
     setResuming(true); setError(null);
     try {
       await changeAIRun(api, projectId, run.id, "resume", { expected_editor_revision: revision });
+      resumed.current = run.id;
       editor.getState().refreshResources();
     } catch (e) { setError(toApiError(e)); } finally {
       await studio.getState().reloadDetail();

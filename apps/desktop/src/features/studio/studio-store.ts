@@ -588,7 +588,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           }
           await fetchDetail();
           set({ noteEdit: null });
-          if (!r.started) { notify(translate("studio.start.alreadyRunning"), "warning"); return; }
+          if (!r.started) { notify(translate(detail.workflow_status === "ai_needs_you" ? "studio.start.aiPaused" : "studio.start.alreadyRunning"), "warning"); return; }
           notify(translate(detail.effective_workflow_mode !== "manual" ? "studio.start.startedAi"
             : until === "translated" ? "studio.start.startedTranslated" : "studio.start.startedPreview"));
         });

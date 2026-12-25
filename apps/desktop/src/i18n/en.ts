@@ -1278,6 +1278,7 @@ export const en = {
       aiNetworkHelp: "Check your network or switch to another one, then continue. Finished work is kept.",
       aiResume: "Continue",
       aiSaveFirst: "Save your changes before continuing.",
+      aiStoppedAgain: "Tried again, and the AI stopped: {reason}",
       aiOutOfTurns: "Every turn of this run is used. Raise the limit in the AI tab to continue.",
       aiOpenPanel: "Open AI",
       aiOpenSettings: "Open Settings",
@@ -1314,6 +1315,7 @@ export const en = {
       startedAi: "Started: the AI will work and stop at the preview for your review.",
       startedTranslated: "Started: extract → translate → review Vietsub. Voice waits for you to continue.",
       startedPreview: "Started: extract → translate → voice → preview.",
+      aiPaused: "The AI is paused on this video. Continue or cancel its run in the AI tab.",
       alreadyRunning: "This video is already processing.",
     },
     video: {

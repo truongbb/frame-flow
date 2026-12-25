@@ -64,8 +64,9 @@ export function primaryAction(i: PrimaryActionInput): PrimaryAction {
     return { kind: "retry", jobId: i.retryJob.id, jobState: i.retryJob.state, errorCode: i.retryJob.errorCode };
   // 6. AI run awaiting approval.
   if (i.workflowMode !== "manual" && i.workflowStatus === "awaiting_approval") return { kind: "reviewAI" };
-  // 7. Start the pipeline.
-  if ((i.setupStatus === "ready_to_start" || i.setupStatus === "needs_setup") && canStartFrom(i.setupStatus, i.workflowMode === "ai_auto"))
+  // 7. Start the pipeline. A paused run is continued or cancelled, never started over.
+  const aiPaused = i.workflowMode !== "manual" && i.workflowStatus === "ai_needs_you";
+  if (!aiPaused && (i.setupStatus === "ready_to_start" || i.setupStatus === "needs_setup") && canStartFrom(i.setupStatus, i.workflowMode === "ai_auto"))
     return { kind: "start", mode: i.workflowMode };
   // 8. Translations exist but the voice is not current.
   if (i.setupStatus === "review" && i.translationsPresent && !i.voiceReady) return { kind: "generateVoice" };

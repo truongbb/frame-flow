@@ -94,6 +94,9 @@ describe("AI lock", () => {
     expect(banner).toHaveTextContent("Check your network or switch to another one");
     await user.click(within(banner).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/ai-runs/run-1/resume")).toBe(true));
+    // The network is still down: the retry is announced, and Start does not compete with Continue.
+    expect(await screen.findByText("Tried again, and the AI stopped: Could not connect to the AI service.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
   });
   it("sends a run that is out of turns to the AI tab instead of continuing it", async () => {
     const paused = { ...RUNNING, workflow_status: "ai_needs_you",
