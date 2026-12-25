@@ -8,7 +8,7 @@ from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.enums import ExtractionModeField
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import RenderSpecValue
-from frameflow.domain.types import NormalizedRect, UUIDStr
+from frameflow.domain.types import NormalizedRect, PositiveMs, UUIDStr
 
 StartUntil = Literal["translated", "voiced", "preview_rendered"]
 
@@ -69,3 +69,14 @@ class StartReadyResponse(ApiModel):
 class VoiceReferenceResponse(ApiModel):
     editor_revision: int
     localization_settings: LocalizationSettings
+
+
+class AppliedPresetPut(ApiModel):
+    preset_id: UUIDStr
+    # The preset revision the user applied (captured at Apply time, not at Save time).
+    preset_revision: PositiveMs
+
+
+class AppliedPresetResponse(ApiModel):
+    preset_id: UUIDStr
+    preset_revision: PositiveMs

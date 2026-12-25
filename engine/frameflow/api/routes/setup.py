@@ -12,6 +12,8 @@ from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.routes.tools import RegistryDep
 from frameflow.api.schemas.setup import (
+    AppliedPresetPut,
+    AppliedPresetResponse,
     SetupPut,
     SetupResponse,
     SourceStartRequest,
@@ -21,7 +23,11 @@ from frameflow.api.schemas.setup import (
     VoiceReferenceResponse,
 )
 from frameflow.db.repositories.batches import get_batch_for_project
-from frameflow.db.repositories.sources import get_source_video_for_project
+from frameflow.db.repositories.presets import get_preset
+from frameflow.db.repositories.sources import (
+    get_source_video_for_project,
+    update_source_video,
+)
 from frameflow.db.repositories.workflow import effective_voice_engine
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, PathOutsideProject
@@ -168,3 +174,24 @@ def delete_voice_reference(
         provider=effective_voice_engine(ctx.db.connection(), source_id).value,
     )
     return VoiceReferenceResponse(editor_revision=revision, localization_settings=settings)
+
+
+@router.put(
+    "/sources/{source_id}/applied-preset",
+    response_model=AppliedPresetResponse,
+    responses=ERROR_RESPONSES,
+)
+def put_applied_preset(
+    source_id: str, body: AppliedPresetPut, project: ProjectDep, ctx: ContextDep
+) -> AppliedPresetResponse:
+    """Record which preset (and revision) the user applied; never bumps ``editor_revision``."""
+    with ctx.db.transaction() as tx:
+        if get_source_video_for_project(tx.conn, source_id, project.id) is None:
+            raise NotFound("Source not found")
+        if get_preset(tx.conn, body.preset_id) is None:
+            raise NotFound("Preset not found")
+        source = update_source_video(
+            tx, source_id, preset_id=body.preset_id, preset_revision=body.preset_revision
+        )
+    assert source.preset_id is not None and source.preset_revision is not None
+    return AppliedPresetResponse(preset_id=source.preset_id, preset_revision=source.preset_revision)
