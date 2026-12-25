@@ -5,7 +5,7 @@ import { readTimelineSide, type TimelineSide } from "./timeline-side";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, PresetValue, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, Preset, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -21,16 +21,30 @@ import {
   applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
 } from "@/features/sources/video-setup-model";
 import {
-  formFromConfig, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
+  formFromConfig, needsAsr, needsOcr, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
 } from "@/features/sources/extraction-form";
 import type { PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { completeRenderSpec, deepEqual, isDirty, setLocalization, withServerReference, type DraftRenderSpec } from "@/features/editor/model";
 import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
 import type { StageMode } from "@/features/editor/preview/geometry";
 import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
-import { rebaseValue, specOwner, type SaveAllResult, type SavePart, type SpecOwner } from "./save-model";
+import { rebaseValue, specOwner, type SaveAllResult, type SaveNotice, type SavePart, type SpecOwner } from "./save-model";
+import { putAppliedPreset, type AppliedPreset } from "./api";
+import { isInstalled, resolvedModel } from "./preset-status";
+import { createVoice } from "@/features/voices/api";
 
-export interface PendingReference { file: File | null; transcript: string }
+/** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
+ *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library.
+ *  `fromPreset`: an applied preset brought that library voice, so applying another preset drops it. */
+export interface PendingReference { file: File | null; transcript: string; libraryVoiceId: string | null; fromPreset?: true }
+/** What callers pass to `setReference`: no `libraryVoiceId` means a file from outside the library. */
+export type PendingReferenceInput = Omit<PendingReference, "libraryVoiceId"> & { libraryVoiceId?: string | null };
+/** The waiting clip is to be added to the voice library under this name when it is saved (only a clip from outside the library). */
+export interface SaveToLibrary { name: string }
+/** The engine's limit on a library voice's name. */
+export const LIBRARY_NAME_MAX = 120;
+/** The name a clip gets in the voice library unless the user types another: its file name without the extension. */
+export const defaultLibraryName = (file: File) => file.name.replace(/\.[^.]*$/, "").trim().slice(0, LIBRARY_NAME_MAX);
 /** What the Subtitles panel shows after an extraction request: the job it queued, or why nothing happened. */
 export interface ExtractionRequestResult { jobId?: string; notice?: MessageKey; error?: ApiError }
 /** One drawing target: the OCR search area is the subtitle box (see extractionValue), so there is no separate OCR target. */
@@ -50,6 +64,9 @@ export interface StudioState {
   extraction: { form: ExtractionFormValue | null; baseline: ExtractionFormValue | null; savedRevision: number | null;
                 serverErrors: Record<string, string[]>; conflict: number | null };
   engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
+  saveToLibrary: SaveToLibrary | null;
+  /** The preset the last Apply chose, with its revision at that moment, until Save records it (spec §6.3). */
+  appliedPresetPending: AppliedPreset | null;
   saving: boolean; saveFailure: { part: SavePart; message: string } | null; busy: boolean;
   /** `sample`: the stage shows a sample subtitle over the whole video instead of the real ones. */
   ui: { stageMode: StageMode; draw: DrawTarget | null; sample: boolean; boxKind: SetupBoxKind; selectedBoxId: string | null;
@@ -61,8 +78,10 @@ export interface StudioState {
   editSpec(fn: (s: DraftRenderSpec) => DraftRenderSpec, key?: string): void;
   editLocalization(s: LocalizationSettings): void;
   setExtraction<K extends Exclude<keyof ExtractionFormValue, "region">>(k: K, v: ExtractionFormValue[K]): void;
-  setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReference): void;
-  applyPresetValue(p: PresetValue): void;
+  setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReferenceInput): void; setSaveToLibrary(v: SaveToLibrary | null): void;
+  /** Fills the drafts from the preset (and `voice`, its library voice already fetched, as the pending reference) and marks
+   *  the preset to be recorded by the next Save. False when nothing was applied, because the drafts cannot be edited now. */
+  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null): boolean;
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
@@ -80,7 +99,7 @@ export interface StudioState {
   dispose(): void;
 }
 
-const NO_REFERENCE: PendingReference = { file: null, transcript: "" };
+const NO_REFERENCE: PendingReference = { file: null, transcript: "", libraryVoiceId: null };
 /** The states editor/store.ts:384 refreshes on. */
 const ENDED = new Set(["completed", "failed", "cancelled", "waiting_review"]);
 
@@ -144,9 +163,9 @@ export function selectDirtyOutsideEditor(s: StudioState, e: EditorStoreState): b
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
   return selectDirtyOutsideEditor(s, e) || (!!e.history && isDirty(e.history.present));
 }
-/** selectDirty, or a changed AI note. Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
+/** selectDirty, a changed AI note, or an applied preset that Save has yet to record (that alone does not block Start). Drives everything about saving: the badge, Save (selectCanSave) and the leave/close guard. */
 export function selectUnsaved(s: StudioState, e: EditorStoreState): boolean {
-  return selectDirty(s, e) || noteChanged(s);
+  return selectDirty(s, e) || noteChanged(s) || s.appliedPresetPending !== null;
 }
 export function selectConflict(s: StudioState, e: EditorStoreState): boolean {
   return s.setup.conflict || s.extraction.conflict !== null || !!e.conflict || !!e.layoutConflict || !!e.unsupportedStash;
@@ -158,6 +177,29 @@ export function selectCanSave(s: StudioState, e: EditorStoreState): boolean {
   const { draft } = s.setup;
   if (pendingSetup(s) && draft && setupErrors({ ...draft, extraction_mode: s.extraction.form?.mode ?? draft.extraction_mode }).length) return false;
   return !extractionChanged(s, e) || valid;
+}
+
+/** Equal settings, a missing key and a null being the same (applying a preset writes nulls the server value leaves out). */
+const sameSettings = (a: LocalizationSettings, b: LocalizationSettings | null): boolean =>
+  b !== null && deepEqual(JSON.parse(JSON.stringify(a, (_k, v) => v ?? undefined)), JSON.parse(JSON.stringify(b, (_k, v) => v ?? undefined)));
+
+/** The extraction form with the preset's capture settings. A preset model that this machine lacks is not taken, or Save would
+ *  be blocked by it: the video keeps its model, and also its mode when it has no installed model for the preset's mode. */
+function formWithPreset(form: ExtractionFormValue, preset: Preset, models: ModelState[]): ExtractionFormValue {
+  const d = preset.extraction_defaults;
+  if (!d) return form;
+  const kept: ExtractionFormValue = { ...form, sample_fps: d.sample_fps, ocr_merge_gap_ms: d.ocr_merge_gap_ms };
+  const model = (area: "ocr" | "asr", id: string | null | undefined, current: string | null, used: boolean): string | null => {
+    const want = used ? resolvedModel(id, models, area) : id ?? null;
+    return isInstalled(want, models, area) ? want : current;
+  };
+  const next = withDefaultModels({
+    ...kept, mode: d.mode,
+    ocr_model_id: model("ocr", d.ocr_model_id, form.ocr_model_id, needsOcr(d.mode)),
+    asr_model_id: model("asr", d.asr_model_id, form.asr_model_id, needsAsr(d.mode)),
+  }, models);
+  const runs = (!needsOcr(d.mode) || isInstalled(next.ocr_model_id, models, "ocr")) && (!needsAsr(d.mode) || isInstalled(next.asr_model_id, models, "asr"));
+  return runs ? next : kept;
 }
 
 function stripBody(fe: Record<string, string[]>): Record<string, string[]> {
@@ -230,6 +272,17 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         const err = toApiError(e);
         if (err.code === "REVISION_CONFLICT") patchSetup({ conflict: true }); else set({ error: err });
       } finally { running = false; set({ busy: false }); }
+    }
+
+    /** Adds the waiting clip to the voice library first, when asked to. It is then a library voice, so a retry after a
+     *  failed upload does not add it twice. A failure leaves the clip waiting and uploads nothing. */
+    async function addToLibrary(): Promise<void> {
+      const { reference: ref, saveToLibrary: lib } = get();
+      if (!lib || !ref.file || ref.libraryVoiceId) return;
+      const name = lib.name.trim() || defaultLibraryName(ref.file) || ref.file.name;
+      const voice = await createVoice(api, { file: ref.file, name, transcript: ref.transcript });
+      // "Save now" does not lock the clip: one chosen meanwhile is not the voice that was just added.
+      if (get().reference.file === ref.file) set({ reference: { ...get().reference, libraryVoiceId: voice.id }, saveToLibrary: null });
     }
 
     async function sequence(fail: (part: SavePart, e: unknown) => SaveAllResult): Promise<SaveAllResult> {
@@ -308,11 +361,12 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       if (ref.file && ref.transcript.trim()) {
         const revision = wrote ?? latestServer(ed())?.editor_revision;
         if (revision === undefined) return fail("reference", translate("studio.save.notLoaded"));
+        try { await addToLibrary(); } catch (err) { return stop("library", err); }
         try {
           const r = await uploadSourceVoiceReference(api, p, s, revision, ref.file, ref.transcript);
           sent ??= revision;
           wrote = r.editor_revision;
-          set({ reference: NO_REFERENCE });
+          set({ reference: NO_REFERENCE, saveToLibrary: null });
         } catch (err) { return stop("reference", err); }
       } else if (ref.file) referenceWaiting = true;
 
@@ -350,7 +404,22 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           if (out?.kind === "invalid") return fail("editor", translate("studio.save.invalid"));
         } catch (err) { return fail("editor", err); }
       }
-      return { ok: true, referenceWaiting };
+
+      // 6. the applied preset, last: no step before it failed. (Step 4 skips a form it cannot send; the chip then shows
+      //    that group as different.)
+      let notice: SaveNotice | undefined;
+      const applied = get().appliedPresetPending;
+      if (applied) {
+        try {
+          await putAppliedPreset(api, p, s, applied);
+        } catch (err) {
+          // The preset was deleted meanwhile: everything else is saved, so this is a success that says so.
+          if (toApiError(err).status !== 404) return fail("preset", err);
+          notice = "presetDeleted";
+        }
+        set({ appliedPresetPending: null });
+      }
+      return { ok: true, referenceWaiting, ...(notice ? { notice } : {}) };
     }
 
     async function runSave(): Promise<SaveAllResult> {
@@ -374,7 +443,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       ed().refreshResources();
       if (result.ok) {
         if (result.referenceWaiting) notify(translate("studio.save.referenceWaiting"), "warning");
-        else notify(translate("studio.save.saved"));
+        if (result.notice === "presetDeleted") notify(translate("studio.save.presetDeleted"), "warning");
+        else if (!result.referenceWaiting) notify(translate("studio.save.saved"));
       }
       return result;
     }
@@ -448,7 +518,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       status: "loading", error: null, detail: null, models: [],
       setup: { draft: null, baseline: null, conflict: false },
       extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
-      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE,
+      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null,
       saving: false, saveFailure: null, busy: false,
       ui: { stageMode: "output", draw: null, sample: false, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
       video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
@@ -506,15 +576,31 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         } else set({ engineEdit: engine });
       },
       setNote(n) { if (!get().saving) set({ noteEdit: n }); },
-      setReference(r) { if (!get().saving) set({ reference: r }); },
-      applyPresetValue(preset) {
+      setReference(r) {
+        if (get().saving) return;
+        const libraryVoiceId = r.libraryVoiceId ?? null;
+        // Only a clip from outside the library can be added to it.
+        const { fromPreset, ...clip } = r;
+        set({ reference: { ...clip, libraryVoiceId, ...(fromPreset && libraryVoiceId ? { fromPreset } : {}) }, ...(!r.file || libraryVoiceId ? { saveToLibrary: null } : {}) });
+      },
+      setSaveToLibrary(v) { if (!get().saving) set({ saveToLibrary: v }); },
+      applyPresetValue(preset, voice = null) {
         const st = get();
         const form = st.extraction.form;
-        if (!form || st.saving) return;
+        // The same moments the editor store refuses an edit, or an edit would race a write: applying half of a preset is worse than none.
+        const e = ed();
+        if (!form || st.saving || st.busy || st.video.busy || e.saving || e.locked || e.unsupportedStash || st.detail?.workflow_status === "ai_running") return false;
         const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
-        st.editSpec(() => next.render_spec);
-        if (next.localization_settings) st.editLocalization(next.localization_settings);
-        st.setExtraction("mode", next.extraction_mode);
+        // A value that is already the video's is not an edit: a preset the video already matches changes nothing but the record.
+        if (!deepEqual(next.render_spec, st.spec())) st.editSpec(() => next.render_spec);
+        if (next.localization_settings && !sameSettings(next.localization_settings, st.localization())) st.editLocalization(next.localization_settings);
+        patchExtraction({ form: formWithPreset(form, preset, st.models), serverErrors: {} });
+        if (voice) st.setReference({ ...voice, fromPreset: true });
+        // The voice of the preset applied before this one goes with it; a clip the user picked stays.
+        else if (st.reference.fromPreset) st.setReference(NO_REFERENCE);
+        // The revision as of now, not as of Save: a later edit of the preset still shows as "edited since applied".
+        set({ appliedPresetPending: { preset_id: preset.id, preset_revision: preset.revision } });
+        return true;
       },
       setUi(patch) { set({ ui: { ...get().ui, ...patch } }); },
 
@@ -531,7 +617,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         set({
           setup: { ...st.setup, draft: st.setup.baseline },
           extraction: { ...st.extraction, form: st.extraction.baseline, serverErrors: {} },
-          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveFailure: null,
+          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null, saveFailure: null,
         });
         if (!ed().saving) ed().discardDraft();
       },
@@ -539,11 +625,12 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         if (get().saving) return;
         if (part === "setup") {
           // Also reloads the editor state the setup draft is built on.
-          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined });
+          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined, appliedPresetPending: null });
           adoptedEditor = null;
           ed().refreshResources();
         } else {
           patchExtraction({ form: null, baseline: null, conflict: null, serverErrors: {} });
+          set({ appliedPresetPending: null });
           adoptedDetail = null;
         }
         await get().reloadDetail();
@@ -676,8 +763,9 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         if (!get().reference.file || !get().reference.transcript.trim()) return Promise.resolve(null);
         return writeReference(async (revision) => {
           const { file, transcript } = get().reference;
+          await addToLibrary();
           const r = await uploadSourceVoiceReference(api, p, s, revision, file!, transcript);
-          set({ reference: NO_REFERENCE });
+          if (get().reference.file === file) set({ reference: NO_REFERENCE, saveToLibrary: null });
           notify(translate("studio.audio.referenceSaved"));
           return r;
         });

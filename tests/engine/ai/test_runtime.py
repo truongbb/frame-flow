@@ -393,9 +393,7 @@ def test_list_draft_models_uses_only_the_draft_key(caplog):
 
 
 def test_list_draft_models_reports_provider_errors():
-    draft = AIModelsDraft(
-        protocol="gemini_native", base_url="https://api.example", api_key=KEY
-    )
+    draft = AIModelsDraft(protocol="gemini_native", base_url="https://api.example", api_key=KEY)
     with pytest.raises(FrameFlowError) as error:
         list_draft_models(draft, transport=httpx.MockTransport(lambda _: httpx.Response(401)))
     assert error.value.code == ErrorCode.PROVIDER_AUTH_FAILED

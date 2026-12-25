@@ -3,6 +3,7 @@ import {
   SUBTITLE_BOX_ID, applyBoxes, fontSizeForBox, applyPreset, boxesFromSpec, linkSubtitleMask, presetFromDraft, sameDraft, setupErrors,
   type SetupDraft,
 } from "@/features/sources/video-setup-model";
+import { formFromConfig } from "@/features/sources/extraction-form";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
 import { setActiveLocale } from "@/i18n";
 import { vi } from "@/i18n/vi";
@@ -80,6 +81,13 @@ describe("video setup model", () => {
     expect(next.render_spec.masks).toEqual([logo, expect.objectContaining({ id: next.render_spec.subtitle_box_mask_id, rect: region })]);
     expect(setupErrors(next)).toEqual([]);
   });
+  it("saves a preset that points at the video's library voice, or at none", () => {
+    const draft = draftWith();
+    const detail = fx.sourceDetail();
+    const capture = formFromConfig(detail.extraction_config ?? null);
+    expect(presetFromDraft("P", draft, capture).voice?.reference_asset_id).toBeNull();
+    expect(presetFromDraft("P", draft, capture, "lib-1").voice).toMatchObject({ reference_asset_id: "lib-1", reference_sha256: null, reference_text: null });
+  });
   it("derives a font size from the box height", () => {
     expect(fontSizeForBox(130)).toBe(52);
     expect(fontSizeForBox(10)).toBe(16);
@@ -87,7 +95,7 @@ describe("video setup model", () => {
   });
   it("saves a preset with its boxes and no project-only references", () => {
     const draft = draftWith({ render_spec: linkSubtitleMask({ ...baseSpec(), subtitle_box: BOX }, ids) });
-    const value = presetFromDraft("Channel A", draft, fx.sourceDetail());
+    const value = presetFromDraft("Channel A", draft, formFromConfig(null));
     expect(value.extraction_defaults).toMatchObject({ mode: "ocr", region: BOX });
     expect(value.render_spec_defaults?.subtitle_box).toEqual(BOX);
     expect(value.voice).toMatchObject({ reference_artifact_id: null, reference_asset_id: null });

@@ -9,13 +9,12 @@ import pytest
 from frameflow.ai import runs, tools
 from frameflow.db.editor_revision import cas_editor_revision
 from frameflow.db.repositories.jobs import get_job
-from frameflow.db.repositories.presets import insert_preset, insert_preset_asset
 from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
 from frameflow.db.repositories.segments import update_segment
 from frameflow.db.repositories.sources import get_source_video
+from frameflow.db.repositories.voices import insert_voice
 from frameflow.domain.enums import ReviewStatus
 from frameflow.domain.hashing import sha256_file
-from frameflow.domain.preset import Preset, PresetAsset
 from frameflow.domain.render import (
     RenderSpec,
     RenderSpecValue,
@@ -24,6 +23,7 @@ from frameflow.domain.render import (
 )
 from frameflow.domain.segment import segment_content_hash
 from frameflow.domain.types import NormalizedRect, new_id
+from frameflow.domain.voice import Voice
 from frameflow.media.extraction.cover import (
     apply_cover_scope,
     expand_subtitle_cover,
@@ -57,7 +57,7 @@ NEW = {
     "select_voice_reference",
     "set_subtitle_layout",
 }
-EMPTY_LIBRARY = [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the library"}]
+EMPTY_LIBRARY = [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the voice library"}]
 
 
 def _names(mode=None):
@@ -95,42 +95,25 @@ def _wav(path: Path, seconds: float, rate: int = 24000) -> Path:
 
 @pytest.fixture
 def voice_library(app_db, app_data_dir):
-    def add(seconds, *, name="Voice preset", transcript="xin chào"):
-        asset_id = new_id()
-        rel = f"preset-assets/{asset_id}.wav"
+    def add(seconds, *, name="Voice", transcript="xin chào"):
+        voice_id = new_id()
+        rel = f"voices/{voice_id}.wav"
         path = _wav(Path(app_data_dir) / rel, seconds)
         with app_db.transaction() as tx:
-            preset_id = new_id()
-            insert_preset_asset(
+            insert_voice(
                 tx,
-                PresetAsset(
-                    id=asset_id,
-                    owner_preset_id=None,
-                    kind="voice_reference",
+                Voice(
+                    id=voice_id,
+                    name=name,
                     rel_path=rel,
                     sha256=sha256_file(path),
                     size_bytes=path.stat().st_size,
-                    created_at=tx.now_iso,
                     transcript=transcript,
+                    created_at=tx.now_iso,
+                    updated_at=tx.now_iso,
                 ),
             )
-            preset = Preset(
-                id=preset_id, revision=1, name=name, created_at=tx.now_iso, updated_at=tx.now_iso
-            )
-            insert_preset(
-                tx,
-                preset.model_copy(
-                    update={
-                        "voice": preset.voice.model_copy(
-                            update={"reference_asset_id": asset_id, "provider": "azure"}
-                        )
-                    }
-                ),
-            )
-            tx.conn.execute(
-                "UPDATE preset_assets SET owner_preset_id=? WHERE id=?", (preset_id, asset_id)
-            )
-        return asset_id
+        return voice_id
 
     return add
 
@@ -163,23 +146,39 @@ def test_list_voice_references_filters_by_duration(
     voice_library(2)
     run = _auto_run(ctx, create, source_with_active_set[0])
     result = tools.dispatch_tool(ctx, run, "list_voice_references", {})
+    # The library lists by name.
     assert result == {
         "status": "ok",
         "references": [
             {
-                "asset_id": ok,
-                "preset_name": "Warm",
-                "duration_ms": 5000,
-                "transcript": "một hai ba",
-            },
-            {
                 "asset_id": edge,
-                "preset_name": "Edge",
+                "name": "Edge",
                 "duration_ms": 15020,
                 "transcript": "mười lăm giây",
             },
+            {
+                "asset_id": ok,
+                "name": "Warm",
+                "duration_ms": 5000,
+                "transcript": "một hai ba",
+            },
         ],
     }
+
+
+def test_list_voice_references_skips_a_file_outside_the_voice_library(
+    run_context, source_with_active_set, voice_library, app_db, app_data_dir
+):
+    """Selecting it would be refused, so it is not offered."""
+    ctx, create = run_context
+    ok = voice_library(5, name="Warm")
+    outside = voice_library(5, name="Outside")
+    _wav(Path(app_data_dir) / "logs" / "s.wav", 5)
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE voices SET rel_path='logs/s.wav' WHERE id=?", (outside,))
+    run = _auto_run(ctx, create, source_with_active_set[0])
+    result = tools.dispatch_tool(ctx, run, "list_voice_references", {})
+    assert [v["asset_id"] for v in result["references"]] == [ok]
 
 
 def test_empty_library_pauses_with_single_issue(run_context, source_with_active_set, voice_library):
@@ -594,31 +593,44 @@ def test_layout_tool_creates_render_spec_for_fresh_source(run_context, source_wi
     assert refused["status"] == "error"
 
 
-def test_library_lists_only_each_presets_selected_reference(
-    run_context, source_with_active_set, voice_library, app_db
+def test_ai_list_voice_references_reads_library(
+    run_context, source_with_active_set, voice_library, make_preset
 ):
-    """A replaced upload stays on disk for history, but only the preset's selected
-    reference is a library voice (the user swapped the old one out for a reason)."""
+    """Every usable voice in the library is listed, whether or not a preset uses it."""
     ctx, create = run_context
-    old = voice_library(13.8, name="Demo", transcript="bản cũ")
-    new = voice_library(5, name="Demo", transcript="bản mới")
-    conn = app_db.connection()
-    new_owner = conn.execute(
-        "SELECT owner_preset_id FROM preset_assets WHERE id=?", (new,)
-    ).fetchone()[0]
-    with app_db.transaction() as tx:
-        # The old upload now belongs to the same preset, which selects the new one.
-        tx.conn.execute("UPDATE preset_assets SET owner_preset_id=? WHERE id=?", (new_owner, old))
-        tx.conn.execute(
-            "DELETE FROM presets WHERE id NOT IN (SELECT owner_preset_id FROM preset_assets "
-            "WHERE id=?)",
-            (new,),
-        )
+    unused = voice_library(5, name="Nobody uses me", transcript="không preset nào dùng")
+    make_preset(name="Some preset")
     run = _auto_run(ctx, create, source_with_active_set[0])
     result = tools.dispatch_tool(ctx, run, "list_voice_references", {})
-    assert [r["asset_id"] for r in result["references"]] == [new]
-    refused = tools.dispatch_tool(ctx, run, "select_voice_reference", {"asset_id": old})
-    assert refused["status"] == "error"
+    assert result["references"] == [
+        {
+            "asset_id": unused,
+            "name": "Nobody uses me",
+            "duration_ms": 5000,
+            "transcript": "không preset nào dùng",
+        }
+    ]
+    assert "preset_name" not in result["references"][0]
+
+
+def test_ai_select_voice_reference_copies_from_library(
+    run_context, source_with_active_set, voice_library, project
+):
+    ctx, create = run_context
+    voice_id = voice_library(6, name="Library only", transcript="lời thoại trong kho")
+    source = source_with_active_set[0]
+    run = _auto_run(ctx, create, source)
+    result = tools.dispatch_tool(ctx, run, "select_voice_reference", {"asset_id": voice_id})
+    assert result["status"] == "ok" and result["asset_id"] == voice_id
+    voice = get_source_video(ctx.db.connection(), source.id).localization_settings.voice
+    assert voice.reference_text == "lời thoại trong kho" and voice.reference_asset_id is None
+    row = (
+        ctx.db.connection()
+        .execute("SELECT path, sha256 FROM artifacts WHERE id=?", (voice.reference_artifact_id,))
+        .fetchone()
+    )
+    copy = Path(project.root_path) / row["path"]
+    assert copy.is_file() and sha256_file(copy) == row["sha256"] == voice.reference_sha256
 
 
 def _spec_with_tracked_cover(ctx, source, *, logo=None):

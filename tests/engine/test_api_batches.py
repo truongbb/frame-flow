@@ -1,10 +1,40 @@
+import pytest
 from frameflow.domain.types import new_id
 
 BV = "https://www.bilibili.com/video/BV1GJ411x7h7"
 
 
-def post_batch(api_client, project, headers, inputs, preset_id=None):
-    body = {"inputs": [{"kind": "url", "value": v} for v in inputs]}
+@pytest.fixture
+def make_voice_for_batch(app_db, app_data_dir):
+    from frameflow.db.repositories.voices import insert_voice
+    from frameflow.domain.hashing import sha256_bytes
+    from frameflow.domain.voice import Voice
+
+    def make():
+        vid = new_id()
+        rel = f"voices/{vid}.wav"
+        (app_data_dir / "voices").mkdir(parents=True, exist_ok=True)
+        (app_data_dir / rel).write_bytes(b"voice-bytes")
+        with app_db.transaction() as tx:
+            return insert_voice(
+                tx,
+                Voice(
+                    id=vid,
+                    name="v",
+                    rel_path=rel,
+                    sha256=sha256_bytes(b"voice-bytes"),
+                    size_bytes=11,
+                    transcript="xin chào",
+                    created_at=tx.now_iso,
+                    updated_at=tx.now_iso,
+                ),
+            )
+
+    return make
+
+
+def post_batch(api_client, project, headers, inputs, preset_id=None, **extra):
+    body = {"inputs": [{"kind": "url", "value": v} for v in inputs], **extra}
     if preset_id:
         body["preset_id"] = preset_id
     return api_client.post(f"/projects/{project.id}/batches", json=body, headers=headers)
@@ -91,3 +121,29 @@ def test_mixed_batch_with_odd_inputs_keeps_valid_items(api_client, project, proj
     r = api_client.post(f"/projects/{project.id}/batches", json=body, headers=project_headers)
     assert r.status_code == 201, r.text
     assert [i["outcome"] for i in r.json()["items"]] == ["created", "rejected", "created"]
+
+
+def test_post_batch_voice_override_without_preset_422(api_client, project, project_headers):
+    r = post_batch(api_client, project, project_headers, [BV], voice_override={"voice_id": None})
+    assert r.status_code == 422
+
+
+def test_post_batch_voice_override_none_clears_the_preset_voice(
+    api_client, project, project_headers, make_preset, make_voice_for_batch
+):
+    from frameflow.domain.preset import VoiceSettings
+
+    voice = make_voice_for_batch()
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+    kept = post_batch(api_client, project, project_headers, [BV], preset_id=p.id)
+    assert kept.json()["batch"]["applied_preset"]["voice"]["reference_text"] == voice.transcript
+    r = post_batch(
+        api_client,
+        project,
+        project_headers,
+        ["https://www.bilibili.com/video/BV1Q541167Qg"],
+        preset_id=p.id,
+        voice_override={"voice_id": None},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["batch"]["applied_preset"]["voice"]["reference_artifact_id"] is None

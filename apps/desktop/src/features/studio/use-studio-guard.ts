@@ -21,7 +21,7 @@ async function saveBeforeLeaving(studio: StoreApi<StudioState>, editor: StoreApi
   }
   // saveAll() skips an extraction form it cannot send, and still succeeds: say what is wrong with the form.
   const s = studio.getState();
-  if (selectUnsaved({ ...s, reference: { file: null, transcript: "" } }, editor.getState())) {
+  if (selectUnsaved({ ...s, reference: { file: null, transcript: "", libraryVoiceId: null } }, editor.getState())) {
     const { form } = s.extraction;
     const invalid = form ? Object.values(validateExtractionForm(extractionValue(form, s.spec().subtitle_box ?? null), s.models)).flat()[0] : undefined;
     throw invalid ? blocked(invalid) : new Error("unsaved");

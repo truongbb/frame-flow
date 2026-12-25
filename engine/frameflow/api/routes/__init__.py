@@ -18,6 +18,7 @@ from . import (
     sources,
     system,
     tools,
+    voices,
     workflow,
 )
 
@@ -39,6 +40,7 @@ ROUTERS = [
     settings.router,
     setup.router,
     tools.router,
+    voices.router,
     workflow.router,
 ]
 

@@ -25,6 +25,7 @@ export function studioApi(o: {
     .on("GET", "/sources/s1/preview", o.preview === "playable" ? fixturePlayablePreview(editor) : fixturePreview(editor))
     .on("GET", "/models", { models: [] })
     .on("GET", "/presets", [])
+    .on("GET", "/voices", [])
     .on("GET", "/settings/providers", fx.providers())
     .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 })
     .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })

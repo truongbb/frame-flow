@@ -491,11 +491,11 @@ def _ai_auto_voice_refusal(
         if (chosen is not None and chosen.kind == "voice_reference"
                 and chosen.status == "ready" and chosen.sha256 == voice.reference_sha256):
             # A source reference chosen in Setup is authoritative. It need not also be
-            # present in the preset library (for example, the user uploaded it directly).
+            # present in the voice library (for example, the user uploaded it directly).
             return None
     library = setup._library(ctx)
     if not library:
-        return setup._voice_library_empty()  # pauses the run: "Thêm giọng vào thư viện"
+        return setup._voice_library_empty()  # pauses the run: add a voice to the voice library
     return {
             "status": "error",
             "issues": [

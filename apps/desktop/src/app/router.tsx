@@ -24,6 +24,7 @@ import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
 import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
 import { PresetsPage } from "@/features/presets/PresetsPage";
 import { PresetEditor } from "@/features/presets/PresetEditor";
+import { VoicesPage } from "@/features/voices/VoicesPage";
 import { DiagnosticsPage } from "@/features/diagnostics/DiagnosticsPage";
 import { LegacySourceRedirect, StudioRoute } from "@/features/studio/StudioRoute";
 
@@ -137,6 +138,7 @@ function appRoutes(onLocationChange?: (path: string) => void): RouteObject[] {
           { path: "projects/:projectId", element: <ProjectRoute><Outlet /></ProjectRoute>, children: withoutIds(createRoutesFromElements(projectChildRoutes())) },
           { path: "presets", element: <PresetsPage /> },
           { path: "presets/:presetId", element: <PresetEditor /> },
+          { path: "voices", element: <VoicesPage /> },
           { path: "settings", element: <SettingsPage /> },
           { path: "*", element: <NotBuilt /> },
         ],

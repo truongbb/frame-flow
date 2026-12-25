@@ -323,9 +323,7 @@ def test_render_ready_dependency_failure_does_not_abort_others(app_db, project, 
     stale_voice(app_db, built[0].voice_artifacts[0])
     # The batch page counts only the videos this export will take.
     conn = app_db.connection()
-    summaries = [
-        build_source_summary(conn, s) for s in list_sources_by_batch(conn, batch.id)
-    ]
+    summaries = [build_source_summary(conn, s) for s in list_sources_by_batch(conn, batch.id)]
     assert {s.source.id: (s.review.state, s.exportable) for s in summaries} == {
         built[0].source.id: ("ready", False),
         built[1].source.id: ("ready", True),

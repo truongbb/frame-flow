@@ -7,6 +7,7 @@ import type {
 import type { EditableRect } from "@/lib/ui/RegionEditor";
 import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
 import { translate, type MessageKey } from "@/i18n";
+import type { ExtractionFormValue } from "./extraction-form";
 
 export type SetupBoxKind = "subtitle" | "logo" | "watermark";
 export type SetupBox = EditableRect & { kind: SetupBoxKind };
@@ -153,8 +154,9 @@ export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean
 
 /**
  * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older
- * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice: a
- * preset library voice asset cannot be used by a source (the engine rejects it).
+ * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice here: the
+ * preset's library voice reaches the source as a pending reference clip (the studio store sets it), and the capture
+ * settings (fps, merge gap, models) go onto the extraction form, which is not part of a SetupDraft.
  */
 export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () => string = newId): SetupDraft {
   const p = completeRenderSpec(preset.render_spec_defaults ?? {});
@@ -177,6 +179,7 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
     watermarks: presetMarks.length ? presetMarks : cur.watermarks,
   };
   const current = draft.localization_settings;
+  // The preset's reference fields name library voices, not this source's clip: the source keeps its own (an asset id is never taken).
   const reference = {
     reference_asset_id: null,
     reference_artifact_id: current?.voice.reference_artifact_id ?? null,
@@ -193,20 +196,21 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
   };
 }
 
-/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults. */
-export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceDetail): PresetValue {
+/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults.
+ *  `libraryVoiceId`: the library voice that is this video's reference voice, if it has one there; the preset then uses it.
+ *  `capture`: the extraction form as edited, like the rest of the draft. */
+export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<ExtractionFormValue, "mode" | "region">, libraryVoiceId: string | null = null): PresetValue {
   const spec = draft.render_spec;
   const settings = draft.localization_settings;
-  const cfg = detail.extraction_config;
   return {
     name,
     extraction_defaults: {
       mode: draft.extraction_mode,
       region: spec.subtitle_box ?? null,
-      sample_fps: cfg?.sample_fps ?? 2,
-      ocr_merge_gap_ms: cfg?.ocr_merge_gap_ms ?? 750,
-      asr_model_id: cfg?.asr_model_id ?? null,
-      ocr_model_id: cfg?.ocr_model_id ?? null,
+      sample_fps: capture.sample_fps,
+      ocr_merge_gap_ms: capture.ocr_merge_gap_ms,
+      asr_model_id: capture.asr_model_id,
+      ocr_model_id: capture.ocr_model_id,
     },
     // Project fonts and image watermarks are project artifacts: they cannot move into the preset library.
     render_spec_defaults: {
@@ -215,7 +219,7 @@ export function presetFromDraft(name: string, draft: SetupDraft, detail: SourceD
       watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text"),
     },
     ...(settings ? {
-      voice: { ...settings.voice, reference_asset_id: null, reference_artifact_id: null, reference_sha256: null, reference_text: null },
+      voice: { ...settings.voice, reference_asset_id: libraryVoiceId, reference_artifact_id: null, reference_sha256: null, reference_text: null },
       translation_profile: settings.translation_profile,
       fitting: settings.fitting,
     } : {}),

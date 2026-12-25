@@ -471,7 +471,9 @@ def compute_source_phase(
     done = [j for j in jobs if j.state == JobState.completed and JobKind(j.kind) in _DONE_PHASES]
     if done:
         # Jobs of one chain share created_at, so the finishing time orders them.
-        last = max((j.finished_at or j.updated_at, _PHASE_ORDER[_DONE_PHASES[j.kind]]) for j in done)
+        last = max(
+            (j.finished_at or j.updated_at, _PHASE_ORDER[_DONE_PHASES[j.kind]]) for j in done
+        )
         return _PHASES[last[1]]
     return "downloaded" if source.source_status == "downloaded" else "waiting"
 

@@ -28,10 +28,11 @@ const save = () => screen.getByRole("button", { name: "Save" });
 const savedBody = (api: MockApi) => api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/editor")?.body as EditorSaveRequest | undefined;
 const changeText = async (value: string) => fireEvent.change(await screen.findByLabelText("Translated text"), { target: { value } });
 /** A 409 on the editor PUT: the draft conflicts with revision 6. */
-async function editorConflict() {
-  const api = studioApi({ preview: "playable" }).fail("PUT", "/sources/s1/editor", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 6 } });
+async function editorConflict(prepare: (api: MockApi) => MockApi = (a) => a, before?: (user: ReturnType<typeof renderStudio>["user"]) => Promise<void>) {
+  const api = prepare(studioApi({ preview: "playable" })).fail("PUT", "/sources/s1/editor", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 6 } });
   const view = renderStudio({ api, panel: "subtitles" });
   await changeText("Của tôi");
+  await before?.(view.user);
   await view.user.click(save());
   return { ...view, api, dialog: within(await screen.findByRole("dialog", { name: "Source changed" })) };
 }
@@ -177,6 +178,22 @@ describe("conflicts and notices", () => {
     expect(screen.queryByRole("dialog", { name: "Source changed" })).toBeNull();
     expect(screen.queryByText(/Save stopped at/)).toBeNull();
     expect(confirm).not.toHaveBeenCalled();
+  });
+  it("discarding an editor conflict also drops the applied preset that Save has yet to record", async () => {
+    // No capture settings and no boxes, so Save writes only the editor draft.
+    const preset = { ...fx.preset({ id: "pr1", name: "Kênh A", revision: 2 }), extraction_defaults: null, render_spec_defaults: null };
+    const { user, api, dialog } = await editorConflict((a) => a.on("GET", "/presets", [preset]), async (u) => {
+      await u.click(await screen.findByRole("button", { name: "No preset" }));
+      await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Apply preset…" }));
+      const apply = within(await screen.findByRole("dialog", { name: "Apply a preset" }));
+      await u.selectOptions(await apply.findByRole("combobox", { name: "Preset" }), "Kênh A");
+      await u.click(apply.getByRole("button", { name: "Apply preset" }));
+      expect(await screen.findByRole("button", { name: /^Preset: Kênh A/ })).toBeInTheDocument();
+    });
+    api.on("GET", "/sources/s1/editor", editorState({ editor_revision: 6 })).on("GET", "/sources/s1/preview", fixturePlayablePreview(editorState({ editor_revision: 6 })));
+    await user.click(dialog.getByRole("button", { name: "Reload latest (discards my changes)" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard and reload" }));
+    expect(await screen.findByRole("button", { name: "No preset" })).toBeInTheDocument();
   });
   it("copies the draft of an editor conflict", async () => {
     const { user, dialog } = await editorConflict();

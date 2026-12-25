@@ -7,9 +7,11 @@ import { Icons } from "@/components/app/icons";
 import { TRANSCRIPT_MAX, transcriptFromFile } from "@/features/sources/transcript-file";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
-import type { LocalizationSettings, Preset } from "@/lib/api/types";
+import type { LocalizationSettings } from "@/lib/api/types";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { Voice } from "@/features/voices/api";
 import { useMediaUrl } from "@/lib/media-url";
-import type { PendingReference } from "../studio-store";
+import { defaultLibraryName, LIBRARY_NAME_MAX, type PendingReference, type SaveToLibrary } from "../studio-store";
 
 
 export interface ReferenceVoiceProps {
@@ -20,11 +22,14 @@ export interface ReferenceVoiceProps {
   /** The clip and transcript waiting to be saved. */
   pending: PendingReference;
   onPending(patch: Partial<PendingReference>): void;
-  /** Library voices (presets with a sample); null while they load or when they cannot be read. */
-  library: Preset[] | null;
+  /** Voices of the voice library; null while they load or when they cannot be read. */
+  library: Voice[] | null;
   selectedLibraryId: string | null;
   libraryBusy: boolean;
-  onSelectLibrary(presetId: string): void;
+  onSelectLibrary(voiceId: string): void;
+  /** Set while the new clip is to be added to the library on Save; only a clip from outside the library can be. */
+  saveToLibrary: SaveToLibrary | null;
+  onSaveToLibrary(v: SaveToLibrary | null): void;
   /** Remove is off until the studio has no unsaved changes; `removeHint` says so. */
   canRemove: boolean;
   removeHint: string | null;
@@ -54,7 +59,7 @@ export function ReferenceVoice(p: ReferenceVoiceProps) {
       <NativeSelect id={`${id}-library`} className="h-7 text-sm" value={p.selectedLibraryId ?? ""} disabled={p.libraryBusy || !p.library}
         onChange={(e) => { if (e.target.value) p.onSelectLibrary(e.target.value); }}>
         <option value="">{t("studio.audio.libraryPlaceholder")}</option>
-        {p.library?.filter((preset) => preset.voice?.reference_asset_id).map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+        {p.library?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
       </NativeSelect>
     </Field>
     {hasReference ? <div className="flex flex-col items-start gap-2">
@@ -73,6 +78,7 @@ export function ReferenceVoice(p: ReferenceVoiceProps) {
     </Field>
     {pending.file && <ReferenceAudio file={pending.file} />}
     {(pending.file || !hasReference) && <TranscriptField value={pending.transcript} disabled={p.libraryBusy} onChange={(transcript) => p.onPending({ transcript })} />}
+    {pending.file && !pending.libraryVoiceId && <LibraryToggle file={pending.file} value={p.saveToLibrary} disabled={p.libraryBusy} onChange={p.onSaveToLibrary} />}
     {pending.file && hasText && <p className="text-sm text-muted">{t("studio.audio.clipChecks")}</p>}
     {pending.file && <p className={hasText ? "text-sm text-muted wrap-anywhere" : "text-sm text-danger wrap-anywhere"}>
       {t(!hasText ? "studio.audio.clipNeedsText" : p.onSaveNow ? "studio.audio.clipSaveNow" : "studio.audio.clipOnSave", { name })}
@@ -82,6 +88,22 @@ export function ReferenceVoice(p: ReferenceVoiceProps) {
     </Button>}
     {p.error && <p role="alert" className="text-sm text-danger wrap-anywhere">{p.error}</p>}
   </>;
+}
+
+/** "Save to the voice library": adds the new clip to the library, under a name, when it is saved for the video. */
+function LibraryToggle({ file, value, disabled, onChange }: { file: File; value: SaveToLibrary | null; disabled: boolean; onChange(v: SaveToLibrary | null): void }) {
+  const t = useT();
+  const id = useId();
+  return <div className="flex flex-col gap-1.5">
+    <div className="flex items-center gap-2">
+      <Checkbox id={id} checked={value !== null} disabled={disabled}
+        onCheckedChange={(v) => onChange(v === true ? { name: defaultLibraryName(file) } : null)} />
+      <label htmlFor={id} className="text-sm text-text-body">{t("studio.audio.saveToLibrary")}</label>
+    </div>
+    {value && <Field label={t("studio.audio.libraryName")} htmlFor={`${id}-name`} help={t("studio.audio.libraryNameHint")}>
+      <Input id={`${id}-name`} aria-describedby={`${id}-name-help`} maxLength={LIBRARY_NAME_MAX} value={value.name} disabled={disabled} onChange={(e) => onChange({ name: e.target.value })} />
+    </Field>}
+  </div>;
 }
 
 /** Plays the clip that is waiting to be saved. */

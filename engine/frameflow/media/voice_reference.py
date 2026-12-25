@@ -58,6 +58,11 @@ def clean_transcript(value: str | None) -> str:
             "The reference transcript is required",
             field_errors={"transcript": ["Type exactly what the reference voice says"]},
         )
+    if "\0" in text:  # SQLite's length() stops there, so the table would refuse it
+        raise ValidationFailed(
+            "The reference transcript is invalid",
+            field_errors={"transcript": ["Remove the control characters"]},
+        )
     if len(text) > MAX_TRANSCRIPT_CHARS:
         raise ValidationFailed(
             "The reference transcript is too long",

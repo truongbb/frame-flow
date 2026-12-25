@@ -4,7 +4,7 @@ from pathlib import Path
 from frameflow.db.connection import Database
 from frameflow.errors import SchemaTooNew
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 FK_OFF_DIRECTIVE = "-- frameflow:foreign-keys-off"
 MIGRATIONS = sorted((Path(__file__).parent / "migrations").glob("*.sql"))
 
@@ -47,4 +47,4 @@ def migrate(db: Database, target: int | None = None) -> int:
 
 
 def _sql(v: int) -> str:
-    return Path(MIGRATIONS[v - 1]).read_text()
+    return Path(MIGRATIONS[v - 1]).read_text(encoding="utf-8")

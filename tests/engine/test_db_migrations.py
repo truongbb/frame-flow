@@ -143,3 +143,162 @@ def test_v7_rebuild_keeps_populated_v6_rows_and_foreign_keys(tmp_path):
     owners = {r[0] for r in conn.execute("SELECT owner_preset_id FROM preset_assets")}
     assert owners == {None}
     db.close()
+
+
+def _v18_preset(conn: sqlite3.Connection, name: str, voice_json: str) -> str:
+    pid = new_id()
+    conn.execute(
+        "INSERT INTO presets(id,revision,created_at,updated_at,name,extraction_defaults_json,"
+        "render_spec_defaults_json,voice_json,translation_profile_json,fitting_json,separation,"
+        "auto_run_until) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (pid, 1, T0, T0, name, "{}", "{}", voice_json, "{}", "{}", "off", "preview_rendered"),
+    )
+    return pid
+
+
+def _v18_voice_asset(conn: sqlite3.Connection, owner: str | None, **over: object) -> str:
+    aid = new_id()
+    row = {
+        "rel_path": f"presets/{owner}/assets/{aid}.wav",
+        "transcript": "Xin chào",
+        "created_at": "2026-12-01T01:02:03.000Z",
+        **over,
+    }
+    conn.execute(
+        "INSERT INTO preset_assets(id,owner_preset_id,kind,rel_path,sha256,size_bytes,created_at,"
+        "transcript) VALUES(?,?,?,?,?,?,?,?)",
+        (
+            aid,
+            owner,
+            "voice_reference",
+            row["rel_path"],
+            "a" * 64,
+            123,
+            row["created_at"],
+            row["transcript"],
+        ),
+    )
+    return aid
+
+
+def _ref(aid: str) -> str:
+    return f'{{"provider":"f5","reference_asset_id":"{aid}"}}'
+
+
+def _v18(tmp_path):
+    db = Database(tmp_path / "v18.db")
+    assert migrate(db, target=18) == 18
+    return db, db.connection()
+
+
+def test_0019_moves_referenced_voice_keeping_id(tmp_path):
+    db, conn = _v18(tmp_path)
+    aid = new_id()
+    voice_json = _ref(aid)
+    pid = _v18_preset(conn, "Thu-nut-luu", voice_json)
+    conn.execute(
+        "INSERT INTO preset_assets(id,owner_preset_id,kind,rel_path,sha256,size_bytes,created_at,"
+        "transcript) VALUES(?,?,?,?,?,?,?,?)",
+        (
+            aid,
+            pid,
+            "voice_reference",
+            f"presets/{pid}/assets/{aid}.wav",
+            "b" * 64,
+            987,
+            "2026-12-01T01:02:03.000Z",
+            "Lời thoại mẫu",
+        ),
+    )
+    assert migrate(db) == SCHEMA_VERSION == 19
+    row = conn.execute("SELECT * FROM voices").fetchall()
+    assert len(row) == 1
+    v = row[0]
+    assert (v["id"], v["rel_path"], v["sha256"], v["size_bytes"], v["transcript"]) == (
+        aid,
+        f"presets/{pid}/assets/{aid}.wav",
+        "b" * 64,
+        987,
+        "Lời thoại mẫu",
+    )
+    assert v["created_at"] == v["updated_at"] == "2026-12-01T01:02:03.000Z"
+    assert v["name"] == "Thu-nut-luu"
+    assert conn.execute("SELECT COUNT(*) FROM preset_assets WHERE id=?", (aid,)).fetchone()[0] == 0
+    assert conn.execute("SELECT voice_json FROM presets WHERE id=?", (pid,)).fetchone()[0] == (
+        voice_json
+    )
+    db.close()
+
+
+def test_0019_two_presets_one_voice_single_row_min_name(tmp_path):
+    db, conn = _v18(tmp_path)
+    aid = _v18_voice_asset(conn, None)
+    _v18_preset(conn, "Zeta", _ref(aid))
+    _v18_preset(conn, "Alpha", _ref(aid))
+    migrate(db)
+    rows = conn.execute("SELECT id, name FROM voices").fetchall()
+    assert [(r["id"], r["name"]) for r in rows] == [(aid, "Alpha")]
+    db.close()
+
+
+def test_0019_blank_sibling_name_does_not_win_over_a_real_one(tmp_path):
+    db, conn = _v18(tmp_path)
+    aid = _v18_voice_asset(conn, None)
+    _v18_preset(conn, "   ", _ref(aid))
+    _v18_preset(conn, "Nam", _ref(aid))
+    migrate(db)
+    rows = conn.execute("SELECT id, name FROM voices").fetchall()
+    assert [(r["id"], r["name"]) for r in rows] == [(aid, "Nam")]
+    db.close()
+
+
+def test_0019_long_or_blank_preset_name(tmp_path):
+    db, conn = _v18(tmp_path)
+    long_id = _v18_voice_asset(conn, None)
+    blank_id = _v18_voice_asset(conn, None)
+    _v18_preset(conn, "x" * 130, _ref(long_id))
+    _v18_preset(conn, "   ", _ref(blank_id))
+    migrate(db)
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM voices")}
+    assert names[long_id] == "x" * 120
+    assert names[blank_id] == "Giọng mẫu"
+    db.close()
+
+
+def test_0019_unreferenced_voice_asset_untouched(tmp_path):
+    db, conn = _v18(tmp_path)
+    orphan = _v18_voice_asset(conn, None)
+    other_pid = _v18_preset(conn, "No voice", "{}")
+    superseded = _v18_voice_asset(conn, other_pid)
+    migrate(db)
+    assert conn.execute("SELECT COUNT(*) FROM voices").fetchone()[0] == 0
+    kept = {r[0] for r in conn.execute("SELECT id FROM preset_assets")}
+    assert kept == {orphan, superseded}
+    db.close()
+
+
+def test_0019_missing_file_does_not_fail(tmp_path):
+    db, conn = _v18(tmp_path)
+    aid = _v18_voice_asset(conn, None, rel_path="presets/gone/assets/never-existed.wav")
+    _v18_preset(conn, "Ghost", _ref(aid))
+    assert migrate(db) == 19
+    assert conn.execute("SELECT rel_path FROM voices WHERE id=?", (aid,)).fetchone()[0] == (
+        "presets/gone/assets/never-existed.wav"
+    )
+    db.close()
+
+
+def test_0019_voices_table_enforces_checks(tmp_path):
+    db = Database(tmp_path / "fresh.db")
+    migrate(db)
+    conn = db.connection()
+    insert = "INSERT INTO voices VALUES(?,?,?,?,?,?,?,?)"
+    ok = (new_id(), "n", "voices/a.wav", "c" * 64, 1, "t", T0, T0)
+    conn.execute(insert, ok)
+    for index, bad in ((1, ""), (1, "n" * 121), (5, ""), (5, "t" * 501), (4, -1), (6, "bad")):
+        row = list(ok)
+        row[0] = new_id()
+        row[index] = bad
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(insert, tuple(row))
+    db.close()

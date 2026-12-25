@@ -61,11 +61,11 @@ def _setup_definitions() -> list[dict[str, Any]]:
         ),
         _definition(
             "list_voice_references",
-            "List library reference voices (3-15 s) with duration, transcript and preset name.",
+            "List the voice library's reference voices (3-15 s) with name, duration and transcript.",
         ),
         _definition(
             "select_voice_reference",
-            "Use a library voice for this video's chosen voice engine (copied into the project).",
+            "Use a voice from the voice library for this video's chosen voice engine (copied into the project).",
             {"asset_id": {"type": "string"}},
             ["asset_id"],
         ),

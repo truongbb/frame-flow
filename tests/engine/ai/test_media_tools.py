@@ -460,13 +460,13 @@ def _library_voice(app_db, app_data_dir, seconds=5.0):
     import wave
     from pathlib import Path
 
-    from frameflow.db.repositories.presets import insert_preset_asset
+    from frameflow.db.repositories.voices import insert_voice
     from frameflow.domain.hashing import sha256_file
-    from frameflow.domain.preset import PresetAsset
     from frameflow.domain.types import new_id
+    from frameflow.domain.voice import Voice
 
-    asset_id = new_id()
-    rel = f"preset-assets/{asset_id}.wav"
+    voice_id = new_id()
+    rel = f"voices/{voice_id}.wav"
     path = Path(app_data_dir) / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as f:
@@ -475,33 +475,20 @@ def _library_voice(app_db, app_data_dir, seconds=5.0):
         f.setframerate(24000)
         f.writeframes(b"\x00\x00" * int(seconds * 24000))
     with app_db.transaction() as tx:
-        insert_preset_asset(
+        insert_voice(
             tx,
-            PresetAsset(
-                id=asset_id,
-                owner_preset_id=None,
-                kind="voice_reference",
+            Voice(
+                id=voice_id,
+                name="Library",
                 rel_path=rel,
                 sha256=sha256_file(path),
                 size_bytes=path.stat().st_size,
-                created_at=tx.now_iso,
                 transcript="xin chào",
+                created_at=tx.now_iso,
+                updated_at=tx.now_iso,
             ),
         )
-        # A library voice is a preset's selected reference.
-        from frameflow.db.repositories.presets import insert_preset
-        from frameflow.domain.preset import Preset
-
-        preset = Preset(
-            id=new_id(), revision=1, name="Library", created_at=tx.now_iso, updated_at=tx.now_iso
-        )
-        insert_preset(
-            tx,
-            preset.model_copy(
-                update={"voice": preset.voice.model_copy(update={"reference_asset_id": asset_id})}
-            ),
-        )
-    return asset_id
+    return voice_id
 
 
 def test_ai_auto_synthesis_requires_a_library_voice(

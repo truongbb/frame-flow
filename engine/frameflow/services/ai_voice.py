@@ -140,7 +140,9 @@ def final_voice_ready(conn: sqlite3.Connection, source: SourceVideo) -> bool:
     has its own current voice in a current track, or the AI's current voice says it."""
     if source.active_extraction_id is None:
         return False
-    voiced = {s.id for s in list_active_segments(conn, source.active_extraction_id) if s.voice_enabled}
+    voiced = {
+        s.id for s in list_active_segments(conn, source.active_extraction_id) if s.voice_enabled
+    }
     if not voiced:
         return True
     ai = current_ai_voice(conn, source=source, project_id=source.project_id)

@@ -121,34 +121,3 @@ export function serverFieldErrors(fe: Record<string, string[]>): Record<string, 
   }
   return out;
 }
-
-/** Reference voice the user has picked but not yet uploaded (kept across a failed upload so they can retry). */
-export interface ReferenceDraft { file: File | null; transcript: string; error: string | null }
-export const EMPTY_REFERENCE_DRAFT: ReferenceDraft = { file: null, transcript: "", error: null };
-export const MAX_REFERENCE_TRANSCRIPT = 500;
-/** Client-side checks before upload; the engine still validates 3–15 s and the transcript. */
-export function referenceDraftProblem(d: ReferenceDraft): string | null {
-  const text = d.transcript.trim();
-  if (!text || text.length > MAX_REFERENCE_TRANSCRIPT) return translate("presets.validation.transcript", { max: MAX_REFERENCE_TRANSCRIPT });
-  if (!d.file) return translate("presets.validation.referenceFile");
-  return null;
-}
-// FileReader rather than Blob.arrayBuffer(): available in every WebView and in the test DOM.
-function readBytes(f: Blob): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
-    reader.readAsArrayBuffer(f);
-  });
-}
-/** Reads a UTF-8 .txt transcript and keeps the first 500 characters for the reference field. */
-export async function readTranscriptFile(f: File): Promise<{ text: string } | { error: string }> {
-  if (!/\.txt$/i.test(f.name) && f.type !== "text/plain") return { error: translate("presets.validation.txtType") };
-  let raw: string;
-  try { raw = new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(f)); }
-  catch { return { error: translate("presets.validation.txtEncoding") }; }
-  const text = raw.replace(/^\uFEFF/, "").trim();
-  if (!text) return { error: translate("presets.validation.txtEmpty") };
-  return { text: text.slice(0, MAX_REFERENCE_TRANSCRIPT) };
-}

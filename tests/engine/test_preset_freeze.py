@@ -6,7 +6,11 @@ from frameflow.db.repositories.batches import get_batch
 from frameflow.db.repositories.extractions import get_extraction_config
 from frameflow.db.repositories.presets import delete_preset, update_preset
 from frameflow.db.repositories.render_specs import get_render_spec
-from frameflow.domain.preset import PresetValue
+from frameflow.db.repositories.voices import insert_voice, update_voice
+from frameflow.domain.hashing import sha256_bytes
+from frameflow.domain.preset import PresetValue, VoiceSettings
+from frameflow.domain.types import new_id
+from frameflow.domain.voice import Voice
 from frameflow.errors import PathOutsideProject, PresetAssetCorrupt, RevisionConflict
 from frameflow.services.presets import create_batch, prepare_preset_freeze, seed_source_from_batch
 
@@ -193,3 +197,164 @@ def test_failed_commit_or_begin_cleans_prepared_files(
             other.rollback()
             other.close()
         db.close()
+
+
+@pytest.fixture
+def make_library_voice(app_db, app_data_dir):
+    def make(*, name="Warm", transcript="một hai ba", content=b"RIFF-voice-bytes"):
+        vid = new_id()
+        rel = f"voices/{vid}.wav"
+        path = app_data_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        with app_db.transaction() as tx:
+            return insert_voice(
+                tx,
+                Voice(
+                    id=vid,
+                    name=name,
+                    rel_path=rel,
+                    sha256=sha256_bytes(content),
+                    size_bytes=len(content),
+                    transcript=transcript,
+                    created_at=tx.now_iso,
+                    updated_at=tx.now_iso,
+                ),
+            )
+
+    return make
+
+
+def test_freeze_copies_library_voice(
+    app_db, project, make_preset, make_library_voice, app_data_dir
+):
+    voice = make_library_voice(transcript="giọng trong kho")
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+    with (
+        prepare_preset_freeze(
+            app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+        app_db.transaction() as tx,
+    ):
+        assert prepared.voice_id == voice.id and prepared.voice_sha256 == voice.sha256
+        b = create_batch(tx, project=project, input_count=1, prepared=prepared)
+    frozen = b.applied_preset.voice
+    assert frozen.reference_asset_id is None
+    assert frozen.reference_sha256 == voice.sha256
+    assert frozen.reference_text == "giọng trong kho"
+    art = get_artifact_for_project(app_db.connection(), frozen.reference_artifact_id, project.id)
+    assert art.kind == "voice_reference" and art.sha256 == voice.sha256
+    assert (Path(project.root_path) / art.path).read_bytes() == b"RIFF-voice-bytes"
+
+
+def test_commit_conflict_when_voice_changed(
+    app_db, project, make_preset, make_library_voice, app_data_dir, frozen_clock
+):
+    voice = make_library_voice()
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+    ):
+        files = list(prepared.files)
+        frozen_clock.advance(1000)  # a real edit happens later than the freeze started
+        with app_db.transaction() as tx:
+            update_voice(tx, voice.id, transcript="đã sửa lời thoại")
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+    assert files and not any(f.exists() for f in files)
+
+
+def test_commit_conflict_when_voice_deleted(
+    app_db, project, make_preset, make_library_voice, app_data_dir
+):
+    from frameflow.db.repositories.voices import delete_voice
+
+    voice = make_library_voice()
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+    ):
+        with app_db.transaction() as tx:
+            delete_voice(tx, voice.id)
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+
+
+def test_commit_conflict_when_an_override_voice_is_deleted(
+    app_db, project, make_preset, make_library_voice, app_data_dir
+):
+    """The preset does not use the voice, so its revision stays: only the voice check can notice."""
+    from frameflow.api.schemas.batches import VoiceOverride
+    from frameflow.db.repositories.presets import get_preset
+    from frameflow.db.repositories.voices import delete_voice
+
+    voice = make_library_voice()
+    p = make_preset()
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db,
+            preset_id=p.id,
+            project=project,
+            app_data_dir=app_data_dir,
+            voice_override=VoiceOverride(voice_id=voice.id),
+        ) as prepared,
+    ):
+        with app_db.transaction() as tx:
+            delete_voice(tx, voice.id)
+        assert get_preset(app_db.connection(), p.id).revision == p.revision
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+
+
+def test_voice_deleted_during_copy_is_a_conflict_not_a_server_error(
+    app_db, project, make_preset, make_library_voice, app_data_dir, monkeypatch
+):
+    from frameflow.db.repositories.voices import delete_voice
+    from frameflow.services import voices as voices_service
+
+    voice = make_library_voice()
+    p = make_preset(voice=VoiceSettings(reference_asset_id=voice.id))
+
+    def vanish(*_args, **_kwargs):
+        with app_db.transaction() as tx:
+            delete_voice(tx, voice.id)
+        raise FileNotFoundError("voice file unlinked between resolve and open")
+
+    monkeypatch.setattr(voices_service, "copy_library_voice", vanish)
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(app_db, preset_id=p.id, project=project, app_data_dir=app_data_dir),
+    ):
+        pass
+
+
+def test_freeze_override_none_drops_and_override_id_swaps_the_voice(
+    app_db, project, make_preset, make_library_voice, app_data_dir
+):
+    from frameflow.api.schemas.batches import VoiceOverride
+
+    mine = make_library_voice(transcript="của preset")
+    other = make_library_voice(transcript="giọng khác", content=b"other-bytes")
+    p = make_preset(voice=VoiceSettings(reference_asset_id=mine.id))
+
+    def frozen(override):
+        with prepare_preset_freeze(
+            app_db,
+            preset_id=p.id,
+            project=project,
+            app_data_dir=app_data_dir,
+            voice_override=override,
+        ) as prepared:
+            return prepared.frozen.voice
+
+    assert frozen(VoiceOverride(voice_id=None)).reference_artifact_id is None
+    assert frozen(VoiceOverride(voice_id=None)).reference_asset_id is None
+    assert frozen(VoiceOverride(voice_id=other.id)).reference_text == "giọng khác"
+    assert frozen(None).reference_text == "của preset"
