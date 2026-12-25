@@ -20,6 +20,7 @@ export const paths = {
   logs: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/logs`,
   presets: "/presets" as const,
   preset: (id: string) => `/presets/${encodeURIComponent(id)}`,
+  voices: "/voices" as const,
   settings: "/settings" as const,
   diagnostics: "/diagnostics" as const,
 };
