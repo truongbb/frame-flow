@@ -169,9 +169,9 @@ def _same_ocr_text(anchor: str, candidate: str) -> bool:
         return False
     # Protect semantic changes even when most of a long subtitle is unchanged.
     numbers = r"\d+|[零〇一二三四五六七八九十百千万萬亿億两兩]+"
-    # In 一下/一直/一起/一样 the 一 is part of the word, not a quantity, and OCR may miss or
-    # repeat it; quantities elsewhere have to match exactly (including Chinese numerals).
-    particle = r"一+(?=[下直起样])"
+    # In 一下/一直/一起 the 一 is part of the word, not a quantity, and OCR may miss or repeat
+    # it; quantities elsewhere, 十一下 included, have to match exactly.
+    particle = r"(?<![零〇二三四五六七八九十百千万萬亿億两兩\d一])一+(?=[下直起])"
     if re.findall(numbers, re.sub(particle, "", a)) != re.findall(numbers, re.sub(particle, "", b)):
         return False
     if [c for c in a if c in "不没无無未非"] != [c for c in b if c in "不没无無未非"]:

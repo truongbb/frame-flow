@@ -265,6 +265,8 @@ def test_a_dropped_yi_in_yizhi_is_not_a_changed_number():
     [
         ("我今天买了2斤苹果", "我今天买了3斤苹果"),
         ("我今天去北京旅游", "我明天去北京旅游"),
+        ("我今天在超市一共买了十一样东西", "我今天在超市一共买了十样东西"),
+        ("他今天在院子里一共跳了十一下绳子", "他今天在院子里一共跳了十下绳子"),
         ("There is no food on the table today", "There is food on the table today"),
         ("我今天买了两斤苹果", "我今天买了三斤苹果"),
         ("你说他今天会来吗", "你说她今晚会来吗"),
