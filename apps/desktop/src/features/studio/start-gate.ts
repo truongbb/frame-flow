@@ -18,6 +18,7 @@ export function currentStartBlockers(s: StudioState): StartBlocker[] {
   const cloneVoice = !voice || CLONE_PROVIDERS.includes(voice.provider);
   return startBlockers({
     setupStatus: d.setup_status, workflowMode: d.effective_workflow_mode, aiRunning: d.workflow_status === "ai_running",
+    aiPaused: d.workflow_status === "ai_needs_you",
     referenceMissing: cloneVoice && !voice?.reference_artifact_id, referencePending: s.reference.file !== null,
     setupErrorCount: currentSetupErrors(s).length,
   });

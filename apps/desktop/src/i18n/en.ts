@@ -1243,6 +1243,7 @@ export const en = {
         unsaved: "Save your changes first.",
         notDownloaded: "The video has not finished downloading.",
         aiRunning: "AI is running this video.",
+        aiPaused: "The AI is paused. Continue or cancel its run first.",
         referenceMissing: "Add and save a reference voice (clip + what it says) before starting local voice cloning.",
         referencePending: "Save the reference clip and what it says first.",
         notStartable: "This video cannot be started in its current state.",

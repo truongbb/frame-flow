@@ -98,6 +98,20 @@ describe("AI lock", () => {
     expect(await screen.findByText("Tried again, and the AI stopped: Could not connect to the AI service.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
   });
+  it("locks the studio once the AI continues, even when the video cannot be read again", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you",
+      ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", error: "Could not connect to the API endpoint" } };
+    const api = studioApi({ detail: paused as never }).on("POST", "/ai-runs/run-1/resume", aiRun({ id: "run-1", state: "queued" }));
+    const { user } = renderStudio({ api });
+    const button = await screen.findByRole("button", { name: "Continue" });
+    // Start is not offered another way while the AI is paused.
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: /Start new pipeline/ })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    api.fail("GET", "/sources/s1", { status: 500, code: "INTERNAL_ERROR" });
+    await user.click(button);
+    expect(await screen.findByText("AI is running")).toBeInTheDocument();
+  });
   it("sends a run that is out of turns to the AI tab instead of continuing it", async () => {
     const paused = { ...RUNNING, workflow_status: "ai_needs_you",
       ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", turn_count: 40, error: "Could not connect to the API endpoint" } };

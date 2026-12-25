@@ -88,6 +88,11 @@ function AIStoppedBanner() {
     try {
       await changeAIRun(api, projectId, run.id, "resume", { expected_editor_revision: revision });
       resumed.current = run.id;
+      // Locks the studio, which then follows the run, even when the reload below fails.
+      const { detail } = studio.getState();
+      if (detail?.ai_run?.id === run.id) studio.setState({
+        detail: { ...detail, workflow_status: "ai_running", ai_run: { ...detail.ai_run, state: "queued", error: null } },
+      });
       editor.getState().refreshResources();
     } catch (e) { setError(toApiError(e)); } finally {
       await studio.getState().reloadDetail();

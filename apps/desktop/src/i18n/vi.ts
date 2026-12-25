@@ -1244,6 +1244,7 @@ export const vi = {
         unsaved: "Hãy lưu các thay đổi trước.",
         notDownloaded: "Video chưa tải xong.",
         aiRunning: "AI đang chạy video này.",
+        aiPaused: "AI đang tạm dừng. Hãy tiếp tục hoặc hủy lượt chạy đó trước.",
         referenceMissing: "Hãy thêm và lưu giọng mẫu (đoạn âm thanh + lời thoại) trước khi nhân bản giọng trên máy.",
         referencePending: "Hãy lưu đoạn giọng mẫu cùng lời thoại của nó trước.",
         notStartable: "Chưa thể bắt đầu video này ở trạng thái hiện tại.",

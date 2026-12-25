@@ -30,7 +30,7 @@ export type PrimaryAction =
   | { kind: "reviewAI" } | { kind: "start"; mode: WorkflowMode }
   | { kind: "generateVoice" } | { kind: "export" } | { kind: "openOutput" } | { kind: "none" };
 
-export type StartBlocker = "aiRunning" | "referenceMissing" | "referencePending" | "setupIncomplete" | "notStartable";
+export type StartBlocker = "aiRunning" | "aiPaused" | "referenceMissing" | "referencePending" | "setupIncomplete" | "notStartable";
 
 const CANCEL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["extract", "translate", "tts", "render", "preview_render"]);
 const RETRYABLE_STATES: ReadonlySet<JobState> = new Set<JobState>(["failed", "cancelled", "waiting_review"]);
@@ -90,10 +90,11 @@ export function secondaryRetry(i: PrimaryActionInput): { jobId: string; jobState
 }
 
 export function startBlockers(i: { setupStatus: SetupStatus; workflowMode: WorkflowMode; aiRunning: boolean;
-  referenceMissing: boolean; referencePending: boolean; setupErrorCount: number }): StartBlocker[] {
+  aiPaused?: boolean; referenceMissing: boolean; referencePending: boolean; setupErrorCount: number }): StartBlocker[] {
   const aiAuto = i.workflowMode === "ai_auto";
   const out: StartBlocker[] = [];
   if (i.aiRunning) out.push("aiRunning");
+  if (i.aiPaused && i.workflowMode !== "manual") out.push("aiPaused");
   // AI auto picks a voice from the library itself, and pauses to ask when there is none.
   if (!aiAuto && i.referenceMissing) out.push("referenceMissing");
   if (i.referencePending) out.push("referencePending");
