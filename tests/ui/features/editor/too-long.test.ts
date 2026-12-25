@@ -46,6 +46,14 @@ describe("lines whose voice is too long", () => {
     expect(startEarlier(draft({ before: 400 })).segments[1].start_ms).toBe(10_000);
   });
 
+  it("offers the highest speed to a voice that needs exactly that", () => {
+    const exact = draft({ before: 0, durationMs: 3125 });   // 3750 ms in 2500 ms
+    expect(tooLongLines(exact)[0].neededSpeed).toBe(1.5);
+    expect(tooLongLines(speakFaster(exact))).toEqual([]);
+    // One millisecond more, and no allowed speed is enough.
+    expect(speedThatFits(tooLongLines(draft({ before: 0, durationMs: 3126 })))).toBeNull();
+  });
+
   it("does not promise a speed the engine refuses", () => {
     const lines = tooLongLines(draft({ before: 0, durationMs: 4000 }));
     expect(lines[0].neededSpeed).toBeGreaterThan(1.5);

@@ -32,9 +32,11 @@ export function tooLongLines(d: EditorDraft): TooLongLine[] {
     const limit = next ? next.start_ms - GUARD_MS : d.base.duration_ms ?? segment.end_ms;
     const end = fitting.allow_gap_borrow ? Math.max(segment.end_ms, limit) : segment.end_ms;
     const availableMs = end - segment.start_ms;
-    if (voiceMs <= availableMs * fitting.max_speed) return [];
+    const fitsAt = (speed: number) => voiceMs <= availableMs * speed + 1e-6;
+    if (fitsAt(fitting.max_speed)) return [];
     // Rounded up to a step the settings use, with a little to spare for the duration's own rounding.
-    const neededSpeed = Math.ceil((voiceMs / availableMs + 0.002) * 20) / 20;
+    const stepped = Math.ceil((voiceMs / availableMs + 0.002) * 20) / 20;
+    const neededSpeed = fitsAt(SPEED_LIMIT) ? Math.min(SPEED_LIMIT, stepped) : stepped;
     const start = Math.floor((end - voiceMs / fitting.max_speed - 10) / 50) * 50;
     // The previous voice may itself reach past the end of its line.
     const free = previous ? Math.max(previous.end_ms, previous.start_ms + (previous.committed?.voice.duration_ms ?? 0)) + GUARD_MS : 0;
