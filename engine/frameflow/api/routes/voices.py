@@ -20,11 +20,10 @@ from frameflow.db.repositories.voices import (
 )
 from frameflow.domain.types import new_id
 from frameflow.domain.voice import Voice
-from frameflow.errors import ArtifactMissing, NotFound, PathOutsideProject, ValidationFailed
+from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.media.voice_reference import reference_is_usable, store_reference_upload
-from frameflow.security.paths import normalize_rel_path
-from frameflow.services.voices import voice_duration_ms, voice_file
+from frameflow.services.voices import safe_voice_file, voice_duration_ms
 
 router = APIRouter(tags=["voices"])
 
@@ -32,14 +31,14 @@ NAME_MAX = 120
 
 
 def _view(ctx: ContextDep, voice: Voice, used_by: list[str]) -> VoiceView:
-    path = voice_file(ctx.settings.app_data_dir, voice)
+    path = safe_voice_file(ctx.settings.app_data_dir, voice)
     return VoiceView(
         id=voice.id,
         name=voice.name,
         transcript=voice.transcript,
         sha256=voice.sha256,
-        duration_ms=voice_duration_ms(path),
-        needs_replacement=not reference_is_usable(path),
+        duration_ms=None if path is None else voice_duration_ms(path),
+        needs_replacement=path is None or not reference_is_usable(path),
         used_by=used_by,
         created_at=voice.created_at,
         updated_at=voice.updated_at,
@@ -124,10 +123,9 @@ def remove_voice(voice_id: str, ctx: ContextDep) -> Response:
         voice = delete_voice(tx, voice_id)
 
         def unlink_file() -> None:
-            try:
-                voice_file(app_data, voice).unlink(missing_ok=True)
-            except PathOutsideProject:
-                pass
+            path = safe_voice_file(app_data, voice)
+            if path is not None:
+                path.unlink(missing_ok=True)
 
         tx.after_commit(unlink_file)
     return Response(status_code=204)
@@ -138,14 +136,8 @@ def voice_content(voice_id: str, ctx: ContextDep) -> FileResponse:
     voice = get_voice(ctx.db.connection(), voice_id)
     if voice is None:
         raise NotFound("Voice not found")
-    app_data = ctx.settings.app_data_dir
-    roots = [(app_data / "presets").resolve(), (app_data / "voices").resolve()]
-    try:
-        path = app_data / normalize_rel_path(voice.rel_path)
-        resolved = path.resolve(strict=True)
-    except (PathOutsideProject, OSError, RuntimeError):
-        raise ArtifactMissing("Voice file is missing") from None
-    if not any(resolved.is_relative_to(root) for root in roots) or not resolved.is_file():
+    resolved = safe_voice_file(ctx.settings.app_data_dir, voice)
+    if resolved is None or not resolved.is_file():
         raise ArtifactMissing("Voice file is missing")
     if resolved.stat().st_size != voice.size_bytes:
         raise ArtifactMissing("Voice file changed")

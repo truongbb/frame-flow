@@ -185,6 +185,46 @@ def test_content_rejects_path_outside_roots(api_client, app_db, app_data_dir):
     assert api_client.get(f"/voices/{new_id()}/content").status_code == 404
 
 
+def test_list_survives_malformed_or_out_of_root_rel_paths(api_client, app_db, app_data_dir):
+    (app_data_dir / "logs" / "secret.wav").write_bytes(wav_bytes(5.0))
+    (app_data_dir.parent / "x.wav").write_bytes(wav_bytes(5.0))
+    good = insert_voice_row(app_db, app_data_dir, name="good")
+    dots = insert_voice_row(app_db, app_data_dir, rel="../x.wav", write=False, name="dots")
+    outside = insert_voice_row(app_db, app_data_dir, rel="logs/secret.wav", write=False, name="out")
+    absolute = insert_voice_row(app_db, app_data_dir, rel="/etc/hosts", write=False, name="abs")
+    r = api_client.get("/voices")
+    assert r.status_code == 200, r.text
+    by_id = {v["id"]: v for v in r.json()}
+    assert by_id[good.id]["needs_replacement"] is False
+    for bad in (dots, outside, absolute):
+        assert by_id[bad.id]["needs_replacement"] is True and by_id[bad.id]["duration_ms"] is None
+        assert api_client.get(f"/voices/{bad.id}/content").status_code == 404
+
+
+def test_delete_never_unlinks_a_file_outside_the_voice_roots(api_client, app_db, app_data_dir):
+    secret = app_data_dir / "logs" / "secret.wav"
+    secret.write_bytes(wav_bytes(5.0))
+    outside = app_data_dir.parent / "x.wav"
+    outside.write_bytes(wav_bytes(5.0))
+    for rel in ("logs/secret.wav", "../x.wav"):
+        row = insert_voice_row(app_db, app_data_dir, rel=rel, write=False)
+        assert api_client.delete(f"/voices/{row.id}").status_code == 204
+        assert get_voice(app_db.connection(), row.id) is None
+    assert secret.is_file() and outside.is_file()
+
+
+def test_delete_does_not_follow_a_symlink_out_of_the_roots(api_client, app_db, app_data_dir):
+    target = app_data_dir / "logs" / "target.wav"
+    target.write_bytes(wav_bytes(5.0))
+    link = app_data_dir / "voices" / "link.wav"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(target)
+    row = insert_voice_row(app_db, app_data_dir, rel="voices/link.wav", write=False)
+    assert api_client.get(f"/voices/{row.id}/content").status_code == 404
+    assert api_client.delete(f"/voices/{row.id}").status_code == 204
+    assert target.is_file()
+
+
 def test_content_404_for_missing_or_changed_file(api_client, app_db, app_data_dir):
     gone = insert_voice_row(app_db, app_data_dir, write=False)
     assert api_client.get(f"/voices/{gone.id}/content").status_code == 404
