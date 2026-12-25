@@ -2591,15 +2591,12 @@ export interface components {
             mode: components["schemas"]["MaskMode"];
             /** Origin */
             origin?: "ai" | null;
+            /** Outside */
+            outside?: components["schemas"]["MaskKeyframe"][];
             rect: components["schemas"]["NormalizedRect"];
         };
         /** MaskKeyframe */
         MaskKeyframe: {
-            /**
-             * Elsewhere
-             * @default false
-             */
-            elsewhere: boolean;
             /** End Ms */
             end_ms: number;
             rect: components["schemas"]["NormalizedRect"];

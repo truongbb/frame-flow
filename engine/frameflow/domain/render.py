@@ -49,9 +49,6 @@ class MaskKeyframe(DomainModel):
     start_ms: Ms
     end_ms: PositiveMs
     rect: NormalizedRect
-    # On the subtitle cover: an original caption outside the subtitle box, blurred where it is
-    # (``subtitle_cover`` "all"). The other keyframes only time the box itself.
-    elsewhere: bool = False
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -68,6 +65,9 @@ class Mask(DomainModel):
     fill_rgba: Color | None = None
     enabled: bool = True
     keyframes: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
+    # On the subtitle cover only: original captions the box does not hide, each covered where it
+    # is (``subtitle_cover`` "all"). They come and go independently of the box and its keyframes.
+    outside: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
     # "ai": added by an AI run's layout tool, so the next layout call replaces it.
     # None: the user's or a preset's mask, never removed by the AI.
     origin: Literal["ai"] | None = None

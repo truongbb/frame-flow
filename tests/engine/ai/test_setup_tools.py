@@ -16,7 +16,7 @@ from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.enums import ReviewStatus
 from frameflow.domain.hashing import sha256_file
 from frameflow.domain.preset import Preset, PresetAsset
-from frameflow.domain.render import RenderSpec, RenderSpecValue
+from frameflow.domain.render import MaskKeyframe, RenderSpec, RenderSpecValue
 from frameflow.domain.segment import segment_content_hash
 from frameflow.domain.types import new_id
 from frameflow.media.extraction.cover import (
@@ -825,9 +825,18 @@ def test_the_ai_cannot_change_which_captions_are_hidden(run_context, source_with
     # The user's own choice of "all" adds the other captions where they are; "main" drops them.
     detected = stored_keyframes({"subtitle_keyframes": frames})
     everywhere = apply_cover_scope(saved.model_copy(update={"subtitle_cover": "all"}), detected)
-    extra = [k for k in everywhere.masks[0].keyframes if k.elsewhere]
+    extra = everywhere.masks[0].outside
+    assert everywhere.masks[0].keyframes == saved.masks[0].keyframes
     assert [(k.start_ms, k.rect.y) for k in extra] == [(3000, 0.3), (4000, 0.3)]
     assert apply_cover_scope(everywhere, detected) == everywhere
+    # Times left over from another video hide nothing outside the box: every caption stays covered.
+    stale = [MaskKeyframe(start_ms=0, end_ms=60_000, rect=saved.subtitle_box)]
+    cover = saved.masks[0].model_copy(update={"keyframes": stale})
+    reused = saved.model_copy(update={"subtitle_cover": "all", "masks": [cover]})
+    assert [k.start_ms for k in apply_cover_scope(reused, detected).masks[0].outside] == [
+        3000,
+        4000,
+    ]
     # A caption a little off the main position but still in the box times the box too.
     near = [*frames, frame(5000, 0.72)]
     _, timed = main_region_keyframes(stored_keyframes({"subtitle_keyframes": near}))

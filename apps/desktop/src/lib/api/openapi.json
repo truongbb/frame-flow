@@ -4195,6 +4195,14 @@
             ],
             "title": "Origin"
           },
+          "outside": {
+            "items": {
+              "$ref": "#/components/schemas/MaskKeyframe"
+            },
+            "maxItems": 10000,
+            "title": "Outside",
+            "type": "array"
+          },
           "rect": {
             "$ref": "#/components/schemas/NormalizedRect"
           }
@@ -4210,11 +4218,6 @@
       "MaskKeyframe": {
         "additionalProperties": false,
         "properties": {
-          "elsewhere": {
-            "default": false,
-            "title": "Elsewhere",
-            "type": "boolean"
-          },
           "end_ms": {
             "exclusiveMinimum": 0.0,
             "title": "End Ms",

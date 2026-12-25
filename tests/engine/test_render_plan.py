@@ -1153,11 +1153,12 @@ def test_captions_elsewhere_are_blurred_where_they_are(make_snapshot_body):
             "blur_radius": 24,
             "keyframes": [
                 {"start_ms": 1000, "end_ms": 2000, "rect": region.model_dump()},
+            ],
+            "outside": [
                 {
                     "start_ms": 5000,
                     "end_ms": 6000,
                     "rect": {"x": 0.3, "y": 0.2, "width": 0.4, "height": 0.04},
-                    "elsewhere": True,
                 },
             ],
         }

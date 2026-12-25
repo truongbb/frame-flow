@@ -120,26 +120,25 @@ def source_keyframes(
 def apply_cover_scope(
     value: RenderSpecValue, detected: tuple[MaskKeyframe, ...]
 ) -> RenderSpecValue:
-    """Make the cover's ``elsewhere`` keyframes match ``value.subtitle_cover``."""
+    """Make the cover's ``outside`` captions match ``value.subtitle_cover``."""
+    box = value.subtitle_box
 
-    def scoped(keyframes: list[MaskKeyframe]) -> list[MaskKeyframe]:
-        main = [k for k in keyframes if not k.elsewhere]
-        if value.subtitle_cover == "main" or value.subtitle_box is None:
-            return main
-        box = value.subtitle_box
-        extra: list[MaskKeyframe] = []
-        for k in sorted(detected, key=lambda k: k.start_ms):
-            taken = [*main, *extra[-1:]]
-            if (not main and _inside(k.rect, box)) or any(
-                k.start_ms < o.end_ms and o.start_ms < k.end_ms for o in taken
-            ):
-                continue
-            extra.append(k.model_copy(update={"elsewhere": True}))
-        return sorted([*main, *extra], key=lambda k: k.start_ms)
+    def outside(keyframes: list[MaskKeyframe]) -> list[MaskKeyframe]:
+        if value.subtitle_cover == "main" or box is None:
+            return []
+        return [
+            k
+            for k in detected
+            if not _inside(k.rect, box)
+            or (
+                keyframes
+                and not any(o.start_ms <= k.start_ms and k.end_ms <= o.end_ms for o in keyframes)
+            )
+        ]
 
     masks = [
-        m.model_copy(update={"keyframes": scoped(m.keyframes)})
-        if m.id == value.subtitle_box_mask_id and m.enabled
+        m.model_copy(update={"outside": outside(m.keyframes) if m.enabled else []})
+        if m.id == value.subtitle_box_mask_id
         else m
         for m in value.masks
     ]

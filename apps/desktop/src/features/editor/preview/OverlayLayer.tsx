@@ -6,7 +6,7 @@ import {
 } from "react";
 import { useT } from "@/i18n";
 import type { components } from "@/lib/api/schema";
-import type { PreviewGeometry } from "@/lib/api/types";
+import type { Mask, PreviewGeometry } from "@/lib/api/types";
 import {
   displayDeltaToSourceNorm,
   displayDeltaToOutputNorm,
@@ -146,6 +146,16 @@ export function SourceOverlay(p: OverlayLayerProps) {
   } = p;
   const t = useT();
   const clip = l.mode === "output" ? l.content : l.stage;
+  const display = (rect: Mask["rect"]): Box => {
+    const a = sourceNormToDisplay(l, g, { x: rect.x, y: rect.y }),
+      b = sourceNormToDisplay(l, g, { x: rect.x + rect.width, y: rect.y + rect.height });
+    return {
+      x: Math.min(a.x, b.x) - clip.x,
+      y: Math.min(a.y, b.y) - clip.y,
+      width: Math.abs(b.x - a.x),
+      height: Math.abs(b.y - a.y),
+    };
+  };
   return (
     <div
       data-layer="source-overlay"
@@ -154,36 +164,28 @@ export function SourceOverlay(p: OverlayLayerProps) {
     >
       {masks.map((m) => {
         if (!m.enabled) return null;
+        const at = (k: { start_ms: number; end_ms: number }) => k.start_ms <= (p.positionMs ?? 0) && (p.positionMs ?? 0) < k.end_ms;
         const frames = m.keyframes ?? [];
-        const frame = frames.find((k) => k.start_ms <= (p.positionMs ?? 0) && (p.positionMs ?? 0) < k.end_ms);
-        if (frames.length && !frame) return null;
+        const frame = frames.find(at);
+        const cover = m.mode === "solid"
+          ? { background: m.fill_rgba ?? "#000000FF" }
+          : { backdropFilter: `blur(${((m.blur_radius ?? 20) * l.content.width) / g.crop_width}px)` };
+        const outside = (m.outside ?? []).filter(at).map((k) => {
+          const o = display(k.rect);
+          return <div key={`${m.id}:${k.start_ms}`} data-cover-outside="" className="absolute"
+            style={{ left: o.x, top: o.y, width: o.width, height: o.height, ...cover }} />;
+        });
+        if (frames.length && !frame) return outside;
         const rect = frame?.rect ?? m.rect;
-        const a = sourceNormToDisplay(l, g, { x: rect.x, y: rect.y }),
-          b = sourceNormToDisplay(l, g, {
-            x: rect.x + rect.width,
-            y: rect.y + rect.height,
-          });
-        const box = {
-          x: Math.min(a.x, b.x) - clip.x,
-          y: Math.min(a.y, b.y) - clip.y,
-          width: Math.abs(b.x - a.x),
-          height: Math.abs(b.y - a.y),
-        };
-        return (
+        return [...outside,
           <RectBox
             label={t("studio.stage.maskBox", { id: m.id })}
             key={m.id}
-            box={box}
+            box={display(rect)}
             selected={m.id === selectedId}
             enabled={m.enabled}
             onSelect={() => onSelect(m.id)}
-            style={
-              m.mode === "solid"
-                ? { background: m.fill_rgba ?? "#000000FF" }
-                : {
-                    backdropFilter: `blur(${((m.blur_radius ?? 20) * l.content.width) / g.crop_width}px)`,
-                  }
-            }
+            style={cover}
             onDelta={(dx, dy, key, handle) => {
               const d = key.startsWith("keyboard:")
                 ? { dx: l.mirror && l.mode === "output" ? -dx : dx, dy }
@@ -205,8 +207,8 @@ export function SourceOverlay(p: OverlayLayerProps) {
                 key,
               );
             }}
-          />
-        );
+          />,
+        ];
       })}
     </div>
   );
