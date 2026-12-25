@@ -21,7 +21,6 @@ export const paths = {
   voices: "/voices" as const,
   presets: "/presets" as const,
   preset: (id: string) => `/presets/${encodeURIComponent(id)}`,
-  voices: "/voices" as const,
   settings: "/settings" as const,
   diagnostics: "/diagnostics" as const,
 };
