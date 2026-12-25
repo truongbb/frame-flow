@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router";
 import { paths } from "@/app/paths";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { Field } from "@/components/app/Field";
+import { CoverScopeField } from "@/features/editor/OverlayFields";
 import { FieldPair } from "@/components/app/FieldPair";
 import { Icons } from "@/components/app/icons";
 import { LoadingState } from "@/components/app/LoadingState";
@@ -347,6 +348,7 @@ export function PresetEditor() {
       <SectionErrors errors={errors} paths={["extraction_defaults.region"]} />
     </Section>
     <Section icon={Icons.region} title={t("presets.sections.masks")}>
+      <CoverScopeField value={spec.subtitle_cover ?? "main"} onChange={(v) => set("render_spec_defaults.subtitle_cover", v)} />
       <p className="text-sm text-muted">{t("presets.fields.masksHelp")}</p>
       <FramePicker {...sampleFrameProps}>{(frame) => <RegionEditor label={t("presets.fields.mask")} frame={frame} rects={maskRects} selectedId={maskSel} onSelect={setMaskSel} onChange={updateMasks} maxRects={8} createId={newId} />}</FramePicker>
       {selMask && <>

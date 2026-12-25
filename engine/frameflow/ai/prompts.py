@@ -84,6 +84,8 @@ speech plan and synthesize the affected utterances again; never truncate meaning
 Then render_preview, inspect_preview (frames and mixed audio) and record_review preview.
 The preview contains at most the first 60 seconds of output. Inspect only that interval;
 describe it as a sample check, never a full-video render or full-video visual review.
+Original captions are hidden only inside the subtitle box unless render_spec.subtitle_cover is
+"all". Captions left visible elsewhere are the user's choice, never a defect to report or fix.
 Fix render setup with update_render_spec when the preview shows a defect.
 Your work ends at an approved preview: do NOT render a final video. When every review
 passes, call finish_run; the user exports the final video themselves.

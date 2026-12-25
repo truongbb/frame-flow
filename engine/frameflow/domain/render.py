@@ -49,6 +49,9 @@ class MaskKeyframe(DomainModel):
     start_ms: Ms
     end_ms: PositiveMs
     rect: NormalizedRect
+    # On the subtitle cover: an original caption outside the subtitle box, blurred where it is
+    # (``subtitle_cover`` "all"). The other keyframes only time the box itself.
+    elsewhere: bool = False
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -134,6 +137,9 @@ class RenderSpecValue(DomainModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
     subtitle_box: NormalizedRect | None = None
     subtitle_box_mask_id: UUIDStr | None = None
+    # Which original captions are hidden: only those in the subtitle box, i.e. where captions
+    # sit most of the time ("main"), or also each caption elsewhere, where it is ("all").
+    subtitle_cover: Literal["main", "all"] = "main"
     masks: list[Mask] = Field(default_factory=list)
     watermarks: list[Watermark] = Field(default_factory=list)
     transform: Transform = Field(default_factory=Transform)

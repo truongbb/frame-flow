@@ -291,3 +291,15 @@ export function RecalculateRegion({ api, projectId, sourceId, onDetected }: {
     </div>}
   </div>;
 }
+
+/** Which original captions are hidden; shared by the studio and the preset form. */
+export function CoverScopeField({ value, onChange }: { value: "main" | "all"; onChange(value: "main" | "all"): void }) {
+  const t = useT();
+  const id = useId();
+  return <Field label={t("studio.regions.coverScope")} htmlFor={id} help={t("studio.regions.coverScopeHelp")}>
+    <NativeSelect id={id} aria-describedby={`${id}-help`} value={value} onChange={(e) => onChange(e.target.value as "main" | "all")}>
+      <option value="main">{t("studio.regions.coverMain")}</option>
+      <option value="all">{t("studio.regions.coverAll")}</option>
+    </NativeSelect>
+  </Field>;
+}

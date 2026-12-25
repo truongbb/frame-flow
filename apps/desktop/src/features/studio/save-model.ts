@@ -61,7 +61,7 @@ const EMPTY_STATE: EditorState = {
   height: null,
   frame_rate: null,
   segments: [],
-  render_spec: {},
+  render_spec: { subtitle_cover: "main" },
   render_spec_revision: null,
   localization_settings: null,
   dependencies: {

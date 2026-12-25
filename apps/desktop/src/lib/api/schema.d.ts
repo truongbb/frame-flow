@@ -2595,6 +2595,11 @@ export interface components {
         };
         /** MaskKeyframe */
         MaskKeyframe: {
+            /**
+             * Elsewhere
+             * @default false
+             */
+            elsewhere: boolean;
             /** End Ms */
             end_ms: number;
             rect: components["schemas"]["NormalizedRect"];
@@ -3163,6 +3168,12 @@ export interface components {
             subtitle_box?: components["schemas"]["NormalizedRect"] | null;
             /** Subtitle Box Mask Id */
             subtitle_box_mask_id?: string | null;
+            /**
+             * Subtitle Cover
+             * @default main
+             * @enum {string}
+             */
+            subtitle_cover: "main" | "all";
             subtitle_style?: components["schemas"]["SubtitleStyle"];
             transform?: components["schemas"]["Transform"];
             /** Watermarks */

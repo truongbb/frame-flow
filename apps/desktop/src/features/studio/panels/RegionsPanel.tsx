@@ -9,7 +9,7 @@ import { useT } from "@/i18n";
 import type { DraftRenderSpec } from "@/features/editor/model";
 import { applySubtitleRegion, updateTransform, upsertMask, upsertWatermark } from "@/features/editor/model";
 import {
-  AddMaskButton, AddWatermarkButtons, MaskFields, OverlaySelect, RecalculateRegion, TransformFields, WatermarkFields,
+  AddMaskButton, AddWatermarkButtons, CoverScopeField, MaskFields, OverlaySelect, RecalculateRegion, TransformFields, WatermarkFields,
 } from "@/features/editor/OverlayFields";
 import { AIChosenSettings } from "@/features/sources/AIChosenSettings";
 import {
@@ -178,13 +178,14 @@ function SubtitleCover({ spec }: { spec: DraftRenderSpec }) {
   const { studio } = useStudioContext();
   const cover = subtitleCover(spec);
   if (!cover) return null;
-  return <Field label={t("studio.regions.originalSubtitles")} htmlFor={id}>
+  return <><Field label={t("studio.regions.originalSubtitles")} htmlFor={id}>
     <NativeSelect id={id} className="h-7 text-sm" value={cover.mode}
       onChange={(e) => studio.getState().editSpec((s) => setSubtitleCover(s, e.target.value as "blur" | "solid"))}>
       <option value="blur">{t("studio.regions.coverBlur")}</option>
       <option value="solid">{t("studio.regions.coverSolid")}</option>
     </NativeSelect>
-  </Field>;
+  </Field>
+  <CoverScopeField value={spec.subtitle_cover} onChange={(subtitle_cover) => studio.getState().editSpec((s) => ({ ...s, subtitle_cover }))} /></>;
 }
 
 function SetupErrors({ spec }: { spec: DraftRenderSpec }) {

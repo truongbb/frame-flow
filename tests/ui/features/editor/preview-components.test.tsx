@@ -215,8 +215,8 @@ it("moves the OCR cover with source time and hides it in gaps", () => {
     projectId: "proj", selectedId: null, watermarks: [], onSelect: vi.fn(),
     onMaskChange: vi.fn(), onWatermarkChange: vi.fn(), masks: [{ id: "mask", rect: top,
       mode: "blur" as const, blur_radius: 12, enabled: true,
-      keyframes: [{ start_ms: 1000, end_ms: 2000, rect: top },
-        { start_ms: 4000, end_ms: 5000, rect: bottom }] }] };
+      keyframes: [{ start_ms: 1000, end_ms: 2000, rect: top, elsewhere: false },
+        { start_ms: 4000, end_ms: 5000, rect: bottom, elsewhere: true }] }] };
   const { rerender } = render(<SourceOverlay {...props} positionMs={1500} />);
   expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "120px" });
   rerender(<SourceOverlay {...props} positionMs={2000} />);

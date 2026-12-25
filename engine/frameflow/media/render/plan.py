@@ -245,8 +245,11 @@ def build_render_plan(
         windows = _caption_windows(mask.keyframes, body.segments, probe.duration_ms)
         areas: list[tuple[NormalizedRect, int | None, int | None]]
         if mask.id == spec.subtitle_box_mask_id:
-            # The one subtitle region: its own rect, on while a caption or line is shown.
-            areas = [(mask.rect, start, end) for start, end in _merged(windows)]
+            # The one subtitle region: its own rect, on while a caption or line is shown there.
+            timed = list(zip(mask.keyframes, windows, strict=True))
+            main = _merged([w for k, w in timed if not k.elsewhere])
+            areas = [(mask.rect, start, end) for start, end in main] or [(mask.rect, None, None)]
+            areas += [(_caption_margin(k.rect), *w) for k, w in timed if k.elsewhere]
         else:
             areas = [
                 (_caption_margin(k.rect), start, end)

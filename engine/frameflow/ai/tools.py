@@ -250,7 +250,8 @@ def _base_definitions() -> list[dict[str, Any]]:
         _definition("get_quality_report", "Read current revision's gates and unresolved issues."),
         _definition(
             "update_render_spec",
-            "Adjust subtitle placement/masks using a complete valid render_spec. "
+            "Adjust the subtitle style or logo masks using a complete valid render_spec. The "
+            "subtitle box and subtitle_cover are the user's choice and cannot be changed. "
             "Preserve user setup, logo, voice/reference and locked content. Every box "
             '(subtitle_box, masks[].rect, keyframes[].rect) is an object {"x", "y", "width", '
             '"height"} with values from 0 to 1, never a list. The mask named by '
@@ -606,6 +607,41 @@ def check_completion(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     return readiness(ctx, run, include_preview=True, include_final=run.get("mode") not in _AI_MODES)
 
 
+def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
+    """``value`` with the subtitle region of ``base``: which captions are hidden is the user's
+    choice (``subtitle_cover``), so the AI cannot widen the box or blur captions elsewhere."""
+    fixed = (
+        "The subtitle box and which original captions are hidden are the user's choice. Captions "
+        "outside the box stay visible on purpose: that is not a defect. Keep subtitle_box and "
+        "subtitle_cover as they are and use masks only for static logos or watermarks."
+    )
+    if base.subtitle_box is None:
+        return value
+    if value.subtitle_box != base.subtitle_box or value.subtitle_cover != base.subtitle_cover:
+        raise ValidationFailed(fixed)
+    from frameflow.ai.setup_tools import _covers_captions
+
+    before = {m.id: m.rect for m in base.masks}
+    for mask in value.masks:
+        if mask.id == base.subtitle_box_mask_id or before.get(mask.id) == mask.rect:
+            continue
+        # One hit may be a logo the OCR read; two are captions.
+        if sum(_covers_captions(mask.rect.model_dump(), [k.rect]) for k in detected) >= 2:
+            raise ValidationFailed(fixed)
+    linked = next((m for m in base.masks if m.id == base.subtitle_box_mask_id), None)
+    if linked is None:
+        return value
+    masks = [
+        m.model_copy(update={"keyframes": linked.keyframes, "enabled": linked.enabled})
+        if m.id == linked.id
+        else m
+        for m in value.masks
+    ]
+    if not any(m.id == linked.id for m in masks):
+        masks.append(linked)
+    return value.model_copy(update={"subtitle_box_mask_id": linked.id, "masks": masks})
+
+
 def _update_render(
     ctx: AppContext,
     run: dict[str, Any],
@@ -614,6 +650,7 @@ def _update_render(
     *,
     allow_create: bool = False,
     allow_music_mode: bool = False,
+    keep_region: bool = False,
 ) -> dict[str, Any]:
     from frameflow.ai.runs import assert_run_write
     from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
@@ -624,6 +661,7 @@ def _update_render(
         normalize_subtitle_box_masks,
     )
     from frameflow.domain.types import new_id
+    from frameflow.media.extraction.cover import apply_cover_scope, source_keyframes
     from frameflow.services.editor.save import validate_render_spec_assets
     from pydantic import ValidationError
 
@@ -659,6 +697,10 @@ def _update_render(
             raise ValidationFailed(
                 "AI may adjust subtitles/masks; preserve user transform, logos and audio setup"
             )
+        detected = source_keyframes(tx.conn, source.active_extraction_id)
+        if keep_region:
+            value = _with_region_of(base, value, detected)
+        value = apply_cover_scope(value, detected)
         validate_render_spec_assets(tx.conn, project_id=run["project_id"], spec=value)
         # Same editor revision is intentional: immutable snapshots pin full render spec and
         # reviews are invalidated explicitly on this change, without invalidating raw TTS.
@@ -743,7 +785,7 @@ def dispatch_tool(
                 "report": check_completion(ctx, run),
             }
         if name == "update_render_spec":
-            return _update_render(ctx, run, **arguments)
+            return _update_render(ctx, run, keep_region=True, **arguments)
         if name == "render_preview":
             return media.enqueue_render(ctx, run)
         if name == "render_final":

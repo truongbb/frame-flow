@@ -4210,6 +4210,11 @@
       "MaskKeyframe": {
         "additionalProperties": false,
         "properties": {
+          "elsewhere": {
+            "default": false,
+            "title": "Elsewhere",
+            "type": "boolean"
+          },
           "end_ms": {
             "exclusiveMinimum": 0.0,
             "title": "End Ms",
@@ -5954,6 +5959,15 @@
               }
             ],
             "title": "Subtitle Box Mask Id"
+          },
+          "subtitle_cover": {
+            "default": "main",
+            "enum": [
+              "main",
+              "all"
+            ],
+            "title": "Subtitle Cover",
+            "type": "string"
           },
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"

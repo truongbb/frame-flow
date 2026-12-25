@@ -15,6 +15,7 @@ export const DEFAULT_RENDER_SPEC: Required<RenderSpecValue> = {
   output: { container: "mp4", video_codec: "h264", audio_codec: "aac", video_bitrate_kbps: null, quality_preset: "balanced" },
   subtitle_box: null,
   subtitle_box_mask_id: null,
+  subtitle_cover: "main",
 };
 
 export function newPresetValue(): PresetValue {

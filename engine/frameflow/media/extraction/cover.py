@@ -1,15 +1,20 @@
 """One subtitle region per video: where the burned-in captions sit most of the time.
 
 The Vietnamese line is shown there and only there is blurred, while a caption is on screen.
-Captions elsewhere in the frame are left as they are (still translated and voiced).
+Captions elsewhere in the frame are left as they are (still translated and voiced), unless the
+setup asks to hide them too (``subtitle_cover`` "all"): each is then blurred where it is.
 """
 
+import sqlite3
+
 from frameflow.db.connection import Transaction
+from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.render import (
     MaskKeyframe,
     RenderSpec,
+    RenderSpecValue,
     default_render_spec_value,
     normalize_subtitle_box_masks,
 )
@@ -91,6 +96,53 @@ def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyfram
     return tuple(MaskKeyframe.model_validate(k) for k in raw)
 
 
+def source_keyframes(
+    conn: sqlite3.Connection, active_extraction_id: str | None
+) -> tuple[MaskKeyframe, ...]:
+    """Every caption position the active extraction detected."""
+    extraction = get_extraction(conn, active_extraction_id) if active_extraction_id else None
+    return stored_keyframes(extraction.confidence_summary) if extraction else ()
+
+
+def _inside(rect: NormalizedRect, box: NormalizedRect) -> bool:
+    slack = 0.005
+    return (
+        rect.x >= box.x - slack
+        and rect.y >= box.y - slack
+        and rect.x + rect.width <= box.x + box.width + slack
+        and rect.y + rect.height <= box.y + box.height + slack
+    )
+
+
+def apply_cover_scope(
+    value: RenderSpecValue, detected: tuple[MaskKeyframe, ...]
+) -> RenderSpecValue:
+    """Make the cover's ``elsewhere`` keyframes match ``value.subtitle_cover``."""
+
+    def scoped(keyframes: list[MaskKeyframe]) -> list[MaskKeyframe]:
+        main = [k for k in keyframes if not k.elsewhere]
+        if value.subtitle_cover == "main" or value.subtitle_box is None:
+            return main
+        box = value.subtitle_box
+        extra: list[MaskKeyframe] = []
+        for k in sorted(detected, key=lambda k: k.start_ms):
+            taken = [*main, *extra[-1:]]
+            if _inside(k.rect, box) or any(
+                k.start_ms < o.end_ms and o.start_ms < k.end_ms for o in taken
+            ):
+                continue
+            extra.append(k.model_copy(update={"elsewhere": True}))
+        return sorted([*main, *extra], key=lambda k: k.start_ms)
+
+    masks = [
+        m.model_copy(update={"keyframes": scoped(m.keyframes)})
+        if m.id == value.subtitle_box_mask_id and m.enabled
+        else m
+        for m in value.masks
+    ]
+    return value.model_copy(update={"masks": masks})
+
+
 def expand_subtitle_cover(
     tx: Transaction,
     source_id: str,
@@ -117,7 +169,7 @@ def expand_subtitle_cover(
         else m
         for m in value.masks
     ]
-    value = value.model_copy(update={"masks": masks})
+    value = apply_cover_scope(value.model_copy(update={"masks": masks}), keyframes)
     if spec is not None and value == spec.value:
         return
     # Activation already advanced the editor revision in this transaction.

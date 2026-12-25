@@ -153,7 +153,7 @@ def _same_ocr_text(anchor: str, candidate: str) -> bool:
             key = normalize_for_compare(line)
             key = re.sub(r"了一+下", "了下", key)
             key = re.sub(r"了一$", "了", key)
-            lines.append(key.translate(_LOOKALIKES))
+            lines.append(key)
         return "".join(lines)
 
     def line_bag(text: str) -> Counter[str] | None:
@@ -167,6 +167,10 @@ def _same_ocr_text(anchor: str, candidate: str) -> bool:
         return True
     if min(len(a), len(b)) < 12:
         return False
+    # Only a long caption proves the character was misread: 士气 and 土气 are different words.
+    a, b = a.translate(_LOOKALIKES), b.translate(_LOOKALIKES)
+    if a == b:
+        return True
     # Protect semantic changes even when most of a long subtitle is unchanged.
     numbers = r"\d+|[零〇一二三四五六七八九十百千万萬亿億两兩]+"
     # In 一下/一直/一起 the 一 is part of the word, not a quantity, and OCR may miss or repeat

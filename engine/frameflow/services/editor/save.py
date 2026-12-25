@@ -31,6 +31,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.jobs.batch_status import refresh_batch_status
+from frameflow.media.extraction.cover import apply_cover_scope, source_keyframes
 from frameflow.services.ai_voice import carry_ai_voice_forward
 from frameflow.services.editor.commands import CommandResult, apply_segment_commands
 from frameflow.services.editor.invalidation import plan_invalidations
@@ -233,7 +234,10 @@ def save_editor_draft(
             now_iso=tx.now_iso,
         )
         # Plan B: the subtitle box keeps its linked blur mask whatever the editor sent.
-        render_spec = normalize_subtitle_box_masks(request.render_spec)
+        render_spec = apply_cover_scope(
+            normalize_subtitle_box_masks(request.render_spec),
+            source_keyframes(tx.conn, source.active_extraction_id),
+        )
         validate_render_spec_assets(tx.conn, project_id=project.id, spec=render_spec)
         if (
             request.localization_settings is not None

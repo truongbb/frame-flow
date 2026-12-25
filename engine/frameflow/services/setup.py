@@ -27,6 +27,7 @@ from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subti
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import NormalizedRect, new_id
 from frameflow.errors import NotFound, RevisionConflict, ValidationFailed
+from frameflow.media.extraction.cover import apply_cover_scope, source_keyframes
 from frameflow.services.editor.commands import apply_segment_commands
 from frameflow.services.editor.invalidation import plan_invalidations
 from frameflow.services.editor.save import validate_render_spec_assets, validate_voice_reference
@@ -147,7 +148,10 @@ def save_setup(db: Database, *, project_id: str, source_id: str, request: SetupP
         if settings is None and source.localization_settings is None:
             settings = default_localization_settings()
         settings_changed = settings is not None and settings != source.localization_settings
-        render_spec = normalize_subtitle_box_masks(request.render_spec)
+        render_spec = apply_cover_scope(
+            normalize_subtitle_box_masks(request.render_spec),
+            source_keyframes(tx.conn, source.active_extraction_id),
+        )
         validate_render_spec_assets(tx.conn, project_id=project_id, spec=render_spec)
         if settings_changed:
             assert settings is not None

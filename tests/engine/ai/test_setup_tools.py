@@ -19,6 +19,11 @@ from frameflow.domain.preset import Preset, PresetAsset
 from frameflow.domain.render import RenderSpec, RenderSpecValue
 from frameflow.domain.segment import segment_content_hash
 from frameflow.domain.types import new_id
+from frameflow.media.extraction.cover import (
+    apply_cover_scope,
+    expand_subtitle_cover,
+    stored_keyframes,
+)
 from frameflow.media.voice_reference import reference_duration_ms
 
 pytest_plugins = ("tests.engine.ai.test_runs",)
@@ -761,3 +766,66 @@ def test_layout_keeps_the_detected_caption_region_over_the_ai_box(
     box = spec.subtitle_box.model_dump()
     assert box != ai_box and box["height"] == pytest.approx(0.08)
     assert box["y"] < 0.71 and box["y"] + box["height"] > 0.75
+
+
+def test_the_ai_cannot_change_which_captions_are_hidden(run_context, source_with_active_set):
+    """The user's rule: hide the most frequent position, leave captions elsewhere alone."""
+    ctx, create = run_context
+    source = source_with_active_set[0]
+
+    def frame(start, y):
+        rect = {"x": 0.3, "y": y, "width": 0.4, "height": 0.04}
+        return {"start_ms": start, "end_ms": start + 900, "rect": rect}
+
+    frames = [frame(0, 0.7), frame(1000, 0.7), frame(2000, 0.7), frame(3000, 0.3), frame(4000, 0.3)]
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE extractions SET confidence_summary_json=? WHERE id=?",
+            (json.dumps({"subtitle_keyframes": frames}), source.active_extraction_id),
+        )
+        expand_subtitle_cover(tx, source.id, None, stored_keyframes({"subtitle_keyframes": frames}))
+    saved = get_render_spec(ctx.db.connection(), source.id).value
+    cover = next(m for m in saved.masks if m.id == saved.subtitle_box_mask_id)
+    assert [k.start_ms for k in cover.keyframes] == [0, 1000, 2000]
+    run = _auto_run(ctx, create, source, "layout-1")
+    count = 0
+
+    def update(change):
+        nonlocal count
+        count += 1
+        spec = saved.model_dump(mode="json")
+        change(spec)
+        return tools.dispatch_tool(
+            ctx,
+            dict(run, command_id=f"spec-{count}"),
+            "update_render_spec",
+            {"render_spec": spec, "reason": "Cover the captions"},
+        )
+
+    band = {"x": 0.05, "y": 0.27, "width": 0.9, "height": 0.1}
+    mask = {"id": new_id(), "rect": band, "mode": "blur", "blur_radius": 20}
+    for change in (
+        lambda s: s["subtitle_box"].update(y=0.25, height=0.6),
+        lambda s: s.update(subtitle_cover="all"),
+        lambda s: s["masks"].append(mask),
+    ):
+        refused = update(change)
+        assert refused["status"] == "error"
+        assert "user's choice" in refused["issues"][0]["detail"]
+    # Style and the cover's times: the style is applied, the times stay what was detected.
+    applied = update(
+        lambda s: (s["subtitle_style"].update(font_size_px=40), s["masks"][0].update(keyframes=[]))
+    )
+    assert applied["status"] == "ok"
+    now = get_render_spec(ctx.db.connection(), source.id).value
+    assert now.subtitle_style.font_size_px == 40
+    assert (now.subtitle_box, now.masks) == (saved.subtitle_box, saved.masks)
+
+    # The user's own choice of "all" adds the other captions where they are; "main" drops them.
+    detected = stored_keyframes({"subtitle_keyframes": frames})
+    everywhere = apply_cover_scope(saved.model_copy(update={"subtitle_cover": "all"}), detected)
+    extra = [k for k in everywhere.masks[0].keyframes if k.elsewhere]
+    assert [(k.start_ms, k.rect.y) for k in extra] == [(3000, 0.3), (4000, 0.3)]
+    assert apply_cover_scope(everywhere, detected) == everywhere
+    back = apply_cover_scope(everywhere.model_copy(update={"subtitle_cover": "main"}), detected)
+    assert back == saved
