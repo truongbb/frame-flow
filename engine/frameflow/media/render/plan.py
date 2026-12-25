@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from frameflow.domain.render import (
+    CaptionLookup,
     MaskKeyframe,
     OutputSettings,
     RenderSnapshotBody,
@@ -359,14 +360,11 @@ def _caption_windows(
         [max(0, k.start_ms - CAPTION_SAMPLE_SLACK_MS), k.end_ms + CAPTION_SAMPLE_SLACK_MS]
         for k in keyframes
     ]
+    lookup = CaptionLookup(keyframes)
     for seg in segments:
         if not (seg.translated_text or "").strip():
             continue
-        best, best_overlap = None, 0
-        for i, k in enumerate(keyframes):
-            overlap = min(k.end_ms, seg.end_ms) - max(k.start_ms, seg.start_ms)
-            if overlap > best_overlap:
-                best, best_overlap = i, overlap
+        best = lookup.longest_overlap(seg.start_ms, seg.end_ms)
         if best is not None:
             windows[best][0] = min(windows[best][0], seg.start_ms)
             windows[best][1] = max(windows[best][1], seg.end_ms)

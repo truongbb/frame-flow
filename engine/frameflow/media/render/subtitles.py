@@ -14,7 +14,7 @@ from fractions import Fraction
 from typing import Protocol
 
 from frameflow.domain.render import (
-    MaskKeyframe,
+    CaptionLookup,
     RenderSpecValue,
     SubtitleStyle,
     followed_captions,
@@ -336,16 +336,8 @@ def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
     return "\n".join(blocks)
 
 
-def _line_rect(seg: SubtitleCue, captions: Sequence[MaskKeyframe]) -> NormalizedRect | None:
-    """Room for a line centred on the caption it replaces: the one it is shown with longest."""
-
-    def overlap(k: MaskKeyframe) -> int:
-        return min(k.end_ms, seg.end_ms) - max(k.start_ms, seg.start_ms)
-
-    best = max(captions, key=overlap, default=None)
-    if best is None or overlap(best) <= 0:
-        return None
-    rect = best.rect
+def _line_rect(rect: NormalizedRect) -> NormalizedRect:
+    """Room for a line centred on the caption it replaces."""
     centre = rect.x + rect.width / 2
     # Vietnamese lines run longer than the Chinese they replace.
     half = max(rect.width / 2, min(0.45, centre, 1 - centre))
@@ -359,7 +351,9 @@ def place_subtitles(
     """Canonical ASS placement shared by preview and render: every line in the subtitle box, or on
     the caption it replaces when the setup follows the captions."""
     captions = followed_captions(spec)
-    lines = [_line_rect(seg, captions) for seg in segments] if captions else []
+    lookup = CaptionLookup(captions)
+    found = [lookup.longest_overlap(s.start_ms, s.end_ms) for s in segments] if captions else []
+    lines = [_line_rect(captions[i].rect) if i is not None else None for i in found]
     box = (
         source_rect_to_output(spec.subtitle_box, geometry, mirror=spec.transform.mirror)
         if spec.subtitle_box

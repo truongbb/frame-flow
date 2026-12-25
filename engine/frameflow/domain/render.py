@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections.abc import Sequence
+from itertools import accumulate
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, PrivateAttr, model_validator
@@ -152,6 +155,29 @@ def followed_captions(spec: RenderSpecValue) -> list[MaskKeyframe]:
     if spec.subtitle_cover != "follow":
         return []
     return next((m.captions for m in spec.masks if m.id == spec.subtitle_box_mask_id), [])
+
+
+class CaptionLookup:
+    """Finds the caption a line belongs to, without scanning every caption for every line."""
+
+    def __init__(self, captions: Sequence[MaskKeyframe]) -> None:
+        self._order = sorted(range(len(captions)), key=lambda i: captions[i].start_ms)
+        self._captions = [captions[i] for i in self._order]
+        self._starts = [k.start_ms for k in self._captions]
+        # The latest end among the captions up to each one: when to stop looking back.
+        self._ends = list(accumulate((k.end_ms for k in self._captions), max))
+
+    def longest_overlap(self, start_ms: int, end_ms: int) -> int | None:
+        """Index of the caption shown longest during the span (the earliest on a tie)."""
+        best, longest = None, 0
+        i = bisect_left(self._starts, end_ms) - 1
+        while i >= 0 and self._ends[i] > start_ms:
+            k = self._captions[i]
+            overlap = min(k.end_ms, end_ms) - max(k.start_ms, start_ms)
+            if overlap > 0 and overlap >= longest:
+                best, longest = self._order[i], overlap
+            i -= 1
+        return best
 
 
 def default_render_spec_value() -> RenderSpecValue:

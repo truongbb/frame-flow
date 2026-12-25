@@ -348,9 +348,15 @@ def select_voice_reference(
     if source.localization_settings and source.localization_settings.voice.reference_artifact_id:
         voice = source.localization_settings.voice
         if voice.reference_sha256 == asset.sha256 and voice.reference_text == asset.transcript:
-            return {"status": "ok", "applied_revision": source.editor_revision,
-                    "asset_id": asset_id, "voice": voice.model_dump(mode="json")}
-        raise ValidationFailed("Keep the video's saved reference voice. Use Setup to replace it explicitly.")
+            return {
+                "status": "ok",
+                "applied_revision": source.editor_revision,
+                "asset_id": asset_id,
+                "voice": voice.model_dump(mode="json"),
+            }
+        raise ValidationFailed(
+            "Keep the video's saved reference voice. Use Setup to replace it explicitly."
+        )
     artifact_id, rel, dest = copy_preset_asset(Path(ctx.settings.app_data_dir), project, asset)
     try:
         with ctx.db.transaction() as tx:
@@ -433,10 +439,12 @@ def set_subtitle_layout(
     _region(subtitle_box)
     _, source = media.scoped_source(ctx, run)
     detected = _detected_region(ctx, source)
-    if detected is not None:
-        # Where captions were detected wins over a box the model picks.
-        subtitle_box = detected.model_dump(mode="json")
     prior = get_render_spec(ctx.db.connection(), source.id)
+    saved = prior.value.subtitle_box if prior is not None else None
+    if detected is not None:
+        # The saved box (set by extraction, perhaps moved by the user) or else where captions
+        # were detected wins over a box the model picks.
+        subtitle_box = (saved or detected).model_dump(mode="json")
     # A fresh ai_auto source has no render spec yet: start from the defaults.
     base = prior.value if prior is not None else default_render_spec_value()
     value = base.model_dump(mode="json")
@@ -467,4 +475,5 @@ def set_subtitle_layout(
         masks=kept + covers,
         subtitle_style={**value["subtitle_style"], **style},
     )
-    return _update_render(ctx, run, value, reason, allow_create=True)
+    keep = detected is not None and saved is not None
+    return _update_render(ctx, run, value, reason, allow_create=True, keep_region=keep)

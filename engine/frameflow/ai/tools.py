@@ -621,12 +621,18 @@ def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
         raise ValidationFailed(fixed)
     from frameflow.ai.setup_tools import _covers_captions
 
-    before = {m.id: m.rect for m in base.masks}
+    def areas(mask: Any) -> list[Any]:
+        """Where the export draws the mask: its keyframes when it has any."""
+        return [k.rect for k in mask.keyframes] or [mask.rect]
+
+    before = {m.id: areas(m) for m in base.masks}
     for mask in value.masks:
-        if mask.id == base.subtitle_box_mask_id or before.get(mask.id) == mask.rect:
+        if mask.id == base.subtitle_box_mask_id or before.get(mask.id) == areas(mask):
             continue
+        rects = [r.model_dump() for r in areas(mask)]
+        hidden = sum(any(_covers_captions(r, [k.rect]) for r in rects) for k in detected)
         # One hit may be a logo the OCR read; two are captions.
-        if sum(_covers_captions(mask.rect.model_dump(), [k.rect]) for k in detected) >= 2:
+        if hidden >= 2:
             raise ValidationFailed(fixed)
     linked = next((m for m in base.masks if m.id == base.subtitle_box_mask_id), None)
     if linked is None:

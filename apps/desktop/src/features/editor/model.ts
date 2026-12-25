@@ -509,13 +509,17 @@ export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segment
   const timed = captions.map((k) => ({
     ...k, start_ms: Math.max(0, k.start_ms - CAPTION_SLACK_MS), end_ms: k.end_ms + CAPTION_SLACK_MS,
   }));
-  for (const s of captions.length ? segments : []) {
+  const order = captions.map((_, i) => i).sort((a, b) => captions[a]!.start_ms - captions[b]!.start_ms);
+  let first = 0;   // captions before it end before any later line starts
+  for (const s of captions.length ? [...segments].sort((a, b) => a.start_ms - b.start_ms) : []) {
     if (!s.translated_text?.trim()) continue;
+    while (first < order.length && captions[order[first]!]!.end_ms <= s.start_ms) first++;
     let best = -1, longest = 0;
-    captions.forEach((k, i) => {
+    for (let n = first; n < order.length && captions[order[n]!]!.start_ms < s.end_ms; n++) {
+      const k = captions[order[n]!]!;
       const overlap = Math.min(k.end_ms, s.end_ms) - Math.max(k.start_ms, s.start_ms);
-      if (overlap > longest) { best = i; longest = overlap; }
-    });
+      if (overlap > longest) { best = order[n]!; longest = overlap; }
+    }
     const k = timed[best];
     if (!k) continue;
     k.start_ms = Math.min(k.start_ms, s.start_ms);

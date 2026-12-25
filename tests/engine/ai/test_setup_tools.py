@@ -16,9 +16,14 @@ from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.enums import ReviewStatus
 from frameflow.domain.hashing import sha256_file
 from frameflow.domain.preset import Preset, PresetAsset
-from frameflow.domain.render import RenderSpec, RenderSpecValue, followed_captions
+from frameflow.domain.render import (
+    RenderSpec,
+    RenderSpecValue,
+    followed_captions,
+    normalize_subtitle_box_masks,
+)
 from frameflow.domain.segment import segment_content_hash
-from frameflow.domain.types import new_id
+from frameflow.domain.types import NormalizedRect, new_id
 from frameflow.media.extraction.cover import (
     apply_cover_scope,
     expand_subtitle_cover,
@@ -809,6 +814,10 @@ def test_the_ai_cannot_change_which_captions_are_hidden(run_context, source_with
         lambda s: s["subtitle_box"].update(y=0.25, height=0.6),
         lambda s: s.update(subtitle_cover="follow"),
         lambda s: s["masks"].append(mask),
+        # The export draws a mask at its keyframes, wherever its own rect is.
+        lambda s: s["masks"].append(
+            {**mask, "rect": {**band, "y": 0.0}, "keyframes": [{**f, "rect": band} for f in frames]}
+        ),
     ):
         refused = update(change)
         assert refused["status"] == "error"
@@ -821,6 +830,21 @@ def test_the_ai_cannot_change_which_captions_are_hidden(run_context, source_with
     now = get_render_spec(ctx.db.connection(), source.id).value
     assert now.subtitle_style.font_size_px == 40
     assert (now.subtitle_box, now.masks) == (saved.subtitle_box, saved.masks)
+
+    # The layout tool keeps a box the user moved as well.
+    moved = {"x": 0.1, "y": 0.64, "width": 0.8, "height": 0.14}
+    row = get_render_spec(ctx.db.connection(), source.id)
+    value = normalize_subtitle_box_masks(
+        now.model_copy(update={"subtitle_box": NormalizedRect(**moved)})
+    )
+    with ctx.db.transaction() as tx:
+        upsert_render_spec(tx, row.model_copy(update={"value": value}))
+    layout = {"subtitle_box": band, "masks": [], "style": {"font_size_px": 44}, "reason": "Bigger"}
+    done = tools.dispatch_tool(ctx, dict(run, command_id="l"), "set_subtitle_layout", layout)
+    assert done["status"] == "ok"
+    kept = get_render_spec(ctx.db.connection(), source.id).value
+    assert kept.subtitle_box == NormalizedRect(**moved)
+    assert kept.subtitle_style.font_size_px == 44
 
     # The user's own choice "follow" keeps every caption's place; "main" drops them again.
     detected = stored_keyframes({"subtitle_keyframes": frames})

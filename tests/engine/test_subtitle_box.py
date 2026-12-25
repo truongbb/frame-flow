@@ -1,6 +1,7 @@
 """B4 subtitle-box geometry and ASS parity goldens."""
 
 import json
+import random
 import re
 from itertools import pairwise
 from types import SimpleNamespace
@@ -176,6 +177,26 @@ def test_lines_follow_the_captions_when_asked():
     top, bottom = (int(y) for y in re.findall(r"\\pos\(\d+,(\d+)\)", ass))
     size = spec.subtitle_style.font_size_px
     assert size <= top < 3 * size and size <= 1000 - bottom < 3 * size
+
+
+def test_caption_lookup_matches_a_full_scan():
+    from frameflow.domain.render import CaptionLookup, MaskKeyframe
+
+    rng = random.Random(7)
+    spans = [(s, s + rng.choice((200, 900, 6000))) for s in rng.sample(range(60_000), 80)]
+    captions = [MaskKeyframe(start_ms=a, end_ms=b, rect=box(0.1, 0.1, 0.2, 0.1)) for a, b in spans]
+    lookup = CaptionLookup(captions)
+    for _ in range(300):
+        start = rng.randrange(66_000)
+        end = start + rng.randrange(1, 4000)
+        longest = max(min(b, end) - max(a, start) for a, b in spans)
+        found = lookup.longest_overlap(start, end)
+        if longest <= 0:
+            assert found is None
+        else:
+            assert found is not None
+            a, b = spans[found]
+            assert min(b, end) - max(a, start) == longest
 
 
 def _background_ass(text="Bữa cơm quê", **style):
