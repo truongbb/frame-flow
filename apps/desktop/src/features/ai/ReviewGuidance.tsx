@@ -10,7 +10,7 @@ export function ReviewGuidance({ run, editorState, onReviewSubtitles, onListenAu
   onListenAudio?(): void;
 }) {
   const t = useT();
-  if (run.state !== "waiting_review" || ["request_unknown", "tool_unknown"].includes(run.step)) return null;
+  if (run.state !== "waiting_review" || ["request_unknown", "tool_unknown", "connection_failed"].includes(run.step)) return null;
   const segments = editorState?.segments ?? [];
   const stale = segments.filter((s) => ["stale", "context_stale"].includes(s.translation_status));
   const approved = segments.length > 0 && segments.every((s) => s.review_status === "approved");

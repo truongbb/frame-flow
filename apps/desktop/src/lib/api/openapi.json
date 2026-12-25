@@ -6351,6 +6351,17 @@
             ],
             "title": "Detail"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6383,7 +6394,8 @@
           "step",
           "turn_count",
           "max_turns",
-          "detail"
+          "detail",
+          "error"
         ],
         "title": "SourceAIRunModel",
         "type": "object"

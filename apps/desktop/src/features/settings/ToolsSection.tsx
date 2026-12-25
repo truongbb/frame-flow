@@ -10,6 +10,7 @@ import { formatUtc } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
@@ -48,7 +49,8 @@ export function ToolsSection() {
     setEnded((s) => new Set(s).add(id));
     setStartedJob((cur) => (cur === id ? null : cur));
     setFailed(state === "failed");
-    if (state === "completed") setPicked("");
+    if (state === "completed") { setPicked(""); notify(t("settings.toasts.toolUpdated")); }
+    if (state === "failed") notify(t("settings.toasts.toolFailed"), "error");
     void res.reload();
     void versions.reload();
   }, () => void reconcile());
@@ -70,7 +72,7 @@ export function ToolsSection() {
   }
   async function rollback() {
     setBusy(true); setError(null); setNote(null); setFailed(false);
-    try { res.setData(await rollbackYtDlp(api)); setPicked(""); void versions.reload(); }
+    try { res.setData(await rollbackYtDlp(api)); setPicked(""); void versions.reload(); notify(t("settings.toasts.toolRolledBack")); }
     catch (e) {
       const err = toApiError(e);
       const copy = isApiError(err) && Object.prototype.hasOwnProperty.call(ROLLBACK_COPY, err.code) ? ROLLBACK_COPY[err.code] : undefined;

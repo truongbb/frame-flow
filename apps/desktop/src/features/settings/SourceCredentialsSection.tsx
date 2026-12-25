@@ -10,6 +10,7 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import { isApiError, type ApiError } from "@/lib/api/errors";
 import type { CredentialStatus, SourceCredentialView } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { cn } from "@/lib/utils";
 import { deleteSourceCookies, importSourceCookies, listSourceCredentials, type CookiePlatform } from "./api";
@@ -46,7 +47,7 @@ function CookieBlock({ view, onChange }: { view: SourceCredentialView; onChange(
     const file = input.files?.[0];
     if (!file) return;
     setBusy(true); setError(null); setFileErrors([]);
-    try { onChange(await importSourceCookies(api, view.platform, file)); }
+    try { onChange(await importSourceCookies(api, view.platform, file)); notify(t("settings.toasts.cookiesSaved", { name: label })); }
     catch (err) {
       const apiErr = toApiError(err);
       const messages = apiErr.fieldErrors.file ?? [];
@@ -55,7 +56,7 @@ function CookieBlock({ view, onChange }: { view: SourceCredentialView; onChange(
   }
   async function remove() {
     setBusy(true); setError(null);
-    try { await deleteSourceCookies(api, view.platform); onChange(emptyView(view.platform)); setConfirm(false); }
+    try { await deleteSourceCookies(api, view.platform); onChange(emptyView(view.platform)); setConfirm(false); notify(t("settings.toasts.cookiesRemoved", { name: label })); }
     catch (err) { setConfirm(false); setError(toApiError(err)); }
     finally { setBusy(false); }
   }

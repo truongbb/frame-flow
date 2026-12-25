@@ -12,6 +12,7 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import type { ModelState } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { jobStateLabel } from "@/features/jobs/states";
@@ -149,6 +150,7 @@ export function ModelsSection() {
     try {
       const next = await uninstallModel(api, model.model_id);
       res.setData((current) => (current ?? []).map((m) => (m.model_id === next.model_id ? next : m)));
+      notify(t("settings.toasts.modelRemoved", { id: model.model_id }));
     } catch (e) {
       const err = toApiError(e);
       setError(err.status === 409 ? new ApiError(t("settings.models.uninstallInUse", { id: model.model_id }), { status: 0, code: "INTERNAL_ERROR" }) : err);

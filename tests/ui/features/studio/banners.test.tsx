@@ -85,6 +85,25 @@ describe("AI lock", () => {
     expect(api.calls.find((c) => c.path === "/ai-runs/run-1/cancel")).toMatchObject({ method: "POST", projectId: "p1" });
     await waitFor(() => expect(api.calls.filter((c) => c.path === "/sources/s1").length).toBeGreaterThan(reads));
   });
+  it("says the AI could not be reached and continues the same run", async () => {
+    const paused = { ...RUNNING, workflow_status: "ai_needs_you",
+      ai_run: { ...RUNNING.ai_run, state: "waiting_review", step: "connection_failed", error: "Could not connect to the API endpoint" } };
+    const api = studioApi({ detail: paused as never }).on("POST", "/ai-runs/run-1/resume", aiRun({ id: "run-1", state: "queued" }));
+    const { user } = renderStudio({ api });
+    const banner = (await screen.findByText("Could not connect to the AI service.")).closest<HTMLElement>("[role=alert]")!;
+    expect(banner).toHaveTextContent("Check your network or switch to another one");
+    await user.click(within(banner).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/ai-runs/run-1/resume")).toBe(true));
+  });
+  it("keeps showing why a run failed until it is dismissed", async () => {
+    const failed = { ...RUNNING, workflow_status: "none",
+      ai_run: { ...RUNNING.ai_run, state: "failed", step: "failed", error: "API request rejected (HTTP 400)" } };
+    const { user } = renderStudio({ api: studioApi({ detail: failed as never }) });
+    const banner = (await screen.findByText("The AI service rejected the request (HTTP 400).")).closest<HTMLElement>("[role=alert]")!;
+    expect(within(banner).queryByRole("button", { name: "Continue" })).toBeNull();
+    await user.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("The AI service rejected the request (HTTP 400).")).toBeNull();
+  });
   it("shows why the AI could not be paused", async () => {
     const api = studioApi({ detail: RUNNING }).fail("POST", "/ai-runs/run-1/cancel", { status: 500, code: "INTERNAL_ERROR", message: "Run is stuck" });
     const { user } = renderStudio({ api });

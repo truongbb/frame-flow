@@ -3283,6 +3283,8 @@ export interface components {
         SourceAIRunModel: {
             /** Detail */
             detail: string | null;
+            /** Error */
+            error: string | null;
             /** Id */
             id: string;
             /** Max Turns */

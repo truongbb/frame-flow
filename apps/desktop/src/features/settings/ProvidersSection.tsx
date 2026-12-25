@@ -87,13 +87,13 @@ function ProviderKeyForm({ providerId, keyPresent, disabled, onKeyState }: { pro
     setDraft("");
     if (value === "" || busy || disabled) return;
     setBusy(true); setError(null);
-    try { onKeyState((await putProviderKey(api, providerId, value)).key_present); }
+    try { onKeyState((await putProviderKey(api, providerId, value)).key_present); notify(t("settings.toasts.keySaved")); }
     catch (err) { setError(toApiError(err)); }
     finally { setBusy(false); }
   }
   async function remove() {
     setBusy(true); setError(null);
-    try { onKeyState((await deleteProviderKey(api, providerId)).key_present); setConfirm(false); }
+    try { onKeyState((await deleteProviderKey(api, providerId)).key_present); setConfirm(false); notify(t("settings.toasts.keyRemoved")); }
     catch (err) { setConfirm(false); setError(toApiError(err)); }
     finally { setBusy(false); }
   }

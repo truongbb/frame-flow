@@ -134,6 +134,22 @@ export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
   "The image content does not match its format": "engineTexts.imageMismatch",
   "Watermark images may be at most 40 megapixels": "engineTexts.watermarkSize",
   "The image is damaged or not supported": "engineTexts.imageDamaged",
+  "Could not connect to the API endpoint": "engineTexts.aiConnect",
+  "API endpoint unavailable": "engineTexts.aiUnavailable",
+  "API credential rejected": "engineTexts.aiKeyRejected",
+  "API quota or rate limit reached": "engineTexts.aiQuota",
+  "The API endpoint returned a redirect": "engineTexts.aiRedirect",
+  "Could not read the API response": "engineTexts.aiUnreadable",
+  "The API did not return a model list": "engineTexts.aiNoModelList",
+  "The provider request may have been processed. Its outcome is unknown.": "engineTexts.aiOutcomeUnknown",
+  "The model request outcome is unknown. Check provider usage before retrying.": "engineTexts.aiOutcomeUnknown",
+  "The AI workflow could not process its current step.": "engineTexts.aiStepFailed",
+  "The interrupted operation's outcome is unknown.": "engineTexts.aiInterrupted",
+  "The previous operation was interrupted and its outcome is unknown.": "engineTexts.aiInterrupted",
+  "Shutdown interrupted the operation. Its outcome is unknown.": "engineTexts.aiInterrupted",
+  "The AI run exhausted its model turn limit.": "engineTexts.aiTurnLimit",
+  "The AI run exhausted its repair limit.": "engineTexts.aiRepairLimit",
+  "The latest repair did not resolve the reported issues.": "engineTexts.aiRepairFailed",
 };
 
 const WORKLOADS: Record<string, MessageKey> = {
@@ -146,6 +162,7 @@ const workload = (m: RegExpExecArray, t: Say): Params => ({ workload: t(WORKLOAD
 const shortfall = (m: RegExpExecArray, t: Say): Params => ({ ...workload(m, t), free: m[2], needed: m[3] });
 
 const ENGINE_TEXT_PATTERNS: [RegExp, MessageKey, (m: RegExpExecArray, t: Say) => Params][] = [
+  [/^API request rejected \(HTTP (\d+)\)$/, "engineTexts.aiRejected", (m) => ({ status: m[1] })],
   [/^(.+) is not installed\. Open Models to install it$/, "engineTexts.engineNotInstalled", (m) => ({ engine: m[1] })],
   [new RegExp(`${PAUSED} because system memory and disk headroom could not be checked\\. Check available memory and free storage, then retry this step\\.$`), "engineTexts.pausedUnchecked", workload],
   [new RegExp(`${PAUSED}: system memory pressure is critical\\. Close other apps, then retry\\.$`), "engineTexts.pausedPressure", workload],

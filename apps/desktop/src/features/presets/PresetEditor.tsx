@@ -246,7 +246,7 @@ export function PresetEditor() {
   async function remove() {
     if (!savedId) return;
     setSaving(true);
-    try { await deletePreset(api, savedId); navigate(paths.presets); }
+    try { await deletePreset(api, savedId); notify(t("presets.editor.deletedToast", { name: savedValue?.name ?? "" })); navigate(paths.presets); }
     catch (e) { setError(toApiError(e)); setConfirmDelete(false); setSaving(false); }
   }
 

@@ -466,6 +466,9 @@ class AICoordinator:
         elif code in {ErrorCode.PROVIDER_AUTH_FAILED, ErrorCode.PROVIDER_RATE_LIMITED}:
             state = "waiting_auth" if code == ErrorCode.PROVIDER_AUTH_FAILED else "waiting_quota"
             self._checkpoint(run, state=state, step="request", error_detail=error.message)
+        elif code == ErrorCode.PROVIDER_UNREACHABLE:
+            # Nothing was processed: keep the run, so it can go on once the network is back.
+            self._pause(run, error.message, step="connection_failed")
         elif code in {
             ErrorCode.REVISION_CONFLICT,
             ErrorCode.NOT_FOUND,

@@ -9,6 +9,7 @@ import { getSource, startExtraction, startSource } from "./api";
 import { retryJob, renderReady } from "@/features/jobs/api";
 import { RetryDialog } from "@/features/jobs/RetryDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { IconButton } from "@/components/app/IconButton";
 import { StatusBadge } from "@/components/app/StatusBadge";
@@ -335,6 +336,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         })}
       </ol>
       {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
+      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: engineText(t, summary.ai_run.error) })}</p>}
       {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}
@@ -347,7 +349,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
       <ConfirmDialog open={rerunExtractionDialog} destructive={false} title={t("batch.card.regenerateTitle")} message={t("batch.card.regenerateMessage")} confirmLabel={t("batch.card.regenerate")} onCancel={() => setRerunExtractionDialog(false)} onConfirm={() => void rerunExtraction()} pending={pending} />
       {render && renderState === "completed" && <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => undefined)}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
       </div>}
     </div>
   </article>;

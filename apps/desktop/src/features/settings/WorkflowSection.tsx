@@ -15,6 +15,7 @@ import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import type { WorkflowMode, WorkflowSettings } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { cn } from "@/lib/utils";
 import { toApiError, useResource } from "@/lib/use-resource";
 import { listAIConnections, type AIConnection } from "@/features/ai/ai-api";
@@ -66,6 +67,7 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
     setError(null);
     try {
       onSaved(await putWorkflowSettings(api, body));
+      notify(t("settings.toasts.workflowSaved"));
     } catch (err) {
       setError(toApiError(err));
     } finally {

@@ -13,9 +13,11 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useT, type MessageKey, type T } from "@/i18n";
+import { engineText } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
 import {
   deleteAIConnection, listAIConnections, listAIModels, listDraftAIModels, probeAIConnection, saveAIConnection, updateAICredential,
@@ -238,13 +240,23 @@ function ConnectionCard({ connection, preset = "gemini", initialError = null, on
     void run(async () => {
       const saved = await saveAIConnection(api, body, connection);
       if (keyInput.current) keyInput.current.value = "";
-      if (!key) { onSaved(saved); return; }
+      if (!key) { onSaved(saved); notify(t("settings.toasts.connectionSaved", { name: saved.label })); return; }
       let withKey: AIConnection;
       try { withKey = await updateAICredential(api, saved, key); }
       catch (err) { onSaved(saved, keyFailure(err)); return; }
       onSaved(withKey);
+      notify(t("settings.toasts.connectionSaved", { name: withKey.label }));
     });
   }
+  const probe = () => run(async () => {
+    if (!connection) return;
+    const result = await probeAIConnection(api, connection.id);
+    onSaved(result);
+    if (result.probe_status === "ok") notify(t("settings.toasts.probeOk", { name: result.label }));
+    else notify(t("settings.toasts.probeFailed", {
+      name: result.label, reason: result.probe_detail ? engineText(t, result.probe_detail) : probeLabel(t, result.probe_status),
+    }), "error");
+  });
   async function loadModels(): Promise<boolean> {
     let found = false;
     await run(async () => {
@@ -272,7 +284,7 @@ function ConnectionCard({ connection, preset = "gemini", initialError = null, on
           ? <>
             <IconButton icon={Icons.testConnection} label="settings.aiConnections.check" variant="outline" size="sm" disabled={dirty || busy}
               disabledReason={dirty ? t("settings.aiConnections.saveFirst") : null}
-              onClick={() => { setCheckOpen(true); void run(async () => onSaved(await probeAIConnection(api, connection.id))); }} />
+              onClick={() => { setCheckOpen(true); void probe(); }} />
             <IconButton icon={Icons.delete} label="settings.aiConnections.remove" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirm("connection")} />
           </>
           : <IconButton icon={Icons.close} label="common.discard" size="sm" disabled={busy} onClick={onRemove} />}
@@ -314,20 +326,25 @@ function ConnectionCard({ connection, preset = "gemini", initialError = null, on
           setDraft(initial); setModels(null); setError(null);
         }}>{t("settings.aiConnections.discardChanges")}</Button>}
       </div>
-      {connection?.probe_detail && <p className="text-sm text-danger" role="alert">{connection.probe_detail}</p>}
+      {connection?.probe_detail && <p className="text-sm text-danger" role="alert">{engineText(t, connection.probe_detail)}</p>}
     </form>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {connection && <>
       {!newEndpoint && <KeyRow connection={connection} disabled={dirty || busy} onDelete={() => setConfirm("key")}
-        onSave={(key) => void run(async () => onSaved(await updateAICredential(api, connection, key)), true)} />}
+        onSave={(key) => void run(async () => {
+          onSaved(await updateAICredential(api, connection, key)); notify(t("settings.toasts.keySaved"));
+        }, true)} />}
       <CheckPanel connection={connection} open={checkOpen} onOpenChange={setCheckOpen} />
       <ConfirmDialog open={confirm !== null}
         title={t(confirmKind === "key" ? "settings.aiConnections.key.deleteTitle" : "settings.aiConnections.removeTitle")}
         message={confirmKind === "key" ? t("settings.aiConnections.key.deleteMessage", { label: connection.label }) : t("settings.aiConnections.removeMessage", { label: connection.label })}
         confirmLabel={t(confirmKind === "key" ? "settings.aiConnections.key.delete" : "settings.aiConnections.remove")} pending={busy}
         onCancel={() => setConfirm(null)} onConfirm={() => {
-          if (confirm === "key") void run(async () => onSaved(await updateAICredential(api, connection, null)), true);
-          else void run(async () => { await deleteAIConnection(api, connection); onRemove(); });
+          if (confirm === "key") void run(async () => {
+            onSaved(await updateAICredential(api, connection, null)); notify(t("settings.toasts.keyRemoved"));
+          }, true);
+          else void run(async () => { await deleteAIConnection(api, connection); onRemove();
+            notify(t("settings.toasts.connectionDeleted", { name: connection.label })); });
         }}
       />
     </>}

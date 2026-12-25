@@ -12,6 +12,7 @@ import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
 import { AudioMixFields, VoiceSettingsFields, VoiceTrackPlayer } from "@/features/editor/AudioFields";
 import { updateAudio } from "@/features/editor/model";
+import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { ACTIVE_JOB_STATES, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
 import { useSyncStore, type JobEntry } from "@/features/jobs/sync-store";
@@ -119,7 +120,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
   const conflict = useStudioSelector(selectConflict);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const presets = useResource(() => listPresets(api).catch(() => null), [api]);
+  const presets = useResource(() => listPresets(api), [api]);
 
   // The library voice the saved reference was copied from, matched by its content.
   const saved = settings?.voice;
@@ -158,6 +159,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
   };
   const autoSave = detail.effective_workflow_mode === "ai_auto";
   return <Section icon={Icons.voice} title={t("studio.audio.reference")}>
+    <ErrorBanner error={presets.error} onRetry={() => void presets.reload()} />
     <ReferenceVoice projectId={projectId} voice={saved ?? null} cloneVoice={isCloneVoice(settings)}
       pending={pending} onPending={(patch) => { setError(null); studio.getState().setReference({ ...studio.getState().reference, ...patch }); }}
       library={presets.data ?? null} selectedLibraryId={pending.file ? libraryPicks.get(pending.file) ?? null : match.data ?? null}

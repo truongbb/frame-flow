@@ -1,3 +1,4 @@
+import { ToastViewport } from "@/lib/ui/notifications";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { translateIn } from "@/i18n";
@@ -172,10 +173,11 @@ it("shows a safe provider hint after a failed probe", async () => {
   const api = settingsApi()
     .on("GET", AI_CONNECTIONS, { connections: [saved] })
     .on("POST", `${AI_CONNECTIONS}/${saved.id}/probe`, { ...saved, probe_status: "failed", probe_detail: "Select OpenAI-compatible Chat Completions for this /v1 gateway." });
-  const { user } = renderWithApi(<SettingsPage />, api);
+  const { user } = renderWithApi(<><SettingsPage /><ToastViewport /></>, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
   await user.click(await screen.findByRole("button", { name: "Run connection check" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("OpenAI-compatible Chat Completions");
+  expect(screen.getByText(/^“.+” could not be used: Select OpenAI-compatible/)).toBeInTheDocument();
 });
 
 it("uses the selected model and current revision when saving an existing connection", async () => {
@@ -185,7 +187,7 @@ it("uses the selected model and current revision when saving an existing connect
     .on("GET", AI_CONNECTIONS, { connections: [saved] })
     .on("GET", `${path}/models`, { models: [{ id: "discovered", label: "Discovered" }] })
     .on("PUT", path, connection({ revision: 5, model: "discovered" }));
-  const { user } = renderWithApi(<SettingsPage />, api);
+  const { user } = renderWithApi(<><SettingsPage /><ToastViewport /></>, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
   const card = within(await screen.findByRole("group", { name: saved.label }));
   expect(card.getByLabelText("Model")).toHaveValue(saved.model); // the saved model, before any list is loaded
@@ -196,6 +198,7 @@ it("uses the selected model and current revision when saving an existing connect
   await user.click(screen.getByRole("button", { name: "Save connection" }));
   expect(api.calls.find((c) => c.method === "PUT" && c.path === path)?.body).toMatchObject({ expected_revision: 4, model: "discovered" });
   expect(await screen.findByRole("button", { name: "Save connection" })).toBeDisabled();
+  expect(await screen.findByText(`AI connection “${saved.label}” saved.`)).toBeInTheDocument();
 });
 
 it("keeps the delete-key copy while the confirmation closes after a failed delete", async () => {

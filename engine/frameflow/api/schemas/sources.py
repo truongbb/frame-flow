@@ -46,6 +46,7 @@ class SourceAIRunModel(ApiModel):
     turn_count: int
     max_turns: int
     detail: str | None
+    error: str | None
 
 
 class SourceSummaryModel(ApiModel):

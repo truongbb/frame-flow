@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { pipelineStages } from "@/features/sources/pipeline-stages";
@@ -17,7 +17,7 @@ import { fx } from "../../support/fixtures";
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); });
 
 type Run = NonNullable<SourceSummaryModel["ai_run"]>;
-const run = (o: Partial<Run> = {}): Run => ({ id: "r1", mode: "ai_auto", state: "running", step: "tool", detail: "AI đang tạo voice · 12/26", turn_count: 7, max_turns: 40, ...o });
+const run = (o: Partial<Run> = {}): Run => ({ id: "r1", mode: "ai_auto", state: "running", step: "tool", detail: "AI đang tạo voice · 12/26", turn_count: 7, max_turns: 40, error: null, ...o });
 const aiSummary = (mode: WorkflowMode, o: Parameters<typeof fx.sourceSummary>[0] = {}) =>
   fx.sourceSummary({ effective_workflow_mode: mode, workflow_mode: mode, active_extraction_status: "complete", ...o });
 const draw = (summary: SourceSummaryModel) => renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
@@ -82,6 +82,14 @@ describe("workflow status pill", () => {
   it("opens the approval view from Awaiting approval", () => {
     draw(aiSummary("ai_auto", { workflow_status: "awaiting_approval", ai_run: run({ state: "completed" }) }));
     expect(screen.getByRole("link", { name: "Awaiting approval" })).toHaveAttribute("href", "/projects/p1/sources/s1/editor?view=approve");
+  });
+  it("says why the AI stopped, and nothing while it runs or in Manual", () => {
+    const stopped = run({ state: "failed", step: "failed", detail: null, error: "Could not connect to the API endpoint" });
+    draw(aiSummary("ai_auto", { ai_run: stopped }));
+    expect(screen.getByText("AI stopped: Could not connect to the AI service.")).toBeInTheDocument();
+    cleanup();
+    draw(aiSummary("manual", { ai_run: stopped }));
+    expect(screen.queryByText(/^AI stopped/)).toBeNull();
   });
   it("links AI setup needed to Settings → Workflow", () => {
     draw(aiSummary("ai_auto", { workflow_status: "ai_config_missing" }));

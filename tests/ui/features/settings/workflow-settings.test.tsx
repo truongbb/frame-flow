@@ -1,3 +1,4 @@
+import { ToastViewport } from "@/lib/ui/notifications";
 import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
@@ -137,7 +138,7 @@ it("shows engine status and saves the voice engine with the workflow", async () 
     .on("GET", AI_CONNECTIONS, { connections: [] })
     .on("GET", "/voice-engines", { engines: [eng("vizip", "not_installed", "Chưa tải ViZipVoice"), eng("f5", "ready"), eng("vieneu", "unavailable", "Thiếu thư viện")] })
     .on("PUT", "/settings/workflow", { ...manual, voice_engine: "f5" });
-  const { user } = renderWithApi(<SettingsPage />, api);
+  const { user } = renderWithApi(<><SettingsPage /><ToastViewport /></>, api);
   await user.click(screen.getByRole("button", { name: "Workflow" }));
   const select = await screen.findByLabelText("Voice engine");
   expect(screen.getAllByRole("option", { name: /ViZipVoice|F5|VieNeu-TTS/ }).map((o) => o.textContent)).toEqual(["ViZipVoice", "F5", "VieNeu-TTS"]);
@@ -154,6 +155,7 @@ it("shows engine status and saves the voice engine with the workflow", async () 
   await user.selectOptions(select, "f5");
   await user.click(screen.getByRole("button", { name: "Save workflow" }));
   expect(api.calls.find((c) => c.method === "PUT" && c.path === "/settings/workflow")?.body).toEqual({ ...manual, voice_engine: "f5" });
+  expect(await screen.findByText("Default processing saved.")).toBeInTheDocument();
 });
 
 it("keeps the workflow form usable and saves when GET /voice-engines fails", async () => {

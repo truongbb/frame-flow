@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { translate, useT, type T } from "@/i18n";
-import { errorMessage } from "@/i18n/engine";
+import { engineText, errorMessage } from "@/i18n/engine";
 import type { ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
@@ -12,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Icons, type LucideIcon } from "@/components/app/icons";
 import { changeAIRun } from "@/features/ai/ai-api";
 import { attentionLabel } from "@/features/jobs/states";
+import { paths } from "@/app/paths";
 import { CONFLICT_BANNER } from "./conflict-focus";
+import { selectDirty } from "./studio-store";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { usePrimaryAction } from "./use-primary-action";
 import { useStudioSelector } from "./use-studio-spec";
@@ -50,6 +53,50 @@ function copy(text: string) {
 
 /** Why a job stopped: the engine's reason, translated when known. */
 const stopReason = (t: T, code: string) => errorMessage(t, code, attentionLabel(code));
+
+/** Paused at the model request itself: the run goes on from there once the network, key or quota is fixed. */
+const resumesAsIs = (run: { state: string; step: string }) => run.step === "connection_failed" || run.state === "waiting_quota" || run.state === "waiting_auth";
+
+/** Why the AI run stopped, with the way on. */
+function AIStoppedBanner() {
+  const t = useT();
+  const { api, projectId, studio, editor, setPanel } = useStudioContext();
+  const run = useStudio((s) => (s.detail && s.detail.effective_workflow_mode !== "manual" ? s.detail.ai_run : null));
+  const revision = useStudio((s) => s.detail?.source.editor_revision);
+  const blocked = useStudioSelector((s, e) => s.saving || s.busy || e.saving);
+  const dirty = useStudioSelector((s, e) => selectDirty(s, e));
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  if (!run?.error) return null;
+  const failed = run.state === "failed";
+  if (failed && dismissed === run.id) return null;
+  const canResume = !failed && resumesAsIs(run);
+  const resume = async () => {
+    if (resuming) return;
+    setResuming(true); setError(null);
+    try {
+      await changeAIRun(api, projectId, run.id, "resume", { expected_editor_revision: revision });
+      editor.getState().refreshResources();
+    } catch (e) { setError(toApiError(e)); } finally {
+      await studio.getState().reloadDetail();
+      setResuming(false);
+    }
+  };
+  return <>
+    <Banner tone={failed ? "danger" : "warn"} icon={failed ? Icons.error : Icons.warning} role="alert" actions={<>
+      {canResume && <BannerButton disabled={blocked || dirty || resuming} onClick={() => void resume()}>{t("studio.banners.aiResume")}</BannerButton>}
+      {run.state === "waiting_auth" && <Button asChild variant="outline" size="sm"><Link to={`${paths.settings}?section=workflow&show=ai`}>{t("studio.banners.aiOpenSettings")}</Link></Button>}
+      <BannerButton onClick={() => setPanel("ai")}>{t("studio.banners.aiOpenPanel")}</BannerButton>
+      {failed && <BannerButton onClick={() => setDismissed(run.id)}>{t("studio.banners.dismiss")}</BannerButton>}
+    </>}>
+      <strong>{t(failed ? "studio.banners.aiStopped" : "studio.banners.aiPaused")}</strong> <span>{engineText(t, run.error)}</span>
+      {run.step === "connection_failed" && <> <span>{t("studio.banners.aiNetworkHelp")}</span></>}
+      {canResume && dirty && <> <span>{t("studio.banners.aiSaveFirst")}</span></>}
+    </Banner>
+    <ErrorBanner error={error} onDismiss={() => setError(null)} />
+  </>;
+}
 
 /** The studio's notices above the stage, one per active state: the AI lock, conflicts, and what failed. */
 export function StudioBanners() {
@@ -99,6 +146,7 @@ export function StudioBanners() {
         <strong>{t("studio.banners.aiRunning")}</strong> <span>{t("studio.banners.aiLocked")}</span>
       </Banner>}
       <ErrorBanner error={pauseError} onDismiss={() => setPauseError(null)} />
+      <AIStoppedBanner />
       {setupConflict && <Banner tone="warn" icon={Icons.warning} conflict={t("studio.banners.setupConflictTitle")}
         actions={<BannerButton disabled={busy} onClick={() => reload("setup")}>{t("studio.banners.reloadDiscard")}</BannerButton>}>
         {t("studio.banners.setupConflict")}

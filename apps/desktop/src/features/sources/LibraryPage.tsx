@@ -5,6 +5,7 @@ import { paths } from "@/app/paths";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { Pagination } from "@/lib/ui/Pagination";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Field } from "@/components/app/Field";
@@ -85,7 +86,7 @@ export function LibraryPage() {
         detail={<p className="truncate" title={project.root_path}>{project.root_path}</p>}
         actions={<>
           <Button asChild><Link to={paths.newBatch(project.id)}><Icons.add aria-hidden="true" />{t("library.header.newBatch")}</Link></Button>
-          <Button variant="soft" onClick={() => void native.revealInFolder(project.id, "").catch(() => undefined)}>
+          <Button variant="soft" onClick={() => void native.revealInFolder(project.id, "").catch(() => notify(t("library.header.folderFailed"), "error"))}>
             <Icons.folder aria-hidden="true" />{t("library.header.folder")}
           </Button>
           <DeleteWorkspaceButton kind="project" id={project.id} projectId={project.id} name={project.name} onDeleted={() => { forgetRecentProject(project.id); navigate(paths.projects); }} />

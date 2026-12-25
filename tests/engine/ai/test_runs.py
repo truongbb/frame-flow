@@ -16,6 +16,7 @@ from frameflow.errors import (
     RevisionConflict,
 )
 from frameflow.security.keystore import MemoryKeyStore
+from frameflow.services.source_view import latest_ai_run
 
 
 @pytest.fixture
@@ -419,6 +420,41 @@ def test_quota_pause_restarts_checkpoint_after_explicit_resume(
     assert runs.resume_run(ctx, project.id, view.id).state == "queued"
     _drain(_coordinator(ctx, generate))
     assert attempts == 2
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+def test_unreachable_ai_pauses_with_its_reason_and_resumes(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    offline = True
+
+    def generate(*_, **_kwargs):
+        if offline:
+            raise FrameFlowError(
+                ErrorCode.PROVIDER_UNREACHABLE,
+                "Could not connect to the API endpoint",
+                status_code=502,
+            )
+        return AITurn({"role": "assistant", "content": "Done"}, [], {})
+
+    def reason():
+        with ctx.db.transaction() as tx:
+            summary = latest_ai_run(tx.conn, source.id, [])
+        assert summary is not None
+        return summary.error
+
+    _drain(_coordinator(ctx, generate))
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.step) == ("waiting_review", "connection_failed")
+    assert reason() == "Could not connect to the API endpoint"
+
+    offline = False
+    runs.resume_run(ctx, project.id, view.id)
+    assert reason() is None
+    _drain(_coordinator(ctx, generate))
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
 
 

@@ -136,6 +136,10 @@ describe("approval state (approval-page.test.tsx)", () => {
       method: "POST", projectId: "p1", body: { expected_editor_revision: 7, voice_artifact_ids: null },
     });
     expect(await within(approval).findByText(/render final/i, { selector: "[role=status]" })).toBeVisible();
+    // A failed render says why, in place of "queued".
+    act(() => { useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "job-1", kind: "render", state: "failed", revision: 9, error_detail: "Disk is full" })); });
+    expect(await within(approval).findByText("Final render failed: Disk is full")).toBeVisible();
+    expect(within(approval).queryByText(/render final/i, { selector: "[role=status]" })).toBeNull();
   });
 
   it("refreshes a running approval page through completion without navigation", async () => {

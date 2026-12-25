@@ -103,7 +103,7 @@ export function getAIRun(api: ApiLike, projectId: string, id: string, signal?: A
   return api.get<AIRun>(runPath(id), { projectId, signal });
 }
 
-export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel", input?: { max_turns: number; max_repairs?: number; request_timeout_s?: number; retry_model_request?: boolean; expected_editor_revision?: number }) {
+export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel", input?: { max_turns?: number; max_repairs?: number; request_timeout_s?: number; retry_model_request?: boolean; expected_editor_revision?: number }) {
   return api.post<AIRun>(`${runPath(id)}/${action}`, input, { projectId });
 }
 

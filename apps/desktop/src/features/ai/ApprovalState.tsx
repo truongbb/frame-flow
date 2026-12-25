@@ -1,6 +1,8 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ApiLike } from "@/lib/api/api-like";
 import type { ApiError } from "@/lib/api/errors";
+import { engineText } from "@/i18n/engine";
+import { attentionLabel } from "@/features/jobs/states";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useMediaUrl } from "@/lib/media-url";
 import { toApiError, useResource } from "@/lib/use-resource";
@@ -49,6 +51,7 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, on
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const running = source.data?.workflow_status === "ai_running";
+  const renderFailed = renderJob?.state === "failed" ? renderJob : null;
   const renderPending = !!renderJobId && (!renderJob || !["completed", "failed", "cancelled"].includes(renderJob.state));
   const sourceJobPending = !!source.data?.jobs.some((j) => ["render", "preview_render", "tts"].includes(j.kind) && ["created", "queued", "running"].includes(j.state));
   const blocked = running || runActive || renderPending || sourceJobPending;
@@ -144,7 +147,10 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, on
         : <p className="m-0 text-muted">{t("studio.approval.noIssues")}</p>}
     </div>
     {error && <ErrorBanner error={error} />}
-    {message && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
+    {renderFailed && <p role="alert" className="m-0 text-sm text-danger wrap-anywhere">{t("studio.approval.renderFailed", {
+      reason: renderFailed.job?.error_detail ? engineText(t, renderFailed.job.error_detail) : attentionLabel(renderFailed.job?.error_code ?? "failed"),
+    })}</p>}
+    {message && !renderFailed && <p role="status" className="m-0 text-sm text-text-body">{message}</p>}
     <div className="flex flex-col items-start gap-1.5">
       {!blocked && source.data.workflow_status === "none" && <p role="status" className="m-0 text-sm text-ok">{t("studio.approval.finalDone")}</p>}
       <Button type="button" disabled={busy || blocked || !previewUrl} onClick={finalRender}>

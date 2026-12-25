@@ -168,6 +168,7 @@ class AIRunSummary:
     turn_count: int
     max_turns: int
     detail: str | None
+    error: str | None = None  # why it failed or paused
 
 
 @dataclass(frozen=True)
@@ -303,6 +304,7 @@ _RUN_STEP_LABELS = {
     "repair": "Fixing issues",
     "gate": "Checking quality",
     "review_required": "Needs your review",
+    "connection_failed": "Could not reach the AI",
 }
 _JOB_KIND_LABELS = {
     JobKind.tts: "Generating voice",
@@ -333,7 +335,7 @@ def _run_detail(run: sqlite3.Row, jobs: list[Job]) -> str | None:
 
 def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
     row = conn.execute(
-        "SELECT id, mode, state, step, turn_count, max_turns, job_id FROM ai_runs "
+        "SELECT id, mode, state, step, turn_count, max_turns, job_id, error_detail FROM ai_runs "
         "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (source_id,),
     ).fetchone()
@@ -347,6 +349,7 @@ def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> 
         row["turn_count"],
         row["max_turns"],
         _run_detail(row, jobs),
+        row["error_detail"] if row["state"] in ("failed", *_AI_NEEDS_YOU) else None,
     )
 
 
