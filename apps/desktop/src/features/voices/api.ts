@@ -1,27 +1,9 @@
 import type { ApiLike } from "@/lib/api/api-like";
+import type { Voice, VoiceUpdate } from "@/lib/api/types";
 
 const enc = encodeURIComponent;
 
-/**
- * A voice in the app-wide voice library (`GET /voices`).
- * PROVISIONAL: hand-written to match the engine contract; replaced by the generated
- * `components["schemas"]["VoiceView"]` once the API types are regenerated.
- */
-export interface Voice {
-  id: string;
-  name: string;
-  transcript: string;
-  sha256: string;
-  duration_ms: number | null;
-  /** The clip is outside 3–15 s or its file is missing: the voice step would reject it. */
-  needs_replacement: boolean;
-  /** Names of the presets that use this voice. */
-  used_by: string[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface VoiceUpdate { name: string; transcript: string }
+export type { Voice };
 
 // Voices are app-wide: no project header.
 export function listVoices(api: ApiLike): Promise<Voice[]> { return api.get<Voice[]>("/voices"); }

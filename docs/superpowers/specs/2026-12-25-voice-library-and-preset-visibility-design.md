@@ -262,8 +262,8 @@ Hai quy tắc khi so:
   đổi thì bỏ luôn dấu.
 - Sửa dòng giải thích của hộp thoại cho đúng những gì được áp và những gì chỉ áp khi tạo lô.
 
-**"Lưu thành preset":** nếu giọng của video trùng một giọng trong kho (cùng `sha256` và lời thoại)
-thì preset mới trỏ tới giọng đó. Nếu không, hộp thoại ghi "Giọng của video chưa có trong kho, preset
+**"Lưu thành preset":** nếu giọng của video trùng một giọng trong kho (cùng `sha256`, như nhãn preset;
+nhiều giọng trùng thì ưu tiên giọng cùng lời thoại) thì preset mới trỏ tới giọng đó. Nếu không, hộp thoại ghi "Giọng của video chưa có trong kho, preset
 sẽ không có giọng".
 
 ### 6.4 Trang "Giọng mẫu" (giao diện)
@@ -309,8 +309,8 @@ sẽ không có giọng".
 **Bảng Âm thanh** (`AudioPanel.tsx`, `ReferenceVoice.tsx`):
 - Ô "Giọng mẫu" liệt kê giọng từ `GET /voices` thay vì preset.
 - Chọn một giọng thì tải tệp và đặt làm giọng chờ lưu, như luồng hiện tại.
-- Giọng đang dùng được chọn sẵn bằng cách khớp `sha256` và lời thoại, giống hôm nay nhưng tra thẳng
-  trong kho.
+- Giọng đang dùng được chọn sẵn bằng cách khớp `sha256`, tra thẳng trong kho. Nhiều giọng trùng thì
+  ưu tiên giọng cùng lời thoại.
 - Khi tải đoạn giọng mới: ô "Lưu vào kho giọng mẫu", kèm ô tên (mặc định là tên tệp bỏ đuôi). Khi lưu,
   app gọi `POST /voices` trước, rồi dùng giọng đó cho video. Nếu lưu vào kho thất bại thì không lưu
   giọng cho video, và hiện lỗi.

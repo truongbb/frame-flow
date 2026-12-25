@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
-import type { IntakeItem, Preset, ProviderSettingsView } from "@/lib/api/types";
+import type { BatchCreate, IntakeItem, Preset, ProviderSettingsView } from "@/lib/api/types";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useCurrentProject } from "@/features/projects/project-store";
@@ -24,7 +24,7 @@ import { autoRunLabel, presetOptionLabel } from "@/features/presets/labels";
 import { getProviderSettings } from "@/features/settings/api";
 import { listVoices } from "@/features/voices/api";
 import { startBatch } from "@/features/jobs/api";
-import { createBatch, type BatchCreateBody } from "./api";
+import { createBatch } from "./api";
 import { toEnvelope, type BatchRouteState } from "./batch-route-state";
 import { intakeOutcomeDetail, intakeOutcomeLabel, parseUrlLines, validateRows, type IntakeRow } from "./intake-rows";
 
@@ -112,7 +112,7 @@ export function BatchIntakePage() {
     inFlight.current = true; setBusy(true); setError(null); setServerRowErrors({});
     const sent = validated;
     try {
-      const body: BatchCreateBody = { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null };
+      const body: BatchCreate = { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null };
       if (voiceOverride) body.voice_override = voiceOverride;
       const created = await createBatch(api, project.id, body);
       const state: BatchRouteState = { intakeItems: created.items };

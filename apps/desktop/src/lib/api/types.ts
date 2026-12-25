@@ -12,6 +12,11 @@ export type Preset = S["Preset"];
 export type PresetValue = S["PresetValue"];
 export type PresetUpdate = S["PresetUpdate"];
 export type PresetAsset = S["PresetAssetView"];
+/** The preset a video was set up from, with its revision at that moment. */
+export type AppliedPreset = S["AppliedPresetPut"];
+/** A voice of the app-wide voice library. */
+export type Voice = S["VoiceView"];
+export type VoiceUpdate = S["VoiceUpdate"];
 export type RenderSpecValue = S["RenderSpecValue"];
 export type ExtractionDefaults = S["ExtractionDefaults"];
 export type FittingOptions = S["FittingOptions"];

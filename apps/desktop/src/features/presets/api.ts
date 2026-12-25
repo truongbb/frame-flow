@@ -19,15 +19,11 @@ export function uploadPresetAsset(api: ApiLike, presetId: string, kind: "waterma
   form.append("file", file);
   return api.postForm<PresetAsset>(`/presets/${enc(presetId)}/assets`, form);
 }
-/** The preset's library assets; voice references carry ``needs_replacement`` ("cần thay"). */
-export function listPresetAssets(api: ApiLike, presetId: string): Promise<PresetAsset[]> {
-  return api.get<PresetAsset[]>(`/presets/${enc(presetId)}/assets`);
-}
 /**
- * R15: the content route needs the API token, so the image/audio is fetched as a blob and shown through a
- * blob: URL. The Tauri CSP must therefore allow blob: in both img-src and media-src (tauri.conf.json).
+ * R15: the content route needs the API token, so the image is fetched as a blob and shown through a
+ * blob: URL. The Tauri CSP must therefore allow blob: in img-src (tauri.conf.json).
  */
-export function fetchPresetAssetBlob(api: ApiLike, presetId: string, assetId: string): Promise<Blob> {
+function fetchPresetAssetBlob(api: ApiLike, presetId: string, assetId: string): Promise<Blob> {
   return api.getBlob(`/presets/${enc(presetId)}/assets/${enc(assetId)}/content`);
 }
 /** Object URL for a preset asset; revoked on change/unmount; null while loading or on error. */
@@ -44,7 +40,7 @@ export function usePresetAssetUrl(presetId: string | null, assetId: string | nul
       url = URL.createObjectURL(blob);
       setState({ key: `${presetId}/${assetId}`, url });
     }, () => undefined);
-    // Drop the URL from state as it is revoked, so a re-run never hands a dead blob: URL to <audio>/<img>.
+    // Drop the URL from state as it is revoked, so a re-run never hands a dead blob: URL to <img>.
     return () => { live = false; if (url) { const dead = url; URL.revokeObjectURL(dead); setState((s) => (s?.url === dead ? null : s)); } };
   }, [api, presetId, assetId]);
   return key && state?.key === key ? state.url : null;

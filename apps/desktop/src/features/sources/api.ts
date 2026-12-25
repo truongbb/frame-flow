@@ -34,12 +34,9 @@ export function getSourceLogs(api: ApiLike, projectId: string, sourceId: string)
   return api.get<SourceLogs>(`/sources/${enc(sourceId)}/logs`, { projectId });
 }
 
-// PROVISIONAL until API types are regenerated: `voice_override` (only valid with `preset_id`). Absent = the preset's
-// voice; `{ voice_id: null }` = no voice; `{ voice_id: "<id>" }` = that library voice.
-export type BatchCreateBody = BatchCreate & { voice_override?: { voice_id: string | null } };
-
-/** POST /projects/{projectId}/batches with the project header. */
-export function createBatch(api: ApiLike, projectId: string, body: BatchCreateBody): Promise<BatchCreateResponse> {
+/** POST /projects/{projectId}/batches with the project header. `voice_override` is only valid with `preset_id`: absent =
+ *  the preset's voice; `{ voice_id: null }` = no voice; `{ voice_id: "<id>" }` = that library voice. */
+export function createBatch(api: ApiLike, projectId: string, body: BatchCreate): Promise<BatchCreateResponse> {
   return api.post<BatchCreateResponse>(`/projects/${enc(projectId)}/batches`, body, { projectId });
 }
 
