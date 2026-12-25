@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.batch import Batch
@@ -14,10 +14,24 @@ from frameflow.media.sources.base import SourceInput
 from frameflow.services.source_view import BatchProgress, SetupStatus, SourcePhase, SourceReview
 
 
+class VoiceOverride(ApiModel):
+    """The voice for a batch made from a preset: a library voice, or ``null`` for none."""
+
+    voice_id: UUIDStr | None
+
+
 class BatchCreate(ApiModel):
     name: str | None = Field(default=None, max_length=120)
     inputs: list[SourceInput] = Field(min_length=1, max_length=500)
     preset_id: UUIDStr | None = None
+    # Absent: the preset's voice. {"voice_id": null}: no voice. {"voice_id": "<id>"}: that voice.
+    voice_override: VoiceOverride | None = None
+
+    @model_validator(mode="after")
+    def override_needs_preset(self) -> BatchCreate:
+        if self.voice_override is not None and self.preset_id is None:
+            raise ValueError("voice_override needs a preset_id")
+        return self
 
 
 class IntakeItem(ApiModel):

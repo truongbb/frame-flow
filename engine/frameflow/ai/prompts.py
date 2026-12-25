@@ -120,8 +120,8 @@ AI_AUTO_PROMPT = (
    run_separation; when it is ready the mix keeps the music without the original voices
    (music_mode background_only, or background_plus_vocals to keep them quietly).
 1. Voice: if the source context already contains a reference voice selected by the user,
-   keep it and do not call select_voice_reference. Otherwise call list_voice_references,
-   choose a reference whose speaker, tone and length fit this video, then select_voice_reference.
+   keep it and do not call select_voice_reference. Otherwise call list_voice_references
+   (the voice library), choose a reference whose speaker, tone and length fit this video, then select_voice_reference.
    References are 3-15 seconds; never trim them. Voice synthesis is refused until a reference exists.
 2. Layout: extraction puts the subtitle box on the main caption region; every Vietnamese line
    shows there and only that region is blurred (unless subtitle_cover is "follow"). Captions elsewhere stay visible on purpose.

@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from frameflow.db.connection import Database
 from frameflow.db.repositories.sources import (
@@ -26,6 +26,9 @@ from frameflow.services.presets import (
     prepare_preset_freeze,
     seed_source_from_batch,
 )
+
+if TYPE_CHECKING:
+    from frameflow.api.schemas.batches import VoiceOverride
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,13 @@ def create_batch_from_inputs(
     app_data_dir: Path,
     disabled_platforms: frozenset[Platform],
     name: str | None = None,
+    voice_override: VoiceOverride | None = None,
 ) -> IntakeResult:
+    if voice_override is not None and not preset_id:
+        raise ValidationFailed(
+            "A voice can only be overridden together with a preset",
+            field_errors={"body.voice_override": ["needs a preset_id"]},
+        )
     refs: dict[int, SourceReference] = {}
     items: dict[int, IntakeItemResult] = {}
     first_of: dict[tuple[str, str], int] = {}
@@ -79,7 +88,13 @@ def create_batch_from_inputs(
         refs[index] = ref
     freeze: PreparedFreeze | nullcontext[None]
     freeze = (
-        prepare_preset_freeze(db, preset_id=preset_id, project=project, app_data_dir=app_data_dir)
+        prepare_preset_freeze(
+            db,
+            preset_id=preset_id,
+            project=project,
+            app_data_dir=app_data_dir,
+            voice_override=voice_override,
+        )
         if preset_id
         else nullcontext(None)
     )
