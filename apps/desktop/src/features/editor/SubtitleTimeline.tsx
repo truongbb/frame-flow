@@ -71,13 +71,33 @@ export function SubtitleTimeline({
   const viewport = useRef<HTMLDivElement>(null);
   const [viewportHeight, setViewportHeight] = useState(280);
   const hasRows = !!state.history?.present.segments.length;
+  /** Where a row is relative to the visible part: 0 in view, otherwise how the list must scroll; null when it is gone. */
+  const offsetOf = useCallback((id: string | null, view: HTMLDivElement): number | null => {
+    const index = store.getState().history?.present.segments.findIndex((s) => s.id === id) ?? -1;
+    if (index < 0) return null;
+    const above = index * ROW_HEIGHT - view.scrollTop;
+    const below = (index + 1) * ROW_HEIGHT - (view.scrollTop + view.clientHeight);
+    return above < 0 ? above : Math.max(0, below);
+  }, [store]);
+  /** A row waiting to be shown: the list cannot scroll while it is hidden. */
+  const toReveal = useRef<string | null>(null);
+  const revealNow = useCallback(() => {
+    const view = viewport.current;
+    if (!view?.clientHeight || !toReveal.current) return;
+    view.scrollTop += offsetOf(toReveal.current, view) ?? 0;
+    toReveal.current = null;
+  }, [offsetOf]);
   useEffect(() => {
     const el = viewport.current;
     if (!el || !globalThis.ResizeObserver) return;
-    const observer = new ResizeObserver(([entry]) => { if (entry.contentRect.height > 0) setViewportHeight(entry.contentRect.height); });
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.height <= 0) return;
+      setViewportHeight(entry.contentRect.height);
+      revealNow();   // the list is on screen (again): a row chosen while it was hidden can be shown now
+    });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasRows]);
+  }, [hasRows, revealNow]);
   useEffect(() => store.subscribe(setState), [store]);
   const segments = state.history?.present.segments ?? [];
   const selected = state.selection.segmentId ?? segments[0]?.id ?? null;
@@ -90,14 +110,6 @@ export function SubtitleTimeline({
   const activeId = segments[active]?.id;
   const followed = useRef<string | null>(null);
   const scrolledAway = useRef(false);
-  /** Where a row is relative to the visible part: 0 in view, otherwise how the list must scroll; null when it is gone. */
-  const offsetOf = useCallback((id: string | null, view: HTMLDivElement): number | null => {
-    const index = store.getState().history?.present.segments.findIndex((s) => s.id === id) ?? -1;
-    if (index < 0) return null;
-    const above = index * ROW_HEIGHT - view.scrollTop;
-    const below = (index + 1) * ROW_HEIGHT - (view.scrollTop + view.clientHeight);
-    return above < 0 ? above : Math.max(0, below);
-  }, [store]);
   useEffect(() => {
     if (!follow) { followed.current = null; scrolledAway.current = false; }
     const view = viewport.current;
@@ -109,6 +121,17 @@ export function SubtitleTimeline({
     if (offset === 0) scrolledAway.current = false;
     else if (!scrolledAway.current) view.scrollTop += offset;
   }, [follow, activeId, active, viewportHeight, offsetOf]);   // `active`: an edit above can move the row
+  // A row selected elsewhere (the review screen, the inspector) comes into view; one clicked here already is. On opening,
+  // the playing row goes first while the list follows it.
+  const chosen = state.selection.segmentId;
+  const opened = useRef(false);
+  const playing = follow ? activeId : undefined;
+  useEffect(() => {
+    toReveal.current = opened.current ? chosen : playing ?? chosen;
+    opened.current = true;
+    revealNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `playing` only matters on opening; the effect above follows it after that
+  }, [chosen, revealNow]);
   const onScroll = (view: HTMLDivElement) => {
     setScrollTop(view.scrollTop);
     const offset = offsetOf(followed.current, view);

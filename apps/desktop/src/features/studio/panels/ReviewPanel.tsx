@@ -26,17 +26,25 @@ const NO_LINES: string[] = [];
 function VoiceAgain() {
   const video = useStudio((s) => s.video);
   const job = useJob(video.voiceJobId);
-  const { editor, setPanel } = useStudioContext();
+  const { editor, studio, player, setPanel } = useStudioContext();
   const t = useT();
   // Lines whose voice was made but does not fit their time: making it again changes nothing until the line does.
   const tooLong = useEditorState((e) => {
     const deps = e.derivedResources?.preview.dependencies;
     return deps && !deps.voice_missing.length ? deps.voice_failed : NO_LINES;
   });
+  const openLine = () => {
+    const line = editor.getState().history?.present.segments.find((s) => tooLong.includes(s.id));
+    if (!line) return;
+    studio.getState().setUi({ timelineVisible: true });
+    editor.getState().select({ segmentId: line.id });
+    player.current?.seek(line.start_ms);
+    setPanel("subtitles");
+  };
   const times = useEditorState((e) => (e.history?.present.segments ?? []).filter((s) => tooLong.includes(s.id)).map((s) => formatTimecode(s.start_ms)).join(", "));
   return <div className="flex flex-col items-start gap-2">
     <p role="status" className="m-0 text-sm text-warn">{tooLong.length ? t.plural("studio.approval.voiceTooLong", tooLong.length, { times }) : t("studio.approval.voiceOld")}</p>
-    {tooLong.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => { editor.getState().select({ segmentId: tooLong[0] }); setPanel("subtitles"); }}>
+    {tooLong.length > 0 && <Button type="button" variant="outline" size="sm" onClick={openLine}>
       <Icons.subtitles aria-hidden="true" />{t("studio.approval.openLine")}
     </Button>}
     <VideoAction kind="generateVoice" />

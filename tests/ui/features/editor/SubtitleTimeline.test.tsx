@@ -199,6 +199,30 @@ describe("subtitle timeline", () => {
     expect(list.scrollTop).toBe(6 * ROW_HEIGHT - 120);
     store.getState().dispose();
   });
+  it("brings a line selected elsewhere into view, once the list is on screen", async () => {
+    let resized: (height: number) => void = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: (entries: { contentRect: { height: number } }[]) => void) { resized = (height) => cb([{ contentRect: { height } }]); }
+      observe() {} disconnect() {}
+    });
+    try {
+      const store = await storeWith(60);
+      render(<SubtitleTimeline store={store} currentMs={0} follow={false} onSeek={vi.fn()} />);
+      const list = screen.getByRole("grid");
+      let height = 0;   // hidden, as it is behind the review screen
+      Object.defineProperty(list, "clientHeight", { configurable: true, get: () => height });
+      act(() => store.getState().select({ segmentId: "s40" }));
+      expect(list.scrollTop).toBe(0);
+      height = 280;
+      act(() => resized(280));
+      expect(list.scrollTop).toBe(41 * ROW_HEIGHT - 280);
+      // Shown once: the list then stays where the user scrolls it.
+      list.scrollTop = 0; fireEvent.scroll(list);
+      act(() => resized(281));
+      expect(list.scrollTop).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("formats timecodes and rejects invalid clock values", () => {
     expect(formatTimecode(61005)).toBe("01:01.005");
     expect(formatTimecode(3600000)).toBe("1:00:00.000");
