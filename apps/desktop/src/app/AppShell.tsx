@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { useFocusMode } from "./router";
 import { MAX_ENGINE_RESTARTS, RestartEngineButton } from "./SidecarGate";
 import { useCurrentProjectName } from "./shell-status";
+import { version } from "../../src-tauri/tauri.conf.json";
 
 function engineKey(state: SidecarState): MessageKey {
   switch (state.state) {
@@ -188,7 +189,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* The engine and live-update state lives here, not in the top bar; focus mode has no sidebar and keeps it in the header. */}
           <footer className={cn("flex h-10 shrink-0 items-center gap-2 border-t border-border", expanded ? "justify-between px-3" : "justify-center")}>
             {status(!expanded)}
-            {expanded && ready && <span className="shrink-0 text-xs text-faint">{t("shell.version", { version: "0.1" })}</span>}
+            {expanded && ready && <span className="shrink-0 text-xs text-faint">{t("shell.version", { version })}</span>}
           </footer>
         </aside>
       )}

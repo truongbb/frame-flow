@@ -4,6 +4,7 @@ import { renderApp } from "../support/render-app";
 import { createMockApi } from "../support/mock-api";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
+import tauriConfig from "../../../apps/desktop/src-tauri/tauri.conf.json";
 
 beforeEach(() => {
   useConnectionStore.getState().reset();
@@ -56,5 +57,14 @@ describe("sidebar submenu disclosure", () => {
     expect(states).toHaveLength(1);
     expect(states[0].closest("aside")).not.toBeNull();
     expect(screen.queryByText("Local engine connected")).toBeNull();
+  });
+
+  it("shows the version the installer is built with", () => {
+    const api = createMockApi().on("GET", "/projects", []);
+    // The version stands next to the engine state once the engine is ready.
+    useConnectionStore.setState({ sidecar: { state: "ready", port: 5000 }, api });
+    renderApp({ route: "/", api });
+    const sidebar = within(document.querySelector("aside")!);
+    expect(sidebar.getByText(`v${tauriConfig.version}`)).toBeInTheDocument();
   });
 });
