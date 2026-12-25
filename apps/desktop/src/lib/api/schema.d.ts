@@ -3395,6 +3395,8 @@ export interface components {
         };
         /** SourceReviewModel */
         SourceReviewModel: {
+            /** Exportable */
+            exportable: boolean;
             /** Job Id */
             job_id: string | null;
             job_kind: components["schemas"]["JobKind"] | null;

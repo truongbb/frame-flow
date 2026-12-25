@@ -29,6 +29,7 @@ from frameflow.domain.source import SourceVideo
 from frameflow.domain.voice_engine import VoiceEngine
 from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import ValidationFailed
+from frameflow.services.ai_voice import final_voice_ready
 
 ReviewState = Literal["pending", "processing", "ready", "needs_attention", "failed"]
 WorkflowStatus = Literal[
@@ -175,6 +176,8 @@ class AIRunSummary:
 class SourceSummary:
     source: SourceVideo
     review: SourceReview
+    # A final render can start now: the video is ready and its voice matches the subtitles.
+    exportable: bool
     source_artifact_id: str | None
     proxy_artifact_id: str | None
     thumbnail_artifact_id: str | None
@@ -533,6 +536,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     return SourceSummary(
         source=source,
         review=review,
+        exportable=review.state == "ready" and final_voice_ready(conn, source),
         source_artifact_id=_artifact_id(conn, source.project_id, source.source_path),
         proxy_artifact_id=_artifact_id(conn, source.project_id, source.proxy_path),
         thumbnail_artifact_id=_artifact_id(conn, source.project_id, source.thumbnail_path),

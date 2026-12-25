@@ -48,7 +48,7 @@ function job(o?: DeepPartial<Job>): Job {
   }, o);
 }
 function review(o?: DeepPartial<SourceReviewModel>): SourceReviewModel {
-  return merge<SourceReviewModel>({ state: "processing", reasons: [], job_id: "j1", job_kind: "download", job_state: "running", job_revision: 1 }, o);
+  return merge<SourceReviewModel>({ state: "processing", reasons: [], job_id: "j1", job_kind: "download", job_state: "running", job_revision: 1, exportable: o?.state === "ready" }, o);
 }
 function source(o?: unknown): SourceSummaryModel["source"] {
   return merge<SourceSummaryModel["source"]>({

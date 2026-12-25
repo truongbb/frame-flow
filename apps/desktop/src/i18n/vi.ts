@@ -751,6 +751,7 @@ export const vi = {
       reviewVietsub: "Xem lại Vietsub",
       newSubtitlesHint: "Phụ đề mới đã sẵn sàng. Nhấn để xem lại và duyệt.",
       vietsubHint: "Xem lại và sửa Vietsub ở mục Phụ đề, rồi chọn Tạo giọng nói.",
+      voiceOld: "Giọng đọc chưa khớp với phụ đề hiện tại. Mở video để tạo lại giọng đọc trước khi xuất.",
       staleHint: "Phụ đề hoặc cài đặt đã thay đổi. Nhấn để chạy lại Dịch và Lồng tiếng với phụ đề hiện tại.",
       problems: {
         one: "Vấn đề: {list}",

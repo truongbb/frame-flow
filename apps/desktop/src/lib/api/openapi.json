@@ -6823,6 +6823,10 @@
       "SourceReviewModel": {
         "additionalProperties": false,
         "properties": {
+          "exportable": {
+            "title": "Exportable",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -6890,7 +6894,8 @@
           "job_id",
           "job_kind",
           "job_state",
-          "job_revision"
+          "job_revision",
+          "exportable"
         ],
         "title": "SourceReviewModel",
         "type": "object"

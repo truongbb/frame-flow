@@ -93,6 +93,20 @@ describe("batch review", () => {
     expect(screen.getByText("s2: Rendering")).toBeVisible();
     await waitFor(() => expect(api.calls.filter((c) => c.path === "/batches/b1").length).toBe(before + 1));
   });
+  it("does not count a video whose voice is out of date, and says why on its card", async () => {
+    const view = mixed();
+    view.sources[1] = item("s2", { state: "ready", exportable: false, reasons: [], job_id: "j2", job_kind: "preview_render", job_state: "completed", job_revision: 6 });
+    // Ready, but no voice was ever made: nothing is out of date yet.
+    view.sources[4] = item("s5", { state: "ready", exportable: false, reasons: [], job_id: "j5", job_kind: "extract", job_state: "completed", job_revision: 2 });
+    const phases = { s2: "awaiting_approval", s5: "extracted" } as const;
+    const api = baseApi(view).on("GET", "/projects/p1/sources?offset=0&limit=24&batch_id=b1", { items: view.sources.map((s) => fx.sourceSummary({
+      source: s.source, review: s.review, setup_status: s.setup_status, ...(s.source.id in phases ? { phase: phases[s.source.id as keyof typeof phases] } : {}) })), next_cursor: null, total: view.sources.length });
+    renderApp({ route: ROUTE, api });
+    expect(await screen.findByRole("button", { name: "Render all ready (0)" })).toBeDisabled();
+    const outdated = /The voice does not match the current subtitles/;
+    expect(within(await screen.findByRole("article", { name: "s2" })).getByRole("button", { name: outdated })).toBeVisible();
+    expect(within(screen.getByRole("article", { name: "s5" })).queryByRole("button", { name: outdated })).toBeNull();
+  });
   it("disables render all ready when nothing is ready", async () => {
     const view = mixed();
     view.sources = view.sources.filter((s) => s.review.state !== "ready");

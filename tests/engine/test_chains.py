@@ -2,7 +2,7 @@ import pytest
 from frameflow.db.repositories.batches import get_batch
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import get_job, list_jobs
-from frameflow.db.repositories.sources import get_source_video
+from frameflow.db.repositories.sources import get_source_video, list_sources_by_batch
 from frameflow.domain.enums import JobState
 from frameflow.domain.render import AudioMix, RenderSpecValue
 from frameflow.errors import ErrorCode, InvalidStateTransition, NotFound, ValidationFailed
@@ -15,7 +15,7 @@ from frameflow.jobs.chains import (
 from frameflow.jobs.handlers import HandlerOutcome
 from frameflow.jobs.service import retry_job
 from frameflow.media.extraction.service import deferred_input_hash
-from frameflow.services.source_view import compute_source_review
+from frameflow.services.source_view import build_source_summary, compute_source_review
 from render_fixtures import RENDERER, build_render_ready_source
 
 
@@ -321,6 +321,16 @@ def test_render_ready_dependency_failure_does_not_abort_others(app_db, project, 
 
     batch, built = ready_batch()
     stale_voice(app_db, built[0].voice_artifacts[0])
+    # The batch page counts only the videos this export will take.
+    conn = app_db.connection()
+    summaries = [
+        build_source_summary(conn, s) for s in list_sources_by_batch(conn, batch.id)
+    ]
+    assert {s.source.id: (s.review.state, s.exportable) for s in summaries} == {
+        built[0].source.id: ("ready", False),
+        built[1].source.id: ("ready", True),
+        built[2].source.id: ("ready", True),
+    }
     items = render_ready_sources(
         app_db,
         project=project,

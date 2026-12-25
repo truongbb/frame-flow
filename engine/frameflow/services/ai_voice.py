@@ -8,9 +8,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from frameflow.db.repositories.artifacts import get_artifact_for_project
+from frameflow.db.repositories.segments import list_active_segments
+from frameflow.db.repositories.voice_tracks import get_voice_track
 from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactStatus
 from frameflow.domain.source import SourceVideo
+from frameflow.media.localization.voice_deps import check_voice_dependencies
 
 
 @dataclass(frozen=True)
@@ -130,3 +133,20 @@ def carry_ai_voice_forward(
         "WHERE source_id=? AND editor_revision=? AND speech_revision=?",
         (new_revision, source_id, old_revision, plan[0]),
     )
+
+
+def final_voice_ready(conn: sqlite3.Connection, source: SourceVideo) -> bool:
+    """Whether a final render would find a voice for the current subtitles: every voiced line
+    has its own current voice in a current track, or the AI's current voice says it."""
+    if source.active_extraction_id is None:
+        return False
+    voiced = {s.id for s in list_active_segments(conn, source.active_extraction_id) if s.voice_enabled}
+    if not voiced:
+        return True
+    ai = current_ai_voice(conn, source=source, project_id=source.project_id)
+    if ai is not None and voiced <= ai.segment_ids:
+        return True
+    # Without a saved track the check below cannot pass, and it reads every line's voice.
+    if get_voice_track(conn, source.id) is None:
+        return False
+    return check_voice_dependencies(conn, source.id).ready

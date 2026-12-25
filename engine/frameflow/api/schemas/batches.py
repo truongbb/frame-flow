@@ -41,9 +41,11 @@ class SourceReviewModel(ApiModel):
     job_kind: JobKindField | None
     job_state: JobStateField | None
     job_revision: int | None
+    # A final render can start now: "ready", with a voice that matches the current subtitles.
+    exportable: bool
 
     @classmethod
-    def of(cls, review: SourceReview) -> SourceReviewModel:
+    def of(cls, review: SourceReview, *, exportable: bool) -> SourceReviewModel:
         return cls(
             state=review.state,
             reasons=list(review.reasons),
@@ -51,6 +53,7 @@ class SourceReviewModel(ApiModel):
             job_kind=review.job_kind,
             job_state=review.job_state,
             job_revision=review.job_revision,
+            exportable=exportable,
         )
 
 

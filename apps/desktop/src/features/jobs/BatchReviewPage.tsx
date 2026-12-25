@@ -80,7 +80,7 @@ function BatchReviewContent() {
   const [error, setError] = useState<ApiError | null>(null);
   const [startError, setStartError] = useState<ApiError | null>(() => (routeState.startError ? fromEnvelope(routeState.startError) : null));
   const view = entry?.view;
-  const readyCount = useMemo(() => view?.sources.filter((s) => s.review.state === "ready").length ?? 0, [view]);
+  const readyCount = useMemo(() => view?.sources.filter((s) => s.review.exportable).length ?? 0, [view]);
   const startableCount = useMemo(() => view?.sources.filter((s) => s.setup_status === "ready_to_start").length ?? 0, [view]);
   // Counts, not text, so a locale switch re-translates the notice.
   const [startNotice, setStartNotice] = useState<{ started: number; failed: number } | null>(null);

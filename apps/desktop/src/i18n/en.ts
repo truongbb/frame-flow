@@ -750,6 +750,7 @@ export const en = {
       reviewVietsub: "Review Vietsub",
       newSubtitlesHint: "New subtitles are ready. Click to review and approve them.",
       vietsubHint: "Review and edit the Vietsub in the Subtitles panel, then choose Generate voice.",
+      voiceOld: "The voice does not match the current subtitles. Open the video to generate it again before rendering.",
       staleHint: "Subtitles or settings changed. Click to restart Translation and Voice with the current subtitles.",
       problems: {
         one: "Problem: {list}",

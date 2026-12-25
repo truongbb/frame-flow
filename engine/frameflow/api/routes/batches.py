@@ -164,7 +164,7 @@ def batch_view(batch_id: str, project: ProjectDep, ctx: ContextDep) -> BatchView
         sources=[
             BatchSourceItem(
                 source=x.source,
-                review=SourceReviewModel.of(x.review),
+                review=SourceReviewModel.of(x.review, exportable=x.exportable),
                 setup_status=x.setup_status,
             )
             for x in summaries

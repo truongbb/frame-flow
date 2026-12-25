@@ -113,6 +113,8 @@ def test_merging_repeats_keeps_the_ai_voice(
 ):
     from frameflow.api.schemas.editor import EditorSaveRequest
     from frameflow.db.repositories.projects import get_project
+    from frameflow.db.repositories.sources import get_source_video
+    from frameflow.services.ai_voice import final_voice_ready
     from frameflow.services.editor.save import save_editor_draft
     from frameflow.services.editor.state import load_editor_state
 
@@ -179,6 +181,7 @@ def test_merging_repeats_keeps_the_ai_voice(
         ),
     ).state
     assert len(after.segments) == 2
+    assert final_voice_ready(conn, get_source_video(conn, source.id)) is kept
     if kept:
         assert after.dependencies.voice_track.artifact_id == outcome.output_artifact_id
         assert after.dependencies.voice_missing == []

@@ -74,7 +74,7 @@ class SourceSummaryModel(ApiModel):
         return {
             "setup_status": s.setup_status,
             "source": s.source,
-            "review": SourceReviewModel.of(s.review),
+            "review": SourceReviewModel.of(s.review, exportable=s.exportable),
             "source_artifact_id": s.source_artifact_id,
             "proxy_artifact_id": s.proxy_artifact_id,
             "thumbnail_artifact_id": s.thumbnail_artifact_id,
