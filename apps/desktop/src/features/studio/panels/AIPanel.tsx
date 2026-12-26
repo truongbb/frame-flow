@@ -51,6 +51,7 @@ export function AIPanel() {
           to keep fixing) becomes the video's newest run (ai_run), so keying by it makes the panel pick the run up. */}
       <AIRunPanel key={detail.ai_run?.id ?? "none"} api={api} projectId={projectId} sourceId={sourceId} editorRevision={editorRevision} editorState={editorState}
         onSourceChange={refreshEditor} onRunState={syncRunState} draftBlocked={block !== null} draftBlockReason={block ? t(block) : undefined}
+        actionsBlocked={busy || notDownloaded || mode === "manual" || detail.jobs.some((job) => ["created", "queued", "running"].includes(job.state))}
         onSaveDraft={canSave ? () => void actions.saveAll() : undefined}
         onReviewDraft={() => setPanel("subtitles")} onListenAudio={() => setPanel("audio")} />
     </WorkflowModePicker>

@@ -5,6 +5,8 @@ use tokio::process::{Child, Command};
 pub fn configure(command: &mut Command) {
     #[cfg(unix)]
     command.process_group(0);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW; stdin/stdout stay piped.
 }
 
 pub struct ProcessTree {

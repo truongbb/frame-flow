@@ -105,6 +105,10 @@ F5_RECIPE = CloneRecipe(
 
 def f5_availability(config: ProviderConfig) -> ProviderAvailability:
     """Cheap: an import-spec lookup and the size-checked model state; never imports torch."""
+    from frameflow.optional_runtime import unavailable_reason
+
+    if reason := unavailable_reason():
+        return ProviderAvailability(available=False, reason="LOCAL_PROVIDER_UNAVAILABLE", detail=reason)
     return clone_availability(config, current_f5_runtime(), F5_RECIPE)
 
 

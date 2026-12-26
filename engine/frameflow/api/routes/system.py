@@ -12,6 +12,7 @@ from frameflow.db.migrate import SCHEMA_VERSION
 from frameflow.db.repositories.tool_installs import get_active_tool_install
 from frameflow.diagnostics import collect_issues, gather_diagnostic_inputs
 from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.optional_runtime import RuntimeInstallState, installation_state, retry_installation
 from frameflow.runtime import (
     FfmpegIntegrity,
     FfmpegSource,
@@ -38,6 +39,7 @@ class HealthResponse(ApiModel):
     runtime: RuntimeInfo
     ffmpeg_source: FfmpegSource
     ffmpeg_integrity: FfmpegIntegrity
+    local_runtime: RuntimeInstallState | None = None
 
 
 @router.get("/health", response_model=HealthResponse, responses=ERROR_RESPONSES)
@@ -60,7 +62,13 @@ def health(ctx: ContextDep) -> HealthResponse:
         runtime=detect_runtime(),
         ffmpeg_source=ffmpeg_source(ctx.settings, resolve_ffmpeg_tools(ctx.settings)),
         ffmpeg_integrity=probes.ffmpeg_integrity,
+        local_runtime=installation_state(),
     )
+
+
+@router.post("/local-runtime/retry", response_model=RuntimeInstallState, responses=ERROR_RESPONSES)
+def retry_local_runtime() -> RuntimeInstallState:
+    return retry_installation()
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse, responses=ERROR_RESPONSES)

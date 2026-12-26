@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import platform
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,6 +44,11 @@ PROXY_SCALE = (
 def proxy_required(probe: MediaProbe, ext: str) -> bool:
     video = probe.video
     if video is None:
+        return True
+    # WebView2's decoder support varies with the installed Windows codecs. A
+    # normalized H.264/AAC proxy keeps playback deterministic even when the
+    # source itself would appear to be browser-compatible.
+    if platform.system() == "Windows":
         return True
     dims = (probe.display_width or 0, probe.display_height or 0)
     return not (

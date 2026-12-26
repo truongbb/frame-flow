@@ -514,6 +514,9 @@ export const en = {
       starting: "Starting installs…",
       install: "Install default models",
       progressRegion: "Model installation",
+      runtimeInstalling: "Preparing local processing libraries. Models will be ready to run when setup finishes.",
+      runtimeFailed: "Local processing setup failed. Downloaded models are kept. Retry the library installation.",
+      runtimeRetry: "Retry library installation",
       installing: {
         one: "Installing models ({count})",
         other: "Installing models ({count})",
@@ -1927,6 +1930,7 @@ export const en = {
         retryModelHelp: "The provider may charge again. No tools from the missing response were executed. Saved results stay in this run.",
         toolUnknown: "A tool outcome is unknown. Resume is blocked to prevent duplicate changes.",
         resume: "Resume run",
+        runAgain: "Run AI again",
         cancel: "Cancel run",
         technical: "Technical details",
         stateStep: "State: {state} · Step: {step}",
@@ -2164,6 +2168,8 @@ export const en = {
     },
   },
   engineTexts: {
+    localRuntimeMissing: "Local processing libraries are missing. Check the installation status in Settings → Models.",
+    localRuntimeFailed: "Local processing libraries could not be installed. Retry the library installation. {reason}",
     referenceVoice: "Reference voice",
     engineNotInstalled: "{engine} is not installed. Open Models to install it",
     vieneuPlatform: "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows",

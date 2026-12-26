@@ -162,6 +162,32 @@ export function ProvidersSection() {
   }, [api, installed]);
 
   const local = validateProviderRows(form.rows);
+  const localReadinessPending = form.rows.some((row) =>
+    ["f5_local", "vizip_local"].includes(row.adapter) &&
+    /still installing|tts-local package/.test(row.view?.availability?.detail ?? ""),
+  );
+  // The optional engine wheels install in the sidecar after the app opens. Keep
+  // the provider badges live while that background install is finishing so a
+  // successful install is reflected without a restart or a manual tab switch.
+  useEffect(() => {
+    if (!localReadinessPending) return;
+    let active = true;
+    let pending = false;
+    const refresh = () => {
+      if (pending) return;
+      pending = true;
+      void getProviderSettings(api).then((next) => {
+        if (!active) return;
+        const availability = new Map(next.providers.map((p) => [p.provider_id, p.availability]));
+        setForm((f) => ({ ...f, rows: f.rows.map((r) => {
+          const now = r.view && availability.get(r.view.provider_id);
+          return r.view && now ? { ...r, view: { ...r.view, availability: now } } : r;
+        }) }));
+      }).catch(() => undefined).finally(() => { pending = false; });
+    };
+    const timer = window.setInterval(refresh, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api, localReadinessPending]);
   const invalid = Object.keys(local).length > 0;
   const capsOf = (row: ProviderRow): ProviderSettingsView["capabilities"] | null => row.view?.capabilities ?? res.data?.adapters?.[row.adapter.trim()] ?? null;
   const defaultsOf = (row: ProviderRow): ProviderDefaults => {

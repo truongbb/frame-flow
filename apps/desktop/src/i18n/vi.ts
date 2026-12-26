@@ -515,6 +515,9 @@ export const vi = {
       starting: "Đang bắt đầu cài…",
       install: "Cài các mô hình mặc định",
       progressRegion: "Cài đặt mô hình",
+      runtimeInstalling: "Đang chuẩn bị thư viện xử lý cục bộ. Mô hình chỉ chạy được khi bước này hoàn tất.",
+      runtimeFailed: "Cài thư viện xử lý cục bộ thất bại. Mô hình đã tải vẫn được giữ. Hãy thử cài lại thư viện.",
+      runtimeRetry: "Thử cài lại thư viện",
       installing: {
         one: "Đang cài mô hình ({count})",
         other: "Đang cài mô hình ({count})",
@@ -1928,6 +1931,7 @@ export const vi = {
         retryModelHelp: "Nhà cung cấp có thể tính phí lại. Chưa có công cụ nào từ phản hồi bị thiếu được chạy. Kết quả đã lưu vẫn nằm trong lần chạy này.",
         toolUnknown: "Chưa rõ kết quả của một công cụ. Không thể tiếp tục để tránh thay đổi bị lặp.",
         resume: "Tiếp tục lần chạy",
+        runAgain: "Chạy lại AI",
         cancel: "Hủy lần chạy",
         technical: "Chi tiết kỹ thuật",
         stateStep: "Trạng thái: {state} · Bước: {step}",
@@ -2165,6 +2169,8 @@ export const vi = {
     },
   },
   engineTexts: {
+    localRuntimeMissing: "Thiếu thư viện xử lý cục bộ. Hãy kiểm tra trạng thái cài đặt trong Cài đặt → Mô hình.",
+    localRuntimeFailed: "Không cài được thư viện xử lý cục bộ. Hãy thử cài lại thư viện. {reason}",
     referenceVoice: "Giọng mẫu",
     engineNotInstalled: "{engine} chưa được cài. Mở mục Mô hình để cài",
     vieneuPlatform: "VieNeu-TTS chỉ chạy trên máy Mac dùng chip Apple Silicon và Windows 64-bit",

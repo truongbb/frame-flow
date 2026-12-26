@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import {
-  changeAIRun, getAIRun, listAIRuns, type AIRun, type AIRunState,
+  changeAIRun, continueAIRun, getAIRun, listAIRuns, type AIRun, type AIRunState,
 } from "./ai-api";
 import { AIRunChanges } from "./AIRunChanges";
 import { ReviewGuidance } from "./ReviewGuidance";
@@ -48,7 +48,7 @@ function RunEntries({ title, entries, empty }: { title: string; entries: AIRun["
 }
 
 export function AIRunPanel({
-  api, projectId, sourceId, editorRevision, draftBlocked, onRunState, onSourceChange, draftBlockReason, onSaveDraft, onReviewDraft, editorState, onListenAudio,
+  api, projectId, sourceId, editorRevision, draftBlocked, onRunState, onSourceChange, draftBlockReason, actionsBlocked = false, onSaveDraft, onReviewDraft, editorState, onListenAudio,
 }: {
   api: ApiLike;
   projectId: string;
@@ -56,6 +56,7 @@ export function AIRunPanel({
   editorRevision: number;
   draftBlocked: boolean;
   draftBlockReason?: string;
+  actionsBlocked?: boolean;
   onSaveDraft?(): void;
   onReviewDraft?(): void;
   onListenAudio?(): void;
@@ -152,6 +153,13 @@ export function AIRunPanel({
     }
   }
 
+  async function runAgain() {
+    if (busy || active || draftBlocked || actionsBlocked) return;
+    // The engine reads the saved video note itself. Sending it again here would
+    // duplicate it and could apply a stale note after another window saved it.
+    await mutate(() => continueAIRun(api, projectId, sourceId, null));
+  }
+
   // Runs are started from the top bar: until there is one, only a failure to read them is worth showing.
   if (!run) return runs.error && <ErrorBanner error={runs.error} onRetry={() => void runs.reload()} />;
   return <section aria-labelledby={`${heading}-title`} className="flex flex-col gap-3 border-t border-border pt-3">
@@ -222,6 +230,10 @@ export function AIRunPanel({
           }><Icons.start aria-hidden="true" />{t("studio.ai.run.resume")}</Button>}
           {!TERMINAL.has(run.state) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmCancel(true)}>
             <Icons.cancel aria-hidden="true" />{t("studio.ai.run.cancel")}
+          </Button>}
+          {run.mode !== "manual_tab" && run.id === runs.data?.runs[0]?.id && (run.state === "cancelled" || run.state === "failed") && <Button type="button" size="sm"
+            disabled={busy || draftBlocked || actionsBlocked || !!active} onClick={() => void runAgain()}>
+            <Icons.start aria-hidden="true" />{t("studio.ai.run.runAgain")}
           </Button>}
           {busy && <span role="status" className="text-sm text-muted">{t("studio.ai.run.working")}</span>}
         </div>

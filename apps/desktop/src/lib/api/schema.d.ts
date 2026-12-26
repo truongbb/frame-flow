@@ -277,6 +277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local-runtime/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Local Runtime */
+        post: operations["retry_local_runtime_local_runtime_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media-access": {
         parameters: {
             query?: never;
@@ -2440,6 +2457,7 @@ export interface components {
             ffmpeg_source: "bundled" | "path" | "missing";
             /** Ffmpeg Version */
             ffmpeg_version: string | null;
+            local_runtime?: components["schemas"]["RuntimeInstallState"] | null;
             ocr: components["schemas"]["BackendAvailability"];
             /** Pid */
             pid: number;
@@ -3318,6 +3336,17 @@ export interface components {
             python_version: string;
             /** Utf8 Mode */
             utf8_mode: boolean;
+        };
+        /** RuntimeInstallState */
+        RuntimeInstallState: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Status
+             * @default not_needed
+             * @enum {string}
+             */
+            status: "not_needed" | "installing" | "ready" | "failed";
         };
         /** SegmentVoiceState */
         SegmentVoiceState: {
@@ -5589,6 +5618,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    retry_local_runtime_local_runtime_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeInstallState"];
                 };
             };
             /** @description Unauthorized */

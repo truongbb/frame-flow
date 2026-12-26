@@ -35,11 +35,24 @@ export function ModelOnboarding() {
   const active = ids.filter((id) => !["completed", "failed", "cancelled"].includes(entries[id]?.state ?? "queued"));
   const reloadHealth = readiness.reload;
   const reloadModels = res.reload;
+  const runtime = readiness.data?.local_runtime;
+  const installingRuntime = runtime?.status === "installing";
   useEffect(() => {
-    if (readiness.data?.probes_complete || readiness.error) return;
+    if ((readiness.data?.probes_complete && !installingRuntime) || readiness.error) return;
     const timer = setInterval(() => { void reloadHealth(); void reloadModels(); }, 1500);
     return () => clearInterval(timer);
-  }, [readiness.data?.probes_complete, readiness.error, reloadHealth, reloadModels]);
+  }, [readiness.data?.probes_complete, installingRuntime, readiness.error, reloadHealth, reloadModels]);
+  async function retryRuntime() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.post("/local-runtime/retry");
+      await readiness.reload();
+    } catch (e) {
+      const err = toApiError(e);
+      notify(errorMessage(t, err.code, err.message), "error");
+    } finally { setBusy(false); }
+  }
   async function reconcile() {
     const observed = useModelInstallStore.getState().jobs;
     const latest = await res.reloadAndGet();
@@ -116,10 +129,18 @@ export function ModelOnboarding() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    {active.length > 0 && <aside aria-label={t("settings.onboarding.progressRegion")}
+    {(active.length > 0 || installingRuntime || runtime?.status === "failed") && <aside aria-label={t("settings.onboarding.progressRegion")}
       className="fixed right-4 bottom-4 z-90 flex w-80 flex-col gap-2 rounded-lg border border-border bg-surface p-4 shadow-md">
+      {installingRuntime && <p role="status" className="text-sm text-muted">{t("settings.onboarding.runtimeInstalling")}</p>}
+      {runtime?.status === "failed" && <div role="alert" className="flex flex-col gap-2 text-sm">
+        <p className="text-danger">{t("settings.onboarding.runtimeFailed")}</p>
+        {runtime.detail && <p className="select-text break-words text-muted">{runtime.detail}</p>}
+        <Button type="button" size="sm" disabled={busy} onClick={() => void retryRuntime()}>{t("settings.onboarding.runtimeRetry")}</Button>
+      </div>}
+      {active.length > 0 && <>
       <Link to="/settings?section=models" className="text-base font-semibold text-accent-strong hover:underline">{t.plural("settings.onboarding.installing", active.length)}</Link>
       <JobProgress label={first?.step ? jobStepLabel(t, first.step) : t("settings.onboarding.queued")} progress={first?.state === "running" ? first.progress : null} startedAt={first?.startedAt} />
+      </>}
     </aside>}
   </>;
 }

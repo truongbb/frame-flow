@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import logging
+import os
 import re
 import shutil
 import subprocess
@@ -17,7 +19,41 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RuntimeInstallState:
+    status: Literal["not_needed", "installing", "ready", "failed"] = "not_needed"
+    detail: str | None = None
+
+
+_state = RuntimeInstallState()
+_configuration: tuple[Path, Path, Path] | None = None
+
+
+def installation_state() -> RuntimeInstallState:
+    return _state
+
+
+def retry_installation() -> RuntimeInstallState:
+    if _configuration is not None and not _lock.locked():
+        resources, app_root, python = _configuration
+        activate_runtime(resources, app_root, python_executable=python)
+    return installation_state()
+
+
+def unavailable_reason() -> str | None:
+    state = installation_state()
+    if state.status == "installing":
+        return "Local processing libraries are still installing. Wait for setup to finish."
+    if state.status == "failed":
+        return f"Local processing libraries could not be installed. Retry in Settings → Models. {state.detail or ''}".strip()
+    return None
 
 MARKER_VERSION = 2
 
@@ -127,7 +163,11 @@ def pip_install_locked(
 
 
 def _run_pip(argv: list[str]) -> None:
-    subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        creationflags=0x08000000 if sys.platform == "win32" else 0,
+        env={**os.environ, "PIP_CONFIG_FILE": os.devnull},
+    )
 
 
 def _marker_payload(locks: list[Path]) -> dict[str, object]:
@@ -150,23 +190,27 @@ def _add_to_path(package_root: Path) -> None:
 
 
 def activate_runtime(resources_root: Path, app_root: Path, *, python_executable: Path) -> None:
-    global _installer
+    global _installer, _state, _configuration
     optional = resources_root / "runtime/optional"
     locks = sorted(optional.glob("*.lock.txt"))
     if not locks:
         return
+    _configuration = (resources_root, app_root, python_executable)
     package_root = app_root / "runtime-packages"
     marker = package_root / ".installed.json"
     payload = _marker_payload(locks)
     if marker.is_file() and _read_marker(marker) == payload:
         _add_to_path(package_root)
+        _state = RuntimeInstallState("ready")
         return
     if package_root.is_dir():
         _add_to_path(package_root)
     if not _lock.acquire(blocking=False):
         return
+    _state = RuntimeInstallState("installing")
 
     def install() -> None:
+        global _state
         try:
             package_root.mkdir(parents=True, exist_ok=True)
             dist_infos = _dist_infos(package_root)
@@ -188,8 +232,21 @@ def activate_runtime(resources_root: Path, app_root: Path, *, python_executable:
             marker_tmp.replace(marker)
             _add_to_path(package_root)
             importlib.invalidate_caches()
-        except (OSError, subprocess.CalledProcessError):
-            marker.unlink(missing_ok=True)
+            _state = RuntimeInstallState("ready")
+        except Exception as exc:  # noqa: BLE001 - preserve the install error for the UI
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                log.warning("Could not remove the incomplete runtime marker")
+            from frameflow.logging.redaction import redact
+
+            raw = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+            text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or exc)
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            errors = [line for line in lines if line.startswith("ERROR:")]
+            detail = redact((errors or lines or [type(exc).__name__])[-1])[:500]
+            _state = RuntimeInstallState("failed", detail)
+            log.error("Local processing library installation failed: %s", detail)
         finally:
             _lock.release()
 

@@ -264,7 +264,8 @@ def _spawn(
     }
     if sys.platform == "win32":  # pragma: no cover - Windows only
         job = _WindowsJob()
-        flags = 0x00000004 | 0x00000200  # CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP
+        # Remain suspended until owned by the Job Object; never open a console.
+        flags = 0x00000004 | 0x00000200 | 0x08000000
         try:
             proc = subprocess.Popen(argv, creationflags=flags, **common)  # type: ignore[call-overload]
         except BaseException:

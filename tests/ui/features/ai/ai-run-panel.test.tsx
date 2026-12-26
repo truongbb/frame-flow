@@ -17,6 +17,32 @@ const paused = aiRun({
   changes: [{ tool: "apply_segment_changes", applied_revision: 5 }],
 });
 
+it("can run AI again after cancelling, using the saved video and note", async () => {
+  const stopped = aiRun({ mode: "ai_auto", state: "cancelled", step: "cancelled" });
+  const api = createMockApi()
+    .on("GET", sourceRuns, { runs: [stopped] })
+    .on("GET", `${runPath}/changes`, { changes: [] })
+    .on("POST", `${sourceRuns}/continue`, aiRun({ id: "run-2", mode: "ai_auto", state: "queued" }))
+    .on("GET", "/ai-runs/run-2/changes", { changes: [] });
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
+    draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  await user.click(await screen.findByRole("button", { name: "Run AI again" }));
+  expect(api.calls.find((c) => c.path === `${sourceRuns}/continue`)).toMatchObject({
+    method: "POST", projectId: "proj-1", body: { note: null },
+  });
+  expect(await screen.findByRole("button", { name: "Cancel run" })).toBeVisible();
+  expect(api.calls.some((c) => c.path === `${runPath}/resume`)).toBe(false);
+});
+
+it("keeps Run AI again visible but disabled until edits are saved", async () => {
+  const api = createMockApi().on("GET", sourceRuns, { runs: [aiRun({ mode: "ai_auto", state: "cancelled" })] })
+    .on("GET", `${runPath}/changes`, { changes: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
+    draftBlocked onSourceChange={vi.fn()} />, api);
+  expect(await screen.findByRole("button", { name: "Run AI again" })).toBeDisabled();
+  expect(screen.getByText(/Save your changes and resolve/)).toBeVisible();
+});
+
 it("polls review data, resumes, then cancels", async () => {
   const api = createMockApi()
     .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })

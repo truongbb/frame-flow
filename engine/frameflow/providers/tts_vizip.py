@@ -112,6 +112,10 @@ VIZIP_RECIPE = CloneRecipe(
 
 def vizip_availability(config: ProviderConfig) -> ProviderAvailability:
     """Cheap: import-spec lookups and the size-checked model state; never imports torch."""
+    from frameflow.optional_runtime import unavailable_reason
+
+    if reason := unavailable_reason():
+        return ProviderAvailability(available=False, reason="LOCAL_PROVIDER_UNAVAILABLE", detail=reason)
     return clone_availability(config, current_vizip_runtime(), VIZIP_RECIPE)
 
 

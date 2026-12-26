@@ -94,6 +94,10 @@ class BackendRegistry:
     def _build(
         self, area: Area, spec: ModelSpec, model_dir: Path, device: DevicePreference
     ) -> object:
+        from frameflow.optional_runtime import unavailable_reason
+
+        if reason := unavailable_reason():
+            raise BackendUnavailable(reason)
         entry = self._entries.get((area, spec.backend))
         if entry is None or spec.area != area:
             raise BackendUnavailable(f"No {area} backend named {spec.backend}")
@@ -127,6 +131,10 @@ class BackendRegistry:
         return self._build("separation", spec, model_dir, device)  # type: ignore[return-value]
 
     def availability(self, area: str, models: ModelRegistry) -> BackendAvailability:
+        from frameflow.optional_runtime import unavailable_reason
+
+        if reason := unavailable_reason():
+            return BackendAvailability(status="unavailable", detail=reason)
         entries = {bid: e for (a, bid), e in self._entries.items() if a == area}
         importable = [bid for bid, e in entries.items() if importlib.util.find_spec(e.import_name)]
         if not importable:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,7 +57,10 @@ def scoped_source(ctx: AppContext, run: dict[str, Any]) -> tuple[Project, Source
 
 
 def _run(argv: list[str], *, timeout_s: float = 60) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(argv, capture_output=True, check=False, timeout=timeout_s)
+    return subprocess.run(
+        argv, capture_output=True, check=False, timeout=timeout_s,
+        creationflags=0x08000000 if sys.platform == "win32" else 0,
+    )
 
 
 def _artifact(

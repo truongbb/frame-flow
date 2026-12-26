@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ def sample_regions(
              "-ss", str((start + end) / 2000), "-i", str(video), "-frames:v", "1",
              "-vf", "scale=w='min(960,iw)':h=-2", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
             capture_output=True, check=False, timeout=10,
+            creationflags=0x08000000 if sys.platform == "win32" else 0,
         )
         if cp.returncode or not cp.stdout:
             raise ValidationFailed("Could not read video frames to locate subtitles")

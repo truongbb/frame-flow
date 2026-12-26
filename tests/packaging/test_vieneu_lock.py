@@ -69,7 +69,7 @@ def fake_repo(tmp_path: Path, lock_text: str | None, name: str = "vieneu.lock.tx
     return repo, resources
 
 
-def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...], target: str = MAC):
+def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...], target: str = MAC, *, lazy_text=None, commands=None):
     import build_runtime as module
 
     monkeypatch.setattr(module, "host_target", lambda: target)
@@ -96,8 +96,11 @@ def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...], t
     )
 
     def run(args, repo_root, *, env=None):
+        if commands is not None:
+            commands.append(args)
         if args[:2] == ["uv", "export"]:
-            Path(args[args.index("-o") + 1]).write_text("fastapi==1 --hash=sha256:" + "a" * 64)
+            text = lazy_text if lazy_text is not None and "--extra" in args else "fastapi==1 --hash=sha256:" + "a" * 64
+            Path(args[args.index("-o") + 1]).write_text(text)
         elif args[:2] == ["uv", "build"]:
             dist = Path(args[args.index("--out-dir") + 1])
             dist.mkdir()
@@ -140,6 +143,23 @@ def test_windows_build_ships_the_windows_lock_under_the_same_name(tmp_path, monk
     (resources / "ffmpeg/ffmpeg.exe").write_text("fake ffmpeg")
     run_build(monkeypatch, repo, resources, ("tts-local",), WINDOWS)
     assert (resources / "runtime/isolated/vieneu.lock.txt").read_text() == lock_text
+
+
+def test_lazy_voice_build_installs_source_only_dependencies_before_shipping(tmp_path, monkeypatch):
+    repo, resources = fake_repo(tmp_path, "vieneu==3.9.0 --hash=sha256:" + "d" * 64)
+    text = "\n".join(f"{name}=={version} --hash=sha256:" + "a" * 64 for name, version in (
+        ("f5-tts", "1.2.0"), ("antlr4-python3-runtime", "4.9.3"), ("encodec", "0.1.1"),
+    ))
+    commands = []
+    run_build(monkeypatch, repo, resources, ("tts-local",), lazy_text=text, commands=commands)
+    shipped = (resources / "runtime/optional/tts-local.lock.txt").read_text()
+    assert "f5-tts==1.2.0" in shipped
+    assert "antlr4-python3-runtime==" not in shipped and "encodec==" not in shipped
+    source_install = next(c for c in commands if "--no-binary" in c)
+    assert "--require-hashes" in source_install and "--no-deps" in source_install
+    assert (resources / "runtime/python/bin/python3") == Path(source_install[source_install.index("--python") + 1])
+    source_text = Path(source_install[source_install.index("-r") + 1]).read_text()
+    assert "antlr4-python3-runtime==4.9.3" in source_text and "encodec==0.1.1" in source_text
 
 
 def test_build_refuses_unhashed_vieneu_lock(tmp_path, monkeypatch):

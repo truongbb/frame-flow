@@ -319,6 +319,18 @@ def build_runtime(
             bad_lazy = check_requirements_hashed(lazy_lock.read_text(encoding="utf-8"))
             if bad_lazy:
                 raise ValueError(f"Unhashed lazy runtime requirements for {extra}: {bad_lazy}")
+            if extra == "tts-local":
+                # These two small pure-Python dependencies have no wheels on PyPI.
+                # Build/install them in CI rather than passing their sdists to the
+                # first-launch installer's --only-binary policy (which fails the
+                # entire shared OCR/ASR/voice install).
+                lazy_wheels, lazy_sources = split_source_build_requirements(
+                    lazy_lock.read_text(encoding="utf-8")
+                )
+                lazy_lock.write_text(lazy_wheels, encoding="utf-8")
+                if lazy_sources.strip():
+                    source_requirements = build_dir / "requirements.source-build.lock.txt"
+                    source_requirements.write_text(lazy_sources, encoding="utf-8")
     if config.mechanism == "pbs-uv" and target in VIENEU_SOURCE_LOCKS and "tts-local" in config.lazy_extras:
         # VieNeu-TTS runs in its own package folder (never runtime-packages/runtime/optional):
         # ship only its hashed lock; the app installs it when the user installs VieNeu from Models.

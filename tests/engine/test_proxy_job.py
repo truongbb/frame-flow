@@ -40,6 +40,11 @@ def test_proxy_required_rules(codec, pix, ext, rot, dims, audio, expected):
     assert proxy_required(_probe(codec, pix, rot, dims, audio), ext) is expected
 
 
+def test_proxy_is_always_created_on_windows_for_decoder_consistency(monkeypatch):
+    monkeypatch.setattr("frameflow.media.sources.proxy_job.platform.system", lambda: "Windows")
+    assert proxy_required(_probe("h264", "yuv420p", 0, (1280, 720), "aac"), "mp4")
+
+
 def test_proxy_argv_has_faststart_scale_and_no_crop_or_speed(tmp_path):
     argv = proxy_argv(
         Path("ffmpeg"),

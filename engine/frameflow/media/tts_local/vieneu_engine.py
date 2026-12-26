@@ -23,6 +23,7 @@ import logging
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -167,6 +168,7 @@ class VieneuEngine:
             errors="replace",
             bufsize=1,
             cwd=str(self._work_dir),
+            creationflags=0x08000000 if sys.platform == "win32" else 0,
         )
         process, replies = self.process, self._replies
         threading.Thread(target=self._pump_stdout, args=(process, replies), daemon=True).start()

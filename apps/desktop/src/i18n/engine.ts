@@ -117,6 +117,9 @@ type Say = (key: MessageKey, params?: Params) => string;
 
 /** Sentences the engine sends as error messages or details, word for word. */
 export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
+  "Local processing libraries are still installing. Wait for setup to finish.": "settings.onboarding.runtimeInstalling",
+  "ViZipVoice libraries are still installing. Try again shortly": "settings.onboarding.runtimeInstalling",
+  "Local voice needs the tts-local package of FrameFlow": "engineTexts.localRuntimeMissing",
   "Reference voice": "engineTexts.referenceVoice",
   "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows": "engineTexts.vieneuPlatform",
   "The VieNeu-TTS runtime is missing from this app. Reinstall or update FrameFlow.": "engineTexts.vieneuRuntimeMissing",
@@ -164,6 +167,7 @@ const workload = (m: RegExpExecArray, t: Say): Params => ({ workload: t(WORKLOAD
 const shortfall = (m: RegExpExecArray, t: Say): Params => ({ ...workload(m, t), free: m[2], needed: m[3] });
 
 const ENGINE_TEXT_PATTERNS: [RegExp, MessageKey, (m: RegExpExecArray, t: Say) => Params][] = [
+  [/^Local processing libraries could not be installed\. Retry in Settings → Models\.(?: ([\s\S]+))?$/, "engineTexts.localRuntimeFailed", (m) => ({ reason: m[1] ?? "" })],
   [/^API request rejected \(HTTP (\d+)\)$/, "engineTexts.aiRejected", (m) => ({ status: m[1] })],
   [/^VieNeu-TTS libraries could not be installed\. Retry from Models\.(?: ([\s\S]+))?$/, "engineTexts.vieneuInstallFailed", (m) => ({ reason: m[1] ?? "" })],
   [/^(.+) is not installed\. Open Models to install it$/, "engineTexts.engineNotInstalled", (m) => ({ engine: m[1] })],
