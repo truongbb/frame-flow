@@ -164,7 +164,8 @@ def pip_install_locked(
 
 def _run_pip(argv: list[str]) -> None:
     subprocess.run(
-        argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        # Never the sidecar's own stdin: on Windows pip would hang on the pipe the watchdog reads.
+        argv, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         creationflags=0x08000000 if sys.platform == "win32" else 0,
         env={**os.environ, "PIP_CONFIG_FILE": os.devnull},
     )

@@ -58,7 +58,7 @@ def scoped_source(ctx: AppContext, run: dict[str, Any]) -> tuple[Project, Source
 
 def _run(argv: list[str], *, timeout_s: float = 60) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        argv, capture_output=True, check=False, timeout=timeout_s,
+        argv, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=timeout_s,
         creationflags=0x08000000 if sys.platform == "win32" else 0,
     )
 

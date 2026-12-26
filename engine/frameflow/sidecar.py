@@ -3,7 +3,6 @@
 import json
 import os
 import socket
-import sys
 import threading
 from collections.abc import Callable
 from typing import IO, Protocol
@@ -32,6 +31,22 @@ class _ExitFlag(Protocol):
 
 def _sweep_descendants() -> None:
     terminate_descendants(grace_s=SWEEP_GRACE_S)
+
+
+def detach_parent_stdin() -> IO[bytes]:
+    """Move the parent's pipe to a private descriptor and leave the null device as stdin.
+
+    The watchdog blocks in ``read()`` on that pipe for the whole session. On Windows any child
+    that inherits it hangs at startup, because operations on a synchronous pipe are serialised
+    (CPython bpo-34780). Engine code passes its own stdin, but libraries (pydub, torch) may not.
+    """
+    private = os.dup(0)  # not inheritable (PEP 446)
+    null = os.open(os.devnull, os.O_RDONLY)
+    try:
+        os.dup2(null, 0)  # also updates the Windows standard handle that children receive
+    finally:
+        os.close(null)
+    return os.fdopen(private, "rb")
 
 
 def run_stdin_watchdog(
@@ -70,6 +85,8 @@ def bind_loopback_socket(port: int) -> socket.socket:
 
 
 def main() -> int:
+    # Before anything can start a child: the bundled runtime installs libraries in the background.
+    parent_stdin = detach_parent_stdin()
     try:
         from frameflow.bundle_env import configure_bundle_environment
 
@@ -120,7 +137,7 @@ def main() -> int:
     finished = threading.Event()
 
     threading.Thread(
-        target=run_stdin_watchdog, args=(sys.stdin.buffer, server, finished), daemon=True
+        target=run_stdin_watchdog, args=(parent_stdin, server, finished), daemon=True
     ).start()
     try:
         server.run(sockets=[sock])

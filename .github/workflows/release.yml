@@ -94,6 +94,11 @@ jobs:
         shell: bash
         run: uv sync --extra dev
 
+      - name: Check that child processes never wait on the engine's stdin
+        # Only Windows hangs when this breaks, so no developer Mac would notice.
+        shell: bash
+        run: uv run --extra dev pytest tests/engine/test_child_stdin.py
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 

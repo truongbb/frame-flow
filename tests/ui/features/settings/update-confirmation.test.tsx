@@ -21,3 +21,15 @@ it("requires confirmation before installing and restarting the application", asy
   fireEvent.click(within(dialog).getByRole("button", { name: "Install and restart" }));
   expect(invoke.mock.calls.some(([command]) => command === "install_app_update")).toBe(true);
 });
+
+it("explains a verification failure and offers the official installer", async () => {
+  useAppUpdate.setState({ info: { configured: true, current_version: "0.1.0", version: "0.2.0", notes: null, downloaded: false }, initialized: true });
+  invoke.mockRejectedValue("UPDATE_SIGNATURE_INVALID");
+  render(<LocaleProvider initialLocale="en"><UpdateSection /></LocaleProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Download update" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("https://github.com/truongbb/frame-flow/releases/latest");
+  expect(alert).toHaveTextContent(/signature could not be verified/);
+  expect(alert).toHaveTextContent(/nothing was installed/);
+  expect(invoke.mock.calls.some(([command]) => command === "install_app_update")).toBe(false);
+});

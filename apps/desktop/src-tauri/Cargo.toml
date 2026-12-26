@@ -32,4 +32,5 @@ windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_
 
 [dev-dependencies]
 tempfile = "3"
+minisign-verify = "0.3"
 tauri = { version = "2", features = ["test"] }

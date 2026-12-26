@@ -472,6 +472,7 @@ export const en = {
       notChecked: "Updates have not been checked yet.",
       notes: "Release notes",
       failed: "Could not check or install the update.",
+      signatureInvalid: "The download finished, but the update's signature could not be verified, so nothing was installed. If this keeps happening, download the latest installer from {url} and install it over this version; your data and models are kept.",
       check: "Check for updates",
       download: "Download update",
       install: "Install and restart",

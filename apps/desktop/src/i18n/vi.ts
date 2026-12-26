@@ -473,6 +473,7 @@ export const vi = {
       notChecked: "Chưa kiểm tra bản cập nhật.",
       notes: "Ghi chú phát hành",
       failed: "Không thể kiểm tra hoặc cài bản cập nhật.",
+      signatureInvalid: "Đã tải xong nhưng không xác minh được chữ ký của bản cập nhật, nên chưa cài gì. Nếu lỗi tiếp diễn, hãy tải bộ cài mới nhất tại {url} và cài đè lên bản hiện tại; dữ liệu và mô hình được giữ nguyên.",
       check: "Kiểm tra bản cập nhật",
       download: "Tải bản cập nhật",
       install: "Cài và khởi động lại",

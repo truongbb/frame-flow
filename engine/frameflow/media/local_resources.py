@@ -104,7 +104,7 @@ def probe_system_resources(path: Path | None = None) -> ResourceSnapshot:
         try:
             result = subprocess.run(
                 ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
-                capture_output=True, text=True, timeout=1, check=True,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1, check=True,
             )
             pressure = {1: "normal", 2: "warning", 4: "critical"}.get(int(result.stdout.strip()))
         except (OSError, ValueError, subprocess.SubprocessError):
