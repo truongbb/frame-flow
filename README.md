@@ -381,6 +381,7 @@ are present in the release.
 
 Every production release follows this gate:
 
+0. Check that the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist. The key needs a non-empty password: the Tauri CLI cannot sign with a key whose password is empty. Keep a backup of both outside GitHub; without them, installed apps can never accept another update.
 1. Commit and push the code and synchronized version changes to `main`.
 2. Create and push a `vMAJOR.MINOR.PATCH` tag. A manual `workflow_dispatch` run creates a draft for testing; it is not a public updater release.
 3. Wait for the `FrameFlow release` workflow to finish successfully on both Windows and macOS.

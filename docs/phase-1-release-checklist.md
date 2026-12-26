@@ -245,6 +245,7 @@ For each stage:
 
 Use this gate for every production release so a normal download release cannot be published without an updater feed:
 
+0. Check that the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist and are backed up outside GitHub. The password must not be empty. The workflow signs a small file first and stops if the key does not match `plugins.updater.pubkey` in `tauri.conf.json`.
 1. Push the committed code and synchronized version changes to `main`.
 2. Create and push a `vMAJOR.MINOR.PATCH` tag. `workflow_dispatch` is for draft validation only; it does not publish the public updater feed.
 3. Wait for the `FrameFlow release` workflow to succeed on both Windows and macOS.

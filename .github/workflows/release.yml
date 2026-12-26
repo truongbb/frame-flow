@@ -104,20 +104,30 @@ jobs:
           # PRs never receive the production key. Sign throwaway bundles so the same
           # packaging path is exercised, including on contributions from forks.
           key="$RUNNER_TEMP/frameflow-test-updater.key"
-          pnpm --filter desktop tauri signer generate --ci --password '' --write-keys "$key" > /dev/null
+          # The Tauri CLI cannot sign with a key whose password is empty.
+          password="pull-request-$GITHUB_RUN_ID"
+          pnpm --filter desktop tauri signer generate --ci --password "$password" --write-keys "$key" > /dev/null
           echo "TAURI_SIGNING_PRIVATE_KEY=$key" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
 
       - name: Prepare production updater signing
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          RELEASE_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -z "$RELEASE_SIGNING_KEY" ]; then
-            echo '::error::TAURI_SIGNING_PRIVATE_KEY repository secret is required.'
+          if [ -z "$TAURI_PRIVATE_KEY" ] || [ -z "$TAURI_PRIVATE_KEY_PASSWORD" ]; then
+            echo '::error::Repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are required.'
             exit 1
           fi
-          echo "TAURI_SIGNING_PRIVATE_KEY=$RELEASE_SIGNING_KEY" >> "$GITHUB_ENV"
+          # Sign a small file now: a wrong password or key must not surface after the long build.
+          probe="$RUNNER_TEMP/frameflow-signing-probe.txt"
+          echo probe > "$probe"
+          pnpm --filter desktop tauri signer sign "$probe" > /dev/null
+          uv run --no-project python packaging/scripts/check_updater_key.py --signature "$probe.sig" --config apps/desktop/src-tauri/tauri.conf.json
+          echo "TAURI_SIGNING_PRIVATE_KEY=$TAURI_PRIVATE_KEY" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$TAURI_PRIVATE_KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Fetch pinned runtime inputs
         shell: bash
@@ -179,7 +189,8 @@ jobs:
         if: matrix.target == 'aarch64-apple-darwin'
         shell: bash
         run: |
-          pnpm --filter desktop tauri build --bundles dmg --target aarch64-apple-darwin --config src-tauri/tauri.bundle.conf.json
+          # "app" is what makes Tauri produce the updater's .app.tar.gz; "dmg" alone does not.
+          pnpm --filter desktop tauri build --bundles app,dmg --target aarch64-apple-darwin --config src-tauri/tauri.bundle.conf.json
           uv run python packaging/scripts/verify_bundle.py --target aarch64-apple-darwin --resources apps/desktop/src-tauri/resources --pins packaging/pins
           mkdir -p release-assets
           cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/
