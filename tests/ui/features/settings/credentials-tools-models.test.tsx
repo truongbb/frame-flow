@@ -176,6 +176,38 @@ describe("yt-dlp versions", () => {
 });
 
 describe("models", () => {
+  it("explains in Vietnamese why VieNeu cannot be installed on this computer", async () => {
+    const model = { ...fx.model({ model_id: "vieneu-tts-v3-turbo", area: "tts", status: "not_installed" }),
+      installable: false, unavailable_reason: "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows" };
+    const api = settingsApi().on("GET", "/models", { models: [model] });
+    renderApp({ route: ROUTE, api, locale: "vi" });
+    const row = await group("Mô hình vieneu-tts-v3-turbo");
+    expect(within(row).getByText(/chip Apple Silicon và Windows 64-bit/)).toBeVisible();
+    expect(within(row).queryByRole("button", { name: "Cài đặt" })).toBeNull();
+    expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("translates a failed VieNeu library install and keeps pip's reason", async () => {
+    const model = { ...fx.model({ model_id: "vieneu-tts-v3-turbo", area: "tts", status: "not_installed" }),
+      install_error_code: "MODEL_DOWNLOAD_FAILED",
+      install_error_detail: "VieNeu-TTS libraries could not be installed. Retry from Models. ERROR: No space left on device" };
+    const api = settingsApi().on("GET", "/models", { models: [model] });
+    renderApp({ route: ROUTE, api, locale: "vi" });
+    const row = await group("Mô hình vieneu-tts-v3-turbo");
+    expect(within(row).getByText("Không cài được thư viện VieNeu-TTS. Hãy thử lại trong mục Mô hình. ERROR: No space left on device")).toBeVisible();
+  });
+
+  it("keeps the failed install's code and detail visible after reopening Settings", async () => {
+    const model = { ...fx.model({ model_id: "broken", status: "not_installed" }),
+      install_error_code: "MODEL_DOWNLOAD_FAILED", install_error_detail: "The model server returned HTTP 403" };
+    const api = settingsApi().on("GET", "/models", { models: [model] });
+    renderApp({ route: ROUTE, api });
+    const row = await group("Model broken");
+    expect(within(row).getByText(/The model server returned HTTP 403/)).toBeVisible();
+    expect(within(row).getByText(/MODEL_DOWNLOAD_FAILED/)).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Install" })).toBeEnabled();
+  });
+
   it("reconciles a missed model completion on reconnect", async () => {
     const api = settingsApi()
       .on("GET", "/models", { models: [fx.model({ model_id: "missed", status: "not_installed", installed_at: null })] })

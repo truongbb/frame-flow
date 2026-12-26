@@ -2167,7 +2167,9 @@ export const vi = {
   engineTexts: {
     referenceVoice: "Giọng mẫu",
     engineNotInstalled: "{engine} chưa được cài. Mở mục Mô hình để cài",
-    vieneuPlatform: "VieNeu-TTS chỉ chạy trên máy Mac dùng chip Apple Silicon",
+    vieneuPlatform: "VieNeu-TTS chỉ chạy trên máy Mac dùng chip Apple Silicon và Windows 64-bit",
+    vieneuInstallFailed: "Không cài được thư viện VieNeu-TTS. Hãy thử lại trong mục Mô hình. {reason}",
+    vieneuRuntimeMissing: "Bản FrameFlow này thiếu thành phần chạy VieNeu-TTS. Hãy cài lại hoặc cập nhật FrameFlow.",
     installF5: "Hãy cài mô hình F5-TTS tiếng Việt trong mục Mô hình",
     workloads: { voice: "Lồng tiếng cục bộ", processing: "Xử lý cục bộ", translation: "Dịch cục bộ" },
     pausedUnchecked: "{workload} đã tạm dừng vì không kiểm tra được bộ nhớ và dung lượng trống. Hãy kiểm tra bộ nhớ và ổ đĩa, rồi thử lại bước này.",

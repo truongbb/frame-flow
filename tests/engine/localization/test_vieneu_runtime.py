@@ -30,7 +30,7 @@ from frameflow.media.tts_local.vieneu_runtime import (
 
 PY = Path("/opt/fake/python3")
 FAILED = "VieNeu-TTS libraries could not be installed. Retry from Models."
-UNSUPPORTED = "VieNeu-TTS runs only in the packaged macOS Apple Silicon app."
+UNSUPPORTED = "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows"
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +103,7 @@ def test_failed_runtime_install_removes_staging_and_keeps_previous(tmp_path):
 
     with pytest.raises(ModelDownloadFailed) as e:
         install_vieneu_runtime(tmp_path, lock, PY, run=boom)
-    assert str(e.value) == FAILED
+    assert str(e.value) == f"{FAILED} pip exited 1"
     assert e.value.retryable is True
     assert not (tmp_path / "runtimes/.vieneu-staging").exists()
     assert vieneu_runtime_installed(tmp_path, lock)
@@ -209,7 +209,7 @@ def test_ensure_refuses_unsupported_platform_or_missing_lock(tmp_path, monkeypat
     lock.unlink()
     with pytest.raises(ModelDownloadFailed) as e:
         ensure_vieneu_runtime(settings, CancelToken())
-    assert str(e.value) == UNSUPPORTED
+    assert str(e.value) == vieneu_runtime.MISSING_LOCK
     assert spawned == []
 
 
@@ -241,21 +241,61 @@ def test_ensure_reports_pip_failure_as_retryable_install_error(tmp_path, monkeyp
     monkeypatch.setattr(
         vieneu_runtime,
         "run_cancellable_subprocess",
-        lambda argv, **kw: subprocess.CompletedProcess(argv, 1, b"", b"ERROR: hash mismatch"),
+        lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 1, b"", b"Collecting vieneu\r\nERROR: hash mismatch\r\n[notice] upgrade pip\r\n"
+        ),
     )
     with pytest.raises(ModelDownloadFailed) as e:
         ensure_vieneu_runtime(settings, CancelToken())
-    assert str(e.value) == FAILED
+    assert str(e.value) == f"{FAILED} ERROR: hash mismatch"
     assert "hash mismatch" in str(e.value.__cause__)
     assert not vieneu_runtime_installed(settings.app_data_dir, lock)
     assert not (settings.app_data_dir / "runtimes" / ".vieneu-staging").exists()
 
 
-def test_platform_supported_only_on_macos_arm64(monkeypatch):
+def test_install_waits_for_antivirus_to_release_the_new_folder(tmp_path, monkeypatch):
+    lock = write_lock(tmp_path)
+    install_ok(tmp_path, lock)
+    rename, slept, refusals = Path.rename, [], [2]
+
+    def busy_rename(self, target):
+        if self.name == ".vieneu-staging" and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "Access is denied")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", busy_rename)
+    monkeypatch.setattr(vieneu_runtime.time, "sleep", slept.append)
+    install_ok(tmp_path, lock, "new")
+    assert len(slept) == 2
+    assert (vieneu_packages_dir(tmp_path) / "vieneu" / "__init__.py").read_text() == "new"
+
+
+def test_install_gives_up_on_a_locked_folder_and_keeps_the_previous_one(tmp_path, monkeypatch):
+    lock = write_lock(tmp_path)
+    install_ok(tmp_path, lock)
+    rename = Path.rename
+
+    def locked_rename(self, target):
+        if self.name == ".vieneu-staging":
+            raise PermissionError(13, "Access is denied")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", locked_rename)
+    monkeypatch.setattr(vieneu_runtime.time, "sleep", lambda s: None)
+    with pytest.raises(ModelDownloadFailed, match="Access is denied"):
+        install_ok(tmp_path, lock, "new")
+    assert vieneu_runtime_installed(tmp_path, lock)
+    assert (vieneu_packages_dir(tmp_path) / "vieneu" / "__init__.py").read_text() == "old"
+
+
+def test_platform_supported_on_macos_arm64_and_windows_x64(monkeypatch):
     for system, machine, expected in (
         ("Darwin", "arm64", True),
         ("Darwin", "x86_64", False),
-        ("Windows", "AMD64", False),
+        ("Windows", "AMD64", True),
+        ("Windows", "ARM64", False),
+        ("Windows", "x86", False),
         ("Linux", "aarch64", False),
     ):
         monkeypatch.setattr(vieneu_runtime.platform, "system", lambda s=system: s)

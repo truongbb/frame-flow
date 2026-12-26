@@ -88,6 +88,22 @@ def active_install_job(conn: sqlite3.Connection, input_hash: str) -> Job | None:
     )
 
 
+def latest_install_job(conn: sqlite3.Connection, input_hash: str) -> Job | None:
+    """Last request for this model version, including a terminal outcome.
+
+    Insertion order breaks timestamp ties without relying on random UUID ordering.
+    A successful or cancelled retry supersedes a previous failure.
+    """
+    return decode(
+        Job,
+        conn.execute(
+            "SELECT * FROM jobs WHERE kind='model_install' AND input_snapshot_hash=? "
+            "ORDER BY rowid DESC LIMIT 1",
+            (input_hash,),
+        ).fetchone(),
+    )
+
+
 def install_input_hash(registry: ModelRegistry, model_id: str) -> str:
     spec = registry.get_spec(model_id)
     return sha256_json({"model_id": spec.model_id, "version": spec.version})

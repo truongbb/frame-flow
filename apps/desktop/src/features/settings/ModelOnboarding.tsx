@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLocale, useT } from "@/i18n";
-import { errorMessage, jobStepLabel } from "@/i18n/engine";
+import { engineText, errorMessage, jobStepLabel } from "@/i18n/engine";
 import { formatBytes } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource, toApiError } from "@/lib/use-resource";
@@ -29,7 +29,7 @@ export function ModelOnboarding() {
   const [busy, setBusy] = useState(false);
   const started = useModelInstallStore((s) => s.jobs);
   const models = res.data ?? [];
-  const recommended = models.filter((m) => m.default && m.status !== "installed" && !m.install_job_id && !started[m.model_id]);
+  const recommended = models.filter((m) => m.default && m.installable !== false && m.status !== "installed" && !m.install_job_id && !started[m.model_id]);
   const ids = [...new Set([...Object.values(started), ...models.flatMap((m) => m.install_job_id ? [m.install_job_id] : [])])];
   const entries = useJobEntries(ids);
   const active = ids.filter((id) => !["completed", "failed", "cancelled"].includes(entries[id]?.state ?? "queued"));
@@ -52,9 +52,15 @@ export function ModelOnboarding() {
     }
   }
   useJobEnds(ids, (id, state) => {
+    const modelId = Object.entries(useModelInstallStore.getState().jobs).find(([, jobId]) => jobId === id)?.[0]
+      ?? models.find((m) => m.install_job_id === id)?.model_id;
     useModelInstallStore.getState().forget(id);
-    void res.reload();
-    if (state === "failed") notify(t("settings.onboarding.notify.failed"), "error");
+    void res.reloadAndGet().then((latest) => {
+      if (state !== "failed") return;
+      const model = latest?.find((m) => m.model_id === modelId);
+      const reason = model?.unavailable_reason || model?.install_error_detail;
+      notify(reason ? `${modelId}: ${engineText(t, reason)}` : t("settings.onboarding.notify.failed"), "error");
+    });
     if (state === "completed") notify(t("settings.onboarding.notify.installed"));
   }, () => void reconcile());
   useEffect(() => {
@@ -71,7 +77,7 @@ export function ModelOnboarding() {
       // A second window or a background install may have changed readiness while
       // consent was open. Never issue an install from that stale list.
       const latest = await listModels(api);
-      const missing = recommended.filter((m) => latest.some((live) => live.model_id === m.model_id && live.status !== "installed" && !live.install_job_id));
+      const missing = recommended.filter((m) => latest.some((live) => live.model_id === m.model_id && live.installable !== false && live.status !== "installed" && !live.install_job_id));
       for (const m of missing) {
         if (/NC|non.?commercial/i.test(m.license)) localStorage.setItem(`frameflow.model-license:${m.model_id}:${m.version}`, "accepted");
         const r = await installModel(api, m.model_id);

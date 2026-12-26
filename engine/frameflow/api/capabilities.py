@@ -39,6 +39,10 @@ class ModelState(ApiModel):
     status: Literal["installed", "not_installed", "corrupt"]
     installed_at: str | None = None
     install_job_id: str | None = None
+    installable: bool = True
+    unavailable_reason: str | None = None
+    install_error_code: str | None = None
+    install_error_detail: str | None = None
 
 
 class CapabilitiesResponse(ApiModel):

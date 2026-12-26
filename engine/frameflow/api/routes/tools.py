@@ -25,15 +25,17 @@ from frameflow.db.repositories.tool_installs import list_tool_installs
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.tools import ToolInstall
-from frameflow.errors import ToolUpdateFailed, ToolUpdateInProgress
+from frameflow.errors import BackendUnavailable, ToolUpdateFailed, ToolUpdateInProgress
 from frameflow.jobs.handlers import CancelToken
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+from frameflow.logging.redaction import redact
 from frameflow.media.models.catalog import MODEL_CATALOG
 from frameflow.media.models.handler import (
     active_install_job,
     enqueue_model_install,
     install_input_hash,
+    latest_install_job,
 )
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.sources.services import get_source_services
@@ -183,8 +185,19 @@ class ModelInstallResponse(ApiModel):
 
 
 def _with_job(registry: ModelRegistry, state: ModelState) -> ModelState:
-    job = active_install_job(registry.db.connection(), install_input_hash(registry, state.model_id))
-    return state.model_copy(update={"install_job_id": job.id if job else None})
+    from frameflow.media.tts_local.vieneu_runtime import UNAVAILABLE_REASONS
+    input_hash = install_input_hash(registry, state.model_id)
+    conn = registry.db.connection()
+    job = active_install_job(conn, input_hash)
+    latest = latest_install_job(conn, input_hash) if job is None and state.status != "installed" else None
+    failure = latest if (
+        latest and latest.state == "failed" and latest.error_detail not in UNAVAILABLE_REASONS
+    ) else None
+    return state.model_copy(update={
+        "install_job_id": job.id if job else None,
+        "install_error_code": failure.error_code if failure else None,
+        "install_error_detail": redact(failure.error_detail) if failure and failure.error_detail else None,
+    })
 
 
 @router.get("/models", response_model=ModelsResponse, responses=ERROR_RESPONSES)
@@ -200,6 +213,8 @@ def models(registry: RegistryDep, ctx: ContextDep) -> ModelsResponse:
 )
 def install(model_id: str, registry: RegistryDep, response: Response, ctx: ContextDep) -> ModelInstallResponse:
     state = _runtime_state(registry, registry.state(model_id), ctx)
+    if not state.installable:
+        raise BackendUnavailable(state.unavailable_reason or "This model is unavailable on this computer")
     # state() checks sizes only; a same-size corruption must still be repairable.
     if state.status == "installed" and registry.is_intact(model_id):
         response.status_code = 200
@@ -216,8 +231,16 @@ def remove(model_id: str, registry: RegistryDep) -> ModelState:
 
 
 def _runtime_state(registry: ModelRegistry, state: ModelState, ctx: ContextDep) -> ModelState:
-    from frameflow.media.tts_local.vieneu_runtime import vieneu_lock_path, vieneu_runtime_installed
-    if (state.status == "installed" and registry.get_spec(state.model_id).runtime == "vieneu"
+    from frameflow.media.tts_local.vieneu_runtime import (
+        vieneu_install_unavailable_reason,
+        vieneu_lock_path,
+        vieneu_runtime_installed,
+    )
+    if registry.get_spec(state.model_id).runtime != "vieneu":
+        return state
+    reason = vieneu_install_unavailable_reason(ctx.settings)
+    state = state.model_copy(update={"installable": reason is None, "unavailable_reason": reason})
+    if (state.status == "installed"
             and not vieneu_runtime_installed(ctx.settings.app_data_dir, vieneu_lock_path(ctx.settings))):
         return state.model_copy(update={"status": "corrupt"})
     return state

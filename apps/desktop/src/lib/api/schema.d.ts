@@ -2788,8 +2788,17 @@ export interface components {
             backend: string;
             /** Default */
             default: boolean;
+            /** Install Error Code */
+            install_error_code?: string | null;
+            /** Install Error Detail */
+            install_error_detail?: string | null;
             /** Install Job Id */
             install_job_id?: string | null;
+            /**
+             * Installable
+             * @default true
+             */
+            installable: boolean;
             /** Installed At */
             installed_at?: string | null;
             /** License */
@@ -2803,6 +2812,8 @@ export interface components {
              * @enum {string}
              */
             status: "installed" | "not_installed" | "corrupt";
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
             /** Version */
             version: string;
         };

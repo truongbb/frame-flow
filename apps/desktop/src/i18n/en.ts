@@ -2166,7 +2166,9 @@ export const en = {
   engineTexts: {
     referenceVoice: "Reference voice",
     engineNotInstalled: "{engine} is not installed. Open Models to install it",
-    vieneuPlatform: "VieNeu-TTS runs only on macOS with Apple Silicon",
+    vieneuPlatform: "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows",
+    vieneuInstallFailed: "VieNeu-TTS libraries could not be installed. Retry from Models. {reason}",
+    vieneuRuntimeMissing: "This FrameFlow installation is missing the VieNeu-TTS runtime. Reinstall or update FrameFlow.",
     installF5: "Install the F5-TTS Vietnamese model in Models",
     workloads: { voice: "Local voice", processing: "Local processing", translation: "Local translation" },
     pausedUnchecked: "{workload} paused because system memory and disk headroom could not be checked. Check available memory and free storage, then retry this step.",

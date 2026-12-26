@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from build_runtime import BuildConfig, TargetConfig, runtime_manifest
 from verify_bundle import scrubbed_env, verify_resources
 
@@ -112,7 +113,9 @@ def test_main_passes_an_absolute_resources_path_to_smoke_launch(tmp_path, monkey
     assert seen["resources"].is_absolute() and seen["resources"] == (tmp_path / "resources").resolve()
 
 
-def test_verify_requires_isolated_vieneu_lock(tmp_path):
-    resources, pins = good_tree(tmp_path, "aarch64-apple-darwin")
+@pytest.mark.parametrize("target", ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"])
+def test_verify_requires_isolated_vieneu_lock(tmp_path, target):
+    resources, pins = good_tree(tmp_path, target)
+    assert "runtime/isolated/vieneu.lock.txt: missing" not in verify_resources(resources, target, pins)
     (resources / "runtime/isolated/vieneu.lock.txt").unlink()
-    assert "runtime/isolated/vieneu.lock.txt: missing" in verify_resources(resources, "aarch64-apple-darwin", pins)
+    assert "runtime/isolated/vieneu.lock.txt: missing" in verify_resources(resources, target, pins)

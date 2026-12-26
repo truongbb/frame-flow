@@ -10,9 +10,11 @@ staging dir is swapped into place, so a failed or cancelled install never leaves
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,13 +30,25 @@ if TYPE_CHECKING:
     from frameflow.api.context import AppContext
     from frameflow.config import SidecarSettings
 
+log = logging.getLogger(__name__)
+
 VIENEU_LOCK_NAME = "vieneu.lock.txt"
 MARKER_NAME = ".installed.json"
 MARKER_VERSION = 1
 INSTALL_FAILED = "VieNeu-TTS libraries could not be installed. Retry from Models."
-UNSUPPORTED = "VieNeu-TTS runs only in the packaged macOS Apple Silicon app."
+UNSUPPORTED = "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows"
+MISSING_LOCK = "The VieNeu-TTS runtime is missing from this app. Reinstall or update FrameFlow."
+# Reasons that are recomputed live for every request. A failed install job that recorded one of
+# them says nothing about the current app (the last entry is what releases without a Windows
+# runtime stored), so it must not be shown as the reason of a later state.
+UNAVAILABLE_REASONS = frozenset(
+    {UNSUPPORTED, MISSING_LOCK, "VieNeu-TTS runs only in the packaged macOS Apple Silicon app."}
+)
 PIP_TIMEOUT_S = 60 * 60
 STDERR_TAIL_CHARS = 2000
+FAILURE_REASON_CHARS = 300
+# Windows refuses to rename a folder while antivirus still scans the files pip just wrote.
+RENAME_RETRY_DELAYS_S = (0.2, 0.5, 1.0, 2.0, 4.0)
 
 
 def vieneu_packages_dir(app_data_dir: Path) -> Path:
@@ -58,7 +72,19 @@ def vieneu_lock_path(settings: SidecarSettings) -> Path | None:
 
 
 def platform_supported() -> bool:
-    return platform.system() == "Darwin" and platform.machine().lower() in {"arm64", "aarch64"}
+    system, machine = platform.system(), platform.machine().lower()
+    return (system == "Darwin" and machine in {"arm64", "aarch64"}) or (
+        system == "Windows" and machine in {"amd64", "x86_64", "x64"}
+    )
+
+
+def vieneu_install_unavailable_reason(settings: SidecarSettings) -> str | None:
+    """Shared preflight for the Models API and the background installer."""
+    if not platform_supported():
+        return UNSUPPORTED
+    if vieneu_lock_path(settings) is None:
+        return MISSING_LOCK
+    return None
 
 
 def vieneu_runtime_installed(app_data_dir: Path, lock: Path | None) -> bool:
@@ -76,6 +102,24 @@ def vieneu_runtime_installed(app_data_dir: Path, lock: Path | None) -> bool:
         and marker.get("version") == MARKER_VERSION
         and marker.get("lock_sha256") == sha256_file(lock)
     )
+
+
+def _rename(source: Path, target: Path) -> None:
+    for delay in RENAME_RETRY_DELAYS_S:
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    source.rename(target)
+
+
+def _failure_reason(exc: Exception) -> str:
+    """One line for the user: pip's last ``ERROR:`` line when there is one."""
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    errors = [line for line in lines if line.startswith("ERROR:")]
+    reason = errors[-1] if errors else lines[-1] if lines else type(exc).__name__
+    return reason[:FAILURE_REASON_CHARS]
 
 
 def install_vieneu_runtime(
@@ -106,13 +150,13 @@ def install_vieneu_runtime(
             json.dumps({"version": MARKER_VERSION, "lock_sha256": lock_sha}), encoding="utf-8"
         )
         if final.exists():
-            final.rename(aside)
+            _rename(final, aside)
             moved_aside = True
         try:
-            staging.rename(final)
+            _rename(staging, final)
         except BaseException:
             if moved_aside:
-                aside.rename(final)
+                _rename(aside, final)
                 moved_aside = False
             raise
     except JobCancelled:
@@ -120,16 +164,19 @@ def install_vieneu_runtime(
         raise
     except Exception as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise ModelDownloadFailed(INSTALL_FAILED) from exc
+        log.warning("VieNeu-TTS libraries could not be installed: %s", exc)
+        raise ModelDownloadFailed(f"{INSTALL_FAILED} {_failure_reason(exc)}") from exc
     if moved_aside:
         shutil.rmtree(aside, ignore_errors=True)
 
 
 def ensure_vieneu_runtime(settings: SidecarSettings, cancel: CancelToken) -> None:
     """Models install hook for `ModelSpec.runtime == "vieneu"`; skips when already installed."""
+    reason = vieneu_install_unavailable_reason(settings)
+    if reason is not None:
+        raise ModelDownloadFailed(reason)
     lock = vieneu_lock_path(settings)
-    if not platform_supported() or lock is None:
-        raise ModelDownloadFailed(UNSUPPORTED)
+    assert lock is not None
     if vieneu_runtime_installed(settings.app_data_dir, lock):
         return
 

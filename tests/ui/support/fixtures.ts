@@ -116,6 +116,6 @@ export const fx = {
   }, o),
   model: (o?: DeepPartial<ModelState>): ModelState => merge<ModelState>({
     model_id: "rapidocr-v1", area: "ocr", backend: "rapidocr", version: "1.0", size_bytes: 1_572_864, license: "Apache-2.0", default: true,
-    status: "installed", installed_at: T0, install_job_id: null,
+    status: "installed", installed_at: T0, install_job_id: null, installable: true,
   }, o),
 };

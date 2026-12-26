@@ -15,6 +15,29 @@ it("does not prompt or download when the default models are already installed", 
   expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
 });
 
+it("does not recommend a default model that is unavailable on this computer", async () => {
+  const model = fx.model({ model_id: "vieneu", default: true, status: "not_installed", installable: false,
+    unavailable_reason: "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows" });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [model] });
+  renderApp({ route: "/", api, onboarding: true });
+  await waitFor(() => expect(api.calls.some((c) => c.path === "/models")).toBe(true));
+  expect(screen.queryByRole("dialog", { name: "Prepare local processing" })).toBeNull();
+  expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
+it("names the model and its failure reason in the background installation notice", async () => {
+  const model = fx.model({ model_id: "broken-model", status: "not_installed", install_job_id: "broken-job" });
+  const api = settingsApi().on("GET", "/projects", []).on("GET", "/models", { models: [model] });
+  const { events } = renderApp({ route: "/", api });
+  await screen.findByRole("complementary", { name: "Model installation" });
+  await waitFor(() => expect(events.sockets.length).toBeGreaterThan(0));
+  api.on("GET", "/models", { models: [{ ...model, install_job_id: null,
+    install_error_code: "MODEL_DOWNLOAD_FAILED", install_error_detail: "The model server returned HTTP 403" }] });
+  act(() => events.sockets[0].emit({ project_id: null, source_video_id: null, batch_id: null,
+    job_id: "broken-job", job_revision: 3, state: "failed", step: "failed" }));
+  expect(await screen.findByText("broken-model: The model server returned HTTP 403")).toBeVisible();
+});
+
 it("rechecks installed models after consent and skips a completed external install", async () => {
   localStorage.removeItem("frameflow.model-onboarding.v1");
   const model = fx.model({ model_id: "ocr-default", license: "MIT", status: "not_installed" });

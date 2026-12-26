@@ -4547,6 +4547,28 @@
             "title": "Default",
             "type": "boolean"
           },
+          "install_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Error Code"
+          },
+          "install_error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Error Detail"
+          },
           "install_job_id": {
             "anyOf": [
               {
@@ -4557,6 +4579,11 @@
               }
             ],
             "title": "Install Job Id"
+          },
+          "installable": {
+            "default": true,
+            "title": "Installable",
+            "type": "boolean"
           },
           "installed_at": {
             "anyOf": [
@@ -4589,6 +4616,17 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           },
           "version": {
             "title": "Version",

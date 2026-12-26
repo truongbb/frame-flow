@@ -15,10 +15,13 @@ from build_runtime import BuildConfig, TargetConfig, check_requirements_hashed
 
 REPO = Path(__file__).resolve().parents[2]
 LOCK = REPO / "packaging/isolated/vieneu.lock.txt"
+WINDOWS_LOCK = REPO / "packaging/isolated/vieneu-windows.lock.txt"
+MAC, WINDOWS = "aarch64-apple-darwin", "x86_64-pc-windows-msvc"
 
 
-def test_vieneu_lock_is_hashed_and_isolated():
-    text = LOCK.read_text()
+@pytest.mark.parametrize("lock", [LOCK, WINDOWS_LOCK])
+def test_vieneu_lock_is_hashed_and_isolated(lock):
+    text = lock.read_text()
     assert not check_requirements_hashed(text)
     assert "vieneu==3.9.0" in text and re.search(
         r"^tokenizers==0\.(1\d|2[01])\.", text, re.MULTILINE
@@ -36,10 +39,19 @@ def test_vieneu_lock_inputs_match_the_recorded_command():
     ]
     overrides = (REPO / "packaging/isolated/vieneu-overrides.txt").read_text().splitlines()
     assert overrides == ["gradio; python_version < '3'", "torch; python_version < '3'"]
-    assert "--no-config" in LOCK.read_text().splitlines()[1]
+    for lock, target in ((LOCK, MAC), (WINDOWS_LOCK, WINDOWS)):
+        command = lock.read_text().splitlines()[1]
+        assert "--no-config" in command and f"--python-platform {target} " in command
+        assert command.endswith(f"-o packaging/isolated/{lock.name}")
 
 
-def fake_repo(tmp_path: Path, lock_text: str | None) -> tuple[Path, Path]:
+def test_windows_lock_uses_the_onnxruntime_the_app_already_runs_on_windows():
+    pinned = re.search(r"^onnxruntime==(\S+)", WINDOWS_LOCK.read_text(), re.MULTILINE)
+    app = re.search(r'name = "onnxruntime"\nversion = "([^"]+)"', (REPO / "uv.lock").read_text())
+    assert pinned and app and pinned[1] == app[1]
+
+
+def fake_repo(tmp_path: Path, lock_text: str | None, name: str = "vieneu.lock.txt") -> tuple[Path, Path]:
     repo = tmp_path / "repo"
     resources = repo / "resources"
     (repo / "docs").mkdir(parents=True)
@@ -53,14 +65,14 @@ def fake_repo(tmp_path: Path, lock_text: str | None) -> tuple[Path, Path]:
     (resources / "ffmpeg/ffmpeg").write_text("fake ffmpeg")
     if lock_text is not None:
         (repo / "packaging/isolated").mkdir(parents=True)
-        (repo / "packaging/isolated/vieneu.lock.txt").write_text(lock_text)
+        (repo / "packaging/isolated" / name).write_text(lock_text)
     return repo, resources
 
 
-def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...]):
+def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...], target: str = MAC):
     import build_runtime as module
 
-    monkeypatch.setattr(module, "host_target", lambda: "aarch64-apple-darwin")
+    monkeypatch.setattr(module, "host_target", lambda: target)
     pins = [
         SimpleNamespace(name=n, version="1", license="t", source_url="https://example/s")
         for n in ("ffmpeg", "yt-dlp", "python-runtime")
@@ -68,7 +80,8 @@ def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...]):
     monkeypatch.setattr(module, "load_pins", lambda *a, **kw: pins)
 
     def stage(artifact, *, cache_dir, resources_dir):
-        python = resources_dir / "runtime/python/bin/python3"
+        name = "python.exe" if target == WINDOWS else "bin/python3"
+        python = resources_dir / "runtime/python" / name
         python.parent.mkdir(parents=True)
         python.write_text("fake python")
 
@@ -106,7 +119,7 @@ def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...]):
     )
     return module.build_runtime(
         config,
-        "aarch64-apple-darwin",
+        target,
         repo_root=repo,
         resources_dir=resources,
         build_dir=repo / "build",
@@ -119,6 +132,14 @@ def test_build_copies_vieneu_lock_to_runtime_isolated(tmp_path, monkeypatch):
     run_build(monkeypatch, repo, resources, ("tts-local",))
     assert (resources / "runtime/isolated/vieneu.lock.txt").read_text() == lock_text
     assert not (resources / "runtime/optional/vieneu.lock.txt").exists()
+
+
+def test_windows_build_ships_the_windows_lock_under_the_same_name(tmp_path, monkeypatch):
+    lock_text = "vieneu==3.9.0 --hash=sha256:" + "d" * 64 + "\n"
+    repo, resources = fake_repo(tmp_path, lock_text, "vieneu-windows.lock.txt")
+    (resources / "ffmpeg/ffmpeg.exe").write_text("fake ffmpeg")
+    run_build(monkeypatch, repo, resources, ("tts-local",), WINDOWS)
+    assert (resources / "runtime/isolated/vieneu.lock.txt").read_text() == lock_text
 
 
 def test_build_refuses_unhashed_vieneu_lock(tmp_path, monkeypatch):

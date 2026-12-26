@@ -30,6 +30,7 @@ from frameflow.media.tts_local.identity import (
 )
 from frameflow.media.tts_local.vieneu_engine import VieneuEngine
 from frameflow.media.tts_local.vieneu_runtime import (
+    UNSUPPORTED,
     platform_supported,
     vieneu_packages_dir,
     vieneu_runtime_installed,
@@ -131,7 +132,7 @@ def vieneu_availability(config: ProviderConfig) -> ProviderAvailability:
     """Cheap: import-spec lookups and the size-checked model state; never imports torch."""
     if not platform_supported():
         return ProviderAvailability(available=False, reason="LOCAL_PROVIDER_UNAVAILABLE",
-                                    detail="VieNeu-TTS runs only on macOS with Apple Silicon")
+                                    detail=UNSUPPORTED)
     runtime = current_vieneu_runtime()
     if not runtime.extra_installed():
         return ProviderAvailability(available=False, reason="LOCAL_MODEL_MISSING", detail=EXTRA_HINT)
@@ -151,7 +152,7 @@ class VieneuSynthesizer(LocalCloneSynthesizer):
         if cancel is not None:
             cancel.raise_if_cancelled()
         if not platform_supported():
-            raise LocalProviderUnavailable("VieNeu-TTS runs only on macOS with Apple Silicon")
+            raise LocalProviderUnavailable(UNSUPPORTED)
         if not self._runtime.extra_installed():
             raise LocalModelMissing(EXTRA_HINT)
         return super().synthesize(request, idempotency_key=idempotency_key, cancel=cancel)

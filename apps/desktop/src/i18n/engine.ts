@@ -118,7 +118,8 @@ type Say = (key: MessageKey, params?: Params) => string;
 /** Sentences the engine sends as error messages or details, word for word. */
 export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
   "Reference voice": "engineTexts.referenceVoice",
-  "VieNeu-TTS runs only on macOS with Apple Silicon": "engineTexts.vieneuPlatform",
+  "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows": "engineTexts.vieneuPlatform",
+  "The VieNeu-TTS runtime is missing from this app. Reinstall or update FrameFlow.": "engineTexts.vieneuRuntimeMissing",
   "Install the F5-TTS Vietnamese model in Models": "engineTexts.installF5",
   "Local voice paused: not enough system memory for the Metal device.": "engineTexts.metalMemory",
   "Local voice needs a reference audio clip. Select and save one in this video's Setup → Voice, then retry the voice step.": "engineTexts.referenceNeeded",
@@ -164,6 +165,7 @@ const shortfall = (m: RegExpExecArray, t: Say): Params => ({ ...workload(m, t), 
 
 const ENGINE_TEXT_PATTERNS: [RegExp, MessageKey, (m: RegExpExecArray, t: Say) => Params][] = [
   [/^API request rejected \(HTTP (\d+)\)$/, "engineTexts.aiRejected", (m) => ({ status: m[1] })],
+  [/^VieNeu-TTS libraries could not be installed\. Retry from Models\.(?: ([\s\S]+))?$/, "engineTexts.vieneuInstallFailed", (m) => ({ reason: m[1] ?? "" })],
   [/^(.+) is not installed\. Open Models to install it$/, "engineTexts.engineNotInstalled", (m) => ({ engine: m[1] })],
   [new RegExp(`${PAUSED} because system memory and disk headroom could not be checked\\. Check available memory and free storage, then retry this step\\.$`), "engineTexts.pausedUnchecked", workload],
   [new RegExp(`${PAUSED}: system memory pressure is critical\\. Close other apps, then retry\\.$`), "engineTexts.pausedPressure", workload],

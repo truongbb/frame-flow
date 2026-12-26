@@ -200,4 +200,4 @@ def test_unsupported_platform_remains_provider_unavailable(vieneu, monkeypatch):
     monkeypatch.setattr(tts_vieneu, "platform_supported", lambda: False)
     state = tts_vieneu.vieneu_availability(_config())
     assert not state.available and state.reason == "LOCAL_PROVIDER_UNAVAILABLE"
-    assert state.detail == "VieNeu-TTS runs only on macOS with Apple Silicon"
+    assert state.detail == "VieNeu-TTS runs only on macOS with Apple Silicon and on 64-bit Windows"

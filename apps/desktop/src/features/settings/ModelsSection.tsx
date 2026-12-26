@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { hasMessage, useLocale, useT, type MessageKey } from "@/i18n";
-import { jobStepLabel } from "@/i18n/engine";
+import { engineText, errorMessage, jobStepLabel } from "@/i18n/engine";
 import { formatBytes, formatUtc } from "@/i18n/format";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
@@ -69,10 +69,20 @@ function ModelRow({ model, jobId, entry, failed, busy, onInstall, onUninstall }:
           onCheckedChange={(c) => { const next = c === true; setAcknowledged(next); localStorage.setItem(licenseKey, next ? "accepted" : ""); }} />
         <label htmlFor={checkboxId} className="text-base text-text">{t("settings.models.license", { license: model.license })}</label>
       </div>}
-      {failed && !installing && <p className="text-sm text-danger">{t("settings.models.installFailed")}</p>}
+      {!installing && model.installable === false && model.unavailable_reason && (
+        <p className="text-sm text-danger">{engineText(t, model.unavailable_reason)}</p>
+      )}
+      {(failed || model.install_error_code || model.install_error_detail) && !installing && model.installable !== false && (
+        <div role="alert" className="flex flex-col gap-1 text-sm break-words text-danger">
+          <p>{t("settings.models.installFailed")}</p>
+          {model.install_error_code && <p>{errorMessage(t, model.install_error_code, model.install_error_code)}</p>}
+          {model.install_error_detail && <p className="select-text">{engineText(t, model.install_error_detail)}</p>}
+          {model.install_error_code && <code className="font-mono select-all">{model.install_error_code}</code>}
+        </div>
+      )}
     </div>
-    {!installing && model.status === "not_installed" && <Button type="button" size="sm" disabled={blocked} onClick={onInstall}><Icons.download aria-hidden="true" />{t("settings.models.install")}</Button>}
-    {!installing && model.status === "corrupt" && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={onInstall}><Icons.refresh aria-hidden="true" />{t("settings.models.reinstall")}</Button>}
+    {!installing && model.installable !== false && model.status === "not_installed" && <Button type="button" size="sm" disabled={blocked} onClick={onInstall}><Icons.download aria-hidden="true" />{t("settings.models.install")}</Button>}
+    {!installing && model.installable !== false && model.status === "corrupt" && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={onInstall}><Icons.refresh aria-hidden="true" />{t("settings.models.reinstall")}</Button>}
     {!installing && model.status === "installed" && <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onUninstall}><Icons.delete aria-hidden="true" />{t("settings.models.uninstall")}</Button>}
   </div>;
 }
