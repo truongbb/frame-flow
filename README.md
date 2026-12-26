@@ -377,6 +377,18 @@ automatic checks, enable automatic downloads, review release notes, and confirm 
 restart. The update feed is generated only when both platform updater packages and their signatures
 are present in the release.
 
+### Release gate
+
+Every production release follows this gate:
+
+1. Commit and push the code and synchronized version changes to `main`.
+2. Create and push a `vMAJOR.MINOR.PATCH` tag. A manual `workflow_dispatch` run creates a draft for testing; it is not a public updater release.
+3. Wait for the `FrameFlow release` workflow to finish successfully on both Windows and macOS.
+4. Check the public release assets for the Windows installer and portable ZIP, macOS DMG, updater packages, `.sig` files, and `SHA256SUMS.txt`.
+5. Verify `https://github.com/truongbb/frame-flow/releases/latest/download/latest.json` returns HTTP 200 and contains both `windows-x86_64` and `darwin-aarch64` entries before announcing the release.
+
+If `latest.json` or either platform signature is missing, the desktop app cannot check for updates even when the normal downloads are present.
+
 The tag also sets the version in the app and in the DMG's name. Builds without a tag keep the
 version in the source files.
 

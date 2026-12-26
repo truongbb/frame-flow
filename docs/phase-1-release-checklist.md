@@ -240,3 +240,14 @@ For each stage:
 - Font bytes/checksum and production model catalog entries must be real and independently verified.
 - Any placeholder or missing third-party pin blocks a release build.
 - Real Windows, installed bundle, paid-provider and subjective media checks remain unverified until performed by the assigned user.
+
+## Production release gate (mandatory)
+
+Use this gate for every production release so a normal download release cannot be published without an updater feed:
+
+1. Push the committed code and synchronized version changes to `main`.
+2. Create and push a `vMAJOR.MINOR.PATCH` tag. `workflow_dispatch` is for draft validation only; it does not publish the public updater feed.
+3. Wait for the `FrameFlow release` workflow to succeed on both Windows and macOS.
+4. Inspect the published release for the Windows NSIS installer and portable ZIP, macOS DMG, signed updater packages and `.sig` files, plus `SHA256SUMS.txt`.
+5. Run `curl -f -sS https://github.com/truongbb/frame-flow/releases/latest/download/latest.json` and validate that the JSON has `windows-x86_64` and `darwin-aarch64` platform entries with non-empty `url` and `signature` values.
+6. Only then announce the release. If `latest.json` or a signature is missing, in-app update checks will fail with HTTP 404 or signature validation errors even if the ordinary downloads work.
