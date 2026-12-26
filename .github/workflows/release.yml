@@ -97,6 +97,28 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare throwaway updater signing for pull requests
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          # PRs never receive the production key. Sign throwaway bundles so the same
+          # packaging path is exercised, including on contributions from forks.
+          key="$RUNNER_TEMP/frameflow-test-updater.key"
+          pnpm --filter desktop tauri signer generate --ci --password '' --write-keys "$key" > /dev/null
+          echo "TAURI_SIGNING_PRIVATE_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Prepare production updater signing
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo '::error::TAURI_SIGNING_PRIVATE_KEY repository secret is required.'
+            exit 1
+          fi
+          echo "TAURI_SIGNING_PRIVATE_KEY=$RELEASE_SIGNING_KEY" >> "$GITHUB_ENV"
+
       - name: Fetch pinned runtime inputs
         shell: bash
         run: uv run python packaging/scripts/fetch_pinned.py --target '${{ matrix.target }}' --with-python
@@ -140,6 +162,19 @@ jobs:
           }
           Get-Item $zip | Select-Object Name, @{n='MB'; e={[math]::Round($_.Length / 1MB)}} | Out-Host
 
+          # Build the supported Windows installer as a separate artifact. The portable ZIP above
+          # remains available for users who do not want an installation, while NSIS provides
+          # shortcuts, an uninstaller and a conventional Start menu entry.
+          pnpm --filter desktop tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
+          $installer = Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw "Tauri did not produce the NSIS installer" }
+          $setup = "release-assets/FrameFlow-$name-windows-x64-setup.exe"
+          Copy-Item $installer.FullName $setup
+          $signature = "$($installer.FullName).sig"
+          if (-not (Test-Path $signature)) { throw "Tauri did not produce the NSIS updater signature" }
+          Copy-Item $signature "$setup.sig"
+          Get-Item $setup | Select-Object Name, @{n='MB'; e={[math]::Round($_.Length / 1MB)}} | Out-Host
+
       - name: Build macOS DMG
         if: matrix.target == 'aarch64-apple-darwin'
         shell: bash
@@ -148,6 +183,8 @@ jobs:
           uv run python packaging/scripts/verify_bundle.py --target aarch64-apple-darwin --resources apps/desktop/src-tauri/resources --pins packaging/pins
           mkdir -p release-assets
           cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/
+          cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz release-assets/
+          cp apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig release-assets/
 
       - name: Upload to draft release
         # Release files do not count towards the Actions artifact storage quota.
@@ -180,6 +217,8 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout manifest generator
+        uses: actions/checkout@v7
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,8 +226,11 @@ jobs:
         run: |
           mkdir release-assets
           cd release-assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --pattern '*.dmg'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --pattern '*.dmg' --pattern '*.exe' --pattern '*.sig' --pattern '*.tar.gz'
           # Fails when either platform's file is missing, so a half-filled draft is never published.
-          sha256sum *.zip *.dmg > SHA256SUMS.txt
+          sha256sum *.zip *.dmg *.exe *.tar.gz > SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/frameflow-release-notes.txt"
+          python ../packaging/scripts/update_manifest.py --assets . --tag "$TAG" --repository "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/frameflow-release-notes.txt"
+          gh release upload "$TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"

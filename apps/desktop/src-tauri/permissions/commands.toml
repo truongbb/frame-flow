@@ -27,3 +27,23 @@ commands.allow = ["get_models_dir"]
 identifier = "allow-set-models-dir"
 description = "Change the models folder and restart the engine."
 commands.allow = ["set_models_dir"]
+
+[[permission]]
+identifier = "allow-get-app-update"
+description = "Read the pending signed application update."
+commands.allow = ["get_app_update"]
+
+[[permission]]
+identifier = "allow-check-app-update"
+description = "Check the signed FrameFlow release feed."
+commands.allow = ["check_app_update"]
+
+[[permission]]
+identifier = "allow-download-app-update"
+description = "Download a verified application update."
+commands.allow = ["download_app_update"]
+
+[[permission]]
+identifier = "allow-install-app-update"
+description = "Install a downloaded application update after confirmation."
+commands.allow = ["install_app_update"]

@@ -7,6 +7,7 @@ import type { BackendAvailability, CapabilitiesResponse } from "@/lib/api/types"
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { useResource } from "@/lib/use-resource";
 import { getHealth } from "./api";
+import { UpdateSection } from "./UpdateSection";
 
 const AVAILABILITY: Record<BackendAvailability["status"], MessageKey> = {
   available: "settings.about.availability.available",
@@ -42,7 +43,7 @@ export function AboutSection() {
     [t("settings.about.rows.encoder"), h?.selected_encoder],
     [t("settings.about.rows.computer"), c ? t("settings.about.computer", { platform: c.platform, arch: c.architecture, cores: c.cpu_count, ram: formatBytes(c.ram_bytes, locale) }) : null],
   ];
-  return <Section icon={Icons.info} title={t("settings.about.title")}>
+  return <div className="flex flex-col gap-4"><Section icon={Icons.info} title={t("settings.about.title")}>
     <ErrorBanner error={health.error} onRetry={() => void health.reload()} />
     <dl className="flex flex-col divide-y divide-border">
       {rows.map(([term, value]) => <div key={term} className="grid grid-cols-3 gap-4 py-2">
@@ -50,5 +51,5 @@ export function AboutSection() {
         <dd className="col-span-2 text-base text-text">{value ?? t("settings.about.notAvailable")}</dd>
       </div>)}
     </dl>
-  </Section>;
+  </Section><UpdateSection /></div>;
 }

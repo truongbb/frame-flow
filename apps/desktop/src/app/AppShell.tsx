@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { BrandMark } from "@/components/app/BrandMark";
 import { IconButton } from "@/components/app/IconButton";
@@ -10,6 +10,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSyncStatus } from "@/features/jobs/sync-context";
 import type { SyncStatus } from "@/features/jobs/sync-engine";
 import { ModelOnboarding } from "@/features/settings/ModelOnboarding";
+import { UpdateSection } from "@/features/settings/UpdateSection";
+import { useAppUpdate } from "@/lib/updates";
 import { useT, type MessageKey, type T } from "@/i18n";
 import { useConnectionStore } from "@/lib/connection-store";
 import type { SidecarState } from "@/lib/sidecar";
@@ -85,6 +87,9 @@ function EngineFailureMenu({ sidecar }: { sidecar: SidecarState }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const t = useT();
+  const update = useAppUpdate();
+  const initializeUpdates = useAppUpdate((state) => state.initialize);
+  useEffect(() => { void initializeUpdates(); }, [initializeUpdates]);
   const focus = useFocusMode();
   const sidecar = useConnectionStore((s) => s.sidecar);
   const projectName = useCurrentProjectName();
@@ -212,6 +217,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             {area && <><span aria-hidden="true" className="text-faint">/</span><strong aria-current="page" className="min-w-0 truncate font-semibold text-text-strong">{t(area)}</strong></>}
           </nav>
           <div className="flex shrink-0 items-center gap-3">
+            <Popover>
+              <PopoverTrigger asChild><IconButton icon={Icons.download} label={t("settings.updates.title")} className={update.info?.version ? "text-accent-strong" : "text-muted-strong"} /></PopoverTrigger>
+              <PopoverContent align="end" className="w-112 max-w-full p-0"><UpdateSection /></PopoverContent>
+            </Popover>
             <ThemeSwitch variant="icons" />
             {focus && status(false)}
           </div>

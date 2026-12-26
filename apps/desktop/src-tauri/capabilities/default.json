@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "FrameFlow main window: native connection and exact artifact grants",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "allow-get-sidecar-connection", "allow-request-media-url", "allow-restart-sidecar", "allow-reveal-in-folder", "allow-get-models-dir", "allow-set-models-dir", "core:window:allow-destroy", "core:window:allow-close"]
+"permissions": ["core:default", "dialog:default", "allow-get-sidecar-connection", "allow-request-media-url", "allow-restart-sidecar", "allow-reveal-in-folder", "allow-get-models-dir", "allow-set-models-dir", "allow-get-app-update", "allow-check-app-update", "allow-download-app-update", "allow-install-app-update", "core:window:allow-destroy", "core:window:allow-close"]
 }

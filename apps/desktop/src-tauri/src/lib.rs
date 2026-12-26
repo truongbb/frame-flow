@@ -4,6 +4,7 @@ pub mod media_scope;
 pub mod process_tree;
 pub mod runtime_manifest;
 pub mod sidecar;
+pub mod updater;
 
 use sidecar::{AppPaths, SidecarConfig, SidecarManager};
 use std::sync::{
@@ -17,13 +18,19 @@ pub fn run() {
     let shutting_down = Arc::new(AtomicBool::new(false));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::AppUpdater::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_sidecar_connection,
             commands::request_media_url,
             commands::restart_sidecar,
             commands::reveal_in_folder,
             commands::get_models_dir,
-            commands::set_models_dir
+            commands::set_models_dir,
+            updater::get_app_update,
+            updater::check_app_update,
+            updater::download_app_update,
+            updater::install_app_update
         ])
         .setup(|app| {
             let paths = AppPaths {

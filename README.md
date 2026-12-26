@@ -132,8 +132,10 @@ Download the build for your platform from the
 *Applications*. The build is unsigned: on first launch, right-click the app and choose **Open**
 (or use *System Settings → Privacy & Security → Open Anyway*).
 
-**Windows 11 x64** — extract `FrameFlow-<tag>-windows-x64-portable.zip` into its own folder and run
-`frameflow-desktop.exe`. If SmartScreen warns you, choose **More info → Run anyway**.
+**Windows 11 x64** — run `FrameFlow-<tag>-windows-x64-setup.exe` for the normal per-user install,
+with Start menu shortcuts and an uninstaller. If you need a no-install copy, extract
+`FrameFlow-<tag>-windows-x64-portable.zip` into its own folder and run `frameflow-desktop.exe`.
+If SmartScreen warns you, choose **More info → Run anyway**.
 
 ### First launch
 
@@ -365,9 +367,15 @@ Each [release](https://github.com/truongbb/frame-flow/releases) contains auto-ge
 
 | Asset | Platform |
 |---|---|
+| `FrameFlow-<tag>-windows-x64-setup.exe` | Windows 11 x64 installer |
 | `FrameFlow-<tag>-windows-x64-portable.zip` | Windows 11 x64 |
 | `FrameFlow_<version>_aarch64.dmg` | macOS, Apple Silicon |
 | `SHA256SUMS.txt` | Checksums for verifying downloads |
+
+The desktop app checks the signed release feed at launch. In **Settings → About**, you can disable
+automatic checks, enable automatic downloads, review release notes, and confirm installation and
+restart. The update feed is generated only when both platform updater packages and their signatures
+are present in the release.
 
 The tag also sets the version in the app and in the DMG's name. Builds without a tag keep the
 version in the source files.

@@ -345,6 +345,24 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Check the signed FrameFlow release feed.",
+          "type": "string",
+          "const": "allow-check-app-update",
+          "markdownDescription": "Check the signed FrameFlow release feed."
+        },
+        {
+          "description": "Download a verified application update.",
+          "type": "string",
+          "const": "allow-download-app-update",
+          "markdownDescription": "Download a verified application update."
+        },
+        {
+          "description": "Read the pending signed application update.",
+          "type": "string",
+          "const": "allow-get-app-update",
+          "markdownDescription": "Read the pending signed application update."
+        },
+        {
           "description": "Read the models folder setting.",
           "type": "string",
           "const": "allow-get-models-dir",
@@ -355,6 +373,12 @@
           "type": "string",
           "const": "allow-get-sidecar-connection",
           "markdownDescription": "Read the in-memory sidecar connection."
+        },
+        {
+          "description": "Install a downloaded application update after confirmation.",
+          "type": "string",
+          "const": "allow-install-app-update",
+          "markdownDescription": "Install a downloaded application update after confirmation."
         },
         {
           "description": "Resolve and grant one registered artifact.",
@@ -2617,6 +2641,60 @@
           "type": "string",
           "const": "opener:deny-reveal-item-in-dir",
           "markdownDescription": "Denies the reveal_item_in_dir command without any pre-configured scope."
+        },
+        {
+          "description": "This permission set configures which kind of\nupdater functions are exposed to the frontend.\n\n#### Granted Permissions\n\nThe full workflow from checking for updates to installing them\nis enabled.\n\n\n#### This default permission set includes:\n\n- `allow-check`\n- `allow-download`\n- `allow-install`\n- `allow-download-and-install`",
+          "type": "string",
+          "const": "updater:default",
+          "markdownDescription": "This permission set configures which kind of\nupdater functions are exposed to the frontend.\n\n#### Granted Permissions\n\nThe full workflow from checking for updates to installing them\nis enabled.\n\n\n#### This default permission set includes:\n\n- `allow-check`\n- `allow-download`\n- `allow-install`\n- `allow-download-and-install`"
+        },
+        {
+          "description": "Enables the check command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-check",
+          "markdownDescription": "Enables the check command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the download command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-download",
+          "markdownDescription": "Enables the download command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the download_and_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-download-and-install",
+          "markdownDescription": "Enables the download_and_install command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:allow-install",
+          "markdownDescription": "Enables the install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-check",
+          "markdownDescription": "Denies the check command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the download command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-download",
+          "markdownDescription": "Denies the download command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the download_and_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-download-and-install",
+          "markdownDescription": "Denies the download_and_install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install command without any pre-configured scope.",
+          "type": "string",
+          "const": "updater:deny-install",
+          "markdownDescription": "Denies the install command without any pre-configured scope."
         }
       ]
     },
