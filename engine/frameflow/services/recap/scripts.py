@@ -74,7 +74,7 @@ def validate_script_segments(script,scene_map,duration_ms):
 
 def _source(ctx,item_id):
     row=ctx.db.connection().execute("""
-        SELECT i.*,p.project_id,pr.root_path,u.scene_map_json,u.transcript_artifact_id,
+        SELECT i.*,p.project_id,pr.root_path,u.scene_map_json,u.transcript_artifact_id,u.config_hash AS provider_hash,
         a.rel_path,a.sha256,(SELECT coalesce(max(version),0) FROM recap_scripts WHERE recap_item_id=i.id) AS version
         FROM recap_items i JOIN recap_projects p ON p.id=i.recap_project_id
         JOIN projects pr ON pr.id=p.project_id
@@ -93,35 +93,71 @@ def _current(ctx,script_id):
     if not old:
         raise NotFound("Script not found")
     row=_source(ctx,old.recap_item_id)
-    if not isinstance(old.scene_segments,dict): raise ValidationFailed("Stale script")
+    # Versions written by the current service carry their metadata alongside
+    # the segments.  Accept older rows that stored the bare segment list so a
+    # user can still create a new immutable version from them.
+    if isinstance(old.scene_segments,list):
+        old=old.model_copy(update={"scene_segments":{"segments":old.scene_segments}})
+    if not isinstance(old.scene_segments,dict):
+        raise ValidationFailed("Stale script")
     return row,old
 
 def require_approved_script(ctx,item_id,script_id):
     row,old=_current(ctx,script_id)
-    if row["id"]!=item_id or old.status!="approved" or not validate_script_segments(old,json.loads(row["scene_map_json"]),row["duration_ms"]).valid:
+    latest=ctx.db.connection().execute(
+        "SELECT max(version) AS version FROM recap_scripts WHERE recap_item_id=?",
+        (old.recap_item_id,),
+    ).fetchone()["version"]
+    metadata=old.scene_segments
+    if metadata.get("transcript_artifact_id") != row["transcript_artifact_id"]:
+        raise ValidationFailed("Current approved script required")
+    # The artifact row is the recorded source hash.  Verify the bytes too so
+    # an externally modified transcript cannot keep an old approval alive.
+    path=resolve_project_path(Path(row["root_path"]),row["rel_path"])
+    if not path.is_file() or sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+        raise ValidationFailed("Current approved script required")
+    if metadata.get("transcript_sha256", row["sha256"]) != row["sha256"]:
+        raise ValidationFailed("Current approved script required")
+    if metadata.get("provider_hash", row["provider_hash"]) != row["provider_hash"]:
+        raise ValidationFailed("Current approved script required")
+    if (row["id"]!=item_id or old.status!="approved" or old.version!=latest or
+        not validate_script_segments(old,json.loads(row["scene_map_json"]),row["duration_ms"]).valid):
         raise ValidationFailed("Current approved script required")
     return old
 
-def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False):
+def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False,text=None):
     validation=validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"])
-    if approve and not validation.valid:
-        raise ValidationFailed("Resolve script issues before approval")
+    status = RecapScriptStatus.approved if approve and validation.valid else (
+        RecapScriptStatus.draft if validation.valid else RecapScriptStatus.needs_review
+    )
     with ctx.db.transaction() as tx:
         if tx.conn.execute("SELECT revision FROM recap_items WHERE id=?",(row["id"],)).fetchone()[0]!=row["revision"]:
             raise ValidationFailed("Stale script input")
-        script=RecapScript(id=new_id(),recap_item_id=row["id"],version=row["version"]+1,language="vi",style=style,text=" ".join(s["text"] for s in segments),
-            scene_segments=dict(metadata,segments=segments,validation=asdict(validation),transcript_artifact_id=row["transcript_artifact_id"]),
-            status=RecapScriptStatus.approved if approve else RecapScriptStatus.draft if validation.valid else RecapScriptStatus.needs_review,
+        script=RecapScript(id=new_id(),recap_item_id=row["id"],version=row["version"]+1,language="vi",style=style,text=" ".join(s["text"] for s in segments) if text is None else text,
+            scene_segments=dict(metadata,segments=segments,validation=asdict(validation),transcript_artifact_id=row["transcript_artifact_id"],transcript_sha256=row["sha256"]),
+            status=status,
             model_id=model,prompt_hash=prompt_hash,created_at=tx.now_iso)
         for table in ("recap_narrations","recap_renders"):
             tx.conn.execute(f"UPDATE {table} SET status='stale' WHERE recap_item_id=?",(row["id"],))
-        tx.conn.execute("UPDATE recap_items SET status=? WHERE id=?",("scripted" if approve else "needs_review",row["id"]))
+        tx.conn.execute("UPDATE recap_items SET status=? WHERE id=?",("scripted" if status == RecapScriptStatus.approved else "needs_review",row["id"]))
         return insert_script_version(tx,row["project_id"],row["recap_project_id"],script)
 
-def edit_script(ctx,script_id,scene_segments=None,approve=False):
+def edit_script(ctx,script_id,scene_segments=None,approve=False,text=None):
     row,old=_current(ctx,script_id)
     segments=old.scene_segments["segments"] if scene_segments is None else parse_provider_script(json.dumps({"segments":scene_segments}))
-    return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve)
+    latest_row=ctx.db.connection().execute(
+        "SELECT id FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1",
+        (old.recap_item_id,),
+    ).fetchone()
+    if latest_row:
+        latest=get_recap_script(ctx.db.connection(),latest_row["id"])
+        latest_segments=latest.scene_segments.get("segments") if isinstance(latest.scene_segments,dict) else latest.scene_segments
+        requested_status=RecapScriptStatus.approved if approve and validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else (
+            RecapScriptStatus.draft if validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else RecapScriptStatus.needs_review
+        )
+        if scene_segments is not None and latest_segments == segments and latest.status == requested_status and (text is None or text == latest.text):
+            return latest
+    return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve,text)
 
 def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
     if not connection_id:
@@ -149,7 +185,7 @@ def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
         if attempt or "Shorten narration" not in validation.errors:
             break
         messages=[*messages,{"role":"assistant","content":raw},{"role":"user","content":"Rút ngắn từng cảnh theo budget_chars, giữ nguyên mốc thời gian."}]
-    return _save(ctx,row,style,segments,dict(connection_id=connection_id,raw_provider_text=raw,attempts=outputs),connection.model,sha256_json(messages))
+    return _save(ctx,row,style,segments,dict(connection_id=connection_id,raw_provider_text=raw,attempts=outputs,provider_hash=row["provider_hash"]),connection.model,sha256_json(messages))
 
 def draft_script(ctx,item_id,style,connection_id):
     return _generate(ctx,_source(ctx,item_id),style,connection_id)

@@ -180,6 +180,10 @@ def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_i
 def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
+    if ctx.db.connection().execute(
+        'SELECT 1 FROM recap_scripts s JOIN recap_items i ON i.id=s.recap_item_id WHERE s.id=? AND i.recap_project_id=?',
+        (script_id,recap_id),
+    ).fetchone() is None: raise NotFound('Recap script not found')
     from frameflow.services.recap.scripts import regenerate_script
     return regenerate_script(ctx, script_id, body.get('instructions',''))
 
@@ -188,9 +192,18 @@ def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id:
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     from frameflow.db.repositories.recap import get_recap_script
-    from frameflow.services.recap.scripts import _next_version
+    from frameflow.services.recap.scripts import edit_script as save_script
     old=get_recap_script(ctx.db.connection(),script_id)
     if old is None: raise NotFound('Recap script not found')
-    segs=body.get('scene_segments',old.scene_segments)
-    script=old.model_copy(update={'id':new_id(),'version':_next_version(ctx.db.connection(),old.recap_item_id),'text':body.get('text',old.text),'scene_segments':segs,'status': ('approved' if body.get('approve') else 'draft'),'created_at':format_utc(ctx.clock.now())})
-    with ctx.db.transaction() as tx: return insert_script_version(tx,project.id,recap_id,script)
+    if ctx.db.connection().execute(
+        'SELECT 1 FROM recap_items WHERE id=? AND recap_project_id=?',
+        (old.recap_item_id,recap_id),
+    ).fetchone() is None: raise NotFound('Recap script not found')
+    result=save_script(
+        ctx,
+        script_id,
+        scene_segments=body.get('scene_segments'),
+        approve=body.get('approve',False),
+        text=body.get('text'),
+    )
+    return result
