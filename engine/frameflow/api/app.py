@@ -32,6 +32,7 @@ from frameflow.jobs.events import EventPublisher
 from frameflow.jobs.runtime import (
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
+    start_recap_worker_hook,
     stop_job_worker_hook,
 )
 from frameflow.media.localization.jobs import install_localization
@@ -72,10 +73,11 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     install_render_handlers,
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
+    start_recap_worker_hook,
     start_ai_coordinator,
 ]
 
-SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_ai_coordinator, stop_job_worker_hook]
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_recap_worker_hook, stop_ai_coordinator, stop_job_worker_hook]
 
 
 def create_app(
