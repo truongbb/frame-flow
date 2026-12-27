@@ -1,0 +1,67 @@
+from __future__ import annotations
+from pathlib import Path
+from urllib.parse import urlparse
+from typing import Annotated
+from fastapi import APIRouter, Body, HTTPException, UploadFile, File
+from pydantic import Field
+from frameflow.api.deps import ContextDep, ProjectDep
+from frameflow.db.repositories.recap import create_recap_project, get_recap_project_for_project, list_recap_items
+from frameflow.db.repositories.rows import delete
+from frameflow.domain.recap import RecapProject
+from frameflow.domain.types import new_id
+from frameflow.domain.time import format_utc
+from frameflow.errors import NotFound, ValidationFailed
+from frameflow.services.recap.ingest import import_local_video
+from frameflow.api.schemas.common import ApiModel
+router=APIRouter(tags=['recap'])
+class CreateRecap(ApiModel):
+ name: str = 'AI Recap'
+ language: str = 'vi'
+ rights_acknowledged: bool = False
+class ImportRequest(ApiModel):
+ path: str | None = None
+ url: str | None = None
+ urls: str | None = None
+ rights_acknowledged: bool = False
+
+def _recap(ctx, project, rid):
+ r=get_recap_project_for_project(ctx.db.connection(),project.id,rid)
+ if r is None: raise NotFound('Recap project not found')
+ return r
+@router.post('/projects/{project_id}/recap',response_model=RecapProject,status_code=201)
+def create(project_id:str, project:ProjectDep, ctx:ContextDep, body:CreateRecap):
+ if project_id!=project.id: raise NotFound('Project not found')
+ now=format_utc(ctx.clock.now()); r=RecapProject(id=new_id(),project_id=project.id,name=body.name,language=body.language,settings={'rights_acknowledged':body.rights_acknowledged},created_at=now,updated_at=now)
+ with ctx.db.transaction() as tx: return create_recap_project(tx,r)
+@router.get('/projects/{project_id}/recap/{recap_id}',response_model=RecapProject)
+def get(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
+ if project_id!=project.id: raise NotFound('Project not found')
+ return _recap(ctx,project,recap_id)
+@router.get('/projects/{project_id}/recap/{recap_id}/items')
+def items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
+ if project_id!=project.id: raise NotFound('Project not found')
+ _recap(ctx,project,recap_id); return list_recap_items(ctx.db.connection(),project.id,recap_id)
+@router.post('/projects/{project_id}/recap/{recap_id}/items/import')
+def import_items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str,body:ImportRequest):
+ if project_id!=project.id: raise NotFound('Project not found')
+ r=_recap(ctx,project,recap_id)
+ if not body.rights_acknowledged and not r.settings.get('rights_acknowledged'): raise ValidationFailed('Rights acknowledgement is required')
+ vals=[]
+ if body.path: vals.append(('path',body.path))
+ if body.url: vals.append(('url',body.url))
+ if body.urls: vals += [('url',u.strip()) for u in body.urls.splitlines() if u.strip()]
+ if not vals: raise ValidationFailed('Provide path or URL')
+ out=[]
+ for kind,value in vals:
+  if kind=='url':
+   p=urlparse(value)
+   if p.scheme not in ('http','https') or not p.netloc: out.append({'url':value,'status':'failed','error_code':'invalid_url'}); continue
+   out.append({'url':value,'status':'queued'})
+  else:
+   src=Path(value).expanduser().resolve(); root=Path(project.root_path).resolve()
+   if not src.is_relative_to(root): out.append({'path':value,'status':'failed','error_code':'path_outside_project'}); continue
+   try:
+    with ctx.db.transaction() as tx: item=import_local_video(project,recap_id,str(src),tx)
+    out.append(item)
+   except Exception as exc: out.append({'path':value,'status':'failed','error_code':'import_failed','error_message':str(exc)})
+ return out
