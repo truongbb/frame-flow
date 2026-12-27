@@ -113,3 +113,42 @@ def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str
         _remove_children(tx,recap_id,item_id)
         row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
         if row is None: raise NotFound('Recap item not found')
+
+@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand')
+def understand(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
+    if project_id != project.id: raise NotFound('Project not found')
+    r = _recap(ctx, project, recap_id)
+    from frameflow.db.repositories.recap import get_understanding, insert_understanding, update_recap_item_status
+    from frameflow.services.recap.understanding import understand_item
+    item = ctx.db.connection().execute('SELECT * FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone()
+    if item is None: raise NotFound('Recap item not found')
+    result = understand_item(ctx, item_id)
+    from frameflow.domain.recap import RecapUnderstanding
+    from frameflow.domain.enums import RecapItemStatus
+    model = RecapUnderstanding(recap_item_id=item_id, scene_map=result.to_dict(), model_id=result.model_id, config_hash=result.config_hash)
+    with ctx.db.transaction() as tx:
+        tx.conn.execute('DELETE FROM recap_understanding WHERE recap_item_id=?',(item_id,))
+        insert_understanding(tx, project.id, recap_id, model)
+        if result.status == 'needs_review':
+            update_recap_item_status(tx, project.id, recap_id, item_id, RecapItemStatus.needs_review, error_code='understanding_low_confidence', error_message='Transcript or scene confidence requires review')
+        else:
+            update_recap_item_status(tx, project.id, recap_id, item_id, RecapItemStatus.ready)
+    return result.to_dict()
+
+@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/transcript')
+def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    from frameflow.db.repositories.recap import get_understanding
+    u = get_understanding(ctx.db.connection(), project.id, recap_id, item_id)
+    if u is None: raise NotFound('Understanding not found')
+    return u.scene_map.get('transcript', []) if isinstance(u.scene_map, dict) else []
+
+@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes')
+def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    from frameflow.db.repositories.recap import get_understanding
+    u = get_understanding(ctx.db.connection(), project.id, recap_id, item_id)
+    if u is None: raise NotFound('Understanding not found')
+    return u.scene_map.get('scenes', []) if isinstance(u.scene_map, dict) else []
