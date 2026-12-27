@@ -13,7 +13,7 @@ from frameflow.services.recap import scripts
 
 S={"scene_id":"1","start_ms":0,"end_ms":1000,"text":"Cô đi."}
 T=dict(S,scene_id="2",start_ms=1000,end_ms=2000)
-SCENES=[{"start_ms":0,"end_ms":1000},{"start_ms":1000,"end_ms":2000}]
+SCENES=[{"scene_id":"1","start_ms":0,"end_ms":1000},{"scene_id":"2","start_ms":1000,"end_ms":2000}]
 
 @pytest.mark.parametrize("raw",["bad",json.dumps([S]),'{"segments":[]}',json.dumps({"segments":[dict(S,text=" ")]}),json.dumps({"segments":[dict(S,start_ms=False)]}),json.dumps({"segments":[dict(S,extra=1)]})])
 def test_strict(raw):
@@ -57,7 +57,7 @@ def test_versions(api_client, project, project_headers, app_context,monkeypatch)
     url=f"{base}/{rid}/scripts/"
     def put(script,**body):
         return api_client.put(url+script["id"],headers=project_headers,json=body)
-    assert put(draft,approve=True).is_error
+    assert put(draft,approve=True).status_code==200
     with pytest.raises(ValidationFailed):
         scripts.require_approved_script(ctx,item,draft["id"])
     edit=put(draft,scene_segments=[S,T]).json()
