@@ -52,6 +52,12 @@ def validate_render_spec_assets(
         if len({v.id for v in overlays}) != len(overlays):
             errors[f"render_spec.{field}"] = ["Duplicate overlay id"]
     for i, w in enumerate(spec.watermarks):
+        if w.font_artifact_id is not None:
+            font = get_artifact_for_project(conn, w.font_artifact_id, project_id)
+            if font is None or font.kind != ArtifactKind.font or font.status != ArtifactStatus.ready:
+                errors[f"render_spec.watermarks[{i}].font_artifact_id"] = [
+                    "Font artifact is missing or not ready"
+                ]
         if w.kind != "image" or w.image_artifact_id is None:
             continue
         a = get_artifact_for_project(conn, w.image_artifact_id, project_id)

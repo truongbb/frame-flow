@@ -8804,6 +8804,42 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "font_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Artifact Id"
+          },
+          "font_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Color"
+          },
+          "font_size_px": {
+            "anyOf": [
+              {
+                "maximum": 200.0,
+                "minimum": 8.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Size Px"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -8828,6 +8864,31 @@
             "minimum": 0.0,
             "title": "Opacity",
             "type": "number"
+          },
+          "outline_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Color"
+          },
+          "outline_px": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Px"
           },
           "rect": {
             "$ref": "#/components/schemas/NormalizedRect"

@@ -118,19 +118,19 @@ export function moveRect(r: Rect, dx: number, dy: number): Rect {
   const y = Math.max(0, Math.min(1 - r.height, r.y + dy));
   return { ...r, x, y };
 }
-export type Handle = "nw" | "ne" | "sw" | "se";
+export type Handle = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
 export function resizeRect(r: Rect, h: Handle, dx: number, dy: number): Rect {
   let { x, y, width, height } = r;
   if (h.includes("e"))
     width = Math.max(MIN_RECT_SIZE, Math.min(1 - x, width + dx));
-  else {
+  else if (h.includes("w")) {
     const nx = Math.max(0, Math.min(x + width - MIN_RECT_SIZE, x + dx));
     width = x + width - nx;
     x = nx;
   }
   if (h.includes("s"))
     height = Math.max(MIN_RECT_SIZE, Math.min(1 - y, height + dy));
-  else {
+  else if (h.includes("n")) {
     const ny = Math.max(0, Math.min(y + height - MIN_RECT_SIZE, y + dy));
     height = y + height - ny;
     y = ny;

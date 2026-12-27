@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as R
 import { isValidNormRect, moveRect, rectFromDrag, resizeRect, toNormalized, type Handle, type NormRect, type Point } from "@/lib/geometry";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
+import { ResizeHandles } from "./ResizeHandles";
 
 export interface EditableRect { id: string; rect: NormRect; label: string; tone?: "region" | "mask" | "watermark" }
 export interface RegionEditorProps {
@@ -26,11 +27,6 @@ type Drag =
   | { kind: "move"; id: string; start: Point; current: Point; pointerId: number }
   | { kind: "resize"; id: string; handle: Handle; start: Point; current: Point; pointerId: number };
 
-const HANDLES: Handle[] = ["nw", "ne", "sw", "se"];
-const HANDLE_CLASS: Partial<Record<Handle, string>> = {
-  nw: "-left-1.5 -top-1.5 cursor-nwse-resize", se: "-right-1.5 -bottom-1.5 cursor-nwse-resize",
-  ne: "-right-1.5 -top-1.5 cursor-nesw-resize", sw: "-left-1.5 -bottom-1.5 cursor-nesw-resize",
-};
 const TONE_CLASS: Record<NonNullable<EditableRect["tone"]>, string> = {
   region: "border-accent bg-accent/15", mask: "border-danger bg-danger/15", watermark: "border-ok bg-ok/10",
 };
@@ -118,7 +114,7 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
   const view = preview(drag, rects);
   return <div className="flex flex-col gap-1.5">
     <div ref={surface} data-testid="region-surface" aria-label={label} role="application"
-      className="relative mx-auto max-w-full cursor-crosshair touch-none overflow-hidden rounded-md border border-border bg-surface-3 select-none"
+      className="relative mx-auto max-w-full cursor-crosshair touch-none overflow-visible rounded-md border border-border bg-surface-3 select-none"
       style={{ aspectRatio: `${frame.width} / ${frame.height}`, width: surfaceWidth(frame.width / frame.height) }}
       onPointerDown={onSurfaceDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)}>
       {frame.src && frame.kind === "image" && <img src={frame.src} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full object-contain" />}
@@ -135,8 +131,9 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
           onPointerDown={(e) => { onSelect(r.id); const p = point(e); begin(e, { kind: "move", id: r.id, start: p, current: p, pointerId: e.pointerId }); }}>
           {renderRect?.(r)}
           <span className="pointer-events-none absolute -top-5 left-0 rounded-sm bg-accent-solid px-1 text-xs whitespace-nowrap text-on-accent">{r.label}</span>
-          {selected && HANDLES.map((h) => <span key={h} data-handle={h} className={cn("absolute size-2.5 rounded-sm border-2 border-accent bg-surface", HANDLE_CLASS[h])}
-            onPointerDown={(e) => { const p = point(e); begin(e, { kind: "resize", id: r.id, handle: h, start: p, current: p, pointerId: e.pointerId }); }} />)}
+          {selected && <ResizeHandles label={r.label} onPointerDown={(e, handle) => {
+            const p = point(e); begin(e, { kind: "resize", id: r.id, handle, start: p, current: p, pointerId: e.pointerId });
+          }} />}
         </div>;
       })}
       {view.draft && <div className={cn(RECT, TONE_CLASS.region, "pointer-events-none border-dashed")}

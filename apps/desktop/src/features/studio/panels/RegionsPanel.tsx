@@ -84,6 +84,7 @@ function RegionsForm() {
   const watermarks = spec.watermarks ?? [];
   const mask = masks.find((m) => m.id === layerId);
   const watermark = watermarks.find((w) => w.id === layerId);
+  const fontAssets = useEditorState((e) => e.history?.present.base.assets ?? []);
 
   return <div className="flex flex-col gap-3">
     <Section icon={Icons.region} title={t("studio.regions.boxes")}>
@@ -96,8 +97,12 @@ function RegionsForm() {
       <DrawButtons kinds={["watermark"]} />
       <BoxList boxes={boxes.filter((b) => b.kind === "watermark")} label={t("studio.regions.watermarkList")} selectedBoxId={selectedBoxId} spec={spec} />
       {watermark
-        ? <WatermarkFields watermark={watermark} disabled={blocked}
-          onChange={(patch) => edit((d) => upsertWatermark(d, { ...watermark, ...patch }))} onRemove={() => removeBox(ctx, watermark.id)} />
+        ? <WatermarkFields key={watermark.id} watermark={watermark} disabled={blocked} api={api} projectId={projectId}
+          fonts={fontAssets.filter((asset) => asset.kind === "font").map((asset) => ({ id: asset.artifact_id, name: asset.file_name }))}
+          onChange={(patch) => edit((d) => {
+            const current = d.render_spec.watermarks.find((w) => w.id === watermark.id);
+            return current ? upsertWatermark(d, { ...current, ...patch }) : d;
+          })} onRemove={() => removeBox(ctx, watermark.id)} />
         : <p className="text-sm text-muted">{t("studio.regions.watermarkHint")}</p>}
       <AddWatermarkButtons api={api} projectId={projectId} onAdd={(w) => { edit((d) => upsertWatermark(d, w)); selectBox(ctx, w.id); }} />
     </Section>

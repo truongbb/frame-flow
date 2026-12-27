@@ -97,6 +97,10 @@ class WatermarkTextStep:
     font_file: str
     rect: PixelRect
     opacity: float
+    font_color: str = "#FFFFFFFF"
+    outline_color: str = "#000000FF"
+    outline_px: float = 2.0
+    font_size_px: int | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +167,7 @@ class RenderInputs:
     font_file: str
     watermark_text_files: Mapping[str, str]  # watermark id -> file name
     music: str | None = None
+    watermark_font_files: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -318,7 +323,11 @@ def build_render_plan(
         else:
             steps.append(
                 WatermarkTextStep(
-                    inputs.watermark_text_files[wm.id], inputs.font_file, rect, wm.opacity
+                    inputs.watermark_text_files[wm.id],
+                    (inputs.watermark_font_files or {}).get(wm.id, inputs.font_file), rect, wm.opacity,
+                    wm.font_color or "#FFFFFFFF", wm.outline_color or "#000000FF",
+                    wm.outline_px if wm.outline_px is not None else 2.0,
+                    wm.font_size_px,
                 )
             )
     encoded_w, encoded_h = geometry.output_width, geometry.output_height
@@ -523,12 +532,23 @@ def _video_graph(plan: RenderPlan) -> list[str]:
             current = out
         elif isinstance(step, WatermarkTextStep):
             r = step.rect
-            op = _num(step.opacity)
-            push(
+            def draw_color(value: str, alpha: float) -> str:
+                raw = value.lstrip("#")
+                if not re.fullmatch(r"[0-9A-Fa-f]{8}", raw):
+                    raise ValueError(f"Invalid watermark color {value!r}")
+                return f"0x{raw[:6].upper()}@{int(raw[6:8], 16) / 255 * alpha:g}"
+            # Draw on a patch of the frame so overflow is clipped to the same box as the live preview.
+            base, patch, marked, out = label(), label(), label(), label()
+            chains.append(f"{current}format=yuv444p,split=2{base}{patch}")
+            chains.append(
+                f"{patch}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
                 f"drawtext=textfile={_safe(step.text_file)}:fontfile={_safe(step.font_file)}"
-                f":expansion=none:fontsize={max(1, round(r.h * 0.8))}:x={r.x}:y={r.y}"
-                f":fontcolor=white@{op}:borderw=2:bordercolor=black@{op}"
+                f":expansion=none:fontsize={step.font_size_px or max(1, round(r.h * 0.8))}:x=0:y=0"
+                f":fontcolor={draw_color(step.font_color, step.opacity)}"
+                f":borderw={max(0, round(step.outline_px))}:bordercolor={draw_color(step.outline_color, step.opacity)}{marked}"
             )
+            chains.append(f"{base}{marked}overlay=x={r.x}:y={r.y}:format=auto:eof_action=pass:shortest=1{out}")
+            current = out
         elif isinstance(step, PreviewScaleStep):
             push(f"scale={step.width}:{step.height},setsar=1")
         elif isinstance(step, SpeedStep):

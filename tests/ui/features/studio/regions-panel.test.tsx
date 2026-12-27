@@ -60,6 +60,27 @@ async function surface() {
 }
 
 describe("regions panel", () => {
+  it("shows watermark text immediately while drawing and after editing, before saving", async () => {
+    const { user } = await renderPanel(studioApi());
+    await user.click(screen.getByRole("button", { name: "Draw watermark" }));
+    drag(await surface(), [500, 400], [900, 450]);
+    const box = screen.getByRole("group", { name: "Watermark: Watermark" });
+    expect(within(box).getByText("Watermark")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Watermark text"), { target: { value: "@mychannel" } });
+    expect(within(screen.getByRole("group", { name: "Watermark: @mychannel" })).getByText("@mychannel")).toBeVisible();
+  });
+
+  it("resizes only watermark height from the bottom edge without moving the box", async () => {
+    const { spec, user } = await renderPanel(studioApi());
+    await user.click(screen.getByRole("button", { name: "Draw watermark" }));
+    drag(await surface(), [500, 400], [900, 450]);
+    const box = screen.getByRole("group", { name: "Watermark: Watermark" });
+    const handle = box.querySelector('[data-handle="s"]');
+    expect(handle).not.toBeNull();
+    drag(handle!, [700, 450], [800, 475]);
+    expect(spec().watermarks![0].rect).toEqual({ x: 0.5, y: 0.8, width: 0.4, height: 0.15 });
+  });
+
   it("saves the drawn box with the expected revisions in one request", async () => {
     // Save is enabled only while the OCR settings are valid, which needs an installed OCR model.
     const api = studioApi().on("GET", "/models", { models: [fx.model()] }).on("PUT", "/sources/s1/setup", (b: unknown) => {

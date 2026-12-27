@@ -103,6 +103,7 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
             if spec.value.subtitle_style.font_artifact_id:
                 pinned.add(spec.value.subtitle_style.font_artifact_id)
             pinned.update(w.image_artifact_id for w in spec.value.watermarks if w.image_artifact_id)
+            pinned.update(w.font_artifact_id for w in spec.value.watermarks if w.font_artifact_id)
             if spec.value.audio.music_artifact_id:
                 pinned.add(spec.value.audio.music_artifact_id)
         track = get_voice_track(conn, source.id)

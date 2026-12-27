@@ -169,6 +169,7 @@ def prepare_preset_freeze(
         refs.extend(
             (w.image_artifact_id, "watermark") for w in value.watermarks if w.image_artifact_id
         )
+        refs.extend((w.font_artifact_id, "font") for w in value.watermarks if w.font_artifact_id)
         assets = []
         seen = set()
         for aid, kind in refs:
@@ -229,9 +230,10 @@ def prepare_preset_freeze(
         if style.font_artifact_id is not None:
             style = style.model_copy(update={"font_artifact_id": remap[style.font_artifact_id]})
         watermarks = [
-            w.model_copy(update={"image_artifact_id": remap[w.image_artifact_id]})
-            if w.image_artifact_id
-            else w
+            w.model_copy(update={
+                "image_artifact_id": remap[w.image_artifact_id] if w.image_artifact_id else None,
+                "font_artifact_id": remap[w.font_artifact_id] if w.font_artifact_id else None,
+            })
             for w in spec.watermarks
         ]
         voice = preset.voice

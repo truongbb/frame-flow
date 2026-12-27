@@ -338,6 +338,10 @@ def build_snapshot_body(
         if value.subtitle_style.font_artifact_id is not None:
             referenced.append(value.subtitle_style.font_artifact_id)
         referenced += [
+            w.font_artifact_id for w in value.watermarks
+            if w.enabled and w.kind == "text" and w.font_artifact_id is not None
+        ]
+        referenced += [
             w.image_artifact_id
             for w in value.watermarks
             if w.enabled and w.image_artifact_id is not None

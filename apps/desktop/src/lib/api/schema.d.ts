@@ -4121,6 +4121,12 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /** Font Artifact Id */
+            font_artifact_id?: string | null;
+            /** Font Color */
+            font_color?: string | null;
+            /** Font Size Px */
+            font_size_px?: number | null;
             /** Id */
             id: string;
             /** Image Artifact Id */
@@ -4131,6 +4137,10 @@ export interface components {
              * @default 1
              */
             opacity: number;
+            /** Outline Color */
+            outline_color?: string | null;
+            /** Outline Px */
+            outline_px?: number | null;
             rect: components["schemas"]["NormalizedRect"];
             /** Text */
             text?: string | null;

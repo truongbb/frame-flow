@@ -56,6 +56,12 @@ def _validate_asset_refs(
                 "Unknown font asset"
             ]
     for i, mark in enumerate(spec.watermarks):
+        if mark.font_artifact_id is not None:
+            asset = get_preset_asset(tx.conn, mark.font_artifact_id)
+            if asset is None or asset.kind != "font":
+                errors[f"body.render_spec_defaults.watermarks.{i}.font_artifact_id"] = [
+                    "Unknown font asset"
+                ]
         if mark.image_artifact_id is None:
             continue
         asset = get_preset_asset(tx.conn, mark.image_artifact_id)
@@ -92,6 +98,7 @@ def _validate_asset_refs(
 def _referenced(preset: Preset) -> set[str]:
     spec = preset.render_spec_defaults
     refs = {w.image_artifact_id for w in spec.watermarks if w.image_artifact_id}
+    refs.update(w.font_artifact_id for w in spec.watermarks if w.font_artifact_id)
     if spec.subtitle_style.font_artifact_id:
         refs.add(spec.subtitle_style.font_artifact_id)
     return refs

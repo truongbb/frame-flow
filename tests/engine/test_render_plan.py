@@ -344,6 +344,19 @@ def test_disabled_masks_and_watermarks_are_dropped(
     assert len(plan.input_args) == 3  # source, voice, one image watermark
 
 
+def test_text_watermark_style_reaches_drawtext_filter(make_snapshot_body, probe_320x240, inputs_all):
+    wm = Watermark(
+        id=TEXT_WM, kind="text", text="brand", rect=NormalizedRect(x=0, y=0, width=0.5, height=0.1),
+        opacity=0.75, font_size_px=64, font_color="#12AB34CC", outline_color="#0000FFFF", outline_px=3,
+    )
+    body = make_snapshot_body(render_spec=default_render_spec_value().model_copy(update={"watermarks": [wm]}))
+    plan = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=False)
+    graph = graph_of(compile_plan(plan))
+    assert ":fontsize=64:" in graph
+    assert "fontcolor=0x12AB34@0.6" in graph
+    assert ":borderw=3:bordercolor=0x0000FF@0.75" in graph
+
+
 def test_plain_plan_has_no_optional_steps(make_snapshot_body, probe_320x240, inputs_all):
     body = make_snapshot_body(segments=[segment(0, 0, 1000, None)])
     plan = build_render_plan(body, probe=probe_320x240, inputs=inputs_all, preview=False)

@@ -93,6 +93,12 @@ class Watermark(DomainModel):
     image_artifact_id: UUIDStr | None = None
     rect: NormalizedRect
     opacity: Annotated[float, Field(ge=0, le=1)] = 1.0
+    font_artifact_id: UUIDStr | None = None
+    # None preserves the sizing of older saved watermarks (80% of box height).
+    font_size_px: Annotated[int, Field(ge=8, le=200)] | None = None
+    font_color: Color | None = None
+    outline_color: Color | None = None
+    outline_px: Annotated[float, Field(ge=0, le=20)] | None = None
     enabled: bool = True
 
     @model_validator(mode="after")

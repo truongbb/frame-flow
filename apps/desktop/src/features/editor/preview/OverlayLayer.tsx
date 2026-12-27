@@ -18,7 +18,9 @@ import {
   type StageLayout,
 } from "./geometry";
 import { cn } from "@/lib/utils";
-import { useMediaUrl } from "./useMediaUrl";
+import { WatermarkContent } from "./WatermarkContent";
+import type { SubtitleStyle } from "@/lib/api/types";
+import { ResizeHandles } from "@/lib/ui/ResizeHandles";
 type S = components["schemas"];
 export interface OverlayLayerProps {
   layout: StageLayout;
@@ -26,6 +28,7 @@ export interface OverlayLayerProps {
   projectId: string;
   masks: readonly S["Mask"][];
   watermarks: readonly S["Watermark"][];
+  subtitleStyle?: SubtitleStyle;
   selectedId: string | null;
   positionMs?: number;
   onSelect(id: string | null): void;
@@ -55,14 +58,14 @@ function RectBox({
   style?: CSSProperties;
   children?: ReactNode;
 }) {
-  const t = useT();
   const gesture = useRef<{
     x: number;
     y: number;
     key: string;
     handle: Handle | null;
   } | null>(null);
-  const down = (e: PointerEvent<HTMLDivElement>, handle: Handle | null) => {
+  const down = (e: PointerEvent<HTMLElement>, handle: Handle | null) => {
+    e.preventDefault();
     e.stopPropagation();
     onSelect();
     gesture.current = {
@@ -108,10 +111,10 @@ function RectBox({
         const d = deltas[e.key];
         if (!d) return;
         e.preventDefault();
-        onDelta(d[0], d[1], `keyboard:${++gestureSequence}`, null);
+        onDelta(d[0], d[1], `keyboard:${++gestureSequence}`, e.shiftKey ? "se" : null);
       }}
       className={cn(
-        "pointer-events-auto absolute touch-none border-accent",
+        "pointer-events-auto absolute cursor-move touch-none border-accent",
         selected ? "border-2" : "border border-dashed",
         !enabled && "opacity-30",
         className,
@@ -119,19 +122,7 @@ function RectBox({
       style={{ left: box.x, top: box.y, width: box.width, height: box.height, ...style }}
     >
       {children}
-      {selected &&
-        (["nw", "ne", "sw", "se"] as const).map((handle) => (
-          <div
-            key={handle}
-            aria-label={t("studio.stage.resizeHandle", { label, handle })}
-            onPointerDown={(e) => down(e, handle)}
-            className={cn(
-              "absolute size-2 bg-accent-solid",
-              handle.includes("w") ? "-left-1" : "-right-1",
-              handle.includes("n") ? "-top-1" : "-bottom-1",
-            )}
-          />
-        ))}
+      {selected && <ResizeHandles label={label} onPointerDown={down} />}
     </div>
   );
 }
@@ -223,23 +214,6 @@ export function SourceOverlay(p: OverlayLayerProps) {
     </div>
   );
 }
-function ImageWatermark({
-  projectId,
-  artifactId,
-}: {
-  projectId: string;
-  artifactId: string | null;
-}) {
-  const { url } = useMediaUrl(projectId, artifactId);
-  return url ? (
-    <img
-      src={url}
-      alt=""
-      draggable={false}
-      className="pointer-events-none size-full object-contain"
-    />
-  ) : null;
-}
 export function OutputOverlay({
   layout: l,
   projectId,
@@ -247,6 +221,8 @@ export function OutputOverlay({
   selectedId,
   onSelect,
   onWatermarkChange,
+  geometry,
+  subtitleStyle,
 }: OverlayLayerProps) {
   const t = useT();
   if (l.mode !== "output") return null;
@@ -269,11 +245,6 @@ export function OutputOverlay({
           selected={w.id === selectedId}
           enabled={w.enabled}
           onSelect={() => onSelect(w.id)}
-          className="overflow-hidden text-white"
-          style={{
-            opacity: (w.enabled ? 1 : 0.3) * w.opacity,
-            fontSize: w.rect.height * l.stage.height * 0.7,
-          }}
           onDelta={(dx, dy, key, handle) => {
             const d = key.startsWith("keyboard:")
               ? { dx, dy }
@@ -289,14 +260,7 @@ export function OutputOverlay({
             );
           }}
         >
-          {w.kind === "text" ? (
-            w.text
-          ) : (
-            <ImageWatermark
-              projectId={projectId}
-              artifactId={w.image_artifact_id ?? null}
-            />
-          )}
+          <WatermarkContent projectId={projectId} watermark={w} outputHeight={geometry.output_height} subtitleStyle={subtitleStyle} />
         </RectBox>
       ))}
     </div>

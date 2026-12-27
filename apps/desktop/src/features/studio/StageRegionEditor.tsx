@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useT, type MessageKey } from "@/i18n";
 import type { SubtitleStyle } from "@/lib/api/types";
+import { WatermarkContent } from "@/features/editor/preview/WatermarkContent";
 import type { NormRect } from "@/lib/geometry";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
@@ -100,7 +101,12 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
           }}
           maxRects={100} onChange={(rects) => updateBoxes(rects, frame.height)}
           createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}
-          renderRect={(r) => (r.id === SUBTITLE_BOX_ID ? <SubtitleSample style={spec.subtitle_style} rect={r.rect} frameHeight={frame.height} /> : null)} />
+          renderRect={(r) => {
+            if (r.id === SUBTITLE_BOX_ID) return <SubtitleSample style={spec.subtitle_style} rect={r.rect} frameHeight={frame.height} />;
+            const watermark = spec.watermarks?.find((w) => w.id === r.id);
+            return watermark ? <WatermarkContent projectId={projectId} watermark={{ ...watermark, rect: r.rect }}
+              outputHeight={spec.transform.target_height ?? frame.height} subtitleStyle={spec.subtitle_style} /> : null;
+          }} />
         </div>
       </FittedFrame>
       {controls}

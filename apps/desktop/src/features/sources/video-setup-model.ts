@@ -89,7 +89,8 @@ export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () 
   });
   const marks: Watermark[] = boxes.filter((b) => b.kind === "watermark").map((b) => {
     const old = oldMarks.get(b.id);
-    return old ? { ...old, rect: b.rect } : { id: b.id, kind: "text", text: "Watermark", image_artifact_id: null, rect: b.rect, opacity: 0.8, enabled: true };
+    return old ? { ...old, rect: b.rect } : { id: b.id, kind: "text", text: "Watermark", image_artifact_id: null, rect: b.rect, opacity: 0.8, enabled: true,
+      font_size_px: 48, font_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 2 };
   });
   const linkedMask = linked ? oldMasks.get(linked) : undefined;
   return linkSubtitleMask({
@@ -168,7 +169,8 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
   const style = { ...p.subtitle_style, font_artifact_id: cur.subtitle_style.font_artifact_id ?? null };
   const presetBox = p.subtitle_box ?? preset.extraction_defaults?.region ?? null;
   const presetLogos = p.masks.filter((m) => m.id !== p.subtitle_box_mask_id);
-  const presetMarks = p.watermarks.filter((w) => w.kind === "text");
+  const presetMarks = p.watermarks.filter((w) => w.kind === "text").map((w) => w.font_artifact_id
+    ? { ...w, font_artifact_id: null } : w);
   const curLinked = cur.masks.find((m) => m.id === cur.subtitle_box_mask_id);
   const presetLinked = p.masks.find((m) => m.id === p.subtitle_box_mask_id);
   const linked = presetBox ? presetLinked ?? curLinked : curLinked;
@@ -224,7 +226,8 @@ export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<E
     render_spec_defaults: {
       ...spec,
       subtitle_style: { ...spec.subtitle_style, font_artifact_id: null },
-      watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text"),
+      watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text").map((w) => w.font_artifact_id
+        ? { ...w, font_artifact_id: null } : w),
       transform: { ...spec.transform, trim_start_ms: 0, trim_end_ms: null },
       audio: { ...spec.audio, ...NO_ADDED_MUSIC },
     },

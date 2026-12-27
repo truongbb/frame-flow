@@ -80,18 +80,98 @@ export function MaskFields({ mask, isSubtitleCover, onChange, onRemove }: {
   </div>;
 }
 
-/** One watermark: its text (or a note for an image), opacity and on/off. */
-export function WatermarkFields({ watermark, disabled = false, onChange, onRemove }: {
-  watermark: Watermark; disabled?: boolean; onChange(patch: Partial<Watermark>): void; onRemove(): void;
+/** Keeps a partially typed number editable; only valid values reach the draft. */
+function WatermarkNumber({ id, value, min, max, step, placeholder, allowAuto = false, onValue }: {
+  id: string; value: number | null; min: number; max: number; step: number; placeholder?: string;
+  allowAuto?: boolean; onValue(value: number | null): void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  return <Input id={id} className="h-7" type="number" min={min} max={max} step={step} placeholder={placeholder}
+    value={text ?? value ?? ""} onBlur={() => setText(null)}
+    onChange={(e) => {
+      const raw = e.target.value;
+      setText(raw);
+      if (raw === "") { if (allowAuto) onValue(null); return; }
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= min && n <= max && (step !== 1 || Number.isInteger(n))) onValue(n);
+    }} />;
+}
+
+/** One watermark: its text (or a note for an image), opacity, style and on/off. */
+export function WatermarkFields({ watermark, disabled = false, api, projectId, fonts = [], onChange, onRemove }: {
+  watermark: Watermark; disabled?: boolean; api?: ApiLike; projectId?: string;
+  fonts?: { id: string; name: string }[];
+  onChange(patch: Partial<Watermark>): void; onRemove(): void;
 }) {
   const t = useT();
   const id = useId();
+  const fontFile = useRef<HTMLInputElement>(null);
+  const [uploadingFont, setUploadingFont] = useState(false);
+  const [fontError, setFontError] = useState<string | null>(null);
+  const [importedFonts, setImportedFonts] = useState<{ id: string; name: string }[]>([]);
+  const choices = new Map([...fonts, ...importedFonts].map((font) => [font.id, font.name]));
+  if (watermark.font_artifact_id && !choices.has(watermark.font_artifact_id)) choices.set(watermark.font_artifact_id, t("studio.regions.watermarkCustomFont"));
+  const uploadFont = async (file: File) => {
+    if (!api || !projectId) return;
+    setUploadingFont(true);
+    setFontError(null);
+    try {
+      const body = new FormData();
+      body.append("kind", "font");
+      body.append("file", file);
+      const asset = await api.postForm<components["schemas"]["Artifact"]>(`/projects/${encodeURIComponent(projectId)}/assets`, body, { projectId });
+      setImportedFonts((fonts) => [...fonts.filter((f) => f.id !== asset.id), { id: asset.id, name: file.name }]);
+      onChange({ font_artifact_id: asset.id });
+    } catch (e) {
+      setFontError(errorMessage(t, isApiError(e) ? e.code : undefined, e instanceof Error ? e.message : t("studio.regions.uploadFailed")));
+    } finally {
+      setUploadingFont(false);
+    }
+  };
   return <div role="group" aria-label={t("studio.regions.watermark")} className="flex flex-col gap-3">
     {watermark.kind === "text"
       ? <Field label={t("studio.regions.watermarkText")} htmlFor={`${id}-text`}>
         <Input id={`${id}-text`} className="h-7" maxLength={200} value={watermark.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} />
       </Field>
       : <p className="text-sm text-muted">{t("studio.regions.imageNote")}</p>}
+    {watermark.kind === "text" && <>
+      <Field label={t("studio.regions.watermarkFont")} htmlFor={`${id}-font`}>
+        <div className="flex gap-2">
+          <NativeSelect id={`${id}-font`} className="h-7 min-w-0 flex-1 text-sm" value={watermark.font_artifact_id ?? ""}
+            disabled={disabled || uploadingFont} onChange={(e) => onChange({ font_artifact_id: e.target.value || null })}>
+            <option value="">{t("studio.regions.watermarkDefaultFont")}</option>
+            {[...choices].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </NativeSelect>
+          {api && projectId && <Button type="button" variant="outline" size="sm" disabled={disabled || uploadingFont}
+            aria-busy={uploadingFont} onClick={() => fontFile.current?.click()}>{t("studio.regions.watermarkUploadFont")}</Button>}
+        </div>
+        <input ref={fontFile} type="file" accept=".ttf,.otf,.ttc" aria-label={t("studio.regions.watermarkUploadFont")} className="hidden"
+          disabled={disabled || uploadingFont} onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadFont(file); e.target.value = ""; }} />
+        {fontError && <p role="alert" className="text-sm text-danger">{fontError}</p>}
+      </Field>
+      <FieldPair>
+        <Field label={t("studio.regions.watermarkSize")} htmlFor={`${id}-size`}>
+          <WatermarkNumber id={`${id}-size`} min={8} max={200} step={1} allowAuto
+            placeholder={t("studio.regions.watermarkAutoSize")} value={watermark.font_size_px ?? null}
+            onValue={(font_size_px) => onChange({ font_size_px })} />
+        </Field>
+        <Field label={t("studio.regions.watermarkColor")} htmlFor={`${id}-color`}>
+          <Input id={`${id}-color`} type="color" className="h-7 p-0.5" value={(watermark.font_color ?? "#FFFFFFFF").slice(0, 7)}
+            onChange={(e) => onChange({ font_color: `${e.target.value.toUpperCase()}FF` })} />
+        </Field>
+      </FieldPair>
+    </>}
+    <FieldPair>
+      {(["width", "height"] as const).map((edge) => <Field key={edge} label={edge === "width" ? t("studio.regions.watermarkWidth") : t("studio.regions.watermarkHeight")} htmlFor={`${id}-${edge}`}>
+        <WatermarkNumber id={`${id}-${edge}`} min={1} max={100} step={0.5} value={Math.round(watermark.rect[edge] * 10000) / 100}
+          onValue={(percent) => {
+            if (percent === null) return;
+            const value = percent / 100;
+            const rect = { ...watermark.rect, [edge]: Math.round(Math.min(value, 1 - watermark.rect[edge === "width" ? "x" : "y"]) * 1e6) / 1e6 };
+            onChange({ rect });
+          }} />
+      </Field>)}
+    </FieldPair>
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between text-sm">
         <span id={`${id}-opacity`} className="font-medium text-text-strong">{t("studio.regions.opacity")}</span>
@@ -297,6 +377,7 @@ export function AddWatermarkButtons({ api, projectId, onAdd }: { api: ApiLike; p
       <Button type="button" variant="outline" size="sm" title={t("studio.regions.addTextHint")} onClick={() => onAdd({
         id: crypto.randomUUID(), kind: "text", text: t("studio.regions.defaultText"), image_artifact_id: null,
         rect: { x: 0.7, y: 0.05, width: 0.25, height: 0.1 }, enabled: true, opacity: 1,
+        font_size_px: 48, font_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 2,
       })}><Icons.add aria-hidden="true" />{t("studio.regions.addText")}</Button>
       <Button type="button" variant="outline" size="sm" title={t("studio.regions.addImageHint")} disabled={uploading} aria-busy={uploading}
         onClick={() => file.current?.click()}><Icons.image aria-hidden="true" />{t("studio.regions.addImage")}</Button>

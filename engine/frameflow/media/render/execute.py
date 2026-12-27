@@ -359,6 +359,10 @@ def _materialize(
             fonts_dir="fonts",
             font_file=font_file,
             watermark_text_files=watermark_texts,
+            watermark_font_files={
+                wm.id: font_names[wm.font_artifact_id] if wm.font_artifact_id else font_file
+                for wm in spec.watermarks if wm.enabled and wm.kind == "text"
+            },
             music=music,
         ),
         probe,
