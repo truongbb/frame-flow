@@ -21,7 +21,7 @@ def enqueue_recap_stage(tx,project_id,recap_id,item_id,stage,input_hash,*,enable
     rev=revision(tx.conn,recap_id,item_id)
     existing=decode(RecapJob,tx.conn.execute("""SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=? AND item_id IS ? AND stage=? AND input_hash=? AND input_revision=? ORDER BY rowid DESC LIMIT 1""",(project_id,recap_id,item_id,stage,input_hash,rev)).fetchone())
     if existing:return existing
-    return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev+int(item_id is None),input_hash=input_hash,created_at=tx.now_iso))
+    return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev,input_hash=input_hash,created_at=tx.now_iso))
 
 def get_job(conn,rid,jid):
     job=decode(RecapJob,conn.execute("SELECT * FROM recap_jobs WHERE recap_project_id=? AND id=?",(rid,jid)).fetchone())

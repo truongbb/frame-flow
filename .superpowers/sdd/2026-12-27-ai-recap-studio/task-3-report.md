@@ -1,3 +1,43 @@
 # Task 3 report
 
-Implemented separate RecapWorker queue with serial lock, stage handler registry, cancellation token support, revision fencing, and lifecycle runtime hooks. Added enqueue_recap_stage helper validating frozen stage names and item revision. Existing Job/JobWorker files were untouched. Focused tests were unavailable in this worktree at implementation time. Python compileall passed.
+Round 4 implemented and verified the checkpointed recap worker behavior in this worktree.
+
+## Source changes
+
+- `engine/frameflow/jobs/recap_worker.py`
+  - Creates a durable attempt row before invoking a handler, with monotonic attempt numbers and stable `job-id-attempt` IDs.
+  - Checks cancellation before handler execution and gives cancellation precedence over a late handler result.
+  - Rechecks item or project revision immediately before publish, preventing stale output registration.
+  - Executes the handler publish callback inside the committing transaction.
+  - Records `UnknownProviderOutcome` as `needs_review` without an automatic retry.
+- `engine/frameflow/services/recap/jobs.py`
+  - Enqueued jobs now capture the exact input revision. Assemble jobs no longer add a synthetic revision offset.
+- `tests/engine/test_recap_worker.py`
+  - Replaced skeletal tests with ten SQLite-backed behavioral tests using deterministic fake handlers.
+
+`JobWorker` and the existing `Job` enum/table were not modified.
+
+## Required tests
+
+- `test_worker_publishes_import_and_updates_item`
+- `test_worker_records_new_attempt_on_retry`
+- `test_resume_reuses_committed_checkpoint`
+- `test_cancel_during_handler_wins_and_registers_nothing`
+- `test_stale_item_revision_cannot_publish`
+- `test_stale_project_revision_cannot_publish`
+- `test_unknown_provider_result_needs_review_without_retry`
+- `test_disabled_enqueue_rejected`
+- `test_local_import_does_not_hold_database_writer`
+- `test_runtime_start_stop_joins_worker`
+
+## Commands and output
+
+```text
+$ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py -q
+..........                                                               [100%]
+10 passed in 0.73s
+
+$ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/test_recap_jobs.py tests/engine/test_recap_api.py tests/engine/test_recap_ingest.py tests/engine/test_worker.py -q
+....................................................................     [100%]
+68 passed in 11.66s
+```
