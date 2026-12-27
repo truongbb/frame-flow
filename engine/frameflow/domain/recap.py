@@ -1,4 +1,5 @@
 from frameflow.domain.types import DomainModel, UUIDStr, UtcTimestamp, Ms
+from pydantic import Field
 from frameflow.domain.enums import (
     RecapProjectStatus,
     RecapItemStatus,
@@ -17,7 +18,7 @@ class RecapProject(DomainModel):
     name: str
     language: str = "vi"
     status: RecapProjectStatus = RecapProjectStatus.draft
-    settings: dict = {}
+    settings: dict = Field(default_factory=dict)
     revision: int = 1
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
@@ -38,6 +39,15 @@ class RecapItem(DomainModel):
     revision: int = 1
 
 
+class RecapUnderstanding(DomainModel):
+    recap_item_id: UUIDStr
+    transcript_artifact_id: UUIDStr | None = None
+    scene_map: dict | list = Field(default_factory=dict)
+    model_id: str
+    config_hash: str
+    revision: int = 1
+
+
 class RecapScript(DomainModel):
     id: UUIDStr
     recap_item_id: UUIDStr
@@ -45,7 +55,7 @@ class RecapScript(DomainModel):
     language: str
     style: str
     text: str
-    scene_segments: list | dict = []
+    scene_segments: list | dict = Field(default_factory=list)
     model_id: str | None = None
     prompt_hash: str | None = None
     status: RecapScriptStatus = RecapScriptStatus.draft
@@ -70,7 +80,7 @@ class RecapRender(DomainModel):
     id: UUIDStr
     recap_item_id: UUIDStr
     narration_id: UUIDStr
-    mix_config: dict = {}
+    mix_config: dict = Field(default_factory=dict)
     output_artifact_id: UUIDStr | None = None
     status: RecapRenderStatus = RecapRenderStatus.pending
     render_snapshot_hash: str | None = None
@@ -80,8 +90,8 @@ class RecapRender(DomainModel):
 class RecapTimeline(DomainModel):
     recap_project_id: UUIDStr
     version: int
-    item_order: list = []
-    transition_config: dict = {}
+    item_order: list = Field(default_factory=list)
+    transition_config: dict = Field(default_factory=dict)
     output_artifact_id: UUIDStr | None = None
     status: RecapRenderStatus = RecapRenderStatus.pending
 
