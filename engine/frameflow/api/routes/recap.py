@@ -51,6 +51,18 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
  vals=([('path',body.path)] if body.path else [])+([('url',body.url)] if body.url else [])+([('url',u.strip()) for u in (body.urls or '').splitlines() if u.strip()])
  if not vals: raise ValidationFailed('Provide path or URL')
  out=[]
+ valid_url_count = 0
+ for kind, value in vals:
+  if kind == "url":
+   try:
+    parse_source_input(SourceInput(kind="url", value=value))
+    valid_url_count += 1
+   except SourceReferenceInvalid:
+    pass
+  else:
+   valid_url_count += 1
+ if valid_url_count == 0:
+  raise HTTPException(status_code=422, detail="No valid import inputs")
  with ctx.db.transaction() as tx:
   if body.rights_acknowledged: tx.conn.execute("UPDATE recap_projects SET settings_json=json_set(settings_json,'$.rights_acknowledged',1) WHERE id=?",(recap_id,))
   for kind,value in vals:
