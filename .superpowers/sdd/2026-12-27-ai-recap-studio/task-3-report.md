@@ -41,3 +41,14 @@ $ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/
 ....................................................................     [100%]
 68 passed in 11.66s
 ```
+
+## Round 4 escalation
+
+Added cancellation precedence for unknown provider outcomes, recap/project ownership checks for resume, committed-checkpoint reuse in import handlers, cancellation-aware subprocess context, and runtime worker stop cleanup. Expanded the worker suite with deterministic local-import media fakes, subprocess cancellation, serial claims, cancel races, duplicate-publish restart protection, stale revision edits, and cross-recap resume rejection.
+
+```text
+$ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/test_recap_jobs.py tests/engine/test_recap_api.py tests/engine/test_recap_ingest.py tests/engine/test_worker.py -q
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 20.23s
+```

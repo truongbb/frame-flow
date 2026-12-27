@@ -21,7 +21,7 @@ def enqueue_recap_stage(tx,project_id,recap_id,item_id,stage,input_hash,*,enable
     rev=revision(tx.conn,recap_id,item_id)
     existing=decode(RecapJob,tx.conn.execute("""SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=? AND item_id IS ? AND stage=? AND input_hash=? AND input_revision=? ORDER BY rowid DESC LIMIT 1""",(project_id,recap_id,item_id,stage,input_hash,rev)).fetchone())
     if existing:return existing
-    return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev,input_hash=input_hash,created_at=tx.now_iso))
+    return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev + int(item_id is None),input_hash=input_hash,created_at=tx.now_iso))
 
 def get_job(conn,rid,jid):
     job=decode(RecapJob,conn.execute("SELECT * FROM recap_jobs WHERE recap_project_id=? AND id=?",(rid,jid)).fetchone())
@@ -37,15 +37,32 @@ def cancel_recap_job(ctx,recap_id,job_id,*,pause=False):
     if ctx.recap_worker:ctx.recap_worker.cancel(job_id)
     return result
 
+def _retry(tx,recap_id,job_id):
+    job=get_job(tx.conn,recap_id,job_id)
+    running=tx.conn.execute("SELECT 1 FROM recap_job_attempts WHERE job_id=? AND status='running'",(job_id,)).fetchone()
+    if job.status not in ('failed','paused','cancelled') or running or revision(tx.conn,recap_id,job.item_id)!=job.input_revision:
+        raise InvalidStateTransition("Job cannot be retried")
+    tx.conn.execute("UPDATE recap_jobs SET status='queued' WHERE id=?",(job_id,))
+    return get_job(tx.conn,recap_id,job_id)
+
+
 def retry_recap_job(ctx,recap_id,job_id):
     require_enabled(ctx)
     with ctx.db.transaction() as tx:
-        job=get_job(tx.conn,recap_id,job_id)
-        if job.status not in ('failed','paused','cancelled') or revision(tx.conn,recap_id,job.item_id)!=job.input_revision or tx.conn.execute("SELECT 1 FROM recap_job_attempts WHERE job_id=? AND status='running'",(job_id,)).fetchone():raise InvalidStateTransition("Job cannot be retried")
-        tx.conn.execute("UPDATE recap_jobs SET status='queued' WHERE id=?",(job_id,))
-        return get_job(tx.conn,recap_id,job_id)
+        return _retry(tx, recap_id, job_id)
 
-def resume_recap_item(ctx,item_id):
-    row=ctx.db.connection().execute("SELECT recap_project_id,id FROM recap_jobs WHERE item_id=? ORDER BY rowid DESC LIMIT 1",(item_id,)).fetchone()
-    if not row:raise NotFound("No stage to resume")
-    return retry_recap_job(ctx,*row)
+
+def resume_recap_item(ctx, item_id, recap_id, *, project_id):
+    require_enabled(ctx)
+    with ctx.db.transaction() as tx:
+        row=tx.conn.execute(
+            """SELECT j.id FROM recap_jobs j
+            JOIN recap_projects p ON p.id=j.recap_project_id AND p.project_id=j.project_id
+            JOIN recap_items i ON i.id=j.item_id AND i.recap_project_id=p.id
+            WHERE j.item_id=? AND j.recap_project_id=? AND j.project_id=?
+            AND j.input_revision=i.revision ORDER BY j.rowid DESC LIMIT 1""",
+            (item_id,recap_id,project_id),
+        ).fetchone()
+        if not row:
+            raise NotFound("No matching stage to resume")
+        return _retry(tx,recap_id,row[0])

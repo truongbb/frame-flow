@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from hashlib import file_digest
 from typing import Callable
 from frameflow.db.repositories.projects import get_project
 from frameflow.db.repositories.recap import get_recap_project_for_project,insert_recap_artifact
@@ -33,8 +34,23 @@ def import_input(conn,job):
 def handle_import(ctx):
     conn=ctx.db.connection()
     job=ctx.job
-    payload=import_input(conn,job)
+    payload=import_input(conn, job)
     root=Path(get_project(conn,job.project_id).root_path).resolve()
+    if job.checkpoint_artifact_id:
+        existing=conn.execute(
+            """SELECT a.rel_path,a.size_bytes,a.sha256 FROM recap_artifacts a
+            JOIN recap_items i ON i.source_artifact_id=a.id AND i.id=a.item_id
+            WHERE a.id=? AND a.project_id=? AND a.recap_project_id=? AND a.item_id=?
+            AND a.status='ready' AND a.kind='video' AND i.recap_project_id=a.recap_project_id""",
+            (job.checkpoint_artifact_id,job.project_id,job.recap_project_id,job.item_id)
+        ).fetchone()
+        if existing:
+            path=resolve_project_path(root,existing[0])
+            if path.is_file() and path.stat().st_size==existing[1]:
+                with path.open("rb") as source:
+                    if file_digest(source, "sha256").hexdigest()==existing[2]:
+                        return RecapHandlerOutcome(checkpoint={"artifact_id": job.checkpoint_artifact_id})
+        raise ValueError("Invalid import checkpoint")
     if "path" in payload:
         source=resolve_project_path(root,payload["path"])
     else:
@@ -57,6 +73,7 @@ def handle_import(ctx):
         insert_recap_artifact(tx,artifact)
         tx.conn.execute("UPDATE recap_items SET source_artifact_id=?, duration_ms=?,revision=revision+1 WHERE id=?",(artifact.id,normalized.duration_ms,job.item_id))
         normalized.path.replace(destination)
+        tx.on_rollback(lambda: destination.unlink(missing_ok=True))
         return artifact.id
     return RecapHandlerOutcome(checkpoint={"artifact_id":artifact.id},publish=publish)
 

@@ -12,8 +12,11 @@ def start_recap_worker_hook(ctx):
     t=threading.Thread(target=loop,name='frameflow-recap-worker',daemon=True); ctx.recap_worker_thread=t; t.start()
 
 def stop_recap_worker_hook(ctx):
+    worker=getattr(ctx,'recap_worker',None)
+    if worker: worker.stop()
     stop=getattr(ctx,'recap_worker_stop',None)
     if stop: stop.set()
     t=getattr(ctx,'recap_worker_thread',None)
     if t: t.join(timeout=5)
     ctx.recap_worker_thread=None
+    ctx.recap_worker=None

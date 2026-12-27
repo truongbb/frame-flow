@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.errors import NotFound
-from frameflow.services.recap.jobs import cancel_recap_job,retry_recap_job,resume_recap_item,get_job,revision
+from frameflow.services.recap.jobs import cancel_recap_job,retry_recap_job,resume_recap_item,get_job
 from frameflow.api.routes.recap import _recap
 from frameflow.domain.recap import RecapJob
 router=APIRouter(prefix='/projects/{project_id}/recap/{recap_id}',tags=['recap'])
@@ -32,5 +32,4 @@ def retry(project_id:str,recap_id:str,job_id:str,project:ProjectDep,ctx:ContextD
 @router.post('/items/{item_id}/resume')
 def resume(project_id:str,recap_id:str,item_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
     scope(project_id,project,ctx,recap_id)
-    revision(ctx.db.connection(),recap_id,item_id)
-    return resume_recap_item(ctx,item_id)
+    return resume_recap_item(ctx,item_id,recap_id,project_id=project.id)

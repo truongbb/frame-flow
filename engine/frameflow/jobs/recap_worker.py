@@ -1,71 +1,161 @@
 from __future__ import annotations
-import threading,json
-from dataclasses import dataclass
-from frameflow.db.repositories.recap import claim_next_recap_job
-from frameflow.jobs.handlers import CancelToken,JobCancelled
-from .recap_handlers import default_handlers,RecapHandlerOutcome,UnknownProviderOutcome
+
+import json
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Callable
+
+from frameflow.config import recap_enabled
+from frameflow.db.connection import Database
+from frameflow.db.repositories.recap import claim_next_recap_job, record_recap_attempt
+from frameflow.domain.enums import RecapJobAttemptStatus
+from frameflow.domain.recap import RecapJob, RecapJobAttempt
+from frameflow.domain.types import new_id
+from frameflow.jobs.handlers import CancelToken, JobCancelled
+from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+from frameflow.services.recap.jobs import revision
+from .recap_handlers import default_handlers, RecapHandlerOutcome, UnknownProviderOutcome
+
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
+
+
+@dataclass
+class RecapContext:
+    db: Database
+    job: RecapJob
+    cancel: CancelToken
+    app: AppContext | None
+    work_dir: Path
+
+    @property
+    def checkpoint_artifact_id(self):
+        return self.job.checkpoint_artifact_id
+
+    def run_subprocess(self, argv, **kwargs):
+        return run_cancellable_subprocess(argv, cancel=self.cancel, cwd=self.work_dir, **kwargs)
+
+
 @dataclass
 class RecapWorker:
- db:object; clock:object|None=None; handlers:dict|None=None; publisher:object|None=None; app:object|None=None; work_dir:object|None=None
- def __post_init__(self): self.handlers=self.handlers or default_handlers(); self.lock=threading.Lock(); self.cancel_tokens={}
- def run_once(self):
-  if not self.lock.acquire(False):return False
-  try:
-   with self.db.transaction() as tx: job=claim_next_recap_job(tx)
-   if not job:return False
-   token=CancelToken();self.cancel_tokens[job.id]=token
-   started=job.created_at
-   # Allocate an attempt before invoking a provider.  This gives every retry a
-   # durable, monotonic identity, including attempts that are cancelled.
-   with self.db.transaction() as tx:
-    started=tx.now_iso
-    attempt=int(tx.conn.execute('SELECT COALESCE(MAX(attempt_number),0)+1 FROM recap_job_attempts WHERE job_id=?',(job.id,)).fetchone()[0])
-    attempt_id=f'{job.id}-{attempt}'
-    tx.conn.execute("INSERT INTO recap_job_attempts(id,job_id,attempt_number,status,started_at,result_state_json) VALUES(?,?,?,?,?,?)",(attempt_id,job.id,attempt,'running',started,'{}'))
-   try:
-    token.raise_if_cancelled()
-    with self.db.transaction() as tx:
-     if job.item_id:
-      r=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
-      if not r or int(r[0])!=job.input_revision: raise RuntimeError('stale_revision')
-     else:
-      r=tx.conn.execute('SELECT revision FROM recap_projects WHERE id=?',(job.recap_project_id,)).fetchone()
-      if not r or int(r[0]) != job.input_revision: raise RuntimeError('stale_revision')
-    result=self.handlers[job.stage](type('C',(),{'job':job,'cancel':token,'db':self.db,'app':getattr(self,'app',None),'work_dir':getattr(self,'work_dir',None),'run_subprocess':getattr(self,'run_subprocess',None),'checkpoint_artifact_id':job.checkpoint_artifact_id})())
-    if not isinstance(result,RecapHandlerOutcome):result=RecapHandlerOutcome(checkpoint=result)
-    status={'completed':'completed','needs_review':'needs_review'}.get(result.state,'failed')
-    with self.db.transaction() as tx:
-     current=tx.conn.execute('SELECT status FROM recap_jobs WHERE id=?',(job.id,)).fetchone()
-     if current and current[0] in ('cancelled','paused') or token.is_cancelled():
-      status='cancelled' if current and current[0]=='cancelled' else 'paused'
-     elif status=='completed':
-      # Recheck the fence immediately before publishing.  A handler may have
-      # taken long enough for an item or project edit to land meanwhile.
-      if job.item_id:
-       r=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
-      else:
-       r=tx.conn.execute('SELECT revision FROM recap_projects WHERE id=?',(job.recap_project_id,)).fetchone()
-      if not r or int(r[0]) != job.input_revision: raise RuntimeError('stale_revision')
-      if result.publish: result.publish(tx)
-     tx.conn.execute('UPDATE recap_jobs SET status=?, checkpoint_artifact_id=COALESCE(?,checkpoint_artifact_id) WHERE id=?',(status, (result.checkpoint or {}).get('artifact_id') if isinstance(result.checkpoint,dict) else None, job.id))
-     tx.conn.execute("UPDATE recap_job_attempts SET status=?,provider_request_id=?,result_state_json=?,finished_at=?,error_code=? WHERE id=?",(status,result.provider_request_id,json.dumps({'checkpoint':result.checkpoint}),tx.now_iso,result.error_code,attempt_id))
-    return True
-   except UnknownProviderOutcome as exc:
-    with self.db.transaction() as tx:
-     tx.conn.execute("UPDATE recap_jobs SET status='needs_review' WHERE id=?",(job.id,))
-     tx.conn.execute("UPDATE recap_job_attempts SET status='needs_review',error_code=?,finished_at=? WHERE id=?",(str(exc),tx.now_iso,attempt_id))
-    return True
-   except JobCancelled:
-    with self.db.transaction() as tx:
-     tx.conn.execute("UPDATE recap_jobs SET status='cancelled' WHERE id=?",(job.id,))
-     tx.conn.execute("UPDATE recap_job_attempts SET status='cancelled',finished_at=? WHERE id=?",(tx.now_iso,attempt_id))
-    return True
-   except Exception as exc:
-    with self.db.transaction() as tx:
-     tx.conn.execute("UPDATE recap_jobs SET status='failed' WHERE id=?",(job.id,))
-     tx.conn.execute("UPDATE recap_job_attempts SET status='failed',error_code=?,finished_at=? WHERE id=?",(str(exc),tx.now_iso,attempt_id))
-    return True
-   finally:self.cancel_tokens.pop(job.id,None)
-  finally:self.lock.release()
- def cancel(self,jid):
-  if jid in self.cancel_tokens:self.cancel_tokens[jid].cancel()
+    db: Database
+    clock: object | None = None
+    handlers: dict[str, Callable] = field(default_factory=default_handlers)
+    publisher: object | None = None
+    app: AppContext | None = None
+    work_dir: Path | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    cancel_tokens: dict[str,CancelToken] = field(default_factory=dict,init=False)
+    stopping: threading.Event = field(default_factory=threading.Event,init=False)
+
+    def run_once(self) -> bool:
+        if self.stopping.is_set() or (self.app and not recap_enabled(self.app.settings)):
+            return False
+        if not self.lock.acquire(False):
+            return False
+        try:
+            # A retry must never observe a claimed job without its running attempt.
+            with self.db.transaction() as tx:
+                job=claim_next_recap_job(tx)
+                if job is None:
+                    return False
+                number=tx.conn.execute(
+                    "SELECT COALESCE(MAX(attempt_number),0)+1 FROM recap_job_attempts WHERE job_id=?",
+                    (job.id,),
+                ).fetchone()[0]
+                attempt=RecapJobAttempt(id=new_id(), job_id=job.id, attempt_number=number,
+                    started_at=tx.now_iso, status=RecapJobAttemptStatus.running)
+                record_recap_attempt(tx,job.project_id,job.recap_project_id,attempt)
+            token=CancelToken()
+            self.cancel_tokens[job.id]=token
+            try:
+                self._execute(job,attempt,token)
+            finally:
+                self.cancel_tokens.pop(job.id,None)
+            return True
+        finally:
+            self.lock.release()
+
+    def _execute(self,job,attempt,token):
+        try:
+            conn=self.db.connection()
+            current=conn.execute("SELECT status FROM recap_jobs WHERE id=?",(job.id,)).fetchone()
+            if not current or current[0]!='running' or self.stopping.is_set():
+                raise JobCancelled()
+            token.raise_if_cancelled()
+            if revision(conn,job.recap_project_id,job.item_id)!=job.input_revision:
+                raise StaleRevision()
+            if self.work_dir:
+                self.work_dir.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(prefix="recap-",dir=self.work_dir) as tmp:
+                ctx=RecapContext(self.db,job,token,self.app,Path(tmp))
+                result=self.handlers[job.stage](ctx)
+                if not isinstance(result,RecapHandlerOutcome):
+                    raise TypeError("Invalid recap handler outcome")
+                self._finish(job,attempt,token,result)
+                return
+        except UnknownProviderOutcome:
+            result=RecapHandlerOutcome("needs_review",error_code="unknown_provider_outcome")
+        except JobCancelled:
+            result=RecapHandlerOutcome("cancelled")
+        except StaleRevision:
+            result=RecapHandlerOutcome("failed",error_code="stale_revision")
+        except Exception as exc:
+            # Avoid storing provider URLs or command lines with secrets.
+            result=RecapHandlerOutcome("failed",error_code=type(exc).__name__)
+        self._finish(job,attempt,token,result)
+
+    def _finish(self,job,attempt,token,result):
+        with self.db.transaction() as tx:
+            current=tx.conn.execute("SELECT status FROM recap_jobs WHERE id=?",(job.id,)).fetchone()
+            if not current or current[0] not in ('running','paused','cancelled'):
+                return
+            status=result.state
+            if current[0]!='running':
+                status=current[0]
+            elif token.is_cancelled():
+                status='cancelled'
+            elif status=='completed':
+                if revision(tx.conn,job.recap_project_id,job.item_id)!=job.input_revision:
+                    raise StaleRevision()
+                if result.publish:
+                    result.publish(tx)
+            elif status not in ('needs_review','cancelled'):
+                status='failed'
+
+            checkpoint=result.checkpoint if status=='completed' else None
+            artifact_id=(checkpoint or {}).get("artifact_id")
+            if artifact_id and not tx.conn.execute(
+                """SELECT 1 FROM recap_artifacts WHERE id=? AND project_id=?
+                AND recap_project_id=? AND item_id IS ? AND status='ready'""",
+                (artifact_id,job.project_id,job.recap_project_id,job.item_id),
+            ).fetchone():
+                raise ValueError("Missing committed checkpoint")
+            tx.conn.execute(
+                "UPDATE recap_jobs SET status=?, checkpoint_artifact_id=COALESCE(?,checkpoint_artifact_id) WHERE id=?",
+                (status,artifact_id,job.id),
+            )
+            # Pausing stops this attempt. Review is a job decision on an unsuccessful attempt.
+            attempt_status={'paused':'cancelled','needs_review':'failed'}.get(status,status)
+            tx.conn.execute(
+                """UPDATE recap_job_attempts SET status=?,provider_request_id=?,result_state_json=?,
+                finished_at=?,error_code=? WHERE id=? AND status='running'""",
+                (attempt_status,result.provider_request_id,json.dumps({'checkpoint':checkpoint,'state':status}),
+                    tx.now_iso,result.error_code if attempt_status=='failed' else None,attempt.id),
+            )
+
+    def cancel(self,jid):
+        token=self.cancel_tokens.get(jid)
+        if token:
+            token.cancel()
+
+    def stop(self):
+        self.stopping.set()
+        for token in tuple(self.cancel_tokens.values()):
+            token.cancel()
+
+
+class StaleRevision(Exception):
+    pass
