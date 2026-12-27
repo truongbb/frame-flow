@@ -244,6 +244,9 @@ class LocalCloneSynthesizer:
             policy.lease.release(lease_name)
             gc.collect()
             empty_device_cache()
+            from frameflow.media.compute import prefer_cpu
+
+            prefer_cpu()
             if resource_recovery_enabled() and recoveries < 2:
                 recoveries += 1
                 if not lease_name.endswith(":cpu"):

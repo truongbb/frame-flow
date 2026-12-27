@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from frameflow.jobs.handlers import CancelToken
+from frameflow.media.compute import choose_accelerator, prefer_cpu
 from frameflow.media.extraction.backends import AsrCue, DevicePreference, UsedModel
 from frameflow.media.models.catalog import ModelSpec
 
@@ -52,7 +53,7 @@ class FasterWhisperBackend:
         os.environ["HF_HUB_OFFLINE"] = "1"
         self._spec = spec
         self._model_dir = model_dir
-        self._load("cuda" if device in ("auto", "cuda") else "cpu")
+        self._load(choose_accelerator("cuda") if device in ("auto", "cuda") else "cpu")
 
     def _load(self, device: str) -> None:
         from faster_whisper import WhisperModel  # type: ignore[import-not-found]
@@ -90,6 +91,7 @@ class FasterWhisperBackend:
             _gpu_failed = "out of memory" not in str(exc).lower()
         # Outside the handler: its traceback would keep the GPU model alive beside the CPU one.
         self._model = None
+        prefer_cpu()
         self._load("cpu")
         return self._run(audio, language=language, cancel=cancel, progress=progress)
 

@@ -65,7 +65,7 @@ def job_resource_scope(ctx: JobContext) -> Iterator[None]:
         yield
     finally:
         try:
-            if str(ctx.job.kind) in {"extract", "separate", "translate", "tts", "render", "preview_render"}:
+            if str(ctx.job.kind) in {"extract", "separate", "tts", "render", "preview_render"}:
                 policy = local_resources()
                 if policy.lease.resident is not None:
                     resource_progress("Finalizing · Releasing model memory")
@@ -415,7 +415,10 @@ class LocalResourcePolicy:
     @contextmanager
     def ollama_scope(self, *, model_loaded: bool | Callable[[], bool] = False) -> Iterator[None]:
         """Serialize an entire Ollama operation against heavy in-process inference."""
-        with self.lease.exclusive("ollama"):
+        from frameflow.media.compute import external_gpu_scope
+
+        state = _job_resources.get()
+        with external_gpu_scope(state.ctx.cancel if state else None), self.lease.exclusive("ollama"):
             loaded = model_loaded() if callable(model_loaded) else model_loaded
             self.wait_for_capacity(lambda: self._require_capacity(
                 Path.home(),
@@ -437,11 +440,37 @@ _policy: LocalResourcePolicy | None = None
 
 def local_resources() -> LocalResourcePolicy:
     """The process-wide policy (created lazily; startup wires the Ollama unloader)."""
+    from frameflow.media.compute import current_task
+
     global _policy
     with _lock:
         if _policy is None:
             _policy = LocalResourcePolicy(HeavyModelLease())
-        return _policy
+        base = _policy
+    task = current_task()
+    if task is not None and task.isolated:
+        if task.resource_policy is None:
+            # CPU overflow jobs own separate models; their teardown cannot evict another
+            # video's accelerator model. compute.py arbitrates GPU admission process-wide.
+            task.resource_policy = LocalResourcePolicy(
+                HeavyModelLease(start_timers=False),
+                ollama_unload=base.ollama_unload,
+                resource_probe=base.resource_probe,
+                monotonic=base.monotonic,
+            )
+        assert isinstance(task.resource_policy, LocalResourcePolicy)
+        return task.resource_policy
+    return base
+
+
+def unload_for_accelerator() -> None:
+    """Only GPU model owners evict Ollama; CPU overflow work must leave it alone."""
+    policy = _policy
+    if policy is not None and policy.ollama_unload is not None:
+        try:
+            policy.ollama_unload()
+        except Exception:
+            log.debug("Ollama unload request failed", exc_info=True)
 
 
 def configure_local_resources(policy: LocalResourcePolicy | None) -> None:

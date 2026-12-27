@@ -43,6 +43,7 @@ from frameflow.errors import (
 from frameflow.jobs.handlers import JobCancelled, JobContext
 from frameflow.jobs.reuse import artifact_file_ok
 from frameflow.logging.redaction import redact
+from frameflow.media.compute import choose_accelerator
 from frameflow.media.probe import MediaProbe, probe_media
 from frameflow.media.render.encoder import EncoderChoice, missing_render_filters
 from frameflow.media.render.manifest import build_output_manifest
@@ -507,6 +508,10 @@ def run_render(
     if runtime.encoder is None:
         raise EncoderUnavailable()
     encoder = runtime.encoder
+    if encoder.name == "h264_nvenc" and choose_accelerator("h264_nvenc", encoding=True) == "cpu":
+        # NVENC is opportunistic. A second render uses the CPU while the first owns the
+        # encoder slot instead of waiting behind it.
+        encoder = EncoderChoice(name="libx264", hardware=False)
     ffmpeg, ffprobe = runtime.tools.require()
     ctx.progress(0.0, "verifying inputs")
     # 2. pins

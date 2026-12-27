@@ -29,7 +29,7 @@ from frameflow.jobs.chains import render_ready_sources, start_batch
 from frameflow.jobs.cleanup import enqueue_cleanup_if_due
 from frameflow.jobs.events import EventPublisher
 from frameflow.jobs.service import cancel_job
-from frameflow.jobs.worker import JobWorker
+from frameflow.jobs.worker import JobWorker, default_job_concurrency
 from frameflow.media.render import RENDERER_VERSION
 from frameflow.media.render.encoder import ffmpeg_version
 from frameflow.media.sources.base import SourceInput
@@ -39,7 +39,12 @@ from frameflow.services.source_view import compute_source_review
 
 
 def default_worker_factory(ctx: AppContext) -> JobWorker:
-    return JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
+    return JobWorker(
+        ctx.db,
+        app_data_dir=ctx.settings.app_data_dir,
+        clock=ctx.clock,
+        max_concurrency=default_job_concurrency(),
+    )
 
 
 def build_cli_context(app_data_dir: Path) -> AppContext:

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from frameflow.jobs.handlers import CancelToken
 from frameflow.jobs.priority import limit_torch_threads
+from frameflow.media.compute import choose_accelerator
 from frameflow.media.extraction.backends import DevicePreference, UsedModel
 from frameflow.media.models.catalog import ModelSpec
 
@@ -90,7 +91,11 @@ class TorchaudioHDemucsBackend:
         weights = model_dir / spec.files[0].rel_path
         state = torch.load(str(weights), map_location="cpu", weights_only=True)
         model.load_state_dict(state)
-        resolved = "cuda" if device in ("auto", "cuda") and torch.cuda.is_available() else "cpu"
+        resolved = (
+            choose_accelerator("cuda")
+            if device in ("auto", "cuda") and torch.cuda.is_available()
+            else "cpu"
+        )
         self._model = model.to(resolved).eval()
         self._device = resolved
         self.used = UsedModel("separation", spec.backend, spec.model_id, spec.version, resolved)

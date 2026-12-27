@@ -1,5 +1,4 @@
-"""The single worker: one job at a time for every kind, in ``next_queued_job`` order (media prep
-first, link downloads last, otherwise by queue position).
+"""One queue owner with bounded execution slots and one running step per video.
 
 The worker implements M2's JobContext (``WorkerJobContext``), dispatches through M2's handler
 registry and ``run_handler``, and applies the outcome through M1's job service in one
@@ -10,11 +9,14 @@ requests force ``waiting_review``). It never re-invokes a handler to persist a r
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+import psutil
 
 from frameflow.db.connection import Database
 from frameflow.db.repositories.jobs import get_job, next_queued_job
@@ -32,6 +34,7 @@ from frameflow.jobs.policy import AUTO_RETRY_CODES
 from frameflow.jobs.service import retry_job, start_attempt, transition_job
 from frameflow.jobs.video_logs import video_log_scope
 from frameflow.logging.redaction import redact
+from frameflow.media.compute import task_compute_scope
 from frameflow.media.local_resources import job_resource_scope
 from frameflow.security.paths import resolve_project_path
 
@@ -61,6 +64,23 @@ def _is_busy(exc: BaseException) -> bool:
     )
 
 
+def default_job_concurrency() -> int:
+    """Return the conservative process-wide parallelism used by the desktop worker.
+
+    The queue is deliberately small enough to leave CPU/RAM for the UI.  ``FRAMEFLOW_JOB_CONCURRENCY``
+    is an escape hatch for machines with a known workload; invalid values fall back safely.
+    """
+    raw = os.environ.get("FRAMEFLOW_JOB_CONCURRENCY", "").strip()
+    if raw:
+        try:
+            return max(1, min(8, int(raw)))
+        except ValueError:
+            pass
+    logical = os.cpu_count() or 1
+    memory_slots = max(1, int(psutil.virtual_memory().total // (4 * 1024**3)))
+    return max(1, min(4, logical // 2, memory_slots))
+
+
 class JobWorker:
     def __init__(
         self,
@@ -71,6 +91,7 @@ class JobWorker:
         clock: Clock | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         poll_interval_s: float = 0.5,
+        max_concurrency: int = 1,
     ) -> None:
         self.db = db
         self.app_data_dir = Path(app_data_dir)
@@ -78,8 +99,11 @@ class JobWorker:
         self.clock = clock or db.clock
         self.monotonic = monotonic
         self.poll_interval_s = poll_interval_s
+        self.max_concurrency = max(1, min(8, int(max_concurrency)))
         self._current_lock = threading.Lock()
-        self._current: tuple[str, str, CancelToken] | None = None
+        self._claim_lock = threading.Lock()
+        self._current: dict[str, tuple[str, str, CancelToken]] = {}
+        self._owned: dict[str, Job] = {}
         self._wake = threading.Event()
         self._stopping = False
         self._thread: threading.Thread | None = None
@@ -93,13 +117,19 @@ class JobWorker:
     @property
     def current_job_id(self) -> str | None:
         with self._current_lock:
-            return self._current[0] if self._current else None
+            return next(iter(self._owned), None)
+
+    @property
+    def current_job_ids(self) -> tuple[str, ...]:
+        with self._current_lock:
+            return tuple(self._owned)
 
     def request_cancel(self, job_id: str) -> None:
         """Cancel the running attempt's token if it belongs to ``job_id`` (no DB access)."""
         with self._current_lock:
-            if self._current is not None and self._current[0] == job_id:
-                self._current[2].cancel()
+            current = self._current.get(job_id)
+            if current is not None:
+                current[2].cancel()
 
     def wake(self) -> None:
         self._wake.set()
@@ -111,11 +141,12 @@ class JobWorker:
         self._thread = threading.Thread(target=self._loop, name="frameflow-worker", daemon=True)
         self._thread.start()
 
-    def stop(self, *, timeout_s: float = 10.0) -> None:
+    def stop(self, *, timeout_s: float = 10.0, cancel_running: bool = True) -> None:
         self._stopping = True
-        with self._current_lock:
-            if self._current is not None:
-                self._current[2].cancel()
+        if cancel_running:
+            with self._current_lock:
+                for _, _, token in self._current.values():
+                    token.cancel()
         self._wake.set()
         if self._thread is not None:
             self._thread.join(timeout_s)
@@ -125,12 +156,22 @@ class JobWorker:
                 self._thread = None
 
     def _loop(self) -> None:
+        threads = [
+            threading.Thread(target=self._slot_loop, name=f"frameflow-worker-{i + 1}", daemon=True)
+            for i in range(self.max_concurrency)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _slot_loop(self) -> None:
         while not self._stopping:
             try:
                 worked = self.run_once()
                 self.healthy = True
             except DatabaseBusy:
-                log.warning("Worker poll skipped: database busy")
+                # Another slot may be committing its claim.  Back off and let it finish.
                 worked = False
             except Exception as exc:  # noqa: BLE001 - the worker must keep polling
                 self.healthy = False
@@ -145,6 +186,26 @@ class JobWorker:
     ) -> None:
         """Run queued jobs until none is queued (or ``until`` holds). TimeoutError on timeout."""
         deadline = self.monotonic() + timeout_s if timeout_s is not None else None
+        if self.max_concurrency > 1:
+            started_here = self._thread is None or not self._thread.is_alive()
+            if started_here:
+                self.start()
+            stopped_by_condition = False
+            try:
+                while True:
+                    if until is not None and until():
+                        stopped_by_condition = True
+                        return
+                    if deadline is not None and self.monotonic() >= deadline:
+                        raise TimeoutError("The job queue did not become idle in time")
+                    with self._claim_lock:
+                        queued = self.db.connection().execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone()
+                        if not queued and not self.current_job_ids:
+                            return
+                    time.sleep(min(.05, self.poll_interval_s))
+            finally:
+                if started_here:
+                    self.stop(cancel_running=not stopped_by_condition)
         while True:
             if until is not None and until():
                 return
@@ -157,26 +218,49 @@ class JobWorker:
 
     def _clear(self, attempt_id: str) -> None:
         with self._current_lock:
-            if self._current is not None and self._current[1] == attempt_id:
-                self._current = None
+            for job_id, current in list(self._current.items()):
+                if current[1] == attempt_id:
+                    del self._current[job_id]
+                    self._owned.pop(job_id, None)
+                    break
+        self.wake()
+
+    def _has_capacity(self, job: Job) -> bool:
+        """Let one job make progress; admit overflow only with RAM and CPU headroom."""
+        if self.max_concurrency == 1 or not self.current_job_ids:
+            return True
+        minimum = {"tts": 2, "separate": 2, "extract": 1, "render": .5, "preview_render": .5}.get(job.kind, .25)
+        return psutil.virtual_memory().available >= (2 + minimum) * 1024**3 and psutil.cpu_percent() < 90
 
     def run_once(self) -> bool:
         """Run the head of the queue; False when nothing is queued."""
         try:
-            with self.db.transaction() as tx:
-                queued = next_queued_job(tx.conn)
-                if queued is None:
+            with self._claim_lock:
+                with self._current_lock:
+                    owned = tuple(self._owned.values())
+                if any(j.kind in {"cleanup", "model_install", "tool_update"} for j in owned):
                     return False
-                job, attempt = start_attempt(tx, queued.id)
-                refresh_source_batch(tx, job.source_video_id)
-        except InvalidStateTransition:
+                blocked = tuple(j.source_video_id for j in owned if j.source_video_id)
+                with self.db.transaction() as tx:
+                    queued = next_queued_job(tx.conn, blocked_sources=blocked, allow_maintenance=not owned)
+                    if queued is None or not self._has_capacity(queued):
+                        return False
+                    job, attempt = start_attempt(tx, queued.id)
+                    refresh_source_batch(tx, job.source_video_id)
+                with self._current_lock:
+                    self._owned[job.id] = job
+        except (InvalidStateTransition, DatabaseBusy):
             log.warning("Job claim was rejected; polling again")
             return False
         if self._on_claimed is not None:
-            self._on_claimed(job, attempt)
+            try:
+                self._on_claimed(job, attempt)
+            except BaseException:
+                self._clear(attempt.id)
+                raise
         token = CancelToken()
         with self._current_lock:
-            self._current = (job.id, attempt.id, token)
+            self._current[job.id] = (job.id, attempt.id, token)
             # stop() may have won the claim/publication race while no current
             # token was visible. Publish the cancellation under the same lock
             # so a stopping worker never starts a fresh handler.
@@ -209,7 +293,6 @@ class JobWorker:
         except (OSError, FrameFlowError) as exc:
             code = exc.code if isinstance(exc, FrameFlowError) else ErrorCode.INTERNAL_ERROR
             log.error("Attempt directory unavailable: %s", redact(repr(exc)))
-            self._clear(attempt.id)
             self.apply_result(
                 job.id,
                 attempt.id,
@@ -234,12 +317,10 @@ class JobWorker:
                 "failed", ErrorCode.INTERNAL_ERROR, f"No handler for {job.kind}", None
             )
         else:
-            with video_log_scope(ctx), job_resource_scope(ctx):
+            with task_compute_scope(isolated=self.max_concurrency > 1), video_log_scope(ctx), job_resource_scope(ctx):
                 result = run_handler(handler, ctx)
                 level = logging.ERROR if result.state == "failed" else logging.WARNING if result.error_code else logging.INFO
                 log.log(level, "Step result: %s%s", result.state, f" · {result.error_code}: {result.error_detail or ''}" if result.error_code else "")
-        finally:
-            self._clear(attempt.id)
         if self._stopping:
             # Leave the job running; the next startup's recovery requeues it.
             return True

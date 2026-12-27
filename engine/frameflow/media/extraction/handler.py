@@ -288,7 +288,10 @@ class ExtractHandler:
         except AttemptFenceRejected:
             return HandlerOutcome("failed", ErrorCode.ATTEMPT_FENCED)
         try:
-            with heavy_model_scope("extraction", bool(inp.models)):
+            # OCR is lightweight and may run in parallel. ASR loads a native model and keeps
+            # the process-wide heavy-model lease; the accelerator admission can still choose
+            # CPU for another OCR/ASR task when the GPU slot is occupied.
+            with heavy_model_scope("extraction", "asr" in inp.models):
                 outcome = self._run_mode(ctx, inp)
         except JobCancelled:
             self._mark_cancelled(ctx, inp.extraction_id)

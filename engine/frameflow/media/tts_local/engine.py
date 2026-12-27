@@ -79,11 +79,9 @@ def limit_mps_memory(torch: Any, available_memory_bytes: int) -> float:
 
 
 def pick_device(torch: Any) -> str:
-    if torch.cuda.is_available():
-        return "cuda"
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
+    from frameflow.media.compute import torch_device
+
+    return torch_device(torch)
 
 
 def pcm16_wav(samples: Any, rate: int = OUTPUT_RATE) -> bytes:

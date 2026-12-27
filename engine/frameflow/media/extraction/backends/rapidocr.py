@@ -7,12 +7,14 @@ model files and pins are not yet in the catalog. Explicit local model paths only
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING
 
 from frameflow.domain.types import NormalizedRect
+from frameflow.media.compute import choose_accelerator
 from frameflow.media.extraction.backends import DevicePreference, OcrResult, UsedModel
 from frameflow.media.models.catalog import ModelSpec
 
@@ -63,17 +65,40 @@ def _reading_rows(boxes: list[_TextBox]) -> list[_TextRow]:
 
 
 class RapidOcrBackend:
-    def __init__(self, spec: ModelSpec, model_dir: Path) -> None:
+    def __init__(self, spec: ModelSpec, model_dir: Path, device: DevicePreference = "auto") -> None:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        import onnxruntime  # type: ignore[import-not-found]
         from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
 
         files = {Path(f.rel_path).stem: model_dir / f.rel_path for f in spec.files}
+        providers = set(onnxruntime.get_available_providers())
+        requested = device
+        if requested == "auto":
+            requested = "cuda" if "CUDAExecutionProvider" in providers else (
+                "dml" if sys.platform == "win32" and "DmlExecutionProvider" in providers else "cpu"
+            )
+        if requested == "cuda" and "CUDAExecutionProvider" not in providers:
+            requested = "cpu"
+        if requested == "dml" and "DmlExecutionProvider" not in providers:
+            requested = "cpu"
+        selected = choose_accelerator(requested)
+        flags = {
+            "det_use_cuda": selected == "cuda", "cls_use_cuda": selected == "cuda", "rec_use_cuda": selected == "cuda",
+            "det_use_dml": selected == "dml", "cls_use_dml": selected == "dml", "rec_use_dml": selected == "dml",
+        }
         self._engine = RapidOCR(
             det_model_path=str(files["det"]),
             rec_model_path=str(files["rec"]),
             cls_model_path=str(files["cls"]) if "cls" in files else None,
+            **flags,
         )
-        self.used = UsedModel("ocr", spec.backend, spec.model_id, spec.version, "cpu")
+        actual = "cpu"
+        infer = getattr(getattr(self._engine, "text_det", None), "infer", None)
+        if getattr(infer, "use_cuda", False):
+            actual = "cuda"
+        elif getattr(infer, "use_directml", False):
+            actual = "dml"
+        self.used = UsedModel("ocr", spec.backend, spec.model_id, spec.version, actual)
 
     def _boxes(self, image: np.ndarray) -> list[_TextBox]:
         result, _ = self._engine(image)
@@ -165,4 +190,4 @@ class RapidOcrBackend:
 
 
 def create_rapidocr(spec: ModelSpec, model_dir: Path, device: DevicePreference) -> RapidOcrBackend:
-    return RapidOcrBackend(spec, model_dir)
+    return RapidOcrBackend(spec, model_dir, device)

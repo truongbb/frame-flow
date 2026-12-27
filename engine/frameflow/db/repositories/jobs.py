@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from frameflow.db.connection import Transaction
@@ -41,7 +42,9 @@ def list_jobs(
     return select(conn, "jobs", Job, " AND ".join(q) or "1", args, "queue_position,created_at")
 
 
-def next_queued_job(conn: sqlite3.Connection) -> Job | None:
+def next_queued_job(
+    conn: sqlite3.Connection, *, blocked_sources: tuple[str, ...] = (), allow_maintenance: bool = True
+) -> Job | None:
     """The job the worker runs next: media prep, then other work, then downloads.
 
     A video is locked until its (usually instant) proxy step ends, and that step is queued only
@@ -51,9 +54,19 @@ def next_queued_job(conn: sqlite3.Connection) -> Job | None:
     return decode(
         Job,
         conn.execute(
-            "SELECT * FROM jobs WHERE state='queued' ORDER BY "
+            "SELECT * FROM jobs AS candidate WHERE candidate.state='queued' "
+            "AND NOT EXISTS (SELECT 1 FROM jobs AS active "
+            "WHERE active.source_video_id=candidate.source_video_id AND active.state='running') "
+            "AND (candidate.source_video_id IS NULL OR candidate.source_video_id NOT IN "
+            "(SELECT value FROM json_each(?))) "
+            "AND NOT EXISTS (SELECT 1 FROM jobs WHERE state='running' "
+            "AND kind IN ('cleanup','model_install','tool_update')) "
+            "AND (candidate.kind NOT IN ('cleanup','model_install','tool_update') OR "
+            "(? AND NOT EXISTS (SELECT 1 FROM jobs WHERE state='running'))) "
+            "ORDER BY "
             "CASE kind WHEN 'proxy' THEN 0 WHEN 'download' THEN 2 ELSE 1 END, "
-            "queue_position LIMIT 1"
+            "queue_position LIMIT 1",
+            (json.dumps(blocked_sources), allow_maintenance),
         ).fetchone(),
     )
 

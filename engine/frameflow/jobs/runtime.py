@@ -15,7 +15,7 @@ from frameflow.jobs import handlers
 from frameflow.jobs.cleanup import enqueue_cleanup_if_due
 from frameflow.jobs.lock import WorkerLock, WorkerLocked
 from frameflow.jobs.recovery import recover_on_startup
-from frameflow.jobs.worker import JobWorker
+from frameflow.jobs.worker import JobWorker, default_job_concurrency
 from frameflow.security.paths import resolve_project_path
 from frameflow.services.deletion import resume_file_deletions
 
@@ -78,7 +78,12 @@ def start_job_worker_hook(ctx: AppContext) -> None:
     if not ctx.settings.run_job_worker or ctx.worker is not None:
         return
     if ctx.worker_lock is not None:
-        ctx.worker = JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
+        ctx.worker = JobWorker(
+            ctx.db,
+            app_data_dir=ctx.settings.app_data_dir,
+            clock=ctx.clock,
+            max_concurrency=default_job_concurrency(),
+        )
         ctx.worker.start()
         return
     if ctx.worker_retry_thread is not None:
@@ -97,7 +102,12 @@ def start_job_worker_hook(ctx: AppContext) -> None:
                     ctx.worker_lock.release()
                     ctx.worker_lock = None
                     return
-                ctx.worker = JobWorker(ctx.db, app_data_dir=ctx.settings.app_data_dir, clock=ctx.clock)
+                ctx.worker = JobWorker(
+                    ctx.db,
+                    app_data_dir=ctx.settings.app_data_dir,
+                    clock=ctx.clock,
+                    max_concurrency=default_job_concurrency(),
+                )
                 ctx.worker.start()
                 log.info("Worker acquired the queue after the previous owner exited")
                 return

@@ -112,7 +112,7 @@ class BackendRegistry:
             raise BackendUnavailable(f"The {area} backend failed to start") from exc
 
     def load_ocr(self, spec: ModelSpec, model_dir: Path) -> OcrBackend:
-        return self._build("ocr", spec, model_dir, "cpu")  # type: ignore[return-value]
+        return self._build("ocr", spec, model_dir, "auto")  # type: ignore[return-value]
 
     def load_asr(
         self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
@@ -122,6 +122,9 @@ class BackendRegistry:
         except BackendUnavailable:
             if device not in ("auto", "cuda"):
                 raise
+            from frameflow.media.compute import prefer_cpu
+
+            prefer_cpu()
             backend = self._build("asr", spec, model_dir, "cpu")
             return backend, ["cuda_fallback_cpu"]  # type: ignore[return-value]
 
