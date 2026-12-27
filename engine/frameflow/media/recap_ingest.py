@@ -18,12 +18,13 @@ class NormalizedVideo:
     duration_ms: int
     probe: MediaProbe
 
-def normalize_recap_input(source_path: Path, work_dir: Path, tools: FfmpegTools) -> NormalizedVideo:
+def normalize_recap_input(source_path: Path, work_dir: Path, tools: FfmpegTools, *, runner=None) -> NormalizedVideo:
     source_path = Path(source_path)
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
     ffmpeg, ffprobe = require_ffmpeg(tools)
     def run(argv, timeout_s):
+        if runner: return runner(argv,timeout_s=timeout_s)
         return subprocess.run(argv, capture_output=True, timeout=timeout_s)
     probe = probe_media(ffprobe, source_path, run)
     if probe.video is None:
@@ -34,7 +35,7 @@ def normalize_recap_input(source_path: Path, work_dir: Path, tools: FfmpegTools)
     with TemporaryDirectory(dir=work_dir) as staging:
         output = Path(staging) / destination.name
         argv = proxy_argv(ffmpeg, source_path, output, video_stream_index=probe.video.index, audio_stream_index=audio.index if audio else None)
-        subprocess.run(argv, check=True, capture_output=True, timeout=3600)
+        run(argv, 3600).check_returncode()
         result = probe_media(ffprobe, output, run)
         if not result.video or result.duration_ms <= 0:
             raise ValueError("Invalid video output")

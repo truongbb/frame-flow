@@ -292,6 +292,8 @@ class RecapRenderStatus(StrEnum):
 
 
 class RecapJobStatus(StrEnum):
+    paused = "paused"
+    needs_review = "needs_review"
     queued = "queued"
     running = "running"
     completed = "completed"

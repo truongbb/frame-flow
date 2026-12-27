@@ -1,30 +1,50 @@
 from frameflow.db.repositories.recap import insert_recap_job
+from frameflow.db.rows import decode
 from frameflow.domain.recap import RecapJob
 from frameflow.domain.types import new_id
+from frameflow.config import recap_enabled
+from frameflow.errors import NotFound, InvalidStateTransition
+
+STAGES=("import","understand","script","narration","clip_render","assemble")
+
+def require_enabled(ctx):
+    if not recap_enabled(ctx.settings): raise InvalidStateTransition("AI Recap Studio disabled")
+
+def revision(conn,rid,item):
+    row=conn.execute("SELECT revision FROM recap_items WHERE id=? AND recap_project_id=?",(item,rid)).fetchone() if item else conn.execute("SELECT revision FROM recap_projects WHERE id=?",(rid,)).fetchone()
+    if not row: raise NotFound("Recap input missing")
+    return row[0]
+
 def enqueue_recap_stage(tx,project_id,recap_id,item_id,stage,input_hash):
- if stage not in {'import','understand','script','narration','clip_render','assemble'}: raise ValueError(stage)
- rev=1
- if item_id:
-  row=tx.conn.execute('SELECT revision FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone()
-  if not row: raise ValueError('recap item not found')
-  rev=row[0]
- return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev,input_hash=input_hash,created_at=tx.now_iso))
+    if stage not in STAGES or (item_id is None)!=(stage=="assemble") or not input_hash: raise ValueError("Invalid stage input")
+    rev=revision(tx.conn,recap_id,item_id)
+    existing=decode(RecapJob,tx.conn.execute("""SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=? AND item_id IS ? AND stage=? AND input_hash=? AND input_revision=? ORDER BY rowid DESC LIMIT 1""",(project_id,recap_id,item_id,stage,input_hash,rev)).fetchone())
+    if existing:return existing
+    return insert_recap_job(tx,RecapJob(id=new_id(),project_id=project_id,recap_project_id=recap_id,item_id=item_id,stage=stage,input_revision=rev+int(item_id is None),input_hash=input_hash,created_at=tx.now_iso))
 
-def cancel_recap_job(ctx, recap_id: str, job_id: str):
-    worker=getattr(ctx,'recap_worker',None)
-    if worker: worker.cancel(job_id)
-    with ctx.db.transaction() as tx:
-        tx.conn.execute("UPDATE recap_jobs SET status='cancelled' WHERE id=? AND recap_project_id=? AND status IN ('queued','running')",(job_id,recap_id))
+def get_job(conn,rid,jid):
+    job=decode(RecapJob,conn.execute("SELECT * FROM recap_jobs WHERE recap_project_id=? AND id=?",(rid,jid)).fetchone())
+    if not job: raise NotFound("Recap job missing")
+    return job
 
-def retry_recap_job(ctx, recap_id: str, job_id: str):
+def cancel_recap_job(ctx,recap_id,job_id,*,pause=False):
     with ctx.db.transaction() as tx:
-        row=tx.conn.execute("SELECT * FROM recap_jobs WHERE id=? AND recap_project_id=?",(job_id,recap_id)).fetchone()
-        if not row: return None
+        job=get_job(tx.conn,recap_id,job_id)
+        if job.status not in ('queued','running','paused'):raise InvalidStateTransition("Inactive job")
+        tx.conn.execute("UPDATE recap_jobs SET status=? WHERE id=?",("paused" if pause else "cancelled",job_id))
+        result=get_job(tx.conn,recap_id,job_id)
+    if ctx.recap_worker:ctx.recap_worker.cancel(job_id)
+    return result
+
+def retry_recap_job(ctx,recap_id,job_id):
+    require_enabled(ctx)
+    with ctx.db.transaction() as tx:
+        job=get_job(tx.conn,recap_id,job_id)
+        if job.status not in ('failed','paused','cancelled') or revision(tx.conn,recap_id,job.item_id)!=job.input_revision or tx.conn.execute("SELECT 1 FROM recap_job_attempts WHERE job_id=? AND status='running'",(job_id,)).fetchone():raise InvalidStateTransition("Job cannot be retried")
         tx.conn.execute("UPDATE recap_jobs SET status='queued' WHERE id=?",(job_id,))
-        return job_id
+        return get_job(tx.conn,recap_id,job_id)
 
-def resume_recap_item(ctx, item_id: str):
-    with ctx.db.transaction() as tx:
-        row=tx.conn.execute("SELECT id FROM recap_jobs WHERE item_id=? AND status IN ('failed','cancelled') ORDER BY created_at DESC LIMIT 1",(item_id,)).fetchone()
-        if row: tx.conn.execute("UPDATE recap_jobs SET status='queued' WHERE id=?",(row[0],))
-        return row[0] if row else None
+def resume_recap_item(ctx,item_id):
+    row=ctx.db.connection().execute("SELECT recap_project_id,id FROM recap_jobs WHERE item_id=? ORDER BY rowid DESC LIMIT 1",(item_id,)).fetchone()
+    if not row:raise NotFound("No stage to resume")
+    return retry_recap_job(ctx,*row)

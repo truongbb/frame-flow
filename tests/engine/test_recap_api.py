@@ -5,7 +5,9 @@ def test_recap_create_get_list(api_client, project, project_headers):
  rid=r.json()['id']; assert api_client.get(f'/projects/{project.id}/recap/{rid}',headers=project_headers).status_code==200
  assert api_client.get(f'/projects/{project.id}/recap/{rid}/items',headers=project_headers).json()==[]
 
-def test_recap_url_list_persists_jobs_and_bad_item_isolated(api_client, project, project_headers):
+def test_recap_url_list_persists_jobs_and_bad_item_isolated(api_client, project, project_headers,app_context):
+ from dataclasses import replace
+ app_context.settings=replace(app_context.settings,ai_recap_studio=True)
  r=api_client.post(f'/projects/{project.id}/recap',headers=project_headers,json={'rights_acknowledged':True}); rid=r.json()['id']
  r=api_client.post(f'/projects/{project.id}/recap/{rid}/items/import',headers=project_headers,json={'urls':'notaurl\nhttps://www.youtube.com/watch?v=abcdefghijk'}); assert r.status_code==200
  assert r.json()[0]['status']=='failed'; assert r.json()[1]['source_kind']=='url'

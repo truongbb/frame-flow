@@ -56,6 +56,8 @@ def items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
 @router.post('/projects/{project_id}/recap/{recap_id}/items/import')
 def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str, body:ImportRequest):
  if project_id!=project.id: raise NotFound('Project not found')
+ from frameflow.services.recap.jobs import require_enabled
+ require_enabled(ctx)
  r=_recap(ctx,project,recap_id)
  if not body.rights_acknowledged and not r.settings.get('rights_acknowledged'): raise ValidationFailed('Rights acknowledgement is required')
  vals=([('path',body.path)] if body.path else [])+([('url',body.url)] if body.url else [])+([('url',u.strip()) for u in (body.urls or '').splitlines() if u.strip()])
@@ -72,7 +74,7 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
      out.append({"status":"failed","error_code":"invalid_url"})
    else:
     try:
-     out.append(import_local_video(project,recap_id,value,tx,resolve_ffmpeg_tools(ctx.settings)))
+     out.append(import_local_video(project,recap_id,value,tx))
     except PathOutsideProject:
      out.append({"status":"failed","error_code":"path_outside_project"})
     except (FrameFlowError,OSError,ValueError,subprocess.SubprocessError):

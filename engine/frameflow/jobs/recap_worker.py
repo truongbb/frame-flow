@@ -24,7 +24,7 @@ class RecapWorker:
       if row is None or int(row[0])!=job.input_revision: raise RuntimeError('stale_revision')
     result=self.handlers[job.stage](type('RecapContext',(),{'job':job,'cancel':token,'db':self.db})())
     if not isinstance(result,RecapHandlerOutcome): result=RecapHandlerOutcome(checkpoint=result)
-    status='completed' if result.state=='completed' else ('needs_review' if result.state=='needs_review' else 'failed')
+    status='completed' if result.state=='completed' else 'failed'
     with self.db.transaction() as tx: tx.conn.execute('UPDATE recap_jobs SET status=? WHERE id=?',(status,job.id))
     return True
    except JobCancelled:
