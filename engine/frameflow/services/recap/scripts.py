@@ -155,18 +155,16 @@ def edit_script(ctx,script_id,scene_segments=None,approve=False,text=None):
     derived_text = " ".join(s["text"] for s in segments)
     if text is not None and text != derived_text:
         raise ValidationFailed("text must match the approved scene segments")
-    latest_row=ctx.db.connection().execute(
-        "SELECT id FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1",
-        (old.recap_item_id,),
-    ).fetchone()
-    if latest_row:
-        latest=get_recap_script(ctx.db.connection(),latest_row["id"])
-        latest_segments=latest.scene_segments.get("segments") if isinstance(latest.scene_segments,dict) else latest.scene_segments
-        requested_status=RecapScriptStatus.approved if approve and validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else (
-            RecapScriptStatus.draft if validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else RecapScriptStatus.needs_review
-        )
-        if scene_segments is not None and latest_segments == segments and latest.status == requested_status and derived_text == latest.text:
-            return latest
+    if old.version != row["version"]:
+        raise ValidationFailed("Script is stale. Edit the latest version.")
+    valid = validate_script_segments(segments, json.loads(row["scene_map_json"]), row["duration_ms"]).valid
+    requested_status = (
+        RecapScriptStatus.approved if approve and valid else
+        RecapScriptStatus.draft if valid else RecapScriptStatus.needs_review
+    )
+    if (segments == old.scene_segments["segments"] and derived_text == old.text
+            and old.status == requested_status):
+        return old
     return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve)
 
 def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
@@ -202,6 +200,8 @@ def draft_script(ctx,item_id,style,connection_id):
 
 def regenerate_script(ctx,script_id,instructions):
     row,old=_current(ctx,script_id)
+    if old.version != row["version"]:
+        raise ValidationFailed("Script is stale. Regenerate the latest version.")
     return _generate(ctx,row,old.style,old.scene_segments["connection_id"],old.scene_segments["segments"],instructions)
 
 def _next_version(conn,item_id):

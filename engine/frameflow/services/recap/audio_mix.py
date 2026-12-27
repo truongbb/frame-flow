@@ -26,6 +26,7 @@ class MixSpec(MixOptions):
         return self.model_dump(mode="json")
 
     def ffmpeg_filter(self, *, has_original=True) -> str:
+        """Input 0 is always the video. Input 1 is the voice WAV, even for silent video."""
         narration = f"[1:a]volume={self.narration_volume:.6f}"
         if not has_original:
             return narration + "[aout]"

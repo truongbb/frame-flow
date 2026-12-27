@@ -3,10 +3,11 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+
 import pytest
 from frameflow.ai.contracts import AITurn
 from frameflow.db.repositories import recap as repo
-from frameflow.domain.recap import RecapItem, RecapUnderstanding, RecapArtifact
+from frameflow.domain.recap import RecapArtifact, RecapItem, RecapUnderstanding
 from frameflow.domain.types import new_id
 from frameflow.errors import ValidationFailed
 from frameflow.services.recap import scripts
@@ -57,17 +58,23 @@ def test_versions(api_client, project, project_headers, app_context,monkeypatch)
     url=f"{base}/{rid}/scripts/"
     def put(script,**body):
         return api_client.put(url+script["id"],headers=project_headers,json=body)
-    assert put(draft,approve=True).status_code==200
+    assert put(draft,approve=True).json()==draft
     with pytest.raises(ValidationFailed):
         scripts.require_approved_script(ctx,item,draft["id"])
     edit=put(draft,scene_segments=[S,T]).json()
-    assert edit["version"]==3 and edit["status"]=="draft"
+    assert edit["version"]==2 and edit["status"]=="draft"
     assert repo.get_recap_script(ctx.db.connection(),draft["id"]).status=="needs_review"
-    assert put(draft,scene_segments=[S,T]).status_code==200
+    assert put(draft, scene_segments=[S, T]).status_code == 422
+    assert put(draft, scene_segments=[dict(S, text="Stale"), T]).status_code == 422
+    assert put(draft, approve=True).status_code == 422
+    assert put(edit, scene_segments=[S, T]).json() == edit
     approved=put(edit,approve=True).json()
+    assert put(approved,approve=True).json()==approved
+    assert approved["version"] == 3
+    assert post(url+edit["id"]+"/regenerate",instructions="short").status_code == 422
     assert scripts.require_approved_script(ctx,item,approved["id"]).status=="approved"
     regenerated=post(url+approved["id"]+"/regenerate",instructions="short").json()
-    assert regenerated["version"]==5 and regenerated["status"]=="draft"
+    assert regenerated["version"]==4 and regenerated["status"]=="draft"
     assert len(calls)==3 and regenerated["scene_segments"]["raw_provider_text"]
     with pytest.raises(ValidationFailed):
         scripts.require_approved_script(ctx,item,approved["id"])

@@ -63,3 +63,22 @@ def test_mix_accepts_two_streams_and_preserves_duration(tmp_path, ducking):
         check=True,
     )
     assert wav_duration_ms(read_wav_info(output)) == 1000
+
+
+@pytest.mark.requires_ffmpeg
+def test_video_without_audio_still_uses_second_input_for_narration(tmp_path):
+    import subprocess
+
+    from frameflow.media.localization.wav import read_wav_info, wav_duration_ms
+
+    output = tmp_path / "silent-source.wav"
+    graph = build_mix_spec("item").ffmpeg_filter(has_original=False)
+    subprocess.run(
+        [
+            "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=size=16x16:duration=1",
+            "-f", "lavfi", "-i", "sine=frequency=905:duration=1",
+            "-filter_complex", graph, "-map", "[aout]", "-ar", "48000", "-ac", "1", str(output),
+        ],
+        check=True,
+    )
+    assert wav_duration_ms(read_wav_info(output)) == 1000
