@@ -127,7 +127,9 @@ def handle_understanding(ctx):
     from hashlib import sha256
 
     from frameflow.db.repositories.recap import (
-        get_understanding, insert_understanding, update_recap_item_status,
+        get_understanding,
+        insert_understanding,
+        update_recap_item_status,
     )
     from frameflow.domain.enums import RecapItemStatus
     from frameflow.domain.recap import RecapUnderstanding
@@ -139,7 +141,8 @@ def handle_understanding(ctx):
     source_hash = sha256_json({"sha256": source["sha256"], "language": source["source_language"]})
     if job.input_hash != source_hash:
         raise ValueError("Recap source changed")
-    result = understand_item(ctx, job.item_id)
+    recap = get_recap_project_for_project(conn, job.project_id, job.recap_project_id)
+    result = understand_item(ctx, job.item_id, connection_id=recap.settings.get("ai_connection_id"))
     payload = result.to_dict()
     transcript = json.dumps(
         {"language": result.language, "cues": payload.pop("transcript")},
@@ -180,6 +183,8 @@ def handle_understanding(ctx):
             RecapItemStatus.needs_review if result.error_code else RecapItemStatus.understood,
             error_code=result.error_code,
             error_message={
+                "unknown_provider_outcome": "Check provider usage before requesting another analysis.",
+                "multimodal_provider_failed": "Check the selected AI connection and review the local transcript.",
                 "recap_no_transcript": "Install an ASR or OCR model and verify the source has speech or readable captions.",
                 "recap_low_scene_confidence": "Review transcript timestamps and scene boundaries before creating a script.",
             }.get(result.error_code),
@@ -189,6 +194,7 @@ def handle_understanding(ctx):
         "needs_review" if result.error_code else "completed",
         checkpoint={"artifact_id": artifact.id},
         error_code=result.error_code,
+        provider_request_id=result.provider_request_id,
         publish=publish,
     )
 

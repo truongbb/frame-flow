@@ -22,7 +22,6 @@ from frameflow.errors import (
  ValidationFailed,
 )
 from frameflow.media.sources.services import get_source_services
-from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.services.recap.ingest import import_local_video, import_video_url
 
 router=APIRouter(tags=['recap'])
@@ -30,6 +29,7 @@ class CreateRecap(ApiModel):
  name: str = 'AI Recap'
  language: str = 'vi'
  rights_acknowledged: bool = False
+ ai_connection_id: str | None = None
 class ImportRequest(ApiModel):
  path: str | None = None
  url: str | None = None
@@ -43,7 +43,10 @@ def _recap(ctx, project, rid):
 @router.post('/projects/{project_id}/recap',response_model=RecapProject,status_code=201)
 def create(project_id:str, project:ProjectDep, ctx:ContextDep, body:CreateRecap):
  if project_id!=project.id: raise NotFound('Project not found')
- now=format_utc(ctx.clock.now()); r=RecapProject(id=new_id(),project_id=project.id,name=body.name,language=body.language,settings={'rights_acknowledged':body.rights_acknowledged},created_at=now,updated_at=now)
+ now=format_utc(ctx.clock.now()); settings={'rights_acknowledged':body.rights_acknowledged}
+ if body.ai_connection_id:
+  settings['ai_connection_id'] = body.ai_connection_id
+ r=RecapProject(id=new_id(),project_id=project.id,name=body.name,language=body.language,settings=settings,created_at=now,updated_at=now)
  with ctx.db.transaction() as tx: return create_recap_project(tx,r)
 @router.get('/projects/{project_id}/recap/{recap_id}',response_model=RecapProject)
 def get(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):

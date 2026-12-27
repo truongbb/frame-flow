@@ -1,9 +1,17 @@
-from dataclasses import asdict, dataclass
+from base64 import b64encode
+from dataclasses import asdict, dataclass, replace
+from io import BytesIO
 from pathlib import Path
 
 from frameflow.db.repositories.projects import get_project
 from frameflow.domain.hashing import sha256_json
-from frameflow.errors import BackendUnavailable, ModelNotInstalled, NotFound
+from frameflow.errors import (
+    BackendUnavailable,
+    ErrorCode,
+    FrameFlowError,
+    ModelNotInstalled,
+    NotFound,
+)
 from frameflow.media.audio import extract_wav
 from frameflow.media.extraction.asr import ASR_SAMPLE_RATE, validate_asr_cues
 from frameflow.media.extraction.backends import default_backend_registry
@@ -14,7 +22,7 @@ from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.security.paths import resolve_project_path
 
 from .language import detect_source_language
-from .scenes import Scene, build_scene_map, sample_frames
+from .scenes import HEIGHT, WIDTH, Scene, build_scene_map, sample_frames
 
 LANGUAGE_ALIASES = {
     "ja": "ja", "jpn": "ja", "ko": "ko", "kor": "ko",
@@ -32,6 +40,7 @@ class UnderstandingResult:
     config_hash: str
     transcript_artifact_id: str | None = None
     error_code: str | None = None
+    provider_request_id: str | None = None
 
     def to_dict(self):
         return asdict(self)
@@ -78,7 +87,7 @@ def source_row(conn, project_id, recap_id, item_id):
     return row
 
 
-def understand_item(ctx, item_id: str) -> UnderstandingResult:
+def understand_item(ctx, item_id: str, *, connection_id: str | None = None) -> UnderstandingResult:
     conn, job = ctx.db.connection(), ctx.job
     source = source_row(conn, job.project_id, job.recap_project_id, item_id)
     root = Path(get_project(conn, job.project_id).root_path)
@@ -118,33 +127,79 @@ def understand_item(ctx, item_id: str) -> UnderstandingResult:
             import numpy as np
 
             samples = [
-                classify_ocr_result(t, backend.recognize(np.frombuffer(data, dtype=np.uint8).reshape(180, 320)))
+                classify_ocr_result(t, backend.recognize(np.frombuffer(data, dtype=np.uint8).reshape(HEIGHT, WIDTH)))
                 for t, data in frames
             ]
             cues = merge_ocr_samples(samples, fps=1, duration_ms=probe.duration_ms, merge_gap_ms=750)
             models.append(backend.used)
             language = None
-    return analyze_cues(
+    result = analyze_cues(
         video, cues, frames=frames, duration_ms=probe.duration_ms, language=language, models=models,
     )
+    if not connection_id or not frames:
+        return result
+    ctx.cancel.raise_if_cancelled()
+    try:
+        request_ref = optional_multimodal(ctx, connection_id, frames)
+    except MultimodalProviderError as exc:
+        return replace(
+            result, status="needs_review", error_code=exc.code, provider_request_id=exc.request_ref,
+        )
+    return replace(result, provider_request_id=request_ref)
 
-def optional_multimodal(ctx, connection_id, frames):
-    """Submit sampled frames only for an explicitly media-capable connection.
 
-    Missing connection, capability, frames, or provider support is an explicit no-op.
-    """
+class MultimodalProviderError(RuntimeError):
+    """Expose a safe review code and a local correlation hash only."""
+
+    def __init__(self, code: str, request_ref: str):
+        super().__init__(code)
+        self.code = code
+        self.request_ref = request_ref
+
+
+def optional_multimodal(ctx, connection_id, frames) -> str | None:
+    """Send a bounded sample only after an explicit positive image probe."""
     if not connection_id or not frames or not getattr(ctx, "app", None):
         return None
+    from frameflow.ai.connections import get_connection
+    from frameflow.ai.runtime import generate_turn
+
     try:
-        from frameflow.ai.runtime import generate_turn
-        from frameflow.api.routes.ai_connections import get_connection
         connection = get_connection(ctx.app, connection_id)
-        if not connection.capabilities.get("media", False):
-            return None
-        import base64
-        parts = [{"type": "text", "text": "Describe only these sampled video frames."}]
-        parts.extend({"type": "image", "mime_type": "image/jpeg", "data_base64": base64.b64encode(data).decode("ascii")} for _, data in frames)
-        turn = generate_turn(ctx.app, connection_id, [{"role": "user", "content": parts}], [])
-        return getattr(turn, "request_id", None)
-    except Exception:
+    except NotFound:
         return None
+    if connection.capabilities.get("image") is not True:
+        return None
+
+    from PIL import Image
+
+    # Use an evenly spaced subset to keep inline evidence bounded for long videos.
+    limit = 12
+    if len(frames) > limit:
+        frames = [frames[i * (len(frames) - 1) // (limit - 1)] for i in range(limit)]
+    parts = [{"type": "text", "text": "Describe only these sampled video frames."}]
+    for _, data in frames:
+        encoded = BytesIO()
+        with Image.frombytes("L", (WIDTH, HEIGHT), data) as image:
+            image.save(encoded, format="PNG")
+        parts.append({
+            "type": "image", "mime_type": "image/png",
+            "data_base64": b64encode(encoded.getvalue()).decode("ascii"),
+        })
+    messages = [{"role": "user", "content": parts}]
+    # AITurn has no remote request ID. Hash the versioned request locally.
+    revision = connection.revision
+    request_ref = sha256_json({
+        "connection_id": connection_id, "revision": revision, "messages": messages,
+    })
+    try:
+        turn = generate_turn(ctx.app, connection_id, messages, tools=[], expected_revision=revision)
+    except FrameFlowError as exc:
+        code = (
+            "unknown_provider_outcome" if exc.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+            else "multimodal_provider_failed"
+        )
+        raise MultimodalProviderError(code, request_ref) from None
+    if turn.tool_calls:
+        raise MultimodalProviderError("multimodal_provider_failed", request_ref)
+    return request_ref
