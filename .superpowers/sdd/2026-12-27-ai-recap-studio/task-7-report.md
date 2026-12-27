@@ -1,0 +1,14 @@
+# Task 7 report
+
+Task7 duration follow-up passed.
+
+- `VideoStreamInfo.duration_ms` now captures stream-level ffprobe duration.
+- Clip and assembly validation reject a video stream shorter than expected, even when the container or audio is longer.
+- Published clip stream duration is retained in `recap_renders.mix_config_json` and assembly sums those actual durations.
+- Six 1.25-second clips now assemble against the published 30fps duration rather than summing unaligned item durations.
+
+Validation
+
+- Ruff passed for changed engine and test files.
+- 150 focused recap, FFmpeg, and source regression tests passed.
+- The six fractional clip FFmpeg regression passed.
