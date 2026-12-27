@@ -173,6 +173,38 @@ def test_cache_fit_duration_and_preview(studio):
     assert s.conn.execute("SELECT count(*) FROM provider_requests").fetchone()[0] == 0
 
 
+def test_preview_overflow_preserves_narrated_item_and_cache_recovers_full_overflow(studio):
+    s = studio
+    original = run(s, queue(s))
+    assert original.status == "completed"
+    before = repo.list_recap_items(s.conn, s.project.id, s.rid)[0]
+    assert before.status == "narrated"
+    s.tts.ms_per_syllable = 1600
+    assert run(s, queue(s, preview=True)).status == "needs_review"
+    assert repo.list_recap_items(s.conn, s.project.id, s.rid)[0] == before
+    assert run(s, queue(s, speed=1.05)).status == "needs_review"
+    assert repo.list_recap_items(s.conn, s.project.id, s.rid)[0].error_code == "rewrite_required"
+    calls = len(s.tts.calls)
+    assert run(s, queue(s)).checkpoint_artifact_id == original.checkpoint_artifact_id
+    assert len(s.tts.calls) == calls
+    after = repo.list_recap_items(s.conn, s.project.id, s.rid)[0]
+    assert after.status == "narrated" and not after.error_code and not after.error_message
+
+
+@pytest.mark.parametrize("state", ["cancelled", "failed"])
+def test_re_request_retries_an_inactive_job(studio, state):
+    s = studio
+    job = queue(s)
+    if state == "cancelled":
+        cancel_recap_job(s.ctx, s.rid, job.id)
+    else:
+        s.tts.script(raise_once=ValueError("test provider unavailable"))
+        assert run(s, job).status == state
+    retried = queue(s)
+    assert retried.id == job.id and retried.status == "queued"
+    assert run(s, retried).status == "completed"
+
+
 @pytest.mark.parametrize("case", ["cancel", "edit", "overflow", "config"])
 def test_no_late_or_truncated_audio(studio, case):
     s = studio
@@ -190,6 +222,8 @@ def test_no_late_or_truncated_audio(studio, case):
     if case == "overflow":
         item = repo.list_recap_items(s.conn, s.project.id, s.rid)[0]
         assert item.error_code == "rewrite_required" and "Shorten scene" in item.error_message
+    if case == "edit":
+        assert len(s.tts.calls) == 1
     if case == "config":
         assert not s.tts.calls
     assert not result.checkpoint_artifact_id

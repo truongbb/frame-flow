@@ -48,7 +48,7 @@ from frameflow.providers.runtime import (
     require_available,
 )
 from frameflow.security.paths import resolve_project_path
-from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled
+from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled, retry_recap_job
 from frameflow.services.recap.scripts import require_approved_script
 from frameflow.services.voices import safe_voice_file
 
@@ -214,7 +214,9 @@ def _queue(ctx, item_id, script_id, voice_id, options, preview):
             "UPDATE recap_projects SET settings_json=json_set(settings_json,?,json(?)) WHERE id=?",
             (f"$.narration_inputs.{job.id}", json.dumps(payload), rid),
         )
-        return job
+    if job.status in ("cancelled", "failed"):
+        return retry_recap_job(ctx, rid, job.id)
+    return job
 
 
 def preview_narration(item_id, script_id, voice_id, options=None, *, ctx):
@@ -236,7 +238,15 @@ def _generate(ctx, adapter, segments, request, duration, output):
     opts = FittingOptions(max_speed=min(1.2, 1.2 / request.speed), allow_gap_borrow=False)
     entries = []
     for index, segment in enumerate(segments):
+        current = (
+            ctx.db.connection()
+            .execute("SELECT revision FROM recap_items WHERE id=?", (ctx.job.item_id,))
+            .fetchone()
+        )
+        if current is None or current[0] != ctx.job.input_revision:
+            raise ValidationFailed("Narration input changed while synthesizing")
         ctx.cancel.raise_if_cancelled()
+        require_approved_script(ctx.app, ctx.job.item_id, request.script_id)
         config = adapter.config
         start, end = segment["start_ms"], segment["end_ms"]
         tts = TTSRequest(
@@ -373,6 +383,8 @@ def handle_narration(ctx):
 
             def review(tx):
                 frozen()
+                if preview:
+                    return
                 update_recap_item_status(
                     tx,
                     pid,
@@ -422,6 +434,10 @@ def handle_narration(ctx):
                            AND audio_artifact_id=? AND status='ready'""",
             (iid, request.script_id, artifact.id),
         ).fetchone():
+            if item["status"] != "rendered" and (
+                item["status"] != "narrated" or item["error_code"] or item["error_message"]
+            ):
+                update_recap_item_status(tx, pid, rid, iid, RecapItemStatus.narrated)
             return
         for table in ("recap_narrations", "recap_renders"):
             tx.conn.execute(f"UPDATE {table} SET status='stale' WHERE recap_item_id=?", (iid,))
