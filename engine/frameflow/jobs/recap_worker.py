@@ -92,7 +92,7 @@ class RecapWorker:
             if not current or current[0] != "running" or self.stopping.is_set():
                 raise JobCancelled()
             token.raise_if_cancelled()
-            if revision(conn, job.recap_project_id, job.item_id) != job.input_revision:
+            if not self._revision_matches(conn, job):
                 raise StaleRevision()
             if self.work_dir:
                 self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -127,7 +127,7 @@ class RecapWorker:
             elif token.is_cancelled():
                 status = "cancelled"
             elif status == "completed":
-                if revision(tx.conn, job.recap_project_id, job.item_id) != job.input_revision:
+                if not self._revision_matches(tx.conn, job):
                     raise StaleRevision()
                 if result.publish:
                     result.publish(tx)
@@ -163,6 +163,13 @@ class RecapWorker:
                     attempt.id,
                 ),
             )
+
+    @staticmethod
+    def _revision_matches(conn, job):
+        current = revision(conn, job.recap_project_id, job.item_id)
+        # Enqueueing an assemble job bumps its project revision. The captured
+        # input revision remains the revision observed at enqueue time.
+        return current == job.input_revision + int(job.item_id is None)
 
     def cancel(self, jid):
         token = self.cancel_tokens.get(jid)

@@ -407,9 +407,15 @@ def test_runtime_exclusive_recovery(ctx, project, rid):
         stop_recap_worker_hook(ctx)
 
 
-def test_resume_route_checks_recap_and_revision(ctx, project, project_headers, api_client, rid):
-    job = enqueue(ctx, project, rid)
-    cancel_recap_job(ctx, rid, job.id, pause=True)
+def test_resume_route_checks_recap_and_revision(ctx, project, project_headers, api_client, rid, local_import, monkeypatch):
+    monkeypatch.setattr(recap_worker, "run_cancellable_subprocess", fake_media)
+    assert RecapWorker(ctx.db, app=ctx).run_once()
+    original = read_job(ctx, local_import)
+    assert original.status == "completed"
+    with ctx.db.transaction() as tx:
+        job = enqueue_recap_stage(tx,project.id,rid,original.item_id,"import",original.input_hash)
+        tx.conn.execute("UPDATE recap_jobs SET status='paused', checkpoint_artifact_id=? WHERE id=?",
+            (original.checkpoint_artifact_id,job.id))
     other = create_recap(ctx, project)
 
     def resume(recap_id):
@@ -424,5 +430,33 @@ def test_resume_route_checks_recap_and_revision(ctx, project, project_headers, a
     cancel_recap_job(ctx, rid, job.id, pause=True)
     with ctx.db.transaction() as tx:
         tx.conn.execute("UPDATE recap_items SET revision=revision+1 WHERE id=?", (job.item_id,))
-    assert resume(rid).status_code == 404
+    assert resume(rid).status_code == 409
     assert read_job(ctx, job).status == "paused"
+
+
+def test_fresh_assemble_completes_at_current_project_revision(ctx,project,rid):
+    before = ctx.db.connection().execute("SELECT revision FROM recap_projects WHERE id=?",(rid,)).fetchone()[0]
+    job = enqueue(ctx,project,rid,"assemble")
+    assert job.input_revision == before
+    events=[]
+    def assemble(context):
+        return RecapHandlerOutcome(publish=lambda tx: events.append(context.job.id))
+    assert RecapWorker(ctx.db,handlers={"assemble":assemble}).run_once()
+    assert events == [job.id]
+    assert read_job(ctx,job).status == "completed"
+
+
+@pytest.mark.parametrize("invalid", ["missing","dangling","stage"])
+def test_resume_requires_committed_checkpoint_and_valid_stage(ctx,project,rid,local_import,monkeypatch,invalid):
+    monkeypatch.setattr(recap_worker,"run_cancellable_subprocess",fake_media)
+    assert RecapWorker(ctx.db,app=ctx).run_once()
+    original=read_job(ctx,local_import)
+    assert original.status=="completed"
+    with ctx.db.transaction() as tx:
+        job=enqueue_recap_stage(tx,project.id,rid,original.item_id,"understand","hash")
+        checkpoint={"missing":None,"dangling":new_id(),"stage":original.checkpoint_artifact_id}[invalid]
+        tx.conn.execute("UPDATE recap_jobs SET status='paused',stage=?,checkpoint_artifact_id=? WHERE id=?",
+            ("bogus" if invalid=="stage" else job.stage,checkpoint,job.id))
+    with pytest.raises(InvalidStateTransition):
+        resume_recap_item(ctx,job.item_id,rid,project_id=project.id)
+    assert read_job(ctx,job).status=="paused"

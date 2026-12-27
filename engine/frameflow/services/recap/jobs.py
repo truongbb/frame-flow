@@ -49,7 +49,7 @@ def enqueue_recap_stage(tx, project_id, recap_id, item_id, stage, input_hash, *,
             recap_project_id=recap_id,
             item_id=item_id,
             stage=stage,
-            input_revision=rev + int(item_id is None),
+        input_revision=rev,
             input_hash=input_hash,
             created_at=tx.now_iso,
         ),
@@ -111,10 +111,22 @@ def resume_recap_item(ctx, item_id, recap_id, *, project_id):
             """SELECT j.id FROM recap_jobs j
             JOIN recap_projects p ON p.id=j.recap_project_id AND p.project_id=j.project_id
             JOIN recap_items i ON i.id=j.item_id AND i.recap_project_id=p.id
+            JOIN recap_artifacts a ON a.id=j.checkpoint_artifact_id
+                AND a.project_id=j.project_id AND a.recap_project_id=j.recap_project_id
+                AND a.item_id=j.item_id AND a.status='ready'
             WHERE j.item_id=? AND j.recap_project_id=? AND j.project_id=?
+            AND j.stage IN ('import','understand','script','narration','clip_render')
+            AND j.checkpoint_artifact_id IS NOT NULL
             AND j.input_revision=i.revision ORDER BY j.rowid DESC LIMIT 1""",
             (item_id, recap_id, project_id),
         ).fetchone()
         if not row:
+            owned = tx.conn.execute(
+                """SELECT 1 FROM recap_items i JOIN recap_projects p ON p.id=i.recap_project_id
+                WHERE i.id=? AND i.recap_project_id=? AND p.project_id=?""",
+                (item_id, recap_id, project_id),
+            ).fetchone()
+            if owned:
+                raise InvalidStateTransition("No committed checkpoint to resume")
             raise NotFound("No matching stage to resume")
         return _retry(tx, recap_id, row[0])

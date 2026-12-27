@@ -66,3 +66,17 @@ $ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/
 .......                                                                  [100%]
 79 passed in 10.78s
 ```
+
+## Final assemble/resume correction
+
+Assembly enqueue now captures the current project revision without a synthetic offset. The worker accounts for the enqueue revision bump when fencing project-level assemble work. Fresh assembly completion, missing or dangling checkpoint, invalid resume stage, and route-level resume checks are covered. Resume requires a ready committed checkpoint artifact and a resumable non-assemble stage.
+
+```text
+$ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/test_recap_jobs.py tests/engine/test_recap_api.py tests/engine/test_recap_ingest.py tests/engine/test_worker.py -q
+........................................................................ [ 86%]
+...........                                                              [100%]
+83 passed in 9.42s
+
+$ rtk .venv/bin/ruff check engine/frameflow/jobs/recap_worker.py engine/frameflow/services/recap/jobs.py tests/engine/test_recap_worker.py --output-format concise
+All checks passed!
+```
