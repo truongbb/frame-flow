@@ -320,7 +320,9 @@ def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
     conn.execute(source, ("s1", "bilibili", T0, T0))
     conn.execute(artifact, ("a1", "s1", "source", "sources/a.mp4", T0))
     conn.commit()
-    before = {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("source_videos", "artifacts")}
+    before = {
+        t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("source_videos", "artifacts")
+    }
     indexes = "SELECT name FROM sqlite_master WHERE type='index' ORDER BY name"
     names = [r[0] for r in conn.execute(indexes)]
 
@@ -343,8 +345,23 @@ def test_0021_creates_all_recap_objects(tmp_path):
     assert migrate(db) == 21
     conn = db.connection()
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"recap_projects", "recap_items", "recap_understanding", "recap_scripts", "recap_narrations", "recap_renders", "recap_timelines", "recap_artifacts", "recap_jobs", "recap_job_attempts"} <= tables
+    assert {
+        "recap_projects",
+        "recap_items",
+        "recap_understanding",
+        "recap_scripts",
+        "recap_narrations",
+        "recap_renders",
+        "recap_timelines",
+        "recap_artifacts",
+        "recap_jobs",
+        "recap_job_attempts",
+    } <= tables
     indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-    assert {"recap_projects_project_name", "recap_items_project_ordinal", "recap_jobs_queue"} <= indexes
+    assert {
+        "recap_projects_project_name",
+        "recap_items_project_ordinal",
+        "recap_jobs_queue",
+    } <= indexes
     triggers = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
     assert "recap_script_version_immutable" in triggers

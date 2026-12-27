@@ -15,3 +15,15 @@ Added recap understanding persistence, artifact namespace validation, ownership 
 ## Round 2 fixes
 
 Added migration-21 coverage for all recap tables, indexes, and the immutable-script trigger. Artifact and job inserts now increment the owning recap project revision. Command `pytest tests/engine/test_db_migrations.py -q` completed with 13 passed.
+
+## Round 3 fixes
+
+Added repository behavior tests for cross-project access, artifact containment, revision changes, understanding round-trip, and SQL rejection of script edits. Added capability tests for launch environment values and the probe response.
+
+Command:
+
+```text
+rtk proxy .venv/bin/python -m pytest tests/engine/test_recap_repository.py tests/engine/test_recap_capability.py tests/engine/test_db_migrations.py -q
+.....................                                                    [100%]
+21 passed in 0.63s
+```
