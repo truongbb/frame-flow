@@ -23,4 +23,7 @@ def import_local_video(project, recap_id: str, path: str, tx, tools=None) -> Rec
     return RecapItem.model_validate({**item.model_dump(), "source_artifact_id": artifact.id})
 
 def import_video_url(project, recap_id: str, url: str, credentials, tx, tools=None) -> RecapItem:
-    raise NotImplementedError("URL imports are queued by the source adapter")
+    from frameflow.media.sources.base import SourceInput, parse_source_input
+    ref = parse_source_input(SourceInput(kind="url", value=url))
+    ordinal = tx.conn.execute("SELECT COALESCE(MAX(ordinal),-1)+1 FROM recap_items WHERE recap_project_id=?", (recap_id,)).fetchone()[0]
+    return insert_recap_item(tx, project.id, RecapItem(id=new_id(), recap_project_id=recap_id, ordinal=ordinal, source_kind="url", source_url=ref.source_ref))

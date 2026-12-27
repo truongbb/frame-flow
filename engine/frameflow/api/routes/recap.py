@@ -11,6 +11,9 @@ from frameflow.domain.types import new_id
 from frameflow.domain.time import format_utc
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.services.recap.ingest import import_local_video
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.media.sources.base import SourceInput, parse_source_input
+from frameflow.errors import SourceReferenceInvalid
 from frameflow.api.schemas.common import ApiModel
 router=APIRouter(tags=['recap'])
 class CreateRecap(ApiModel):
@@ -61,7 +64,7 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
    else:
     src=Path(value).expanduser().resolve(); root=Path(project.root_path).resolve()
     if not src.is_relative_to(root): out.append({'path':value,'status':'failed','error_code':'path_outside_project'}); continue
-    try: out.append(import_local_video(project,recap_id,str(src),tx))
+    try: out.append(import_local_video(project,recap_id,str(src),tx, resolve_ffmpeg_tools(ctx.settings)))
     except Exception as exc: out.append({'path':value,'status':'failed','error_code':'import_failed','error_message':str(exc)})
  return out
 
