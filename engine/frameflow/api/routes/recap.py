@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
 from frameflow.db.repositories.recap import (
+ insert_script_version,
  create_recap_project,
  get_recap_project_for_project,
  list_recap_items,
