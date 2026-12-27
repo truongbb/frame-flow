@@ -12,3 +12,7 @@ Validation
 - Ruff passed for changed engine and test files.
 - 150 focused recap, FFmpeg, and source regression tests passed.
 - The six fractional clip FFmpeg regression passed.
+
+Latest gate follow-up
+
+Assembly now uses canonical mux/container duration for concat expectations. Video stream duration remains independently checked against intended duration and rejects shortened video streams. The 8-clip 1.28s/25fps duration contract is covered. Ruff and 152 focused plus source regression tests passed.
