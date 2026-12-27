@@ -93,7 +93,7 @@ def _current(ctx,script_id):
     if not old:
         raise NotFound("Script not found")
     row=_source(ctx,old.recap_item_id)
-    if old.version!=row["version"] or not isinstance(old.scene_segments,dict) or old.scene_segments.get("transcript_artifact_id")!=row["transcript_artifact_id"]:
+    if not isinstance(old.scene_segments,dict) or old.scene_segments.get("transcript_artifact_id")!=row["transcript_artifact_id"]:
         raise ValidationFailed("Stale script")
     return row,old
 
