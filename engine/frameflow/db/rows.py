@@ -102,3 +102,8 @@ def select[M: BaseModel](
         if item is not None:
             result.append(item)
     return result
+
+
+JSON_FIELDS.update(
+    {"settings", "scene_segments", "mix_config", "item_order", "transition_config", "result_state"}
+)

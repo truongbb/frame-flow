@@ -1,0 +1,123 @@
+from frameflow.domain.types import DomainModel, UUIDStr, UtcTimestamp, Ms
+from frameflow.domain.enums import (
+    RecapProjectStatus,
+    RecapItemStatus,
+    RecapScriptStatus,
+    RecapNarrationStatus,
+    RecapRenderStatus,
+    RecapJobStatus,
+    RecapArtifactStatus,
+    RecapJobAttemptStatus,
+)
+
+
+class RecapProject(DomainModel):
+    id: UUIDStr
+    project_id: UUIDStr
+    name: str
+    language: str = "vi"
+    status: RecapProjectStatus = RecapProjectStatus.draft
+    settings: dict = {}
+    revision: int = 1
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+
+
+class RecapItem(DomainModel):
+    id: UUIDStr
+    recap_project_id: UUIDStr
+    ordinal: int
+    source_kind: str
+    source_url: str | None = None
+    source_artifact_id: UUIDStr | None = None
+    duration_ms: Ms | None = None
+    source_language: str | None = None
+    status: RecapItemStatus = RecapItemStatus.queued
+    error_code: str | None = None
+    error_message: str | None = None
+    revision: int = 1
+
+
+class RecapScript(DomainModel):
+    id: UUIDStr
+    recap_item_id: UUIDStr
+    version: int
+    language: str
+    style: str
+    text: str
+    scene_segments: list | dict = []
+    model_id: str | None = None
+    prompt_hash: str | None = None
+    status: RecapScriptStatus = RecapScriptStatus.draft
+    created_at: UtcTimestamp
+
+
+class RecapNarration(DomainModel):
+    id: UUIDStr
+    recap_item_id: UUIDStr
+    script_id: UUIDStr
+    voice_id: str
+    audio_artifact_id: UUIDStr | None = None
+    speed: float = 1.0
+    pitch: float = 0.0
+    volume: float = 1.0
+    duration_ms: Ms | None = None
+    status: RecapNarrationStatus = RecapNarrationStatus.pending
+    config_hash: str | None = None
+
+
+class RecapRender(DomainModel):
+    id: UUIDStr
+    recap_item_id: UUIDStr
+    narration_id: UUIDStr
+    mix_config: dict = {}
+    output_artifact_id: UUIDStr | None = None
+    status: RecapRenderStatus = RecapRenderStatus.pending
+    render_snapshot_hash: str | None = None
+    created_at: UtcTimestamp
+
+
+class RecapTimeline(DomainModel):
+    recap_project_id: UUIDStr
+    version: int
+    item_order: list = []
+    transition_config: dict = {}
+    output_artifact_id: UUIDStr | None = None
+    status: RecapRenderStatus = RecapRenderStatus.pending
+
+
+class RecapArtifact(DomainModel):
+    id: UUIDStr
+    project_id: UUIDStr
+    recap_project_id: UUIDStr
+    item_id: UUIDStr | None = None
+    kind: str
+    rel_path: str
+    sha256: str
+    size_bytes: int
+    status: RecapArtifactStatus = RecapArtifactStatus.ready
+
+
+class RecapJob(DomainModel):
+    id: UUIDStr
+    project_id: UUIDStr
+    recap_project_id: UUIDStr
+    item_id: UUIDStr | None = None
+    stage: str
+    input_revision: int
+    input_hash: str | None = None
+    status: RecapJobStatus = RecapJobStatus.queued
+    checkpoint_artifact_id: UUIDStr | None = None
+    created_at: UtcTimestamp
+
+
+class RecapJobAttempt(DomainModel):
+    id: UUIDStr
+    job_id: UUIDStr
+    attempt_number: int
+    status: RecapJobAttemptStatus
+    provider_request_id: str | None = None
+    result_state: dict | None = None
+    started_at: UtcTimestamp
+    finished_at: UtcTimestamp | None = None
+    error_code: str | None = None
