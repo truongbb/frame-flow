@@ -64,7 +64,7 @@ def draft_script(ctx, item_id: str, style: str, connection_id: str) -> RecapScri
     if u is None: raise ValidationFailed('Understanding is required before script generation')
     scene_map=json.loads(u['scene_map_json']); scenes=scene_map.get('scenes',[]) if isinstance(scene_map,dict) else scene_map
     prompt=build_script_prompt(source_language=row['source_language'] or 'unknown', scenes=scenes, transcript={}, style=style)
-    turn=generate_turn(ctx,connection_id,prompt,[]); segments=_segments(json.loads(_turn_text(turn)))
+    turn=generate_turn(ctx,connection_id,prompt,[],expected_revision=1); segments=_segments(json.loads(_turn_text(turn)))
     script=RecapScript(id=new_id(),recap_item_id=item_id,version=_next_version(ctx.db.connection(),item_id),language='vi',style=style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=connection_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
     project_row=ctx.db.connection().execute('SELECT project_id FROM recap_projects WHERE id=?',(row['recap_project_id'],)).fetchone()
     with ctx.db.transaction() as tx: return insert_script_version(tx,project_row['project_id'], row['recap_project_id'],script)
@@ -76,7 +76,7 @@ def regenerate_script(ctx, script_id: str, instructions: str) -> RecapScript:
     prompt=build_regeneration_prompt(old.scene_segments, instructions)
     connection_id=old.model_id
     if not connection_id: raise ValidationFailed('Script has no AI connection')
-    turn=generate_turn(ctx,connection_id,prompt,[])
+    turn=generate_turn(ctx,connection_id,prompt,[],expected_revision=1)
     segments=_segments(json.loads(_turn_text(turn)))
     row=ctx.db.connection().execute('SELECT recap_project_id FROM recap_items WHERE id=?',(old.recap_item_id,)).fetchone()
     script=RecapScript(id=new_id(),recap_item_id=old.recap_item_id,version=_next_version(ctx.db.connection(),old.recap_item_id),language='vi',style=old.style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=old.model_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
