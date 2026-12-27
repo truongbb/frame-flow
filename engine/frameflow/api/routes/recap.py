@@ -6,7 +6,6 @@ from fastapi import APIRouter, Body, HTTPException, UploadFile, File
 from pydantic import Field
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.db.repositories.recap import create_recap_project, get_recap_project_for_project, list_recap_items
-from frameflow.db.repositories.rows import delete
 from frameflow.domain.recap import RecapProject
 from frameflow.domain.types import new_id
 from frameflow.domain.time import format_utc
@@ -65,3 +64,18 @@ def import_items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str,b
     out.append(item)
    except Exception as exc: out.append({'path':value,'status':'failed','error_code':'import_failed','error_message':str(exc)})
  return out
+
+@router.delete('/projects/{project_id}/recap/{recap_id}', status_code=204)
+def delete_recap(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    with ctx.db.transaction() as tx:
+        tx.conn.execute('DELETE FROM recap_projects WHERE project_id=? AND id=?',(project.id,recap_id))
+
+@router.delete('/projects/{project_id}/recap/{recap_id}/items/{item_id}', status_code=204)
+def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str, item_id:str):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    with ctx.db.transaction() as tx:
+        row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
+        if row is None: raise NotFound('Recap item not found')
