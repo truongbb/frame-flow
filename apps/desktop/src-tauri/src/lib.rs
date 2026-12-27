@@ -33,6 +33,8 @@ pub fn run() {
             updater::install_app_update
         ])
         .setup(|app| {
+            #[cfg(windows)]
+            updater::remove_old_installers(&app.package_info().name);
             let paths = AppPaths {
                 resource_dir: app.path().resource_dir()?,
                 app_data_dir: app.path().app_data_dir()?,

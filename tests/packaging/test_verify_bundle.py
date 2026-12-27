@@ -140,3 +140,13 @@ def test_verify_covers_the_libraries_shared_by_the_windows_programs(tmp_path):
     assert verify_resources(resources, target, pins) == []
     dll.unlink()
     assert verify_resources(resources, target, pins) == ["ffmpeg/avcodec-63.dll: missing"]
+
+
+def test_windows_installer_removes_the_files_of_the_old_version():
+    tauri = Path(__file__).resolve().parents[2] / "apps/desktop/src-tauri"
+    nsis = json.loads((tauri / "tauri.bundle.conf.json").read_text())["bundle"]["windows"]["nsis"]
+    hooks = (tauri / nsis["installerHooks"]).read_text()
+    for hook in ("NSIS_HOOK_PREINSTALL", "NSIS_HOOK_PREUNINSTALL"):
+        assert f"!macro {hook}\n  !insertmacro FRAMEFLOW_REMOVE_OLD_FILES\n" in hooks
+    # The user's projects, settings and models are in the app data folders.
+    assert "APPDATA" not in hooks

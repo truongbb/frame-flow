@@ -1,6 +1,8 @@
 //! The native side owns the checked release and signed package; the webview never supplies URLs.
 use crate::sidecar::SidecarManager;
 use serde::Serialize;
+#[cfg(any(windows, test))]
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{ipc::Channel, Manager, State};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
@@ -41,6 +43,62 @@ impl AppUpdater {
             downloaded: pending.as_ref().is_some_and(|p| p.bytes.is_some()),
         }
     }
+}
+
+/// Installers of earlier updates. The updater leaves each one, about the size of the whole app, in
+/// `<temp>/<app>-<version>-updater-<random>/<app>-<version>-installer.exe`.
+#[cfg(any(windows, test))]
+fn old_installers(temp: &Path, app: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (version, _) = name
+                .strip_prefix(app)?
+                .strip_prefix('-')?
+                .split_once("-updater-")?;
+            let installer = entry.path().join(format!("{app}-{version}-installer.exe"));
+            installer.is_file().then_some(installer)
+        })
+        .collect()
+}
+
+/// Only the installer itself and then its folder, which stays if it holds anything else.
+#[cfg(any(windows, test))]
+fn remove_installer(installer: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(installer)?;
+    if let Some(folder) = installer.parent() {
+        let _ = std::fs::remove_dir(folder);
+    }
+    Ok(())
+}
+
+/// Delete the installers earlier updates left behind. The one that has just started this version may
+/// still be open, so what cannot be deleted now is tried once more later. Only installers that exist
+/// at start are touched, never the one of an update installed in the meantime.
+#[cfg(windows)]
+pub fn remove_old_installers(app: &str) {
+    let mut left = old_installers(&std::env::temp_dir(), app);
+    if left.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for wait in [0, 120] {
+            std::thread::sleep(Duration::from_secs(wait));
+            left.retain(|installer| remove_installer(installer).is_err());
+            if left.is_empty() {
+                return;
+            }
+        }
+        log::warn!(
+            "{} old update installer(s) could not be deleted",
+            left.len()
+        );
+    });
 }
 
 /// The package is verified after the last byte, so a signature problem looks like a failed download
@@ -178,6 +236,35 @@ mod tests {
             download_error_code(&Error::Minisign(error)),
             "UPDATE_SIGNATURE_INVALID"
         );
+    }
+
+    #[test]
+    fn only_the_installers_of_earlier_updates_are_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = "FrameFlow-1.1.4-updater-aB3xYz/FrameFlow-1.1.4-installer.exe";
+        let shared = "FrameFlow-1.1.5-updater-Qw9eRt/FrameFlow-1.1.5-installer.exe";
+        let kept = [
+            "FrameFlow-1.1.5-updater-Qw9eRt/notes.txt",
+            "FrameFlow-1.1.6-updater-zZ0aBc/FrameFlow-1.1.5-installer.exe",
+            "Other-1.0.0-updater-aaaaaa/Other-1.0.0-installer.exe",
+            "FrameFlow-export/video.mp4",
+            "FrameFlow-1.1.4-updater-file",
+        ];
+        for path in [old, shared].iter().chain(&kept) {
+            let path = temp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let mut found = old_installers(temp.path(), "FrameFlow");
+        found.sort();
+        assert_eq!(found, [temp.path().join(old), temp.path().join(shared)]);
+        for installer in &found {
+            remove_installer(installer).unwrap();
+        }
+        assert!(!temp.path().join(old).parent().unwrap().exists());
+        assert!(kept.iter().all(|path| temp.path().join(path).is_file()));
+        assert!(old_installers(temp.path(), "FrameFlow").is_empty());
+        assert!(old_installers(&temp.path().join("missing"), "FrameFlow").is_empty());
     }
 
     #[test]
