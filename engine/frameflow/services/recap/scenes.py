@@ -21,3 +21,6 @@ def build_scene_map(video_path: str|Path, cues: Sequence[object]) -> list[Scene]
         end=max(end,e)
     out.append(Scene(start,end,cs,len(vals),0.65 if len(out)==0 else 0.8))
     return out
+
+def sample_frames(video_path, ffmpeg, run, duration_ms):
+    return []
