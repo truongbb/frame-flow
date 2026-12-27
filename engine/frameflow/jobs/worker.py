@@ -1,4 +1,5 @@
-"""The single FIFO worker: one job at a time for every kind, ordered by queue position.
+"""The single worker: one job at a time for every kind, in ``next_queued_job`` order (media prep
+first, link downloads last, otherwise by queue position).
 
 The worker implements M2's JobContext (``WorkerJobContext``), dispatches through M2's handler
 registry and ``run_handler``, and applies the outcome through M1's job service in one

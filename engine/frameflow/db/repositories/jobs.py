@@ -42,10 +42,18 @@ def list_jobs(
 
 
 def next_queued_job(conn: sqlite3.Connection) -> Job | None:
+    """The job the worker runs next: media prep, then other work, then downloads.
+
+    A video is locked until its (usually instant) proxy step ends, and that step is queued only
+    once the download completes. In plain queue order it would wait for every other link to
+    download first, and so would any work started on a video that is already usable.
+    """
     return decode(
         Job,
         conn.execute(
-            "SELECT * FROM jobs WHERE state='queued' ORDER BY queue_position LIMIT 1"
+            "SELECT * FROM jobs WHERE state='queued' ORDER BY "
+            "CASE kind WHEN 'proxy' THEN 0 WHEN 'download' THEN 2 ELSE 1 END, "
+            "queue_position LIMIT 1"
         ).fetchone(),
     )
 

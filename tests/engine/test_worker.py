@@ -12,13 +12,15 @@ from frameflow.db.repositories.provider_requests import (
     mark_provider_request_sent,
     reserve_provider_request,
 )
-from frameflow.domain.enums import JobAttemptState, JobState
+from frameflow.db.repositories.sources import get_source_video, update_source_video
+from frameflow.domain.enums import JobAttemptState, JobState, SourceStatus
 from frameflow.errors import ArtifactMissing, DatabaseBusy, ErrorCode, InvalidStateTransition
 from frameflow.jobs import worker as worker_module
 from frameflow.jobs.batch_status import refresh_batch_status
 from frameflow.jobs.handlers import HandlerOutcome
 from frameflow.jobs.policy import classify_error
 from frameflow.jobs.service import cancel_job, create_job, enqueue_job, retry_job
+from frameflow.services.source_view import build_source_summary
 
 SPAWNER = Path(__file__).parent.parent / "fixtures" / "processes" / "spawn_grandchild.py"
 
@@ -69,6 +71,66 @@ def test_fifo_order_across_two_projects(
     while worker.run_once():
         pass
     assert [(j, str(r)) for j, r in seen] == [(j.id, root) for j, root in jobs]
+
+
+def test_downloaded_video_becomes_usable_before_the_next_download(
+    app_db, worker, fake_handlers, make_project, make_job, make_source_video
+):
+    """Several links added at once: a finished video must not wait for the other downloads."""
+    ran = []
+    locked = []  # finished videos the card still shows as downloading, at each download start
+
+    def h(ctx):
+        source_id = ctx.job.source_video_id
+        conn = app_db.connection()
+        if ctx.job.kind == "download":
+            done = [s for kind, s in ran if kind == "download"]
+            summaries = [build_source_summary(conn, get_source_video(conn, s)) for s in done]
+            locked.extend(s.source.id for s in summaries if s.setup_status == "downloading")
+            with app_db.transaction() as tx:
+                update_source_video(tx, source_id, source_status=SourceStatus.downloaded)
+        ran.append((ctx.job.kind, source_id))
+        return HandlerOutcome("completed")
+
+    fake_handlers["download"] = fake_handlers["proxy"] = h
+    project = make_project()
+    sources = [
+        make_source_video(project_id=project.id, source_status="queued").id for _ in range(3)
+    ]
+    for source_id in sources:
+        proxy = make_job(kind="proxy", project_id=project.id, source_video_id=source_id)
+        make_job(
+            kind="download",
+            state="queued",
+            project_id=project.id,
+            source_video_id=source_id,
+            next_job_id=proxy.id,
+        )
+    while worker.run_once():
+        pass
+    assert ran == [(kind, s) for s in sources for kind in ("download", "proxy")]
+    assert locked == []
+
+
+def test_started_video_and_its_media_prep_run_before_waiting_downloads(
+    app_db, worker, fake_handlers, make_project, make_job
+):
+    ran = []
+    project_id = make_project().id
+
+    def h(ctx):
+        ran.append(ctx.job.kind)
+        return HandlerOutcome("completed")
+
+    other = ["extract", "translate", "model_install", "tool_update", "cleanup"]
+    for kind in ("download", "proxy", *other):
+        fake_handlers[kind] = h
+    # Enqueued in this order: the downloads of the other links came first.
+    for kind in ("download", "download", *other, "proxy"):
+        make_job(kind=kind, state="queued", project_id=project_id)
+    while worker.run_once():
+        pass
+    assert ran == ["proxy", *other, "download", "download"]
 
 
 def test_context_has_absolute_work_dir_created_per_attempt(
