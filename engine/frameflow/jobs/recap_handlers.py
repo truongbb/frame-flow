@@ -122,5 +122,78 @@ def waiting(ctx):
     return RecapHandlerOutcome("needs_review", error_code="stage_unavailable")
 
 
+def handle_understanding(ctx):
+    import json
+    from hashlib import sha256
+
+    from frameflow.db.repositories.recap import (
+        get_understanding, insert_understanding, update_recap_item_status,
+    )
+    from frameflow.domain.enums import RecapItemStatus
+    from frameflow.domain.recap import RecapUnderstanding
+    from frameflow.services.recap.understanding import source_row, understand_item
+
+    job = ctx.job
+    conn = ctx.db.connection()
+    source = source_row(conn, job.project_id, job.recap_project_id, job.item_id)
+    source_hash = sha256_json({"sha256": source["sha256"], "language": source["source_language"]})
+    if job.input_hash != source_hash:
+        raise ValueError("Recap source changed")
+    result = understand_item(ctx, job.item_id)
+    payload = result.to_dict()
+    transcript = json.dumps(
+        {"language": result.language, "cues": payload.pop("transcript")},
+        ensure_ascii=False, sort_keys=True, allow_nan=False,
+    ).encode("utf-8")
+    root = Path(get_project(conn, job.project_id).root_path).resolve()
+    artifact_id = new_id()
+    rel = f"recap/{job.recap_project_id}/items/{job.item_id}/transcript-{artifact_id}.json"
+    artifact = RecapArtifact(
+        id=artifact_id, project_id=job.project_id, recap_project_id=job.recap_project_id,
+        item_id=job.item_id, kind="transcript", rel_path=rel,
+        sha256=sha256(transcript).hexdigest(), size_bytes=len(transcript),
+    )
+
+    def publish(tx):
+        previous = get_understanding(tx.conn, job.project_id, job.recap_project_id, job.item_id)
+        destination = resolve_project_path(root, rel)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as output:
+            tx.on_rollback(lambda: destination.unlink(missing_ok=True))
+            output.write(transcript)
+        insert_recap_artifact(tx, artifact)
+        tx.conn.execute("DELETE FROM recap_understanding WHERE recap_item_id=?", (job.item_id,))
+        payload["transcript_artifact_id"] = artifact.id
+        insert_understanding(
+            tx, job.project_id, job.recap_project_id,
+            RecapUnderstanding(
+                recap_item_id=job.item_id, transcript_artifact_id=artifact.id, scene_map=payload,
+                model_id=result.model_id, config_hash=result.config_hash,
+                revision=previous.revision + 1 if previous else 1,
+            ),
+        )
+        tx.conn.execute(
+            "UPDATE recap_items SET source_language=? WHERE id=?", (result.language, job.item_id),
+        )
+        update_recap_item_status(
+            tx, job.project_id, job.recap_project_id, job.item_id,
+            RecapItemStatus.needs_review if result.error_code else RecapItemStatus.understood,
+            error_code=result.error_code,
+            error_message={
+                "recap_no_transcript": "Install an ASR or OCR model and verify the source has speech or readable captions.",
+                "recap_low_scene_confidence": "Review transcript timestamps and scene boundaries before creating a script.",
+            }.get(result.error_code),
+        )
+
+    return RecapHandlerOutcome(
+        "needs_review" if result.error_code else "completed",
+        checkpoint={"artifact_id": artifact.id},
+        error_code=result.error_code,
+        publish=publish,
+    )
+
+
 def default_handlers():
-    return {stage: handle_import if stage == "import" else waiting for stage in STAGES}
+    handlers = dict.fromkeys(STAGES, waiting)
+    handlers.update({"import": handle_import, "understand": handle_understanding})
+    return handlers

@@ -114,26 +114,22 @@ def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str
         row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
         if row is None: raise NotFound('Recap item not found')
 
-@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand')
+@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand', status_code=202)
 def understand(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
-    if project_id != project.id: raise NotFound('Project not found')
-    r = _recap(ctx, project, recap_id)
-    from frameflow.db.repositories.recap import get_understanding, insert_understanding, update_recap_item_status
-    from frameflow.services.recap.understanding import understand_item
-    item = ctx.db.connection().execute('SELECT * FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone()
-    if item is None: raise NotFound('Recap item not found')
-    result = understand_item(ctx, item_id)
-    from frameflow.domain.recap import RecapUnderstanding
-    from frameflow.domain.enums import RecapItemStatus
-    model = RecapUnderstanding(recap_item_id=item_id, scene_map=result.to_dict(), model_id=result.model_id, config_hash=result.config_hash)
+    from frameflow.domain.hashing import sha256_json
+    from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled
+    from frameflow.services.recap.understanding import source_row
+
+    if project_id != project.id:
+        raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    require_enabled(ctx)
     with ctx.db.transaction() as tx:
-        tx.conn.execute('DELETE FROM recap_understanding WHERE recap_item_id=?',(item_id,))
-        insert_understanding(tx, project.id, recap_id, model)
-        if result.status == 'needs_review':
-            update_recap_item_status(tx, project.id, recap_id, item_id, RecapItemStatus.needs_review, error_code='understanding_low_confidence', error_message='Transcript or scene confidence requires review')
-        else:
-            update_recap_item_status(tx, project.id, recap_id, item_id, RecapItemStatus.ready)
-    return result.to_dict()
+        source = source_row(tx.conn, project.id, recap_id, item_id)
+        return enqueue_recap_stage(
+            tx, project.id, recap_id, item_id, "understand",
+            sha256_json({"sha256": source["sha256"], "language": source["source_language"]}),
+        )
 
 @router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/transcript')
 def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
@@ -142,7 +138,22 @@ def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: 
     from frameflow.db.repositories.recap import get_understanding
     u = get_understanding(ctx.db.connection(), project.id, recap_id, item_id)
     if u is None: raise NotFound('Understanding not found')
-    return u.scene_map.get('transcript', []) if isinstance(u.scene_map, dict) else []
+    import json
+    from pathlib import Path
+
+    from frameflow.security.paths import resolve_project_path
+
+    artifact = ctx.db.connection().execute(
+        """SELECT rel_path FROM recap_artifacts WHERE id=? AND project_id=? AND recap_project_id=?
+        AND item_id=? AND kind='transcript' AND status='ready'""",
+        (u.transcript_artifact_id, project.id, recap_id, item_id),
+    ).fetchone()
+    if artifact is None:
+        raise NotFound('Transcript not found')
+    path = resolve_project_path(Path(project.root_path), artifact["rel_path"])
+    if not path.is_file():
+        raise NotFound('Transcript artifact not found')
+    return json.loads(path.read_text(encoding="utf-8"))["cues"]
 
 @router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes')
 def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):

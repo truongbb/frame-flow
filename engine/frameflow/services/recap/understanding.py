@@ -94,7 +94,7 @@ def understand_item(ctx, item_id: str) -> UnderstandingResult:
     if stream and registry and (model_id := registry.default_model_id("asr")):
         try:
             model_dir = registry.require_installed(model_id)
-            backend, _ = backends.load_asr(registry.catalog[model_id], model_dir)
+            backend, _ = backends.load_asr(registry.get_spec(model_id), model_dir)
         except (ModelNotInstalled, BackendUnavailable):
             pass
         else:
@@ -111,7 +111,7 @@ def understand_item(ctx, item_id: str) -> UnderstandingResult:
     if not cues and registry and (model_id := registry.default_model_id("ocr")) and frames:
         try:
             model_dir = registry.require_installed(model_id)
-            backend = backends.load_ocr(registry.catalog[model_id], model_dir)
+            backend = backends.load_ocr(registry.get_spec(model_id), model_dir)
         except (ModelNotInstalled, BackendUnavailable):
             pass
         else:
@@ -121,7 +121,7 @@ def understand_item(ctx, item_id: str) -> UnderstandingResult:
                 classify_ocr_result(t, backend.recognize(np.frombuffer(data, dtype=np.uint8).reshape(180, 320)))
                 for t, data in frames
             ]
-            cues = merge_ocr_samples(samples, sample_fps=1, duration_ms=probe.duration_ms, merge_gap_ms=750)
+            cues = merge_ocr_samples(samples, fps=1, duration_ms=probe.duration_ms, merge_gap_ms=750)
             models.append(backend.used)
             language = None
     return analyze_cues(

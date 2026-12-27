@@ -265,6 +265,8 @@ class RecapProjectStatus(StrEnum):
 class RecapItemStatus(StrEnum):
     queued = "queued"
     understanding = "understanding"
+    understood = "understood"
+    needs_review = "needs_review"
     scripted = "scripted"
     narrated = "narrated"
     rendered = "rendered"

@@ -126,7 +126,7 @@ class RecapWorker:
                 status = current[0]
             elif token.is_cancelled():
                 status = "cancelled"
-            elif status == "completed":
+            elif status in ("completed", "needs_review"):
                 if not self._revision_matches(tx.conn, job):
                     raise StaleRevision()
                 if result.publish:
