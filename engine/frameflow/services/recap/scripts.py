@@ -1,91 +1,160 @@
-from __future__ import annotations
-import json, hashlib
-from dataclasses import dataclass
-from typing import Any
-from frameflow.ai.recap_prompts import build_script_prompt, build_regeneration_prompt
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from hashlib import sha256
+from pydantic import BaseModel,ConfigDict,Field,ValidationError
+from frameflow.ai.connections import get_connection
 from frameflow.ai.runtime import generate_turn
-from frameflow.db.repositories.recap import insert_script_version
+from frameflow.ai.recap_prompts import build_script_prompt
+from frameflow.db.repositories.recap import get_recap_script,insert_script_version
 from frameflow.domain.recap import RecapScript
 from frameflow.domain.enums import RecapScriptStatus
+from frameflow.domain.hashing import sha256_json
 from frameflow.domain.types import new_id
-from frameflow.domain.time import format_utc
-from frameflow.errors import NotFound, ValidationFailed
+from frameflow.errors import NotFound,ValidationFailed
+from frameflow.security.paths import resolve_project_path
+
+class Segment(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True,str_strip_whitespace=True)
+    text:str=Field(min_length=1)
+    scene_id:str=Field(min_length=1)
+    start_ms:int=Field(ge=0)
+    end_ms:int=Field(gt=0)
+
+class Response(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    segments:list[Segment]=Field(min_length=1)
+
+def parse_provider_script(raw):
+    try:
+        segments=Response.model_validate_json(raw).model_dump()["segments"]
+    except (ValidationError,TypeError):
+        raise ValidationFailed("Malformed script JSON") from None
+    if any(s["start_ms"]>=s["end_ms"] for s in segments):
+        raise ValidationFailed("Invalid script timing")
+    return segments
 
 @dataclass(frozen=True)
 class ScriptValidation:
-    valid: bool
-    needs_review: bool
-    blocking: bool
-    errors: list[str]
-    speed_factor: float = 1.0
+    valid:bool
+    needs_review:bool
+    blocking:bool
+    errors:list[str]
+    speed_factor:float
 
-def _segments(value: Any) -> list[dict]:
-    if not isinstance(value, dict): raise ValidationFailed('Provider response must be an object')
-    value=value.get('segments')
-    if not isinstance(value,list) or not value: raise ValidationFailed('Provider response must contain non-empty segments JSON')
-    out=[]
-    for s in value:
-        if not isinstance(s,dict) or set(s) != {'scene_id','start_ms','end_ms','text'} or not s['text'].strip() or not isinstance(s.get('scene_id'),str) or not isinstance(s.get('text'),str): raise ValidationFailed('Malformed script segment')
-        if type(s.get('start_ms')) is not int or type(s.get('end_ms')) is not int or s['end_ms']<=s['start_ms']: raise ValidationFailed('Malformed segment timestamps')
-        out.append(s)
-    return out
+def _scenes(scene_map):
+    scenes=scene_map["scenes"] if isinstance(scene_map,dict) else scene_map
+    return [dict(s,scene_id=str(s.get("scene_id",s.get("id",i))),
+                 budget_chars=(s["end_ms"]-s["start_ms"])*14//1000)
+            for i,s in enumerate(scenes,1)]
 
-def parse_provider_script(raw: str) -> list[dict]:
-    try: return _segments(json.loads(raw))
-    except (json.JSONDecodeError, TypeError): raise ValidationFailed('Provider returned malformed JSON') from None
-
-def validate_script_segments(script: Any, scene_map: Any, duration_ms: int) -> ScriptValidation:
-    segs = script.scene_segments if hasattr(script,'scene_segments') else script
-    try: segs=_segments(segs)
-    except ValidationFailed as e: return ScriptValidation(False,True,True,[str(e)])
-    scenes = scene_map.get('scenes',scene_map) if isinstance(scene_map,dict) else scene_map
-    allowed={str(s.get('id',s.get('scene_id'))) for s in scenes if isinstance(s,dict)}
+def validate_script_segments(script,scene_map,duration_ms):
+    segments=getattr(script,"scene_segments",script)
+    if isinstance(segments,dict):
+        segments=segments.get("segments")
+    scenes=_scenes(scene_map)
     errors=[]
-    if allowed:
-        missing=allowed-{str(s['scene_id']) for s in segs}
-        if missing: errors.append('Missing scene coverage: '+','.join(sorted(missing)))
-    if any(s['end_ms']>duration_ms for s in segs): errors.append('Segment exceeds item duration')
-    # Vietnamese narration budget: ~14 chars/sec, bounded 0.8..1.2 speed.
-    speed=max(.8,min(1.2,sum(len(s['text']) for s in segs)/14))
-    blocking=any(s['end_ms']>duration_ms for s in segs)
-    return ScriptValidation(not errors, bool(errors), blocking, errors, speed)
+    speed=1.0
+    try:
+        segments=parse_provider_script(json.dumps({"segments":segments}))
+    except ValidationFailed:
+        return ScriptValidation(False,True,True,["Malformed segments"],1.0)
+    keys=("scene_id","start_ms","end_ms")
+    if [[s[k] for k in keys] for s in scenes]!=[[s[k] for k in keys] for s in segments]:
+        errors.append("Missing or mismatched scene coverage")
+    end=0
+    for s in segments:
+        if s["start_ms"]<end or s["end_ms"]>duration_ms:
+            errors.append("Scene out of bounds")
+        end=s["end_ms"]
+        speed=max(speed,len(s["text"])*1000/(14*(end-s["start_ms"])))
+    if speed>1.2:
+        errors.append("Shorten narration")
+    return ScriptValidation(not errors,bool(errors),bool(errors),errors,min(speed,1.2))
 
-def _turn_text(turn) -> str:
-    msg=turn.assistant_message
-    return msg.get('content','') if isinstance(msg,dict) else str(msg)
+def _source(ctx,item_id):
+    row=ctx.db.connection().execute("""
+        SELECT i.*,p.project_id,pr.root_path,u.scene_map_json,u.transcript_artifact_id,
+        a.rel_path,a.sha256,(SELECT coalesce(max(version),0) FROM recap_scripts WHERE recap_item_id=i.id) AS version
+        FROM recap_items i JOIN recap_projects p ON p.id=i.recap_project_id
+        JOIN projects pr ON pr.id=p.project_id
+        LEFT JOIN recap_understanding u ON u.recap_item_id=i.id
+        LEFT JOIN recap_artifacts a ON a.id=u.transcript_artifact_id AND a.item_id=i.id
+        AND a.project_id=p.project_id AND a.recap_project_id=p.id AND a.kind='transcript' AND a.status='ready'
+        WHERE i.id=?""",(item_id,)).fetchone()
+    if not row:
+        raise NotFound("Item not found")
+    if not row["rel_path"] or not row["duration_ms"]:
+        raise ValidationFailed("Understanding and duration required")
+    return row
 
-def _next_version(conn, item_id):
-    row=conn.execute('SELECT COALESCE(MAX(version),0)+1 AS v FROM recap_scripts WHERE recap_item_id=?',(item_id,)).fetchone(); return row['v']
-
-def draft_script(ctx, item_id: str, style: str, connection_id: str) -> RecapScript:
-    row=ctx.db.connection().execute('SELECT * FROM recap_items WHERE id=?',(item_id,)).fetchone()
-    if row is None: raise NotFound('Recap item not found')
-    u=ctx.db.connection().execute('SELECT * FROM recap_understanding WHERE recap_item_id=?',(item_id,)).fetchone()
-    if u is None: raise ValidationFailed('Understanding is required before script generation')
-    scene_map=json.loads(u['scene_map_json']); scenes=scene_map.get('scenes',[]) if isinstance(scene_map,dict) else scene_map
-    prompt=build_script_prompt(source_language=row['source_language'] or 'unknown', scenes=scenes, transcript={}, style=style)
-    turn=generate_turn(ctx,connection_id,prompt,[],expected_revision=1); segments=_segments(json.loads(_turn_text(turn)))
-    script=RecapScript(id=new_id(),recap_item_id=item_id,version=_next_version(ctx.db.connection(),item_id),language='vi',style=style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=connection_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
-    project_row=ctx.db.connection().execute('SELECT project_id FROM recap_projects WHERE id=?',(row['recap_project_id'],)).fetchone()
-    with ctx.db.transaction() as tx: return insert_script_version(tx,project_row['project_id'], row['recap_project_id'],script)
-
-def regenerate_script(ctx, script_id: str, instructions: str) -> RecapScript:
-    from frameflow.db.repositories.recap import get_recap_script
+def _current(ctx,script_id):
     old=get_recap_script(ctx.db.connection(),script_id)
-    if old is None: raise NotFound('Recap script not found')
-    prompt=build_regeneration_prompt(old.scene_segments, instructions)
-    connection_id=old.model_id
-    if not connection_id: raise ValidationFailed('Script has no AI connection')
-    turn=generate_turn(ctx,connection_id,prompt,[],expected_revision=1)
-    segments=_segments(json.loads(_turn_text(turn)))
-    row=ctx.db.connection().execute('SELECT recap_project_id FROM recap_items WHERE id=?',(old.recap_item_id,)).fetchone()
-    script=RecapScript(id=new_id(),recap_item_id=old.recap_item_id,version=_next_version(ctx.db.connection(),old.recap_item_id),language='vi',style=old.style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=old.model_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
-    project_row=ctx.db.connection().execute('SELECT project_id FROM recap_projects WHERE id=?',(row['recap_project_id'],)).fetchone()
-    with ctx.db.transaction() as tx: return insert_script_version(tx,project_row['project_id'],row['recap_project_id'],script)
+    if not old:
+        raise NotFound("Script not found")
+    row=_source(ctx,old.recap_item_id)
+    if old.version!=row["version"] or not isinstance(old.scene_segments,dict) or old.scene_segments.get("transcript_artifact_id")!=row["transcript_artifact_id"]:
+        raise ValidationFailed("Stale script")
+    return row,old
 
-def require_approved_script(ctx, item_id: str, script_id: str) -> RecapScript:
-    from frameflow.db.repositories.recap import get_recap_script
-    script=get_recap_script(ctx.db.connection(),script_id)
-    if script is None or script.recap_item_id != item_id: raise NotFound('Recap script not found')
-    if script.status != RecapScriptStatus.approved: raise ValidationFailed('Script approval is required before narration')
-    return script
+def require_approved_script(ctx,item_id,script_id):
+    row,old=_current(ctx,script_id)
+    if row["id"]!=item_id or old.status!="approved" or not validate_script_segments(old,json.loads(row["scene_map_json"]),row["duration_ms"]).valid:
+        raise ValidationFailed("Current approved script required")
+    return old
+
+def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False):
+    validation=validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"])
+    if approve and not validation.valid:
+        raise ValidationFailed("Resolve script issues before approval")
+    with ctx.db.transaction() as tx:
+        if tx.conn.execute("SELECT revision FROM recap_items WHERE id=?",(row["id"],)).fetchone()[0]!=row["revision"]:
+            raise ValidationFailed("Stale script input")
+        script=RecapScript(id=new_id(),recap_item_id=row["id"],version=row["version"]+1,language="vi",style=style,text=" ".join(s["text"] for s in segments),
+            scene_segments=dict(metadata,segments=segments,validation=asdict(validation),transcript_artifact_id=row["transcript_artifact_id"]),
+            status=RecapScriptStatus.approved if approve else RecapScriptStatus.draft if validation.valid else RecapScriptStatus.needs_review,
+            model_id=model,prompt_hash=prompt_hash,created_at=tx.now_iso)
+        for table in ("recap_narrations","recap_renders"):
+            tx.conn.execute(f"UPDATE {table} SET status='stale' WHERE recap_item_id=?",(row["id"],))
+        tx.conn.execute("UPDATE recap_items SET status=? WHERE id=?",("scripted" if approve else "needs_review",row["id"]))
+        return insert_script_version(tx,row["project_id"],row["recap_project_id"],script)
+
+def edit_script(ctx,script_id,scene_segments=None,approve=False):
+    row,old=_current(ctx,script_id)
+    segments=old.scene_segments["segments"] if scene_segments is None else parse_provider_script(json.dumps({"segments":scene_segments}))
+    return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve)
+
+def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
+    if not connection_id:
+        raise ValidationFailed("AI connection required")
+    connection=get_connection(ctx,connection_id)
+    path=resolve_project_path(Path(row["root_path"]),row["rel_path"])
+    if not path.is_file() or sha256(data:=path.read_bytes()).hexdigest()!=row["sha256"]:
+        raise ValidationFailed("Transcript changed")
+    evidence=json.loads(data)
+    scenes=_scenes(json.loads(row["scene_map_json"]))
+    if not scenes or not evidence["cues"]:
+        raise ValidationFailed("Source evidence required")
+    messages=build_script_prompt(source_language=evidence["language"],scenes=scenes,transcript=evidence["cues"],style=style)
+    if previous:
+        messages[-1]["content"]+=json.dumps({"previous":previous,"instructions":instructions},ensure_ascii=False)
+    outputs=[]
+    for attempt in range(2):
+        turn=generate_turn(ctx,connection_id,messages,[],expected_revision=connection.revision)
+        raw=turn.assistant_message.get("content")
+        if turn.tool_calls or not isinstance(raw,str):
+            raise ValidationFailed("Expected JSON only")
+        segments=parse_provider_script(raw)
+        outputs.append(raw)
+        validation=validate_script_segments(segments,scenes,row["duration_ms"])
+        if attempt or "Shorten narration" not in validation.errors:
+            break
+        messages=[*messages,{"role":"assistant","content":raw},{"role":"user","content":"Rút ngắn từng cảnh theo budget_chars, giữ nguyên mốc thời gian."}]
+    return _save(ctx,row,style,segments,dict(connection_id=connection_id,raw_provider_text=raw,attempts=outputs),connection.model,sha256_json(messages))
+
+def draft_script(ctx,item_id,style,connection_id):
+    return _generate(ctx,_source(ctx,item_id),style,connection_id)
+
+def regenerate_script(ctx,script_id,instructions):
+    row,old=_current(ctx,script_id)
+    return _generate(ctx,row,old.style,old.scene_segments["connection_id"],old.scene_segments["segments"],instructions)

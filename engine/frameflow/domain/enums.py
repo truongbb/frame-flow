@@ -274,6 +274,7 @@ class RecapItemStatus(StrEnum):
 
 
 class RecapScriptStatus(StrEnum):
+    needs_review = 'needs_review'
     draft = "draft"
     approved = "approved"
     stale = "stale"

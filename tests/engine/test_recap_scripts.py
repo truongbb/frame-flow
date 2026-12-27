@@ -22,7 +22,7 @@ def test_strict(raw):
 
 def test_budget():
     assert scripts.validate_script_segments([S],SCENES,2000).needs_review
-    assert 0.8 <= scripts.validate_script_segments([dict(S,text='a'*16),T],SCENES,2000).speed_factor <= 1.2
+    assert scripts.validate_script_segments([dict(S,text='a'*16),T],SCENES,2000).speed_factor == pytest.approx(16/14)
     result=scripts.validate_script_segments([dict(S,text="a"*17),T],SCENES,2000)
     assert result.blocking and result.speed_factor==1.2
 
@@ -43,10 +43,11 @@ def test_versions(api_client, project, project_headers, app_context,monkeypatch)
         repo.insert_recap_item(tx,project.id,RecapItem(id=item,recap_project_id=rid,ordinal=0,source_kind="local",duration_ms=2000))
         repo.insert_recap_artifact(tx,RecapArtifact(id=aid,project_id=project.id,recap_project_id=rid,item_id=item,kind="transcript",rel_path=rel,sha256=sha256(path.read_bytes()).hexdigest(),size_bytes=path.stat().st_size))
         repo.insert_understanding(tx,project.id,rid,RecapUnderstanding(recap_item_id=item,transcript_artifact_id=aid,scene_map={"scenes":SCENES},model_id="local",config_hash="hash"))
+    monkeypatch.setattr(scripts,"get_connection",lambda *_:SimpleNamespace(model="model",revision=4))
     replies=iter([[S],[dict(S,text="a"*50),T],[S,T]])
     calls=[]
     def generate(ctx,cid,messages,tools,expected_revision):
-        assert cid=="ai" and not tools and expected_revision==1 and "証拠" in str(messages)
+        assert cid=="ai" and not tools and expected_revision==4 and "証拠" in str(messages)
         calls.append(messages)
         return AITurn({"content":json.dumps({"segments":next(replies)})},[],{})
     monkeypatch.setattr(scripts,"generate_turn",generate)

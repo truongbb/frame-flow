@@ -172,6 +172,7 @@ def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
 def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str, body: dict):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
+    if ctx.db.connection().execute('SELECT 1 FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone() is None: raise NotFound('Recap item not found')
     from frameflow.services.recap.scripts import draft_script
     return draft_script(ctx, item_id, body.get('style','documentary'), body.get('connection_id') or _recap(ctx,project,recap_id).settings.get('ai_connection_id'))
 
