@@ -1,37 +1,40 @@
 from __future__ import annotations
-import threading
+import threading,json
 from dataclasses import dataclass
-from frameflow.jobs.handlers import CancelToken, JobCancelled
 from frameflow.db.repositories.recap import claim_next_recap_job
-from .recap_handlers import default_handlers, RecapHandlerOutcome
+from frameflow.jobs.handlers import CancelToken,JobCancelled
+from .recap_handlers import default_handlers,RecapHandlerOutcome
 @dataclass
 class RecapWorker:
- db: object
- clock: object|None=None
- handlers: dict|None=None
- publisher: object|None=None
+ db:object; clock:object|None=None; handlers:dict|None=None; publisher:object|None=None
  def __post_init__(self): self.handlers=self.handlers or default_handlers(); self.lock=threading.Lock(); self.cancel_tokens={}
- def run_once(self)->bool:
-  if not self.lock.acquire(False): return False
+ def run_once(self):
+  if not self.lock.acquire(False):return False
   try:
    with self.db.transaction() as tx: job=claim_next_recap_job(tx)
    if not job:return False
-   token=CancelToken(); self.cancel_tokens[job.id]=token
+   token=CancelToken();self.cancel_tokens[job.id]=token
+   started=job.created_at
    try:
     with self.db.transaction() as tx:
      if job.item_id:
-      row=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
-      if row is None or int(row[0])!=job.input_revision: raise RuntimeError('stale_revision')
-    result=self.handlers[job.stage](type('RecapContext',(),{'job':job,'cancel':token,'db':self.db})())
-    if not isinstance(result,RecapHandlerOutcome): result=RecapHandlerOutcome(checkpoint=result)
-    status='completed' if result.state=='completed' else 'failed'
-    with self.db.transaction() as tx: tx.conn.execute('UPDATE recap_jobs SET status=? WHERE id=?',(status,job.id))
+      r=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
+      if not r or int(r[0])!=job.input_revision: raise RuntimeError('stale_revision')
+    result=self.handlers[job.stage](type('C',(),{'job':job,'cancel':token,'db':self.db})())
+    if not isinstance(result,RecapHandlerOutcome):result=RecapHandlerOutcome(checkpoint=result)
+    status={'completed':'completed','needs_review':'needs_review'}.get(result.state,'failed')
+    with self.db.transaction() as tx:
+     tx.conn.execute('UPDATE recap_jobs SET status=? WHERE id=?',(status,job.id))
+     tx.conn.execute("INSERT OR IGNORE INTO recap_job_attempts(id,job_id,attempt_number,status,provider_request_id,result_state_json,started_at,finished_at,error_code) VALUES(?,?,?,?,?,?,?,?,?)",(job.id+'-1',job.id,1,status,result.provider_request_id,json.dumps({'checkpoint':result.checkpoint}),started,tx.now_iso,result.error_code))
     return True
    except JobCancelled:
-    with self.db.transaction() as tx: tx.conn.execute("UPDATE recap_jobs SET status='cancelled' WHERE id=?",(job.id,)); return True
-   except Exception:
-    with self.db.transaction() as tx: tx.conn.execute("UPDATE recap_jobs SET status='failed' WHERE id=?",(job.id,)); return True
+    with self.db.transaction() as tx:tx.conn.execute("UPDATE recap_jobs SET status='cancelled' WHERE id=?",(job.id,));return True
+   except Exception as exc:
+    with self.db.transaction() as tx:
+     tx.conn.execute("UPDATE recap_jobs SET status='failed' WHERE id=?",(job.id,))
+     tx.conn.execute("INSERT OR IGNORE INTO recap_job_attempts(id,job_id,attempt_number,status,error_code,started_at,finished_at,result_state_json) VALUES(?,?,?,?,?,?,?,?)",(job.id+'-1',job.id,1,'failed',str(exc),started,tx.now_iso,'{}'))
+    return True
    finally:self.cancel_tokens.pop(job.id,None)
   finally:self.lock.release()
- def cancel(self,job_id):
-  if job_id in self.cancel_tokens:self.cancel_tokens[job_id].cancel()
+ def cancel(self,jid):
+  if jid in self.cancel_tokens:self.cancel_tokens[jid].cancel()
