@@ -64,18 +64,27 @@ def draft_script(ctx, item_id: str, style: str, connection_id: str) -> RecapScri
     scene_map=json.loads(u['scene_map_json']); scenes=scene_map.get('scenes',[]) if isinstance(scene_map,dict) else scene_map
     prompt=build_script_prompt(source_language=row['source_language'] or 'unknown', scenes=scenes, transcript={}, style=style)
     turn=generate_turn(ctx,connection_id,prompt,[]); segments=_segments(json.loads(_turn_text(turn)))
-    script=RecapScript(id=new_id(),recap_item_id=item_id,version=_next_version(ctx.db.connection(),item_id),language='vi',style=style,text=' '.join(s['text'] for s in segments),scene_segments=segments,model_id=connection_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
-    with ctx.db.transaction() as tx: return insert_script_version(tx,row['project_id'] if 'project_id' in row.keys() else ctx.project.id,row['recap_project_id'],script) if False else insert_script_version(tx,ctx.project.id, row['recap_project_id'],script)
+    script=RecapScript(id=new_id(),recap_item_id=item_id,version=_next_version(ctx.db.connection(),item_id),language='vi',style=style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=connection_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
+    project_row=ctx.db.connection().execute('SELECT project_id FROM recap_projects WHERE id=?',(row['recap_project_id'],)).fetchone()
+    with ctx.db.transaction() as tx: return insert_script_version(tx,project_row['project_id'], row['recap_project_id'],script)
 
 def regenerate_script(ctx, script_id: str, instructions: str) -> RecapScript:
     from frameflow.db.repositories.recap import get_recap_script
     old=get_recap_script(ctx.db.connection(),script_id)
     if old is None: raise NotFound('Recap script not found')
-    prompt=build_regeneration_prompt(old.scene_segments if isinstance(old.scene_segments,list) else [], instructions)
+    prompt=build_regeneration_prompt(old.scene_segments, instructions)
     connection_id=old.model_id
     if not connection_id: raise ValidationFailed('Script has no AI connection')
     turn=generate_turn(ctx,connection_id,prompt,[])
     segments=_segments(json.loads(_turn_text(turn)))
     row=ctx.db.connection().execute('SELECT recap_project_id FROM recap_items WHERE id=?',(old.recap_item_id,)).fetchone()
-    script=RecapScript(id=new_id(),recap_item_id=old.recap_item_id,version=_next_version(ctx.db.connection(),old.recap_item_id),language='vi',style=old.style,text=' '.join(s['text'] for s in segments),scene_segments=segments,model_id=old.model_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
-    with ctx.db.transaction() as tx: return insert_script_version(tx,ctx.project.id,row['recap_project_id'],script)
+    script=RecapScript(id=new_id(),recap_item_id=old.recap_item_id,version=_next_version(ctx.db.connection(),old.recap_item_id),language='vi',style=old.style,text=' '.join(s['text'] for s in segments),scene_segments={'segments': segments, 'raw_provider_text': _turn_text(turn)},model_id=old.model_id,prompt_hash=hashlib.sha256(json.dumps(prompt,ensure_ascii=False).encode()).hexdigest(),created_at=format_utc(ctx.clock.now()))
+    project_row=ctx.db.connection().execute('SELECT project_id FROM recap_projects WHERE id=?',(row['recap_project_id'],)).fetchone()
+    with ctx.db.transaction() as tx: return insert_script_version(tx,project_row['project_id'],row['recap_project_id'],script)
+
+def require_approved_script(ctx, item_id: str, script_id: str) -> RecapScript:
+    from frameflow.db.repositories.recap import get_recap_script
+    script=get_recap_script(ctx.db.connection(),script_id)
+    if script is None or script.recap_item_id != item_id: raise NotFound('Recap script not found')
+    if script.status != RecapScriptStatus.approved: raise ValidationFailed('Script approval is required before narration')
+    return script
