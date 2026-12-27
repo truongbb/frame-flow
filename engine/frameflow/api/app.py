@@ -29,6 +29,7 @@ from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
 from frameflow.jobs.events import EventPublisher
+from frameflow.jobs.recap_runtime import start_recap_worker_hook, stop_recap_worker_hook
 from frameflow.jobs.runtime import (
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
