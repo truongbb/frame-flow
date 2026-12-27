@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import Field
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
@@ -11,7 +14,14 @@ from frameflow.db.repositories.recap import (
  get_recap_project_for_project,
  list_recap_items,
 )
-from frameflow.domain.recap import RecapJob, RecapNarration, RecapProject
+from frameflow.db.rows import decode
+from frameflow.domain.recap import (
+ RecapArtifact,
+ RecapJob,
+ RecapNarration,
+ RecapProject,
+ RecapTimeline,
+)
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
 from frameflow.errors import (
@@ -22,6 +32,7 @@ from frameflow.errors import (
  ValidationFailed,
 )
 from frameflow.media.sources.services import get_source_services
+from frameflow.services.recap.assembly import latest_timeline, queue_assembly, save_timeline
 from frameflow.services.recap.audio_mix import MixOptions, MixSpec, save_mix
 from frameflow.services.recap.ingest import import_local_video, import_video_url
 from frameflow.services.recap.narration import (
@@ -32,6 +43,7 @@ from frameflow.services.recap.narration import (
  preview_narration,
  synthesize_narration,
 )
+from frameflow.services.recap.render import queue_clip, verified_file
 
 router=APIRouter(tags=['recap'])
 class CreateRecap(ApiModel):
@@ -39,6 +51,17 @@ class CreateRecap(ApiModel):
  language: str = 'vi'
  rights_acknowledged: bool = False
  ai_connection_id: str | None = None
+class TimelineRequest(ApiModel):
+ item_order: list[str]
+
+ expected_version: int | None = None
+
+class AssembleRequest(ApiModel):
+ timeline_version: int = Field(ge=1)
+
+class RenderRequest(ApiModel):
+ narration_id: str
+
 class ImportRequest(ApiModel):
  path: str | None = None
  url: str | None = None
@@ -278,3 +301,66 @@ def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id:
         text=body.get('text'),
     )
     return result
+
+
+_RECAP = "/projects/{project_id}/recap/{recap_id}"
+
+
+@router.post(_ITEM + "/render", status_code=202)
+def render_item(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
+    body: RenderRequest,
+) -> RecapJob:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return queue_clip(ctx, project.id, recap_id, item_id, body.narration_id)
+
+
+@router.put(_RECAP + "/timeline")
+def update_timeline(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, body: TimelineRequest,
+) -> RecapTimeline:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    return save_timeline(ctx, project.id, recap_id, body.item_order, body.expected_version)
+
+
+@router.get(_RECAP + "/timeline")
+def get_timeline(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
+) -> RecapTimeline | None:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+    return latest_timeline(ctx, recap_id)
+
+
+@router.post(_RECAP + "/assemble", status_code=202)
+def assemble(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, body: AssembleRequest,
+) -> RecapJob:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+    return queue_assembly(ctx, project.id, recap_id, body.timeline_version)
+
+
+@router.get(_RECAP + "/artifacts/{artifact_id}/download", response_class=FileResponse)
+def download_recap_artifact(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, artifact_id: str,
+) -> FileResponse:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+    artifact = decode(RecapArtifact, ctx.db.connection().execute(
+        """SELECT * FROM recap_artifacts WHERE id=? AND project_id=? AND recap_project_id=?
+           AND status='ready' AND kind IN ('clip','final','manifest','narration_preview','narration','video')""",
+        (artifact_id, project.id, recap_id),
+    ).fetchone())
+    if artifact is None:
+        raise NotFound("Recap artifact not found")
+    path = verified_file(Path(project.root_path), artifact)
+    return FileResponse(
+        path, filename=path.name,
+        headers={"ETag": f'"{artifact.sha256}"', "Cache-Control": "no-store",
+                 "X-Content-Type-Options": "nosniff"},
+    )

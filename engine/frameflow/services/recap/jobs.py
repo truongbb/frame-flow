@@ -41,6 +41,16 @@ def enqueue_recap_stage(tx, project_id, recap_id, item_id, stage, input_hash, *,
     )
     if existing:
         return existing
+    if item_id is None:
+        # Inserting a project-level job increments the project revision once.
+        active = decode(RecapJob, tx.conn.execute(
+            '''SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=?
+               AND stage='assemble' AND input_hash=? AND input_revision=?
+               AND status IN ('queued','running') LIMIT 1''',
+            (project_id, recap_id, input_hash, rev - 1),
+        ).fetchone())
+        if active:
+            return active
     return insert_recap_job(
         tx,
         RecapJob(
@@ -91,7 +101,7 @@ def _retry(tx, recap_id, job_id):
     if (
         job.status not in ("failed", "paused", "cancelled")
         or running
-        or revision(tx.conn, recap_id, job.item_id) != job.input_revision
+        or revision(tx.conn, recap_id, job.item_id) != job.input_revision + int(job.item_id is None)
     ):
         raise InvalidStateTransition("Job cannot be retried")
     tx.conn.execute("UPDATE recap_jobs SET status='queued' WHERE id=?", (job_id,))

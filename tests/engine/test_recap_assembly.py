@@ -1,0 +1,50 @@
+import pytest
+from frameflow.errors import ValidationFailed
+from frameflow.services.recap.assembly import validate_timeline
+
+
+def test_timeline_accepts_frozen_order():
+    ids = ["a", "b", "c"]
+    validate_timeline(["c", "a", "b"], ids)
+
+
+@pytest.mark.parametrize("order", [[], ["a", "a"], ["a", "x"], ["a", "b"]])
+def test_timeline_rejects_missing_duplicate_or_unknown(order):
+    with pytest.raises(ValidationFailed):
+        validate_timeline(order, ["a", "b", "c"])
+
+
+pytest_plugins = ["test_recap_narration"]
+
+
+def test_stale_order_duplicate_job_retry_and_cancel(studio, monkeypatch):
+    from frameflow.errors import RevisionConflict
+    from frameflow.services.recap import assembly, render
+    from frameflow.services.recap.jobs import cancel_recap_job, retry_recap_job
+    from test_recap_render import add_video, fake_render, run
+
+    s = studio
+    nid = add_video(s)
+    fake_render(monkeypatch)
+    prefix = (s.ctx, s.project.id, s.rid)
+    assert run(s, render.queue_clip(*prefix, s.iid, nid)).status == "completed"
+    assembly.save_timeline(*prefix, [s.iid], 0)
+    with pytest.raises(RevisionConflict):
+        assembly.save_timeline(*prefix, [s.iid], 0)
+    assembly.save_timeline(*prefix, [s.iid], 1)
+    with pytest.raises(RevisionConflict):
+        assembly.queue_assembly(*prefix, 1)
+    job = assembly.queue_assembly(*prefix, 2)
+    assert assembly.queue_assembly(*prefix, 2).id == job.id
+    cancel_recap_job(s.ctx, s.rid, job.id)
+    assert retry_recap_job(s.ctx, s.rid, job.id).status == "queued"
+    assert run(s, job).status == "completed"
+    before = assembly.latest_timeline(s.ctx, s.rid)
+    assert before.status == "ready"
+    job = assembly.queue_assembly(*prefix, 2)
+    fake_render(monkeypatch, lambda: assembly.save_timeline(*prefix, [s.iid], 2))
+    assert run(s, job).status == "failed"
+    assert (
+        s.conn.execute("SELECT count(*) FROM recap_artifacts WHERE kind='final'").fetchone()[0] == 1
+    )
+    assert not assembly.latest_timeline(s.ctx, s.rid).output_artifact_id
