@@ -77,6 +77,12 @@ class PinnedArtifact:
     extract_all_to: str | None = None
 
 
+def record_name(dest: str) -> str:
+    """A file's key in ``PINS.json``: a program without ``.exe``, any other file (a DLL) by its full name."""
+    base = dest.rsplit("/", 1)[-1]
+    return base[:-4] if base.lower().endswith(".exe") else base
+
+
 USER_AGENT = "FrameFlow-build/1.0"
 
 

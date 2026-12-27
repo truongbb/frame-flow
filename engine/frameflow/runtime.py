@@ -59,6 +59,8 @@ def ffmpeg_source(settings: SidecarSettings, tools: FfmpegTools) -> FfmpegSource
 
 
 def _exe(name: str) -> str:
+    if name.lower().endswith(".dll"):  # the libraries both Windows programs share, listed by full name
+        return name
     return f"{name}.exe" if sys.platform == "win32" else name
 
 

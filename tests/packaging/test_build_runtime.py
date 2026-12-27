@@ -7,7 +7,9 @@ from build_runtime import (
     CrossTargetRefused,
     TargetConfig,
     check_requirements_hashed,
+    compile_python,
     load_build_config,
+    prune_python,
     runtime_manifest,
     split_source_build_requirements,
 )
@@ -132,6 +134,7 @@ def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monke
         python = resources_dir / "runtime/python/bin/python3"
         python.parent.mkdir(parents=True)
         python.write_text("fake python")
+        (resources_dir / "runtime/python/lib/python3.12/idlelib").mkdir(parents=True)
     monkeypatch.setattr(module, "stage_artifact", stage)
     monkeypatch.setattr(module, "collect_package_notices", lambda python: [])
     monkeypatch.setattr(module.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout="ffmpeg version 1\nconfiguration: --enable-gpl\n"))
@@ -154,6 +157,69 @@ def test_build_pipeline_stages_hashed_install_wheel_and_manifest(tmp_path, monke
     assert any("--require-hashes" in command for command in commands)
     assert any("--no-deps" in command and any(str(value).endswith(".whl") for value in command) for command in commands)
     assert "FFmpeg" in (resources / "THIRD_PARTY_NOTICES.txt").read_text()
+    if mechanism == "pbs-uv":
+        assert not (resources / "runtime/python/lib/python3.12/idlelib").exists()
+        # Bytecode is made last, once every package is in place.
+        assert "compileall" in commands[-1]
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_prune_python_keeps_everything_the_app_runs(tmp_path: Path, windows):
+    lib = "Lib" if windows else "lib/python3.12"
+    keep = [f"{lib}/json/__init__.py", f"{lib}/site-packages/pip/__init__.py", f"{lib}/site-packages/anyio/test/x.py"]
+    drop = [f"{lib}/idlelib/a.py", f"{lib}/tkinter/a.py", f"{lib}/ensurepip/a.whl", f"{lib}/turtle.py", "include/Python.h"]
+    if windows:
+        keep += ["python.exe", "python312.dll", "DLLs/_ssl.pyd", "DLLs/libcrypto-3.dll"]
+        drop += ["tcl/tcl8.6/init.tcl", "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "libs/python312.lib"]
+    else:
+        keep += ["bin/python3", "lib/libpython3.12.dylib", f"{lib}/lib-dynload/_ssl.cpython-312-darwin.so"]
+        drop += ["bin/python", "bin/python3.12", "bin/idle3", "lib/libtcl9.0.dylib", "lib/tk9.0/tk.tcl", "lib/itcl4.3.9/x"]
+    for name in keep + drop:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"1234")
+    assert prune_python(tmp_path, windows=windows) == 4 * len(drop)
+    left = {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()}
+    assert left == set(keep)
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="the macOS archive has links")
+def test_prune_python_leaves_one_real_interpreter(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "lib/python3.12").mkdir(parents=True)
+    (bin_dir / "python3.12").write_bytes(b"binary")
+    for name in ("python", "python3"):
+        (bin_dir / name).symlink_to("python3.12")
+    prune_python(tmp_path, windows=False)
+    assert [p.name for p in bin_dir.iterdir()] == ["python3"]
+    assert not (bin_dir / "python3").is_symlink() and (bin_dir / "python3").read_bytes() == b"binary"
+
+
+def test_prune_python_refuses_a_folder_that_is_not_python(tmp_path: Path):
+    with pytest.raises(ValueError, match="No Python library folder"):
+        prune_python(tmp_path, windows=False)
+
+
+def test_shipped_bytecode_stays_valid_when_an_installer_changes_file_times(tmp_path: Path):
+    import os
+    import subprocess
+    import sys
+
+    lib = tmp_path / "lib/python3.12"
+    (lib / "site-packages/pip").mkdir(parents=True)
+    module = lib / "thing.py"
+    module.write_text("VALUE = 'from source'\n")
+    (lib / "site-packages/pip/x.py").write_text("")
+    compile_python(Path(sys.executable), tmp_path, windows=False)
+    [cached] = lib.rglob("*.pyc")
+    module.write_text("raise SystemExit('compiled again')\n")
+    os.utime(module, (1, 1))
+    out = subprocess.run(
+        [sys.executable, "-B", "-c", f"import sys; sys.path.insert(0, {str(lib)!r}); import thing; print(thing.VALUE)"],
+        capture_output=True, text=True, check=False,
+    )
+    assert out.stdout.strip() == "from source", out.stderr
+    assert cached.parent.name == "__pycache__"
 
 
 def test_adhoc_sign_signs_only_unsigned_macho(tmp_path: Path):
@@ -202,3 +268,19 @@ def test_local_voice_extra_overrides_unused_upstream_dependencies():
     lock = (root / "uv.lock").read_text(encoding="utf-8")
     for name in removed:
         assert f'[[package]]\nname = "{name}"' not in lock
+
+
+def test_windows_bytecode_stays_within_the_path_limit(tmp_path: Path):
+    import sys
+
+    import build_runtime as module
+
+    root = tmp_path / "runtime/python"
+    deep = root / "Lib/site-packages" / "/".join(["nested_package_name"] * 5)
+    deep.mkdir(parents=True)
+    (deep / "a_module_with_a_rather_long_name.py").write_text("")
+    (root / "Lib/short.py").write_text("")
+    compile_python(Path(sys.executable), root, windows=True)
+    cached = [p.relative_to(tmp_path).as_posix() for p in root.rglob("*.pyc")]
+    assert [Path(p).name.split(".")[0] for p in cached] == ["short"]
+    assert all(len(p) <= module.WINDOWS_MAX_REL_PATH for p in cached)

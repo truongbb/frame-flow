@@ -147,8 +147,6 @@ jobs:
         shell: pwsh
         run: |
           pnpm --filter desktop tauri build --no-bundle --target x86_64-pc-windows-msvc --config src-tauri/tauri.bundle.conf.json
-          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -Directory -Filter __pycache__ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-          Get-ChildItem apps/desktop/src-tauri/resources -Recurse -File -Include *.pyc,*.pyo -ErrorAction SilentlyContinue | Remove-Item -Force
           uv run python packaging/scripts/verify_bundle.py --target x86_64-pc-windows-msvc --resources apps/desktop/src-tauri/resources --pins packaging/pins
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           $appDir = (Resolve-Path apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release).Path

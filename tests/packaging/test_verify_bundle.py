@@ -119,3 +119,24 @@ def test_verify_requires_isolated_vieneu_lock(tmp_path, target):
     assert "runtime/isolated/vieneu.lock.txt: missing" not in verify_resources(resources, target, pins)
     (resources / "runtime/isolated/vieneu.lock.txt").unlink()
     assert "runtime/isolated/vieneu.lock.txt: missing" in verify_resources(resources, target, pins)
+
+
+def test_verify_covers_the_libraries_shared_by_the_windows_programs(tmp_path):
+    from fetch_pinned import write_ffmpeg_pins
+    from pins import load_pins
+
+    target = "x86_64-pc-windows-msvc"
+    resources, pins = good_tree(tmp_path, target)
+    dll = resources / "ffmpeg/avcodec-63.dll"
+    dll.write_bytes(b"library")
+    data = json.loads((pins / "ffmpeg.json").read_text())
+    data["targets"][target]["files"].append(
+        {"dest": "ffmpeg/avcodec-63.dll", "archive_member": "z", "sha256": hashlib.sha256(b"library").hexdigest()}
+    )
+    (pins / "ffmpeg.json").write_text(json.dumps(data))
+    assert any("PINS.json" in p for p in verify_resources(resources, target, pins))
+    record = json.loads(write_ffmpeg_pins(load_pins(pins, target, names=["ffmpeg"]), resources).read_text())
+    assert set(record) == {"version", "ffmpeg", "ffprobe", "avcodec-63.dll"}
+    assert verify_resources(resources, target, pins) == []
+    dll.unlink()
+    assert verify_resources(resources, target, pins) == ["ffmpeg/avcodec-63.dll: missing"]

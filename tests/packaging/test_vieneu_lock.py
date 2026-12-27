@@ -84,6 +84,7 @@ def run_build(monkeypatch, repo: Path, resources: Path, lazy: tuple[str, ...], t
         python = resources_dir / "runtime/python" / name
         python.parent.mkdir(parents=True)
         python.write_text("fake python")
+        (resources_dir / "runtime/python" / ("Lib" if target == WINDOWS else "lib/python3.12")).mkdir(parents=True)
 
     monkeypatch.setattr(module, "stage_artifact", stage)
     monkeypatch.setattr(module, "collect_package_notices", lambda python: [])

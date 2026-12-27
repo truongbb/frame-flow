@@ -1,5 +1,5 @@
 {
-  "_status": "Pinned 2026-12-13: python-build-standalone 20261211, CPython 3.12.16 install_only; archive hashes match the GitHub asset digests. bin/python3 is a relative symlink to python3.12 in the macOS archive, so the regular file python3.12 is the pinned member.",
+  "_status": "Pinned 2026-12-13: python-build-standalone 20261211, CPython 3.12.16 install_only; archive hashes match the GitHub asset digests. bin/python3 is a relative symlink to python3.12 in the macOS archive, so the regular file python3.12 is the pinned member; build_runtime.py keeps it as bin/python3 only.",
   "name": "python-runtime",
   "version": "3.12.16+20261211",
   "license": "PSF-2.0",
@@ -12,7 +12,7 @@
       "extract_all_to": "runtime",
       "files": [
         {
-          "dest": "runtime/python/bin/python3.12",
+          "dest": "runtime/python/bin/python3",
           "archive_member": "python/bin/python3.12",
           "sha256": "63fb5a259bcce32550ff4c6e2d4df917710bb4d0639294c172e378b015a825f6"
         }

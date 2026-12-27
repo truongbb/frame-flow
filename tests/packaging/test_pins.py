@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import sys
 import tarfile
 import zipfile
@@ -701,6 +702,10 @@ def test_committed_pins_are_real_for_both_targets():
         dests = {f.dest for a in artifacts for f in a.files}
         exe = ".exe" if target == WIN else ""
         assert {f"ffmpeg/ffmpeg{exe}", f"ffmpeg/ffprobe{exe}"} <= dests
+        # Windows: both programs are small and load these libraries from their own folder.
+        dlls = {re.sub(r"-\d+", "", d) for d in dests if d.startswith("ffmpeg/") and d.endswith(".dll")}
+        libraries = ("avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale")
+        assert dlls == ({f"ffmpeg/{name}.dll" for name in libraries} if target == WIN else set())
 
 
 def test_default_opener_sends_a_generic_user_agent(monkeypatch):

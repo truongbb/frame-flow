@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from frameflow.media.tools import FfmpegTools, resolve_ffmpeg_tools
 from frameflow.runtime import detect_runtime, ffmpeg_source, verify_ffmpeg_integrity
 
@@ -76,6 +77,24 @@ def test_integrity_verified_mismatch_unpinned(tmp_path, sidecar_settings):
 
     ffmpeg.write_bytes(b"tampered")
     assert verify_ffmpeg_integrity(tools, d) == "mismatch"
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_integrity_covers_the_shared_libraries(tmp_path, monkeypatch, platform):
+    from frameflow import runtime
+
+    monkeypatch.setattr(runtime.sys, "platform", platform)
+    suffix = ".exe" if platform == "win32" else ""
+    names = [f"ffmpeg{suffix}", f"ffprobe{suffix}", "avcodec-63.dll"]
+    for name in names:
+        (tmp_path / name).write_bytes(name.encode())
+    write_pins(tmp_path, **{n.removesuffix(".exe"): n.encode() for n in names})
+    tools = FfmpegTools(ffmpeg=tmp_path / names[0], ffprobe=tmp_path / names[1])
+    assert verify_ffmpeg_integrity(tools, tmp_path) == "verified"
+    (tmp_path / "avcodec-63.dll").write_bytes(b"tampered")
+    assert verify_ffmpeg_integrity(tools, tmp_path) == "mismatch"
+    (tmp_path / "avcodec-63.dll").unlink()
+    assert verify_ffmpeg_integrity(tools, tmp_path) == "mismatch"
 
 
 def test_integrity_mismatch_when_listed_file_missing_or_pins_corrupt(tmp_path, sidecar_settings):

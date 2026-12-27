@@ -1,5 +1,5 @@
 {
-  "_status": "Pinned 2026-12-13 from upstream-published hashes (re-hashed after download). macOS arm64: Martin Riedl static release build 9.1 (configure includes --enable-gpl --enable-version3 --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libx264; read from the binary, not executed). Windows x64: Gyan.dev 9.1 full_build (adds --enable-nvenc --enable-cuda-llvm). Neither binary has been run on its target yet.",
+  "_status": "Pinned 2026-12-13 from upstream-published hashes (re-hashed after download). macOS arm64: Martin Riedl static release build 9.1 (configure includes --enable-gpl --enable-version3 --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libx264; read from the binary, not executed). Windows x64 (re-pinned 2026-12-27): Gyan.dev 9.1 full_build-shared, the same build options as full_build with the libraries in DLLs that ffmpeg.exe and ffprobe.exe share, instead of a full copy in each (configure read from avutil-61.dll; ffplay and the development files are left out). Neither binary has been run on its target yet.",
   "name": "ffmpeg",
   "version": "9.1",
   "license": "GPL-3.0-or-later",
@@ -34,23 +34,58 @@
       }
     ],
     "x86_64-pc-windows-msvc": {
-      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip",
-      "sha256": "f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip",
+      "sha256": "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898",
       "kind": "archive",
       "files": [
         {
           "dest": "ffmpeg/ffmpeg.exe",
-          "archive_member": "ffmpeg-9.1-full_build/bin/ffmpeg.exe",
-          "sha256": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf"
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/ffmpeg.exe",
+          "sha256": "d412d9e0370b8555f4a706442108761c11d9c874ab2881f35b27e653fd1c607e"
         },
         {
           "dest": "ffmpeg/ffprobe.exe",
-          "archive_member": "ffmpeg-9.1-full_build/bin/ffprobe.exe",
-          "sha256": "ff181a5b52664aae7a9f673c3a718440706b33511e8a3e38064ff4f21f1a7bed"
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/ffprobe.exe",
+          "sha256": "c7732950f4a99f15e42e076a5490d5e0a2874c0648ee4ab95336cd378c03f86f"
+        },
+        {
+          "dest": "ffmpeg/avcodec-63.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/avcodec-63.dll",
+          "sha256": "681867c13355a458bfed0cd0308811947dbf7c0966980da8bf6fc1d8e3bb3c12"
+        },
+        {
+          "dest": "ffmpeg/avdevice-63.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/avdevice-63.dll",
+          "sha256": "37b6e1e1d24644c161cfb3f4fa960ee83f04d826403edfd3905a5dc8b76daa16"
+        },
+        {
+          "dest": "ffmpeg/avfilter-12.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/avfilter-12.dll",
+          "sha256": "d7a6efc95a3299dad4b1c1f46f45cf0a411864df1c77f9e5845601b5835eda10"
+        },
+        {
+          "dest": "ffmpeg/avformat-63.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/avformat-63.dll",
+          "sha256": "cb0b375e21ac951f459ab6a537e9650c8f564c6ca2800604b954a8d33a3092a8"
+        },
+        {
+          "dest": "ffmpeg/avutil-61.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/avutil-61.dll",
+          "sha256": "9f1310551040599ff02ffac0bfb8dfd64c39a418bf88fb4a023605169da9a36a"
+        },
+        {
+          "dest": "ffmpeg/swresample-7.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/swresample-7.dll",
+          "sha256": "cb84faa87156cb6bed9eaf808057f26bfa075728488af498876ecc1d6a861847"
+        },
+        {
+          "dest": "ffmpeg/swscale-10.dll",
+          "archive_member": "ffmpeg-9.1-full_build-shared/bin/swscale-10.dll",
+          "sha256": "65fdc78731a5f1cc3eeaac2aa16623ca4bc922731c0add73b95aee23a57d2b5c"
         }
       ],
       "notice_members": [
-        "ffmpeg-9.1-full_build/LICENSE"
+        "ffmpeg-9.1-full_build-shared/LICENSE"
       ]
     }
   }

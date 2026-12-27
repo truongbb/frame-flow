@@ -24,6 +24,7 @@ from pins import (
     PinsInvalid,
     _urlopen,
     load_pins,
+    record_name,
     stage_artifact,
 )
 
@@ -48,17 +49,12 @@ def host_target() -> str:
     return f"unsupported-{system.lower()}-{machine}"
 
 
-def _tool_name(dest: str) -> str:
-    base = dest.rsplit("/", 1)[-1]
-    return base[:-4] if base.lower().endswith(".exe") else base
-
-
 def write_ffmpeg_pins(artifacts: Sequence[PinnedArtifact], resources_dir: Path) -> Path:
     """One record for every FFmpeg download of the target (they share the pin's version)."""
     record: dict[str, object] = {"version": artifacts[0].version}
     for artifact in artifacts:
         for f in artifact.files:
-            record[_tool_name(f.dest)] = {"sha256": f.sha256}
+            record[record_name(f.dest)] = {"sha256": f.sha256}
     path = resources_dir / "ffmpeg" / "PINS.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

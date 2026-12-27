@@ -219,6 +219,69 @@ def verify_wheel_resources(wheel: Path, repo_root: Path) -> None:
             raise ValueError(f"Wheel missing package resources: {sorted(missing)}")
 
 
+# Parts of the standalone Python that FrameFlow never uses: the desktop toolkit (Tk) and its programs, the C headers,
+# pip's own installer and extra copies of the interpreter. Relative to runtime/python; stdlib entries to its library folder.
+UNUSED_PYTHON = {
+    "posix": (
+        "bin/python", "bin/python3.12", "bin/2to3*", "bin/idle3*", "bin/pydoc3*", "bin/python3*-config",
+        "include", "share", "lib/pkgconfig", "lib/libtcl*", "lib/libtk*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*",
+    ),
+    "windows": ("include", "libs", "tcl", "DLLs/_tkinter.pyd", "DLLs/tcl*.dll", "DLLs/tk*.dll"),
+}
+UNUSED_STDLIB = (
+    "ensurepip", "idlelib", "lib2to3", "test", "tkinter", "turtle.py", "turtledemo", "config-3.12-*", "lib-dynload/_tkinter*",
+)
+
+
+# Longest path below the resources folder: with the install folder in front it must stay under Windows' 260 characters.
+WINDOWS_MAX_REL_PATH = 160
+
+
+def prune_python(python_root: Path, *, windows: bool) -> int:
+    """Remove UNUSED_PYTHON and UNUSED_STDLIB; the bytes freed. pip stays: first launch installs the optional engines with it."""
+    stdlib = python_root / ("Lib" if windows else "lib/python3.12")
+    if not stdlib.is_dir():
+        raise ValueError(f"No Python library folder in {python_root}")
+    if not windows and (interpreter := python_root / "bin/python3").is_symlink():
+        # The app bundler turns every link into a full copy, so keep one real file under the name the app launches.
+        real = interpreter.resolve(strict=True)
+        interpreter.unlink()
+        os.replace(real, interpreter)
+    freed = 0
+    for root, patterns in (
+        (python_root, UNUSED_PYTHON["windows" if windows else "posix"]),
+        (stdlib, UNUSED_STDLIB),
+    ):
+        for path in [p for pattern in patterns for p in root.glob(pattern)]:
+            if path.is_dir() and not path.is_symlink():
+                freed += sum(p.lstat().st_size for p in path.rglob("*") if not p.is_dir())
+                shutil.rmtree(path)
+            elif path.is_symlink() or path.is_file():
+                freed += path.lstat().st_size
+                path.unlink()
+    return freed
+
+
+def compile_python(python: Path, python_root: Path, *, windows: bool) -> None:
+    """Ship the bytecode of the standard library and every package.
+
+    The app runs Python with ``-B`` in a folder it must not write to, so without shipped bytecode each launch compiles
+    everything it imports again. ``unchecked-hash``: an installer or a zip may change the files' times, which would make
+    ordinary bytecode count as out of date.
+    """
+    stdlib = python_root / ("Lib" if windows else "lib/python3.12")
+    _run(
+        [str(python), "-I", "-m", "compileall", "-q", "-f", "-j", "0", "--invalidation-mode", "unchecked-hash",
+         # pip runs once, at first launch.
+         "-x", r"site-packages[/\\]pip[/\\]", str(stdlib)],
+        python_root,
+    )
+    if windows:  # a few deeply nested SDK modules; Python compiles those in memory when they are imported
+        for cached in stdlib.rglob("*.pyc"):
+            if len(f"runtime/python/{cached.relative_to(python_root).as_posix()}") > WINDOWS_MAX_REL_PATH:
+                cached.unlink()
+
+
 def build_runtime(
     config: BuildConfig, target: str, *, repo_root: Path, resources_dir: Path, build_dir: Path
 ) -> Path:
@@ -357,7 +420,7 @@ def build_runtime(
         str(wheel_requirements),
     ]
     if config.mechanism == "pbs-uv":
-        install.extend(("--compile-bytecode", "--no-cache"))
+        install.append("--no-cache")
     else:
         install.extend(("-r", str(pyinstaller_reqs)))
     install.extend(config.targets[target].uv_extra_args)
@@ -383,12 +446,15 @@ def build_runtime(
             "--python",
             str(python),
             "--no-deps",
-            *(["--compile-bytecode"] if config.mechanism == "pbs-uv" else []),
             str(wheels[0]),
         ],
         repo_root,
     )
     packages = collect_package_notices(python)
+    if config.mechanism == "pbs-uv":
+        python_root = runtime / "python"
+        print(f"Removed {prune_python(python_root, windows=windows) / 1e6:.1f} MB of unused Python files")
+        compile_python(python, python_root, windows=windows)
     if config.mechanism == "pyinstaller":
         env = dict(os.environ, FRAMEFLOW_BUILD_EXTRAS=json.dumps(config.extras))
         _run(

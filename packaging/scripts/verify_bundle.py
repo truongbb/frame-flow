@@ -19,10 +19,14 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
-from build_runtime import RUNTIME_MANIFEST_SCHEMA_VERSION, BuildConfig, runtime_manifest
-from pins import TARGETS, PinsInvalid, load_pins
+from build_runtime import (
+    RUNTIME_MANIFEST_SCHEMA_VERSION,
+    WINDOWS_MAX_REL_PATH,
+    BuildConfig,
+    runtime_manifest,
+)
+from pins import TARGETS, PinsInvalid, load_pins, record_name
 
-WINDOWS_MAX_REL_PATH = 160
 FORBIDDEN_GLOBS = ("*.db", "*.db-wal", "*cookies*", ".env", ".env.*", "*.sqlite")
 # Python source/bytecode named like a credential (the standard library's http/cookies.py,
 # vendored requests/cookies.py) ships in every python-build-standalone runtime; the
@@ -108,7 +112,7 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
             record = json.loads(record_path.read_text())
             expected: dict[str, object] = {"version": group[0].version}
             if name == "ffmpeg":
-                expected.update({Path(item.dest).stem: {"sha256": item.sha256} for a in group for item in a.files})
+                expected.update({record_name(item.dest): {"sha256": item.sha256} for a in group for item in a.files})
             else:
                 expected["sha256"] = group[0].files[0].sha256
             if record != expected:
