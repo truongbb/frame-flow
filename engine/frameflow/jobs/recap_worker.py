@@ -20,6 +20,7 @@ class RecapWorker:
      if job.item_id:
       r=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
       if not r or int(r[0])!=job.input_revision: raise RuntimeError('stale_revision')
+     elif tx.conn.execute('SELECT revision FROM recap_projects WHERE id=?',(job.recap_project_id,)).fetchone()[0] != job.input_revision: raise RuntimeError('stale_revision')
     result=self.handlers[job.stage](type('C',(),{'job':job,'cancel':token,'db':self.db,'app':getattr(self,'app',None),'work_dir':getattr(self,'work_dir',None),'run_subprocess':getattr(self,'run_subprocess',None)})())
     if not isinstance(result,RecapHandlerOutcome):result=RecapHandlerOutcome(checkpoint=result)
     status={'completed':'completed','needs_review':'needs_review'}.get(result.state,'failed')
