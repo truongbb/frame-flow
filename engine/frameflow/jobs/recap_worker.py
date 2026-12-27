@@ -6,7 +6,7 @@ from frameflow.jobs.handlers import CancelToken,JobCancelled
 from .recap_handlers import default_handlers,RecapHandlerOutcome
 @dataclass
 class RecapWorker:
- db:object; clock:object|None=None; handlers:dict|None=None; publisher:object|None=None
+ db:object; clock:object|None=None; handlers:dict|None=None; publisher:object|None=None; app:object|None=None; work_dir:object|None=None
  def __post_init__(self): self.handlers=self.handlers or default_handlers(); self.lock=threading.Lock(); self.cancel_tokens={}
  def run_once(self):
   if not self.lock.acquire(False):return False
@@ -20,7 +20,7 @@ class RecapWorker:
      if job.item_id:
       r=tx.conn.execute('SELECT revision FROM recap_items WHERE id=?',(job.item_id,)).fetchone()
       if not r or int(r[0])!=job.input_revision: raise RuntimeError('stale_revision')
-    result=self.handlers[job.stage](type('C',(),{'job':job,'cancel':token,'db':self.db,'app':getattr(self,'app',None),'work_dir':getattr(self,'work_dir',None),'run_subprocess':lambda *a,**k: None})())
+    result=self.handlers[job.stage](type('C',(),{'job':job,'cancel':token,'db':self.db,'app':getattr(self,'app',None),'work_dir':getattr(self,'work_dir',None),'run_subprocess':getattr(self,'run_subprocess',None)})())
     if not isinstance(result,RecapHandlerOutcome):result=RecapHandlerOutcome(checkpoint=result)
     status={'completed':'completed','needs_review':'needs_review'}.get(result.state,'failed')
     with self.db.transaction() as tx:

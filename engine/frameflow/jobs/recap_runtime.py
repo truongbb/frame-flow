@@ -4,7 +4,7 @@ from .recap_worker import RecapWorker
 
 def start_recap_worker_hook(ctx):
     if getattr(ctx,'recap_worker',None): return
-    worker=RecapWorker(ctx.db,ctx.clock,publisher=ctx.publisher); ctx.recap_worker=worker
+    worker=RecapWorker(ctx.db,ctx.clock,publisher=ctx.publisher,app=ctx,work_dir=ctx.settings.app_data_dir); ctx.recap_worker=worker
     stop=threading.Event(); ctx.recap_worker_stop=stop
     def loop():
         while not stop.is_set():
