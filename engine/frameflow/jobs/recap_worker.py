@@ -24,15 +24,19 @@ class RecapWorker:
     if not isinstance(result,RecapHandlerOutcome):result=RecapHandlerOutcome(checkpoint=result)
     status={'completed':'completed','needs_review':'needs_review'}.get(result.state,'failed')
     with self.db.transaction() as tx:
-     tx.conn.execute('UPDATE recap_jobs SET status=? WHERE id=?',(status,job.id))
-     tx.conn.execute("INSERT OR IGNORE INTO recap_job_attempts(id,job_id,attempt_number,status,provider_request_id,result_state_json,started_at,finished_at,error_code) VALUES(?,?,?,?,?,?,?,?,?)",(job.id+'-1',job.id,1,status,result.provider_request_id,json.dumps({'checkpoint':result.checkpoint}),started,tx.now_iso,result.error_code))
+     current=tx.conn.execute('SELECT status FROM recap_jobs WHERE id=?',(job.id,)).fetchone()
+     if current and current[0]=='cancelled': status='cancelled'
+     if result.publish and status=='completed': result.publish(tx)
+     tx.conn.execute('UPDATE recap_jobs SET status=?, checkpoint_artifact_id=COALESCE(?,checkpoint_artifact_id) WHERE id=?',(status, (result.checkpoint or {}).get('artifact_id') if isinstance(result.checkpoint,dict) else None, job.id))
+     attempt=(tx.conn.execute('SELECT COALESCE(MAX(attempt_number),0)+1 FROM recap_job_attempts WHERE job_id=?',(job.id,)).fetchone()[0])
+     tx.conn.execute("INSERT INTO recap_job_attempts(id,job_id,attempt_number,status,provider_request_id,result_state_json,started_at,finished_at,error_code) VALUES(?,?,?,?,?,?,?,?,?)",(job.id+'-'+str(attempt),job.id,attempt,status,result.provider_request_id,json.dumps({'checkpoint':result.checkpoint}),started,tx.now_iso,result.error_code))
     return True
    except JobCancelled:
     with self.db.transaction() as tx:tx.conn.execute("UPDATE recap_jobs SET status='cancelled' WHERE id=?",(job.id,));return True
    except Exception as exc:
     with self.db.transaction() as tx:
      tx.conn.execute("UPDATE recap_jobs SET status='failed' WHERE id=?",(job.id,))
-     tx.conn.execute("INSERT OR IGNORE INTO recap_job_attempts(id,job_id,attempt_number,status,error_code,started_at,finished_at,result_state_json) VALUES(?,?,?,?,?,?,?,?)",(job.id+'-1',job.id,1,'failed',str(exc),started,tx.now_iso,'{}'))
+     tx.conn.execute("INSERT OR IGNORE INTO recap_job_attempts(id,job_id,attempt_number,status,error_code,started_at,finished_at,result_state_json) VALUES(?,?,?,?,?,?,?,?)",(job.id+'-'+str(attempt),job.id,attempt,'failed',str(exc),started,tx.now_iso,'{}'))
     return True
    finally:self.cancel_tokens.pop(job.id,None)
   finally:self.lock.release()

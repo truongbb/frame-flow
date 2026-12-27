@@ -15,7 +15,8 @@ def revision(conn,rid,item):
     if not row: raise NotFound("Recap input missing")
     return row[0]
 
-def enqueue_recap_stage(tx,project_id,recap_id,item_id,stage,input_hash):
+def enqueue_recap_stage(tx,project_id,recap_id,item_id,stage,input_hash,*,enabled=True):
+    if not enabled: raise InvalidStateTransition("AI Recap Studio disabled")
     if stage not in STAGES or (item_id is None)!=(stage=="assemble") or not input_hash: raise ValueError("Invalid stage input")
     rev=revision(tx.conn,recap_id,item_id)
     existing=decode(RecapJob,tx.conn.execute("""SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=? AND item_id IS ? AND stage=? AND input_hash=? AND input_revision=? ORDER BY rowid DESC LIMIT 1""",(project_id,recap_id,item_id,stage,input_hash,rev)).fetchone())
