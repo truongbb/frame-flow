@@ -5,9 +5,11 @@ import { VIDEO_EXTENSIONS } from "@/lib/native";
 
 export interface IntakeRow { id: string; kind: "url" | "file"; value: string; error: string | null }
 export const MAX_INPUTS = 500;
-// Mirrors the engine's parsers (media/sources: bilibili, douyin, rednote); the engine stays authoritative.
-const HOSTS = ["bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com", "xhslink.com", "xiaohongshu.com", "rednote.com"];
-const SUBDOMAIN_OK = new Set(["bilibili.com", "douyin.com", "iesdouyin.com", "xhslink.com", "xiaohongshu.com", "rednote.com"]);
+// Mirrors the engine's parsers (media/sources); the engine stays authoritative.
+const HOSTS = ["bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com", "xhslink.com", "xiaohongshu.com", "rednote.com",
+  "tiktok.com", "facebook.com", "fb.watch", "youtube.com", "youtu.be"];
+const SUBDOMAIN_OK = new Set(["bilibili.com", "douyin.com", "iesdouyin.com", "xhslink.com", "xiaohongshu.com", "rednote.com",
+  "tiktok.com", "facebook.com", "youtube.com"]);
 // Share text from the apps wraps the link in other words ("… http://xhslink.com/o/… 复制本条信息…").
 const LINK = /https?:\/\/[^\s，。！？、；：“”‘’（）【】《》]+/gi;
 

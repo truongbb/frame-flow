@@ -131,3 +131,78 @@ def test_import_asset_refuses_assets_symlink_leaving_project(
     )
     assert r.status_code == 403 and r.json()["code"] == "PATH_OUTSIDE_PROJECT"
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.requires_ffmpeg
+def test_import_music_keeps_only_its_sound(
+    api_client, project, project_root, project_headers, make_media, ffmpeg_tools, tmp_path
+):
+    from frameflow.media.probe import probe_media
+    from media_helpers import generate, plain_run
+
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    # An MP3 with cover art, as music files usually are.
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(png_bytes((64, 64)))
+    generate(
+        *(str(ffmpeg), tmp_path / "song.mp3", "-f", "lavfi", "-i", "sine=duration=2"),
+        *("-i", str(cover), "-map", "0", "-map", "1", "-c:v", "png"),
+        *("-disposition:v", "attached_pic", "-metadata", "title=Secret"),
+    )
+    r = api_client.post(
+        f"/projects/{project.id}/assets",
+        headers=project_headers,
+        data={"kind": "music"},
+        files={"file": ("bài hát.mp3", (tmp_path / "song.mp3").read_bytes(), "audio/mpeg")},
+    )
+    assert r.status_code == 201, r.text
+    a = r.json()
+    stored = project_root / a["path"]
+    assert a["kind"] == "music" and a["path"] == f"assets/{a['id']}.m4a"
+    assert a["sha256"] == sha256_bytes(stored.read_bytes())
+    probe = probe_media(ffprobe, stored, plain_run)
+    assert probe.video is None and probe.audio[0].codec_name == "aac"
+    assert abs(probe.duration_ms - 2_000) < 100 and b"Secret" not in stored.read_bytes()
+    assert [p.name for p in stored.parent.iterdir()] == [stored.name]
+
+
+@pytest.mark.requires_ffmpeg
+@pytest.mark.parametrize("case", ["not_audio", "silent_video", "too_short"])
+def test_import_music_refuses_a_file_without_usable_sound(
+    api_client, project, project_root, project_headers, make_media, ffmpeg_tools, case
+):
+    content = {
+        "not_audio": lambda: b"this is text" * 100,
+        "silent_video": lambda: make_media("silent_video", seconds=2.0),
+        "too_short": lambda: make_media("tone", seconds=0.4),
+    }[case]()
+    r = api_client.post(
+        f"/projects/{project.id}/assets",
+        headers=project_headers,
+        data={"kind": "music"},
+        files={"file": ("m.mp3", content, "audio/mpeg")},
+    )
+    assert r.status_code == 422 and r.json()["code"] == "ASSET_INVALID", r.text
+    assert not (project_root / "assets").exists() or not list((project_root / "assets").iterdir())
+
+
+@pytest.mark.requires_ffmpeg
+def test_import_music_that_never_finishes_reading_is_refused_and_cleaned_up(
+    api_client, project, project_root, project_headers, ffmpeg_tools, monkeypatch
+):
+    import subprocess
+
+    from frameflow.media import music
+
+    def stuck(argv, *, timeout_s=None):
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    monkeypatch.setattr(music, "_run", stuck)
+    r = api_client.post(
+        f"/projects/{project.id}/assets",
+        headers=project_headers,
+        data={"kind": "music"},
+        files={"file": ("m.mp3", b"x" * 100, "audio/mpeg")},
+    )
+    assert r.status_code == 422 and r.json()["code"] == "ASSET_INVALID", r.text
+    assert not list((project_root / "assets").iterdir())

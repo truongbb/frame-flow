@@ -10,6 +10,7 @@ from frameflow.domain.render import (
     SnapshotSegment,
     Watermark,
     default_render_spec_value,
+    trim_window,
 )
 from frameflow.domain.types import NormalizedRect, new_id
 from frameflow.media.probe import AudioStreamInfo, MediaProbe, VideoStreamInfo, probe_media
@@ -1188,3 +1189,141 @@ def test_the_cover_follows_each_caption(make_snapshot_body):
     assert (other.start_ms, other.end_ms) == (4500, 6500)
     assert other.rect.h < 80 and other.rect.y < 200
     assert other.rect.y + other.rect.h > 240
+
+
+# --- zoom, trim and added music ---
+
+
+def spec_with(*, audio=None, **transform_update):
+    spec = default_render_spec_value()
+    return spec.model_copy(
+        update={
+            "transform": transform(**transform_update),
+            "audio": spec.audio.model_copy(update=audio or {}),
+        }
+    )
+
+
+def test_zoom_in_shows_the_middle_of_the_crop_and_keeps_the_output_size():
+    plain = resolve_render_geometry(1920, 1080, transform())
+    zoomed = resolve_render_geometry(1920, 1080, transform(zoom=2.0))
+    assert (zoomed.output_width, zoomed.output_height) == (plain.output_width, plain.output_height)
+    assert (zoomed.crop_x, zoomed.crop_y, zoomed.crop_width, zoomed.crop_height) == (480, 270, 960, 540)
+    assert (zoomed.content_x, zoomed.content_y) == (0, 0)
+    assert (zoomed.content_width, zoomed.content_height) == (1920, 1080)
+
+
+def test_zoom_out_reveals_the_source_around_the_crop_before_black_bars():
+    # A 9:16 crop of a wide video has more picture at both sides, none above or below.
+    zoomed = resolve_render_geometry(1920, 1080, transform(crop_preset="9:16", zoom=0.5))
+    assert (zoomed.output_width, zoomed.output_height) == (608, 1080)
+    assert (zoomed.crop_width, zoomed.crop_height) == (1216, 1080)
+    assert (zoomed.content_width, zoomed.content_height) == (608, 540)
+    assert (zoomed.content_x, zoomed.content_y) == (0, 270)
+
+
+@pytest.mark.parametrize("zoom", [0.25, 0.4, 0.99, 1.01, 1.37, 2.5, 4.0])
+@pytest.mark.parametrize("preset", ["original", "9:16", "16:9", "1:1"])
+@pytest.mark.parametrize("size", [(1920, 1080), (720, 1280), (322, 242)])
+def test_zoom_geometry_is_even_and_inside_its_bounds(zoom, preset, size):
+    g = resolve_render_geometry(*size, transform(crop_preset=preset, zoom=zoom))
+    c = PixelRect(g.crop_x, g.crop_y, g.crop_width, g.crop_height)
+    assert all(v % 2 == 0 for v in (c.x, c.y, c.w, c.h, g.content_width, g.content_height))
+    assert c.x >= 0 and c.y >= 0 and c.w >= 2 and c.h >= 2
+    assert c.x + c.w <= size[0] and c.y + c.h <= size[1]
+    assert g.content_x >= 0 and g.content_x + g.content_width <= g.output_width
+    assert g.content_y >= 0 and g.content_y + g.content_height <= g.output_height
+
+
+def test_trim_window_never_leaves_the_video():
+    assert trim_window(transform(), 10_000) == (0, 10_000)
+    assert trim_window(transform(trim_start_ms=2_000, trim_end_ms=6_000), 10_000) == (2_000, 6_000)
+    start, end = trim_window(transform(trim_start_ms=50_000, trim_end_ms=60_000), 10_000)
+    assert 0 <= start < end <= 10_000
+
+
+def test_trim_keeps_source_time_until_the_last_step(make_snapshot_body):
+    spec = spec_with(speed=2.0, trim_start_ms=2_000, trim_end_ms=6_000)
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec, segments=[segment(0, 0, 3000, "Xin chào")]),
+        probe=make_probe(),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    graph = graph_of(compile_plan(plan))
+    assert plan.expected_duration_ms == 2_000
+    assert "trim=start=2.000:end=6.000" in graph
+    assert graph.index("trim=start") < graph.index("subtitles=") < graph.index("/2")
+    assert "atrim=start=2.000,asetpts=PTS-STARTPTS,atempo=2" in graph
+
+
+def test_untrimmed_plan_has_no_trim_filter(make_snapshot_body, probe_320x240, inputs_all):
+    plan = build_render_plan(
+        make_snapshot_body(), probe=probe_320x240, inputs=inputs_all, preview=False
+    )
+    graph = graph_of(compile_plan(plan))
+    assert "trim=start" not in graph and "[music]" not in graph and plan.trim_end_ms is None
+
+
+def test_preview_minute_starts_where_the_kept_part_starts(make_snapshot_body):
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec_with(trim_start_ms=30_000)),
+        probe=make_probe(duration_ms=300_000),
+        inputs=make_inputs(),
+        preview=True,
+    )
+    assert (plan.trim_start_ms, plan.trim_end_ms) == (30_000, 90_000)
+    assert plan.expected_duration_ms == 60_000
+
+
+def test_added_music_joins_after_the_speed_change(make_snapshot_body, probe_320x240):
+    audio = {"music_artifact_id": new_id(), "music_name": "Nhạc.mp3", "music_volume": 0.4}
+    body = make_snapshot_body(render_spec=spec_with(audio=audio, speed=2.0))
+    with pytest.raises(ValueError, match="music"):
+        build_render_plan(body, probe=probe_320x240, inputs=make_inputs(), preview=False)
+    plan = build_render_plan(
+        body, probe=probe_320x240, inputs=make_inputs(music="music.m4a"), preview=False
+    )
+    argv = compile_plan(plan)
+    graph = graph_of(argv)
+    at = argv.index("music.m4a")
+    assert argv[at - 3 : at] == ["-stream_loop", "-1", "-i"]
+    assert "volume=0.4" in graph and "Nhạc" not in graph
+    assert graph.index("atempo=2") < graph.index("[mix][music]amix")
+
+
+@pytest.mark.requires_ffmpeg
+def test_zoom_trim_speed_and_music_render_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path, monkeypatch
+):
+    from media_helpers import generate
+
+    ffmpeg, _ = ffmpeg_tools.require()
+    # Shorter than the output, so the render also proves the loop.
+    generate(
+        *(str(ffmpeg), tmp_path / "music.m4a", "-f", "lavfi"),
+        *("-i", "sine=frequency=880:duration=0.4", "-c:a", "aac"),
+    )
+    spec = spec_with(
+        audio={"music_artifact_id": new_id(), "music_volume": 1.0},
+        zoom=1.5, speed=1.25, trim_start_ms=500, trim_end_ms=1_750,
+        crop_preset="1:1", mirror=True,
+    )
+    make = make_inputs
+    monkeypatch.setattr(
+        sys.modules[__name__], "make_inputs", lambda **kw: make(music="music.m4a", **kw)
+    )
+    body = make_snapshot_body(render_spec=spec, segments=[segment(0, 0, 900, "Xin chào")])
+    plan, result = _run_render(ffmpeg_tools, tmp_path, body, preview=False, make_media=make_media)
+    assert plan.expected_duration_ms == 1_000
+    assert abs(result.duration_ms - 1_000) <= 100
+    assert (result.video.width, result.video.height) == (240, 240)
+    peak = plain_run(
+        [
+            *(str(ffmpeg), "-hide_banner", "-nostdin", "-ss", "0.7", "-i"),
+            *(str(tmp_path / "render.partial.mp4"), "-af", "highpass=f=800,volumedetect"),
+            *("-f", "null", "-"),
+        ]
+    )
+    level = float(peak.stderr.decode().split("max_volume:")[1].split("dB")[0])
+    assert level > -40  # the looped music is still there past its own length

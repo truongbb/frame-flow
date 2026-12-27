@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,10 @@ import { Icons } from "@/components/app/icons";
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary } from "@/features/presets/GlossaryEditor";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { useT } from "@/i18n";
+import { errorMessage } from "@/i18n/engine";
+import type { ApiLike } from "@/lib/api/api-like";
+import { isApiError } from "@/lib/api/errors";
+import type { components } from "@/lib/api/schema";
 import type { EditorState, LocalizationSettings, MusicMode, RenderSpecValue } from "@/lib/api/types";
 import { deepEqual } from "./model";
 import { useMediaUrl } from "./preview/useMediaUrl";
@@ -59,6 +63,62 @@ export function AudioMixFields({ audio, separation, disabled = false, onChange }
         <Slider aria-labelledby={`${id}-${key}`} min={0} max={max} step={0.05} value={[audio[key]]} disabled={disabled}
           onValueChange={([value]) => onChange({ [key]: value }, `audio:${key}`)} />
       </div>)}
+  </div>;
+}
+
+const MUSIC_NAME_MAX = 200;
+
+/** Music added under the whole video: a file from this computer, its volume, and the way to take it out again. */
+export function AddedMusicFields({ api, projectId, audio, disabled = false, onChange }: {
+  api: ApiLike; projectId: string; audio: Audio; disabled?: boolean; onChange(patch: Partial<Audio>, key?: string): void;
+}) {
+  const t = useT();
+  const id = useId();
+  const file = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const upload = async (f: File) => {
+    setUploading(true);
+    setError(null);
+    try {
+      const body = new FormData();
+      body.append("kind", "music");
+      body.append("file", f);
+      const a = await api.postForm<components["schemas"]["Artifact"]>(`/projects/${encodeURIComponent(projectId)}/assets`, body, { projectId });
+      // By character, never through the middle of one.
+      onChange({ music_artifact_id: a.id, music_name: Array.from(f.name).slice(0, MUSIC_NAME_MAX).join("") });
+    } catch (e) {
+      setError(errorMessage(t, isApiError(e) ? e.code : undefined, e instanceof Error ? e.message : t("studio.audio.musicUploadFailed")));
+    } finally {
+      setUploading(false);
+    }
+  };
+  return <div className="flex flex-col gap-3">
+    <p className="text-sm text-muted">{t("studio.audio.addedMusicHelp")}</p>
+    {audio.music_artifact_id && <>
+      <p className="text-sm text-text-body wrap-anywhere">{audio.music_name || t("studio.audio.addedMusicUnnamed")}</p>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between text-sm">
+          <span id={`${id}-volume`} className="font-medium text-text-strong">{t("studio.audio.addedMusicVolume")}</span>
+          <span className="text-muted tabular-nums">{t("studio.audio.percent", { value: Math.round(audio.music_volume * 100) })}</span>
+        </div>
+        <Slider aria-labelledby={`${id}-volume`} min={0} max={2} step={0.05} value={[audio.music_volume]} disabled={disabled}
+          onValueChange={([music_volume]) => onChange({ music_volume }, "audio:music_volume")} />
+      </div>
+    </>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={disabled || uploading} aria-busy={uploading} onClick={() => file.current?.click()}>
+        <Icons.audio aria-hidden="true" />
+        {t(uploading ? "studio.audio.addingMusic" : audio.music_artifact_id ? "studio.audio.replaceMusic" : "studio.audio.addMusic")}
+      </Button>
+      {audio.music_artifact_id && <Button type="button" variant="destructive" size="sm" disabled={disabled || uploading}
+        onClick={() => { setError(null); onChange({ music_artifact_id: null, music_name: null }); }}>
+        <Icons.delete aria-hidden="true" />{t("studio.audio.removeMusic")}
+      </Button>}
+      <input ref={file} aria-label={t("studio.audio.addMusicLabel")} type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.wma" className="hidden"
+        disabled={disabled || uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
+    </div>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
   </div>;
 }
 

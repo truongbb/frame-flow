@@ -12,8 +12,24 @@ export interface MediaLike {
   addEventListener(type: string, cb: () => void): void;
   removeEventListener(type: string, cb: () => void): void;
 }
+/** Where a track that does not run in video time should be, in seconds; null: silent at this point. It keeps its own tempo. */
+export type TrackClock = (masterTime: number) => number | null;
+/** Added music has no lips to match, and every jump is heard: it is only moved when it is clearly off. */
+export const CLOCK_DRIFT_THRESHOLD_MS = 300;
+
+/** Added music starts with the kept part, plays at its own tempo and loops. */
+export function musicClock(opts: { startS: number; endS: number; speed: number; lengthS(): number }): TrackClock {
+  return (t) => {
+    if (t < opts.startS || t >= opts.endS) return null;
+    const played = (t - opts.startS) / opts.speed;
+    const length = opts.lengthS();
+    return Number.isFinite(length) && length > 0 ? played % length : played;
+  };
+}
+
 export class AvSync {
   private readonly slaves = new Set<MediaLike>();
+  private readonly clocks = new Map<MediaLike, TrackClock>();
   private readonly cleanups: (() => void)[] = [];
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly clear: (id: ReturnType<typeof setInterval>) => void;
@@ -37,15 +53,18 @@ export class AvSync {
       this.cleanups.push(() => master.removeEventListener(type, cb));
     };
     const syncTime = () => {
-      for (const s of this.slaves) s.currentTime = master.currentTime;
+      for (const s of this.slaves) this.place(s);
+    };
+    const playAll = () => {
+      for (const s of this.slaves) this.start(s);
     };
     on("play", () => {
       syncTime();
-      for (const s of this.slaves) void s.play().catch(() => undefined);
+      playAll();
     });
     on("playing", () => {
       syncTime();
-      for (const s of this.slaves) void s.play().catch(() => undefined);
+      playAll();
     });
     on("pause", () => {
       for (const s of this.slaves) s.pause();
@@ -55,42 +74,62 @@ export class AvSync {
     });
     on("seeked", () => {
       syncTime();
-      if (!master.paused)
-        for (const s of this.slaves) void s.play().catch(() => undefined);
+      if (!master.paused) playAll();
     });
     on("waiting", () => {
       for (const s of this.slaves) s.pause();
     });
     on("ratechange", () => this.setRate(master.playbackRate));
   }
-  addSlave(el: MediaLike): () => void {
+  /** `clock`: for a track that does not run in video time. */
+  addSlave(el: MediaLike, clock?: TrackClock): () => void {
     this.slaves.add(el);
-    el.currentTime = this.master.currentTime;
-    el.playbackRate = this.master.playbackRate;
+    if (clock) this.clocks.set(el, clock);
+    this.place(el);
+    el.playbackRate = clock ? 1 : this.master.playbackRate;
     el.preservesPitch = true;
-    if (!this.master.paused) void el.play().catch(() => undefined);
+    if (!this.master.paused) this.start(el);
     return () => this.release(el);
+  }
+  /** Where the track belongs now; null: it should be silent. */
+  private target(el: MediaLike): number | null {
+    const clock = this.clocks.get(el);
+    return clock ? clock(this.master.currentTime) : this.master.currentTime;
+  }
+  private place(el: MediaLike): void {
+    const at = this.target(el);
+    if (at !== null) el.currentTime = at;
+  }
+  private start(el: MediaLike): void {
+    if (this.target(el) === null) el.pause();
+    else void el.play().catch(() => undefined);
   }
   /** A track that is let go is stopped too: WebKit can keep it sounding after its element has left the page. */
   private release(el: MediaLike): void {
     this.slaves.delete(el);
+    this.clocks.delete(el);
     el.pause();
   }
   setRate(rate: number): void {
     this.master.playbackRate = rate;
     this.master.preservesPitch = true;
     for (const s of this.slaves) {
+      if (this.clocks.has(s)) continue;
       s.playbackRate = rate;
       s.preservesPitch = true;
     }
   }
   check(): void {
-    for (const s of this.slaves)
-      if (
-        Math.abs(s.currentTime - this.master.currentTime) * 1000 >
-        DRIFT_THRESHOLD_MS
-      )
-        s.currentTime = this.master.currentTime;
+    for (const s of this.slaves) {
+      const at = this.target(s);
+      const own = this.clocks.has(s);
+      if (at === null) {
+        if (!s.paused) s.pause();
+        continue;
+      }
+      if (Math.abs(s.currentTime - at) * 1000 > (own ? CLOCK_DRIFT_THRESHOLD_MS : DRIFT_THRESHOLD_MS)) s.currentTime = at;
+      if (own && s.paused) this.start(s);
+    }
   }
   dispose(): void {
     for (const fn of this.cleanups) fn();

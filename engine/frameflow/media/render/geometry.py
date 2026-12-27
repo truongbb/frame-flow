@@ -135,6 +135,36 @@ def _fit(crop_w: int, crop_h: int, out_w: int, out_h: int) -> tuple[int, int, in
     return (out_w - w) // 2, (out_h - h) // 2, w, h
 
 
+def _zoomed(
+    crop: PixelRect, box: tuple[int, int, int, int], zoom: Fraction, source_w: int, source_h: int
+) -> tuple[PixelRect, tuple[int, int, int, int]]:
+    """Zoom about the crop's centre: the source part that shows, and where it lands in the output.
+
+    ``box`` is where the unzoomed crop goes. It always shows the crop's window scaled by ``1/zoom``;
+    the part of that window outside the source stays black.
+    """
+
+    def axis(start: int, size: int, limit: int, at: int, length: int) -> tuple[int, int, int, int]:
+        window = Fraction(size) / zoom
+        origin = start + Fraction(size) / 2 - window / 2
+        low = 2 * math.ceil(max(Fraction(0), origin) / 2)
+        high = _floor_even(min(Fraction(limit), origin + window))
+        if high - low < 2:
+            low = min(max(0, _floor_even(origin)), _floor_even(limit) - 2)
+            high = low + 2
+        scale = length / window
+        shown = max(2, min(length, _round_even((high - low) * scale)))
+        # A window inside the source fills the box exactly, whatever the even rounding did.
+        if origin >= 0 and origin + window <= limit:
+            return low, high - low, at, length
+        offset = _floor_even(max(Fraction(0), (low - origin) * scale))
+        return low, high - low, at + min(offset, length - shown), shown
+
+    x, w, cx, cw = axis(crop.x, crop.w, source_w, box[0], box[2])
+    y, h, cy, ch = axis(crop.y, crop.h, source_h, box[1], box[3])
+    return PixelRect(x, y, w, h), (cx, cy, cw, ch)
+
+
 def resolve_render_geometry(
     source_width: int, source_height: int, transform: Transform, *, preview: bool = False
 ) -> RenderGeometry:
@@ -155,6 +185,10 @@ def resolve_render_geometry(
         factor = Fraction(PREVIEW_MAX_SIDE, max(out_w, out_h))
         out_w, out_h = max(2, _floor_even(out_w * factor)), max(2, _floor_even(out_h * factor))
     cx, cy, cw, ch = _fit(crop.w, crop.h, out_w, out_h)
+    if transform.zoom != 1.0:
+        crop, (cx, cy, cw, ch) = _zoomed(
+            crop, (cx, cy, cw, ch), _f(transform.zoom), source_width, source_height
+        )
     return RenderGeometry(
         source_width=source_width,
         source_height=source_height,

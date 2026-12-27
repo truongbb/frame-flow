@@ -104,6 +104,9 @@ class Watermark(DomainModel):
         return self
 
 
+MIN_TRIM_MS = 500
+
+
 class Transform(DomainModel):
     crop_preset: CropPresetField = CropPreset.original
     crop_rect: NormalizedRect | None = None
@@ -111,9 +114,17 @@ class Transform(DomainModel):
     target_height: Annotated[int, Field(ge=16, le=4096, multiple_of=2)] | None = None
     mirror: bool = False
     speed: Annotated[float, Field(ge=0.5, le=2.0)] = 1.0
+    # Above 1 the picture fills more than the frame (its edges are cut); below 1 more of the source
+    # shows, with black where the source ends. The frame's own size never changes.
+    zoom: Annotated[float, Field(ge=0.25, le=4.0)] = 1.0
+    # The part of the source that is kept, in source time. No end: up to the end of the video.
+    trim_start_ms: Ms = 0
+    trim_end_ms: PositiveMs | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
+        if self.trim_end_ms is not None and self.trim_end_ms - self.trim_start_ms < MIN_TRIM_MS:
+            raise ValueError("The kept part of the video is too short")
         if (self.target_width is None) != (self.target_height is None):
             raise ValueError("Dimensions must be paired")
         if self.crop_preset == "custom" and self.crop_rect is None:
@@ -126,6 +137,10 @@ class AudioMix(DomainModel):
     voice_volume: Annotated[float, Field(ge=0, le=2)] = 1.0
     music_mode: MusicModeField = MusicMode.original
     vocals_volume: Annotated[float, Field(ge=0, le=1)] = 0.15
+    # Added music, looped under the whole output at its own speed. A project asset.
+    music_artifact_id: UUIDStr | None = None
+    music_name: Annotated[str, Field(max_length=200)] | None = None
+    music_volume: Annotated[float, Field(ge=0, le=2)] = 0.3
 
 
 class OutputSettings(DomainModel):
@@ -148,6 +163,13 @@ class RenderSpecValue(DomainModel):
     transform: Transform = Field(default_factory=Transform)
     audio: AudioMix = Field(default_factory=AudioMix)
     output: OutputSettings = Field(default_factory=OutputSettings)
+
+
+def trim_window(transform: Transform, duration_ms: int) -> tuple[int, int]:
+    """The kept source time, inside the video: a trim made for a longer file still keeps something."""
+    start = min(transform.trim_start_ms, max(0, duration_ms - MIN_TRIM_MS))
+    end = duration_ms if transform.trim_end_ms is None else min(transform.trim_end_ms, duration_ms)
+    return start, end
 
 
 def followed_captions(spec: RenderSpecValue) -> list[MaskKeyframe]:

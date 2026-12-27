@@ -32,6 +32,8 @@ import { platformLabel } from "./labels";
 import rednoteLogo from "@/assets/platforms/rednote.svg";
 import bilibiliLogo from "@/assets/platforms/bilibili.svg";
 import douyinLogo from "@/assets/platforms/douyin.svg";
+import facebookLogo from "@/assets/platforms/facebook.svg";
+import youtubeLogo from "@/assets/platforms/youtube.svg";
 import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } from "./pipeline-stages";
 import { StageRing } from "./StageRing";
 import { pendingChecks } from "@/features/ai/pending-checks";
@@ -55,8 +57,10 @@ function statusLabel(t: T, prefix: "batch.card.setupStatus" | "batch.card.workfl
   return hasMessage(key) ? t(key) : value;
 }
 /** The logos are white, so each sits on its brand colour. */
-const PLATFORM_CHIP = { rednote: "bg-brand-rednote", bilibili: "bg-brand-bilibili", douyin: "bg-brand-douyin", local: "border border-border bg-surface text-muted-strong" };
-const PLATFORM_LOGO = { rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo };
+const PLATFORM_CHIP = { rednote: "bg-brand-rednote", bilibili: "bg-brand-bilibili", douyin: "bg-brand-douyin",
+  tiktok: "bg-brand-tiktok", facebook: "bg-brand-facebook", youtube: "bg-brand-youtube", local: "border border-border bg-surface text-muted-strong" };
+const PLATFORM_LOGO = { rednote: rednoteLogo, bilibili: bilibiliLogo, douyin: douyinLogo,
+  tiktok: douyinLogo, facebook: facebookLogo, youtube: youtubeLogo };
 /** Token classes for a stage button, by tone. */
 const STAGE_TONE_CLASS: Record<Tone, string> = {
   neutral: "border-border bg-surface text-muted",

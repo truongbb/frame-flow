@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from frameflow.jobs.priority import limit_torch_threads
 from frameflow.media.local_resources import GIB, probe_system_resources
 from frameflow.media.models.catalog import MODEL_CATALOG, VIZIP_MODEL_ID
 from frameflow.media.tts_local.engine import limit_mps_memory, pcm16_wav, pick_device
@@ -136,6 +137,8 @@ class ViZipEngine:
             load_prompt_wav,
         )
         from frameflow.media.tts_local.vizip.tokenizer import SimpleTokenizer
+
+        limit_torch_threads(torch)
         from frameflow.media.tts_local.vizip.zipvoice import ZipVoice
 
         available = probe_system_resources(model_dir).available_memory_bytes

@@ -15,7 +15,8 @@ import { toApiError, useResource } from "@/lib/use-resource";
 import { cn } from "@/lib/utils";
 import { deleteSourceCookies, importSourceCookies, listSourceCredentials, type CookiePlatform } from "./api";
 
-const PLATFORM_LABEL: Record<CookiePlatform, string> = { bilibili: "Bilibili", douyin: "Douyin", rednote: "RedNote" };
+const PLATFORM_LABEL: Record<CookiePlatform, string> = { bilibili: "Bilibili", douyin: "Douyin", rednote: "RedNote",
+  tiktok: "TikTok", facebook: "Facebook", youtube: "YouTube" };
 const STATUS: Record<CredentialStatus, { key: MessageKey; tone: "neutral" | "ok" | "danger" }> = {
   unverified: { key: "settings.cookies.status.unverified", tone: "neutral" },
   working: { key: "settings.cookies.status.working", tone: "ok" },
@@ -25,7 +26,7 @@ const STATUS: Record<CredentialStatus, { key: MessageKey; tone: "neutral" | "ok"
 function statusOf(status: string): { key: MessageKey | null; tone: "neutral" | "ok" | "danger"; raw: string } {
   return Object.prototype.hasOwnProperty.call(STATUS, status) ? { ...STATUS[status as CredentialStatus], raw: status } : { key: null, tone: "neutral", raw: status };
 }
-const ORDER: CookiePlatform[] = ["bilibili", "douyin", "rednote"];
+const ORDER: CookiePlatform[] = ["bilibili", "douyin", "rednote", "tiktok", "facebook", "youtube"];
 
 function emptyView(platform: CookiePlatform): SourceCredentialView {
   return { platform, present: false, kind: null, status: null, imported_at: null, last_success_at: null, last_failure_at: null, last_failure_code: null };

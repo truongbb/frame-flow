@@ -17,6 +17,8 @@ from frameflow.domain.hashing import sha256_json
 from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, NotFound, PathOutsideProject
 from frameflow.media.assets import store_validated_upload
+from frameflow.media.music import store_music_upload
+from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
 
 router = APIRouter(tags=["assets"])
@@ -34,6 +36,7 @@ MEDIA_TYPES = {
     ".vtt": "text/vtt",
     ".json": "application/json",
     ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
     ".ttf": "font/ttf",
     ".otf": "font/otf",
     ".ttc": "font/collection",
@@ -48,7 +51,7 @@ MEDIA_TYPES = {
 )
 def import_asset(
     project_id: str,
-    kind: Annotated[Literal["watermark", "font"], Form()],
+    kind: Annotated[Literal["watermark", "font", "music"], Form()],
     file: Annotated[UploadFile, File()],
     project: ProjectDep,
     ctx: ContextDep,
@@ -63,7 +66,14 @@ def import_asset(
     assets_dir = resolve_project_path(root, "assets")
     if not assets_dir.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
         raise PathOutsideProject("The project assets folder is outside the project")
-    dest, validated = store_validated_upload(file.file, kind, assets_dir, artifact_id)
+    if kind == "music":
+        music = store_music_upload(
+            file.file, assets_dir, artifact_id, resolve_ffmpeg_tools(ctx.settings)
+        )
+        dest, digest, size = music.path, music.sha256, music.size_bytes
+    else:
+        dest, validated = store_validated_upload(file.file, kind, assets_dir, artifact_id)
+        digest, size = validated.sha256, validated.size_bytes
     try:
         with ctx.db.transaction() as tx:
             return insert_artifact(
@@ -73,9 +83,9 @@ def import_asset(
                     project_id=project.id,
                     source_video_id=None,
                     kind=ArtifactKind(kind),
-                    path=f"assets/{artifact_id}{validated.ext}",
-                    sha256=validated.sha256,
-                    size_bytes=validated.size_bytes,
+                    path=f"assets/{dest.name}",
+                    sha256=digest,
+                    size_bytes=size,
                     producer_step="asset_import",
                     producer_config_hash=sha256_json({"kind": kind, "validator_version": 1}),
                     status=ArtifactStatus.ready,

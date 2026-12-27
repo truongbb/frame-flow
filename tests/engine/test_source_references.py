@@ -79,6 +79,78 @@ def url(value):
             "https://www.xiaohongshu.com/explore/695153fd00000000220088d1",
             "695153fd00000000220088d1",
         ),
+        (
+            "https://www.tiktok.com/@some.user_1/video/7301234567890123456?is_from_webapp=1&_r=1",
+            "tiktok",
+            "https://www.tiktok.com/@some.user_1/video/7301234567890123456",
+            "7301234567890123456",
+        ),
+        (
+            "https://m.tiktok.com/@/video/7301234567890123456",
+            "tiktok",
+            "https://www.tiktok.com/@_/video/7301234567890123456",
+            "7301234567890123456",
+        ),
+        (
+            "https://vt.tiktok.com/ZSabc123/",
+            "tiktok",
+            "https://vt.tiktok.com/ZSabc123/",
+            None,
+        ),
+        (
+            "https://www.tiktok.com/t/ZTabc123/?x=1",
+            "tiktok",
+            "https://www.tiktok.com/t/ZTabc123/",
+            None,
+        ),
+        (
+            "https://www.facebook.com/reel/1234567890123?mibextid=abc",
+            "facebook",
+            "https://www.facebook.com/reel/1234567890123",
+            "1234567890123",
+        ),
+        (
+            "https://m.facebook.com/watch/?v=1234567890123&ref=share",
+            "facebook",
+            "https://www.facebook.com/watch/?v=1234567890123",
+            "1234567890123",
+        ),
+        (
+            "https://www.facebook.com/some.page/videos/a-title/1234567890123/",
+            "facebook",
+            "https://www.facebook.com/watch/?v=1234567890123",
+            "1234567890123",
+        ),
+        (
+            "https://www.facebook.com/share/r/1AbCdEfGh/?mibextid=x",
+            "facebook",
+            "https://www.facebook.com/share/r/1AbCdEfGh/",
+            None,
+        ),
+        (
+            "https://fb.watch/aBcD_1234/",
+            "facebook",
+            "https://fb.watch/aBcD_1234/",
+            None,
+        ),
+        (
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PL123&t=5s",
+            "youtube",
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "jNQXAC9IVRw",
+        ),
+        (
+            "https://youtu.be/jNQXAC9IVRw?si=abc",
+            "youtube",
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "jNQXAC9IVRw",
+        ),
+        (
+            "https://youtube.com/shorts/jNQXAC9IVRw",
+            "youtube",
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "jNQXAC9IVRw",
+        ),
     ],
 )
 def test_urls_normalize_to_canonical_ref_and_id(raw, platform, ref, pid):
@@ -114,6 +186,13 @@ def test_share_text_with_chinese_prose_extracts_sanitized_url():
         "ftp://b23.tv/x",
         "https://www.bilibili.com/read/cv123",
         "https://www.xiaohongshu.com/user/profile/abc",
+        "https://tiktok.com.evil.com/@a/video/7301234567890123456",
+        "https://www.tiktok.com/@some.user",
+        "https://www.facebook.com/some.page",
+        "https://www.facebook.com/watch/?v=../../etc",
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com/@channel",
+        "https://youtu.be/short",
     ],
 )
 def test_rejects_unsupported_or_unsafe_urls(raw):

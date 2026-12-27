@@ -218,6 +218,41 @@ describe("regions panel", () => {
     expect(spec().transform.speed).toBe(0.75);
   });
 
+  it("zooms, and refuses a zoom out of range", async () => {
+    const { spec, user } = await renderPanel(studioApi());
+    const input = screen.getByRole("spinbutton", { name: "Video zoom multiplier" });
+    await user.clear(input);
+    await user.type(input, "1.5");
+    expect(spec().transform.zoom).toBe(1.5);
+    await user.clear(input);
+    await user.type(input, "9");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(spec().transform.zoom).toBe(1.5);
+  });
+
+  it("trims by typing or from the current position, and can take the trim away", async () => {
+    const { spec, studio, user } = await renderPanel(studioApi({ editor: { duration_ms: 10_000 } }));
+    const group = within(screen.getByRole("group", { name: "Trim the start and end" }));
+    const start = group.getByLabelText("Start at (seconds)"), end = group.getByLabelText("End at (seconds)");
+    expect(end).toHaveValue(10);
+    await user.clear(start);
+    await user.type(start, "2.5");
+    expect(spec().transform).toMatchObject({ trim_start_ms: 2_500, trim_end_ms: null });
+    act(() => studio.getState().setUi({ currentMs: 7_040 }));
+    await user.click(group.getByRole("button", { name: "Use the current position as the end" }));
+    expect(spec().transform).toMatchObject({ trim_start_ms: 2_500, trim_end_ms: 7_040 });
+    expect(end).toHaveValue(7.04);
+    // An end before the start is reported and not written.
+    await user.clear(end);
+    await user.type(end, "1");
+    expect(group.getByRole("alert")).toHaveTextContent("at least 0.5 seconds");
+    expect(spec().transform.trim_end_ms).toBe(7_040);
+    await user.click(group.getByRole("button", { name: "Remove trim" }));
+    expect(spec().transform).toMatchObject({ trim_start_ms: 0, trim_end_ms: null });
+    expect(group.queryByRole("alert")).toBeNull();
+    expect(end).toHaveValue(10);
+  });
+
   it.each(["saving", "busy", "AI running"] as const)("disables the sliders while %s, like the panel's other controls", async (blocker) => {
     const { studio, user } = await renderPanel(studioApi());
     await user.click(screen.getByRole("button", { name: "Add text" }));

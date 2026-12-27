@@ -10,6 +10,9 @@ def test_list_shows_all_platforms_absent(api_client):
         ("bilibili", False),
         ("douyin", False),
         ("rednote", False),
+        ("tiktok", False),
+        ("facebook", False),
+        ("youtube", False),
     ]
 
 
@@ -34,7 +37,7 @@ def test_put_invalid_cookies_422(api_client):
 
 
 def test_put_cookies_for_local_or_unknown_platform_422(api_client):
-    for platform in ("local", "youtube"):
+    for platform in ("local", "vimeo"):
         r = api_client.put(
             f"/settings/source-credentials/{platform}",
             files={"file": ("cookies.txt", COOKIES.encode(), "text/plain")},

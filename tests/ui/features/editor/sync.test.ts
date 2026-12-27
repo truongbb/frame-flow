@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AvSync,
+  musicClock,
   previewVolume,
   type MediaLike,
 } from "@/features/editor/preview/sync";
@@ -143,5 +144,43 @@ describe("AvSync", () => {
     expect([previewVolume(1.6), previewVolume(-1), previewVolume(0.4)]).toEqual(
       [1, 0, 0.4],
     );
+  });
+});
+
+describe("added music", () => {
+  const clock = musicClock({ startS: 2, endS: 12, speed: 2, lengthS: () => 3 });
+  it("starts with the kept part, runs in output time and loops", () => {
+    expect([1.9, 2, 4, 8, 11, 12].map(clock)).toEqual([null, 0, 1, 0, 1.5, null]);
+    // Until its length is known it is only placed, not looped.
+    expect(musicClock({ startS: 0, endS: Infinity, speed: 1, lengthS: () => NaN })(7)).toBe(7);
+  });
+  it("keeps its own tempo, ignores small drift and is silent outside the kept part", async () => {
+    vi.useFakeTimers();
+    const video = new FakeMedia(), music = new FakeMedia(), voice = new FakeMedia();
+    video.currentTime = 4;
+    video.playbackRate = 2;
+    const sync = new AvSync(video);
+    sync.addSlave(music, clock);
+    sync.addSlave(voice);
+    expect([music.playbackRate, voice.playbackRate, music.currentTime]).toEqual([1, 2, 1]);
+    video.paused = false;
+    video.dispatch("play");
+    expect(music.paused).toBe(false);
+    music.currentTime = 1.2;
+    sync.check();
+    expect(music.currentTime).toBe(1.2);
+    music.currentTime = 2;
+    sync.check();
+    expect(music.currentTime).toBe(1);
+    sync.setRate(1.5);
+    expect([music.playbackRate, voice.playbackRate]).toEqual([1, 1.5]);
+    video.currentTime = 12.5;
+    sync.check();
+    expect([music.paused, voice.paused]).toEqual([true, false]);
+    video.currentTime = 3;
+    sync.check();
+    expect(music.paused).toBe(false);
+    sync.dispose();
+    expect(music.paused).toBe(true);
   });
 });

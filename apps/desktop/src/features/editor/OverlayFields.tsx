@@ -15,7 +15,7 @@ import type { components } from "@/lib/api/schema";
 import { isApiError } from "@/lib/api/errors";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { errorMessage } from "@/i18n/engine";
-import type { DraftRenderSpec } from "./model";
+import { MIN_TRIM_MS, trimWindow, type DraftRenderSpec } from "./model";
 import { formatTimecode } from "./SubtitleTimeline";
 
 // The overlay and framing controls of the studio's Regions panel. Each one reports a patch; the caller writes it to
@@ -107,19 +107,104 @@ export function WatermarkFields({ watermark, disabled = false, onChange, onRemov
   </div>;
 }
 
+/** A multiplier edited as a number or with a slider. A number outside the range is reported and not written. */
+function FactorField({ id, label, inputLabel, sliderLabel, help, invalid, min, max, value, disabled, onChange }: {
+  id: string; label: string; inputLabel: string; sliderLabel: string; help: string; invalid: string;
+  min: number; max: number; value: number; disabled: boolean; onChange(value: number): void;
+}) {
+  const [input, setInput] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  return <div className="flex flex-col gap-1.5">
+    <div className="flex items-center justify-between gap-2">
+      <label htmlFor={id} className="text-sm font-medium text-text-strong">{label}</label>
+      <span className="inline-flex items-center gap-1 text-sm text-muted">
+        <Input id={id} className="h-7 w-20" type="number" min={min} max={max} step={0.05}
+          aria-label={inputLabel} aria-invalid={error ? true : undefined} aria-describedby={`${id}-help`}
+          value={input ?? value}
+          onChange={(e) => {
+            const text = e.target.value;
+            setInput(text);
+            const next = Number(text);
+            const ok = text !== "" && Number.isFinite(next) && next >= min && next <= max;
+            setError(!ok);
+            if (ok) onChange(next);
+          }}
+          onBlur={() => { if (!error) setInput(null); }} />
+        <span aria-hidden="true">×</span>
+      </span>
+    </div>
+    <Slider aria-label={sliderLabel} min={min} max={max} step={0.05} value={[value]} disabled={disabled}
+      onValueChange={([next]) => { setInput(null); setError(false); onChange(next); }} />
+    <p id={`${id}-help`} className="text-sm text-muted">{help}</p>
+    {error && <p role="alert" className="text-sm text-danger">{invalid}</p>}
+  </div>;
+}
+
+/** Cuts the start and the end off: typed in seconds, or taken from where the video is now. */
+function TrimFields({ transform, durationMs, positionMs, onChange }: {
+  transform: Transform; durationMs: number | null; positionMs: number | null; onChange(patch: Partial<Transform>, key?: string): void;
+}) {
+  const t = useT();
+  const id = useId();
+  const [input, setInput] = useState<{ start: string | null; end: string | null }>({ start: null, end: null });
+  const [error, setError] = useState(false);
+  const total = durationMs ?? 0;
+  const { startMs, endMs } = trimWindow(transform, total);
+  const write = (start: number, end: number) => {
+    const ok = Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= total && end - start >= MIN_TRIM_MS;
+    setError(!ok);
+    // An end at the video's own end is no trim, so the video stays whole when its file is replaced by a longer one.
+    if (ok) onChange({ trim_start_ms: start, trim_end_ms: end >= total ? null : end }, "transform:trim");
+    return ok;
+  };
+  const seconds = (ms: number) => String(Math.round(ms / 10) / 100);
+  // The shown end is rounded to 10 ms, so the full length typed back in may be a little past the real one.
+  const parse = (text: string) => {
+    const ms = text.trim() === "" ? NaN : Math.round(Number(text) * 1000);
+    return ms > total && ms <= total + 10 ? total : ms;
+  };
+  const trimmed = startMs > 0 || endMs < total;
+  const row = (edge: "start" | "end", value: number, label: string, useLabel: string, set: (ms: number) => boolean) =>
+    <Field label={label} htmlFor={`${id}-${edge}`}>
+      <div className="flex items-center gap-2">
+        <Input id={`${id}-${edge}`} className="h-7 w-24" type="number" min={0} max={total / 1000} step={0.1} disabled={total <= 0}
+          aria-invalid={error && input[edge] !== null ? true : undefined} aria-describedby={`${id}-help`}
+          value={input[edge] ?? seconds(value)}
+          onChange={(e) => { setInput({ start: null, end: null, [edge]: e.target.value }); set(parse(e.target.value)); }}
+          onBlur={() => { if (!error) setInput({ start: null, end: null }); }} />
+        <Button type="button" variant="outline" size="sm" aria-label={useLabel} disabled={total <= 0 || positionMs === null}
+          onClick={() => { setInput({ start: null, end: null }); set(Math.round(Math.min(positionMs ?? 0, total))); }}>
+          {t("studio.regions.trimUsePosition")}
+        </Button>
+      </div>
+    </Field>;
+  return <div role="group" aria-labelledby={`${id}-title`} className="flex flex-col gap-2">
+    <p id={`${id}-title`} className="text-sm font-medium text-text-strong">{t("studio.regions.trim")}</p>
+    {row("start", startMs, t("studio.regions.trimStart"), t("studio.regions.trimStartHere"), (ms) => write(ms, endMs))}
+    {row("end", endMs, t("studio.regions.trimEnd"), t("studio.regions.trimEndHere"), (ms) => write(startMs, ms))}
+    <p id={`${id}-help`} className="text-sm text-muted">{t("studio.regions.trimHelp")}</p>
+    {error && <p role="alert" className="text-sm text-danger">{t("studio.regions.trimInvalid")}</p>}
+    {trimmed && <Button type="button" variant="outline" size="sm" className="self-start"
+      onClick={() => { setInput({ start: null, end: null }); setError(false); onChange({ trim_start_ms: 0, trim_end_ms: null }); }}>
+      {t("studio.regions.trimReset")}
+    </Button>}
+  </div>;
+}
+
 /**
  * Output shape, mirror and speed. The typed speed and the slider stay in sync; a typed
  * value out of range is kept in the field and flagged, and nothing is written. `key` coalesces speed edits in undo.
  */
-export function TransformFields({ transform, durationMs = null, disabled = false, onChange }: {
-  transform: Transform; durationMs?: number | null; disabled?: boolean; onChange(patch: Partial<Transform>, key?: string): void;
+export function TransformFields({ transform, durationMs = null, positionMs = null, disabled = false, onChange }: {
+  transform: Transform; durationMs?: number | null;
+  /** Where the video is now, for the trim. */
+  positionMs?: number | null; disabled?: boolean; onChange(patch: Partial<Transform>, key?: string): void;
 }) {
   const t = useT();
   const id = useId();
-  const [speedInput, setSpeedInput] = useState<string | null>(null);
-  const [speedError, setSpeedError] = useState<string | null>(null);
   const [cropError, setCropError] = useState<string | null>(null);
   const crop = transform.crop_rect ?? FULL_FRAME;
+  const kept = trimWindow(transform, durationMs ?? 0);
   const cropLabel = (c: CropPreset) =>
     c === "original" ? t("studio.regions.cropOriginal") : c === "custom" ? t("studio.regions.cropCustom") : c;
   return <div className="flex flex-col gap-4">
@@ -149,33 +234,16 @@ export function TransformFields({ transform, durationMs = null, disabled = false
       {cropError && <p role="alert" className="text-sm text-danger">{cropError}</p>}
     </div>}
     <Toggle label={t("studio.regions.mirror")} checked={transform.mirror} onChange={(mirror) => onChange({ mirror })} />
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor={`${id}-speed`} className="text-sm font-medium text-text-strong">{t("studio.regions.speed")}</label>
-        <span className="inline-flex items-center gap-1 text-sm text-muted">
-          <Input id={`${id}-speed`} className="h-7 w-20" type="number" min={0.5} max={2} step={0.05}
-            aria-label={t("studio.regions.speedMultiplier")} aria-invalid={speedError ? true : undefined} aria-describedby={`${id}-speed-help`}
-            value={speedInput ?? transform.speed}
-            onChange={(e) => {
-              const value = e.target.value;
-              setSpeedInput(value);
-              const speed = Number(value);
-              if (value === "" || !Number.isFinite(speed) || speed < 0.5 || speed > 2) { setSpeedError(t("studio.regions.speedInvalid")); return; }
-              setSpeedError(null);
-              onChange({ speed }, "transform:speed");
-            }}
-            onBlur={() => { if (!speedError) setSpeedInput(null); }} />
-          <span aria-hidden="true">×</span>
-        </span>
-      </div>
-      <Slider aria-label={t("studio.regions.speedSlider")} min={0.5} max={2} step={0.05} value={[transform.speed]} disabled={disabled}
-        onValueChange={([speed]) => { setSpeedInput(null); setSpeedError(null); onChange({ speed }, "transform:speed"); }} />
-      <p id={`${id}-speed-help`} className="text-sm text-muted">{t("studio.regions.speedHelp")}</p>
-      {speedError && <p role="alert" className="text-sm text-danger">{speedError}</p>}
-      <p className="text-sm text-muted tabular-nums">
-        {t("studio.regions.outputDuration", { time: formatTimecode((durationMs ?? 0) / transform.speed) })}
-      </p>
-    </div>
+    <FactorField id={`${id}-zoom`} label={t("studio.regions.zoom")} inputLabel={t("studio.regions.zoomMultiplier")} sliderLabel={t("studio.regions.zoomSlider")}
+      help={t("studio.regions.zoomHelp")} invalid={t("studio.regions.zoomInvalid")} min={0.25} max={4} value={transform.zoom} disabled={disabled}
+      onChange={(zoom) => onChange({ zoom }, "transform:zoom")} />
+    <FactorField id={`${id}-speed`} label={t("studio.regions.speed")} inputLabel={t("studio.regions.speedMultiplier")} sliderLabel={t("studio.regions.speedSlider")}
+      help={t("studio.regions.speedHelp")} invalid={t("studio.regions.speedInvalid")} min={0.5} max={2} value={transform.speed} disabled={disabled}
+      onChange={(speed) => onChange({ speed }, "transform:speed")} />
+    <TrimFields transform={transform} durationMs={durationMs} positionMs={positionMs} onChange={onChange} />
+    <p className="text-sm text-muted tabular-nums">
+      {t("studio.regions.outputDuration", { time: formatTimecode((kept.endMs - kept.startMs) / transform.speed) })}
+    </p>
   </div>;
 }
 

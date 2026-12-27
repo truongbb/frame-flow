@@ -110,10 +110,20 @@ def _parse(item: SourceInput, disabled: frozenset[Platform]) -> SourceReference:
         return parse_local_path(item.value)
     from frameflow.media.sources.bilibili import parse_bilibili_url
     from frameflow.media.sources.douyin import parse_douyin_url
+    from frameflow.media.sources.facebook import parse_facebook_url
     from frameflow.media.sources.rednote import parse_rednote_url
+    from frameflow.media.sources.tiktok import parse_tiktok_url
+    from frameflow.media.sources.youtube import parse_youtube_url
 
     url = split_supported_url(item.value)
-    for parser in (parse_bilibili_url, parse_douyin_url, parse_rednote_url):
+    for parser in (
+        parse_bilibili_url,
+        parse_douyin_url,
+        parse_rednote_url,
+        parse_tiktok_url,
+        parse_facebook_url,
+        parse_youtube_url,
+    ):
         ref = parser(url)
         if ref is not None:
             if ref.platform in disabled:

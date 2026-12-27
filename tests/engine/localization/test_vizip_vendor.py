@@ -253,6 +253,7 @@ def test_load_reports_an_empty_checkpoint_without_loading_the_vocoder(monkeypatc
     (tmp_path / "config.json").write_text(json.dumps({"feature": {"sampling_rate": 24000}, "model": {}}))
     torch = types.ModuleType("torch")
     torch.load = lambda *args, **kwargs: {"model": {}}
+    torch.get_num_threads = lambda: 1
     monkeypatch.setitem(sys.modules, "torch", torch)
     vocoder = MagicMock()
     model = MagicMock()

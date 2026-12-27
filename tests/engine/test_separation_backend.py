@@ -32,6 +32,7 @@ def test_hdemucs_builds_architecture_and_loads_only_the_pinned_weights(monkeypat
     torch = types.ModuleType("torch")
     torch.load = load
     torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    torch.get_num_threads = lambda: 1
     torchaudio = types.ModuleType("torchaudio")
     models = types.ModuleType("torchaudio.models")
     models.hdemucs_high = hdemucs_high

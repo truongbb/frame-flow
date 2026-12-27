@@ -1186,6 +1186,7 @@
           "subtitle",
           "watermark",
           "font",
+          "music",
           "snapshot",
           "render",
           "manifest",
@@ -1257,7 +1258,8 @@
           "kind": {
             "enum": [
               "watermark",
-              "font"
+              "font",
+              "music"
             ],
             "title": "Kind",
             "type": "string"
@@ -1285,9 +1287,39 @@
       "AudioMix": {
         "additionalProperties": false,
         "properties": {
+          "music_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Music Artifact Id"
+          },
           "music_mode": {
             "$ref": "#/components/schemas/MusicMode",
             "default": "original"
+          },
+          "music_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Music Name"
+          },
+          "music_volume": {
+            "default": 0.3,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Music Volume",
+            "type": "number"
           },
           "original_volume": {
             "default": 1.0,
@@ -1889,7 +1921,8 @@
           "kind": {
             "enum": [
               "watermark",
-              "font"
+              "font",
+              "music"
             ],
             "title": "Kind",
             "type": "string"
@@ -4923,6 +4956,9 @@
           "bilibili",
           "douyin",
           "rednote",
+          "tiktok",
+          "facebook",
+          "youtube",
           "local"
         ],
         "title": "Platform",
@@ -6624,7 +6660,10 @@
             "enum": [
               "bilibili",
               "douyin",
-              "rednote"
+              "rednote",
+              "tiktok",
+              "facebook",
+              "youtube"
             ],
             "title": "Platform",
             "type": "string"
@@ -8223,6 +8262,31 @@
               }
             ],
             "title": "Target Width"
+          },
+          "trim_end_ms": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trim End Ms"
+          },
+          "trim_start_ms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Trim Start Ms",
+            "type": "integer"
+          },
+          "zoom": {
+            "default": 1.0,
+            "maximum": 4.0,
+            "minimum": 0.25,
+            "title": "Zoom",
+            "type": "number"
           }
         },
         "title": "Transform",
@@ -15207,7 +15271,10 @@
               "enum": [
                 "bilibili",
                 "douyin",
-                "rednote"
+                "rednote",
+                "tiktok",
+                "facebook",
+                "youtube"
               ],
               "title": "Platform",
               "type": "string"
@@ -15305,7 +15372,10 @@
               "enum": [
                 "bilibili",
                 "douyin",
-                "rednote"
+                "rednote",
+                "tiktok",
+                "facebook",
+                "youtube"
               ],
               "title": "Platform",
               "type": "string"

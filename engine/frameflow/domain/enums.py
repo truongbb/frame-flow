@@ -8,6 +8,9 @@ class Platform(StrEnum):
     bilibili = "bilibili"
     douyin = "douyin"
     rednote = "rednote"
+    tiktok = "tiktok"
+    facebook = "facebook"
+    youtube = "youtube"
     local = "local"
 
 
@@ -101,6 +104,7 @@ class ArtifactKind(StrEnum):
     subtitle = "subtitle"
     watermark = "watermark"
     font = "font"
+    music = "music"
     snapshot = "snapshot"
     render = "render"
     manifest = "manifest"

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider, type NativeBridge } from "@/app/providers";
 import {
@@ -193,6 +193,88 @@ describe("video preview composition", () => {
   it("keeps the kept-speech mix audible for tuning before there is a voice", async () => {
     render(bridge(<VideoCanvas {...separated(null, "background_plus_vocals")} />));
     expect(await screen.findByLabelText("Original vocals")).toBeInTheDocument();
+  });
+  const lineless = "[Script Info]\nPlayResX: 1920\n[Events]\nFormat: Layer, Start, End, Style, Text\n";
+  it("puts no subtitle canvas over a video that has no lines yet", async () => {
+    const { container, rerender } = render(bridge(<VideoCanvas {...props({ ass: lineless })} />));
+    await waitFor(() => expect(container.querySelector("video")).toHaveAttribute("src"));
+    expect(container.querySelector("canvas")).toBeNull();
+    rerender(bridge(<VideoCanvas {...props()} />));
+    await waitFor(() => expect(container.querySelector("canvas")).not.toBeNull());
+  });
+  it("cuts the crop with a box around the video, mirrors only the edited view and keeps the same player", async () => {
+    // The left third of the frame.
+    const p = props();
+    p.geometry = { ...p.geometry!, crop_x: 0, crop_width: 640, output_width: 640, content_width: 640 };
+    p.draft = { ...p.draft, render_spec: { ...p.draft.render_spec, transform: { ...p.draft.render_spec.transform, mirror: true } } };
+    const { container, rerender } = render(bridge(<VideoCanvas {...p} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const box = video.parentElement!;
+    expect(box.dataset.layer).toBe("video");
+    expect(box).toHaveClass("overflow-hidden");
+    expect(box.style.transform).toBe("scaleX(-1)");
+    expect(video.style.clipPath).toBe("");
+    expect(parseFloat(video.style.width)).toBeCloseTo(parseFloat(box.style.width) * 3);
+    expect(parseFloat(video.style.left)).toBeCloseTo(0);
+    rerender(bridge(<VideoCanvas {...p} mode="source" />));
+    expect(container.querySelector("video")).toBe(video);
+    expect(box.style.transform).toBe("");
+    expect(video.style.width).toBe(box.style.width);
+  });
+  it("plays added music in the edited view only, at its own volume", async () => {
+    const p = props();
+    p.draft = { ...p.draft, render_spec: { ...p.draft.render_spec, audio: { ...p.draft.render_spec.audio, music_artifact_id: "song", music_volume: 0.4 } } };
+    const { rerender } = render(bridge(<VideoCanvas {...p} />));
+    const music = (await screen.findByLabelText("Added music")) as HTMLAudioElement;
+    expect(music).toHaveAttribute("src", "asset://song");
+    expect(music.loop).toBe(true);
+    await waitFor(() => expect(music.volume).toBeCloseTo(0.4));
+    expect(music.playbackRate).toBe(1);
+    rerender(bridge(<VideoCanvas {...p} mode="source" />));
+    expect(screen.queryByLabelText("Added music")).toBeNull();
+  });
+  it("plays only the part a trim keeps, and all of it in the original view", async () => {
+    const p = props();
+    p.draft = { ...p.draft, base: { ...p.draft.base, duration_ms: 10_000 },
+      render_spec: { ...p.draft.render_spec, transform: { ...p.draft.render_spec.transform, trim_start_ms: 2_000, trim_end_ms: 6_000 } } };
+    const { container, rerender } = render(bridge(<VideoCanvas {...p} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => { paused = true; });
+    const play = () => { paused = false; act(() => { video.dispatchEvent(new Event("play")); }); };
+    play();
+    expect(video.currentTime).toBe(2);
+    video.currentTime = 6.1;
+    act(() => { video.dispatchEvent(new Event("timeupdate")); });
+    expect(pause).toHaveBeenCalled();
+    expect(video.currentTime).toBe(6);
+    play();
+    expect(video.currentTime).toBe(2);
+    paused = true;
+    rerender(bridge(<VideoCanvas {...p} mode="source" />));
+    video.currentTime = 9;
+    play();
+    expect(video.currentTime).toBe(9);
+  });
+  it("opens at the kept part and says when a paused position is in a part that is cut", async () => {
+    const p = props();
+    p.draft = { ...p.draft, base: { ...p.draft.base, duration_ms: 10_000 },
+      render_spec: { ...p.draft.render_spec, transform: { ...p.draft.render_spec.transform, trim_start_ms: 2_000, trim_end_ms: 6_000 } } };
+    const { container, rerender } = render(bridge(<VideoCanvas {...p} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video).toHaveAttribute("src"));
+    fireEvent.loadedMetadata(video);
+    fireEvent.loadedData(video);
+    expect(video.currentTime).toBe(2);
+    const at = (s: number) => { video.currentTime = s; fireEvent.timeUpdate(video); };
+    const notice = () => screen.queryByText("This part is cut: it is not in the exported video");
+    for (const [s, cut] of [[2, false], [6, false], [1, true], [8, true]] as const) {
+      at(s);
+      expect(notice() !== null).toBe(cut);
+    }
+    rerender(bridge(<VideoCanvas {...p} mode="source" />));
+    expect(notice()).toBeNull();
   });
   it("the original view plays the untouched original sound, without the voice", async () => {
     const { container } = render(bridge(<VideoCanvas {...separated("voice", "background_only", "source")} />));

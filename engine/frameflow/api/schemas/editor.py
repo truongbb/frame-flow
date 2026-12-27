@@ -153,7 +153,7 @@ class ExtractionSummary(ApiModel):
 
 class AssetRef(ApiModel):
     artifact_id: str
-    kind: Literal["watermark", "font"]
+    kind: Literal["watermark", "font", "music"]
     sha256: str
     size_bytes: int
     file_name: str

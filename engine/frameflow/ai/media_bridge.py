@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,6 +22,7 @@ from frameflow.domain.types import new_id
 from frameflow.domain.voice_engine import ENGINE_LABELS, is_clone_provider, not_installed_message
 from frameflow.errors import DependenciesStale, NotFound, RevisionConflict, ValidationFailed
 from frameflow.jobs.handlers import HandlerOutcome, JobContext, get_handler, register_handler
+from frameflow.jobs.priority import run_background
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.media.localization.voice_engine import effective_localization_settings
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
@@ -57,10 +57,7 @@ def scoped_source(ctx: AppContext, run: dict[str, Any]) -> tuple[Project, Source
 
 
 def _run(argv: list[str], *, timeout_s: float = 60) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        argv, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=timeout_s,
-        creationflags=0x08000000 if sys.platform == "win32" else 0,
-    )
+    return run_background(argv, timeout_s=timeout_s)
 
 
 def _artifact(

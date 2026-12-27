@@ -142,6 +142,10 @@ describe("presetGroups", () => {
     expect(statuses({ ...i, localization: { ...loc, voice: { ...loc.voice, provider: "other-engine" } } })).toEqual(ALL_SAME);
   });
 
+  it("added music is the video's own, not a difference", () => {
+    const i = freshFrom(presetWith());
+    expect(statuses({ ...i, spec: { ...i.spec, audio: { ...i.spec.audio, music_artifact_id: "song", music_volume: 0.8 } } }).audio).toBe("same");
+  });
   it("audio mix differs", () => {
     const i = freshFrom(presetWith());
     expect(statuses({ ...i, spec: { ...i.spec, audio: { ...i.spec.audio, voice_volume: 0.3 } } }).audio).toBe("differs");

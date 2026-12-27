@@ -77,7 +77,7 @@ export interface DependencyStatus {
   render: OutputState; preview_render: OutputState;
 }
 export interface ExtractionSummary { id: string; mode: S["ExtractionMode"]; status: S["ExtractionStatus"] }
-export interface AssetRef { artifact_id: string; kind: "watermark" | "font"; sha256: string; size_bytes: number; file_name: string; created_at: string }
+export interface AssetRef { artifact_id: string; kind: "watermark" | "font" | "music"; sha256: string; size_bytes: number; file_name: string; created_at: string }
 export interface EditorState {
   source_id: string; project_id: string; editor_revision: number; active_extraction_id: string | null;
   extraction: ExtractionSummary | null; duration_ms: number | null; width: number | null; height: number | null; frame_rate: number | null;

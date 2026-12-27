@@ -27,7 +27,9 @@ class ValidatedAsset:
     height: int | None
 
 
-def receive_upload(upload: BinaryIO, dest_dir: Path) -> tuple[Path, int, str]:
+def receive_upload(
+    upload: BinaryIO, dest_dir: Path, *, max_bytes: int = MAX_ASSET_BYTES
+) -> tuple[Path, int, str]:
     """Stream to a private temp file with a running hash; enforce the size cap."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     tmp = dest_dir / f".upload-{new_id()}"
@@ -38,8 +40,8 @@ def receive_upload(upload: BinaryIO, dest_dir: Path) -> tuple[Path, int, str]:
         with os.fdopen(fd, "wb") as out:
             while block := upload.read(CHUNK):
                 size += len(block)
-                if size > MAX_ASSET_BYTES:
-                    raise AssetInvalid("File exceeds 20 MB")
+                if size > max_bytes:
+                    raise AssetInvalid(f"File exceeds {max_bytes // (1024 * 1024)} MB")
                 h.update(block)
                 out.write(block)
     except BaseException:

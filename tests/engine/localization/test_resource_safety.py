@@ -52,6 +52,7 @@ def test_f5_loads_checkpoint_on_cpu_before_moving_model_to_metal(tmp_path, monke
     torch = SimpleNamespace(
         float32="float32",
         cuda=SimpleNamespace(is_available=lambda: False),
+        get_num_threads=lambda: 1,
         backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
         load=lambda *args, **kwargs: {"ema_model_state_dict": {"ema_model.weight": "weights", "step": 1}},
         mps=SimpleNamespace(recommended_max_memory=lambda: 12 * GIB,

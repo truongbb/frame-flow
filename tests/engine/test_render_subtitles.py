@@ -230,3 +230,19 @@ def test_hostile_ass_parses_in_ffmpeg(ffmpeg_tools, tmp_path):
     assert cp.returncode == 0, cp.stderr
     out = (tmp_path / "out.srt").read_text(encoding="utf-8")
     assert out.count(" --> ") == 2 and "b1" in out
+
+
+def test_srt_and_vtt_follow_the_kept_part():
+    segs = [
+        seg(1, 0, 1_500, "Trước"),
+        seg(2, 1_800, 3_000, "Đầu"),
+        seg(3, 4_000, 7_000, "Cuối"),
+        seg(4, 8_000, 9_000, "Sau"),
+    ]
+    srt = serialize_srt(segs, speed=2.0, window=(2_000, 6_000))
+    # Lines outside the window go; lines across an edge are cut; numbering restarts at 1.
+    assert "Trước" not in srt and "Sau" not in srt
+    assert "1\n00:00:00,000 --> 00:00:00,500\nĐầu" in srt
+    assert "2\n00:00:01,000 --> 00:00:02,000\nCuối" in srt
+    vtt = serialize_vtt(segs, speed=2.0, window=(2_000, 6_000))
+    assert "00:00:01.000 --> 00:00:02.000" in vtt and "Sau" not in vtt

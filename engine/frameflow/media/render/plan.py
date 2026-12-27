@@ -6,7 +6,10 @@ text (subtitles, watermark text) only reaches FFmpeg through those files.
 
 Video filter order (fixed): orientation (FFmpeg autorotate) -> source-space masks
 -> source-space crop -> horizontal mirror -> scale/pad -> ASS subtitles ->
-output-space watermarks -> [preview downscale] -> global speed.
+output-space watermarks -> [preview downscale] -> trim offset and global speed.
+
+Frames outside the kept part are dropped first, but keep their source timestamps, so masks and
+subtitles need no shifting; the last step moves the kept part to output time zero.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from frameflow.domain.render import (
     OutputSettings,
     RenderSnapshotBody,
     followed_captions,
+    trim_window,
 )
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import MediaProbeFailed
@@ -104,6 +108,7 @@ class PreviewScaleStep:
 @dataclass(frozen=True)
 class SpeedStep:
     speed: float
+    start_ms: int = 0  # source time that becomes output time zero
 
 
 VideoStep = (
@@ -137,7 +142,7 @@ _STEP_NAMES: dict[type, str] = {
 class AudioSource:
     input_index: int
     volume: float
-    role: Literal["original", "background", "vocals", "voice", "silence"]
+    role: Literal["original", "background", "vocals", "voice", "silence", "music"]
     # Absolute stream index inside the input (None = its first audio stream) and the
     # signed offset of that stream from source time zero (the selected video start).
     stream_index: int | None = None
@@ -157,6 +162,7 @@ class RenderInputs:
     fonts_dir: str
     font_file: str
     watermark_text_files: Mapping[str, str]  # watermark id -> file name
+    music: str | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +179,9 @@ class RenderPlan:
     expected_duration_ms: int
     preview: bool
     video_stream_index: int = 0  # absolute index of the probe-selected video stream
+    trim_start_ms: int = 0
+    trim_end_ms: int | None = None  # None: the source's own end
+    music: AudioSource | None = None  # in output time: looped, never sped up or trimmed
 
 
 def _seconds(ms: int) -> str:
@@ -189,9 +198,12 @@ def build_render_plan(
     display_w, display_h = probe.display_width, probe.display_height
     # Preview is a quick quality check, never an accidental full-video render.
     speed = transform.speed
-    duration_ms = (
-        min(probe.duration_ms, round(PREVIEW_DURATION_MS * speed)) if preview else probe.duration_ms
-    )
+    start_ms, end_ms = trim_window(transform, probe.duration_ms)
+    if preview:
+        end_ms = min(end_ms, start_ms + round(PREVIEW_DURATION_MS * speed))
+    trimmed = start_ms > 0 or end_ms < probe.duration_ms
+    # Source time that has to be read: everything up to the end of the kept part.
+    duration_ms = end_ms
 
     input_args: list[list[str]] = [["-i", inputs.source]]
     audio_sources: list[AudioSource] = []
@@ -241,6 +253,13 @@ def build_render_plan(
     audio_sources.extend(music)
     if voice_index is not None:
         audio_sources.append(AudioSource(voice_index, mix.voice_volume, "voice"))
+    added_music = None
+    if mix.music_artifact_id is not None:
+        if inputs.music is None:
+            raise ValueError("The added music file is missing")
+        added_music = AudioSource(
+            add_input(["-stream_loop", "-1", "-i", inputs.music]), mix.music_volume, "music"
+        )
 
     steps: list[VideoStep] = [
         OrientationStep(display_w=display_w, display_h=display_h, rotation=probe.video.rotation)
@@ -308,8 +327,8 @@ def build_render_plan(
         encoded_w, encoded_h = reduced.output_width, reduced.output_height
         if (encoded_w, encoded_h) != (geometry.output_width, geometry.output_height):
             steps.append(PreviewScaleStep(encoded_w, encoded_h))
-    if speed != 1.0:
-        steps.append(SpeedStep(speed))
+    if speed != 1.0 or start_ms > 0:
+        steps.append(SpeedStep(speed, start_ms))
 
     return RenderPlan(
         input_args=input_args,
@@ -320,9 +339,12 @@ def build_render_plan(
         encoded_width=encoded_w,
         encoded_height=encoded_h,
         source_duration_ms=duration_ms,
-        expected_duration_ms=to_output_ms(duration_ms, speed),
+        expected_duration_ms=to_output_ms(end_ms - start_ms, speed),
         preview=preview,
         video_stream_index=probe.video.index,
+        trim_start_ms=start_ms,
+        trim_end_ms=end_ms if trimmed else None,
+        music=added_music,
     )
 
 
@@ -463,7 +485,12 @@ def _video_graph(plan: RenderPlan) -> list[str]:
         if isinstance(step, OrientationStep):
             # FFmpeg's default input autorotation applies the display matrix.
             frame_w, frame_h = step.display_w, step.display_h
-            push("setpts=PTS-STARTPTS")
+            kept = ""
+            if plan.trim_end_ms is not None:
+                kept = (
+                    f",trim=start={_seconds(plan.trim_start_ms)}:end={_seconds(plan.trim_end_ms)}"
+                )
+            push(f"setpts=PTS-STARTPTS{kept}")
             continue
         if isinstance(step, MaskStep):
             group = [step]
@@ -505,7 +532,10 @@ def _video_graph(plan: RenderPlan) -> list[str]:
         elif isinstance(step, PreviewScaleStep):
             push(f"scale={step.width}:{step.height},setsar=1")
         elif isinstance(step, SpeedStep):
-            push(f"setpts=PTS/{_num(step.speed)}")
+            shifted = f"(PTS-{_seconds(step.start_ms)}/TB)" if step.start_ms else "PTS"
+            push(
+                f"setpts={shifted}/{_num(step.speed)}" if step.speed != 1.0 else f"setpts={shifted}"
+            )
     if chains:
         chains[-1] = chains[-1][: -len(current)] + "[vout]"
     else:
@@ -542,10 +572,24 @@ def _audio_graph(plan: RenderPlan) -> list[str]:
             f"atrim=duration={seconds}[a{i}]"
         )
         labels.append(f"[a{i}]")
-    tempo = f",atempo={_num(plan.speed)}" if plan.speed != 1.0 else ""
-    chains.append(
-        f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first{tempo}[aout]"
+    after = (
+        f",atrim=start={_seconds(plan.trim_start_ms)},asetpts=PTS-STARTPTS"
+        if plan.trim_start_ms
+        else ""
     )
+    after += f",atempo={_num(plan.speed)}" if plan.speed != 1.0 else ""
+    music = plan.music
+    chains.append(
+        f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first{after}"
+        f"{'[mix]' if music else '[aout]'}"
+    )
+    if music is not None:
+        # Joined after the speed change, so the music keeps its own tempo and starts with the output.
+        chains.append(
+            f"[{music.input_index}:a:0]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+            f"volume={_num(music.volume)},atrim=duration={_seconds(plan.expected_duration_ms)}[music]"
+        )
+        chains.append("[mix][music]amix=inputs=2:normalize=0:duration=first[aout]")
     return chains
 
 

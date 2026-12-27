@@ -158,6 +158,9 @@ export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean
  * preset's library voice reaches the source as a pending reference clip (the studio store sets it), and the capture
  * settings (fps, merge gap, models) go onto the extraction form, which is not part of a SetupDraft.
  */
+/** Added music is a project file, so a preset holds none. */
+export const NO_ADDED_MUSIC = { music_artifact_id: null, music_name: null, music_volume: 0.3 };
+
 export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () => string = newId): SetupDraft {
   const p = completeRenderSpec(preset.render_spec_defaults ?? {});
   const cur = draft.render_spec;
@@ -177,6 +180,11 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
     subtitle_box_mask_id: linked?.id ?? null,
     masks: linked ? [...logos, linked] : logos,
     watermarks: presetMarks.length ? presetMarks : cur.watermarks,
+    // The trim and the added music belong to this video, never to a preset.
+    transform: { ...p.transform, trim_start_ms: cur.transform.trim_start_ms, trim_end_ms: cur.transform.trim_end_ms },
+    audio: {
+      ...p.audio, music_artifact_id: cur.audio.music_artifact_id, music_name: cur.audio.music_name, music_volume: cur.audio.music_volume,
+    },
   };
   const current = draft.localization_settings;
   // The preset's reference fields name library voices, not this source's clip: the source keeps its own (an asset id is never taken).
@@ -217,6 +225,8 @@ export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<E
       ...spec,
       subtitle_style: { ...spec.subtitle_style, font_artifact_id: null },
       watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text"),
+      transform: { ...spec.transform, trim_start_ms: 0, trim_end_ms: null },
+      audio: { ...spec.audio, ...NO_ADDED_MUSIC },
     },
     ...(settings ? {
       voice: { ...settings.voice, reference_asset_id: libraryVoiceId, reference_artifact_id: null, reference_sha256: null, reference_text: null },

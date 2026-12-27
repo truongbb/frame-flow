@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Protocol
 
@@ -298,9 +299,30 @@ def serialize_ass(
     return "\n".join(lines) + "\n"
 
 
-def _output_span(seg: SubtitleCue, speed: float) -> tuple[int, int]:
-    start = to_output_ms(seg.start_ms, speed)
-    return start, max(start + 1, to_output_ms(seg.end_ms, speed))
+def _output_span(seg: SubtitleCue, speed: float, start_ms: int = 0) -> tuple[int, int]:
+    start = to_output_ms(seg.start_ms - start_ms, speed)
+    return start, max(start + 1, to_output_ms(seg.end_ms - start_ms, speed))
+
+
+@dataclass(frozen=True)
+class _KeptCue:
+    start_ms: int
+    end_ms: int
+    translated_text: str | None
+
+
+def _kept_cues(
+    segments: Sequence[SubtitleCue], window: tuple[int, int] | None
+) -> Sequence[SubtitleCue]:
+    """The cues inside the kept part of the video, cut at its edges (still in source time)."""
+    if window is None:
+        return segments
+    low, high = window
+    return [
+        _KeptCue(max(s.start_ms, low), min(s.end_ms, high), s.translated_text)
+        for s in segments
+        if s.end_ms > low and s.start_ms < high
+    ]
 
 
 def _clock(ms: int, sep: str) -> str:
@@ -310,11 +332,14 @@ def _clock(ms: int, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{milli:03d}"
 
 
-def serialize_srt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
-    """SubRip cues in output time (source time / speed), numbered from 1."""
+def serialize_srt(
+    segments: Sequence[SubtitleCue], *, speed: float, window: tuple[int, int] | None = None
+) -> str:
+    """SubRip cues in output time (source time / speed), numbered from 1. ``window``: the kept
+    source time, whose start is output time zero."""
     blocks = []
-    for index, (seg, text) in enumerate(_cues(segments), start=1):
-        start, end = _output_span(seg, speed)
+    for index, (seg, text) in enumerate(_cues(_kept_cues(segments, window)), start=1):
+        start, end = _output_span(seg, speed, window[0] if window else 0)
         blocks.append(
             f"{index}\n{_clock(start, ',')} --> {_clock(end, ',')}\n{_normalize_text(text)}\n"
         )
@@ -325,11 +350,13 @@ def _escape_vtt(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def serialize_vtt(segments: Sequence[SubtitleCue], *, speed: float) -> str:
+def serialize_vtt(
+    segments: Sequence[SubtitleCue], *, speed: float, window: tuple[int, int] | None = None
+) -> str:
     """WebVTT cues in output time; markup characters (and so ``-->``) are escaped."""
     blocks = ["WEBVTT\n"]
-    for seg, text in _cues(segments):
-        start, end = _output_span(seg, speed)
+    for seg, text in _cues(_kept_cues(segments, window)):
+        start, end = _output_span(seg, speed, window[0] if window else 0)
         blocks.append(
             f"{_clock(start, '.')} --> {_clock(end, '.')}\n{_escape_vtt(_normalize_text(text))}\n"
         )

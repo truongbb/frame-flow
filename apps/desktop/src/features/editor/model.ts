@@ -104,8 +104,9 @@ export function completeRenderSpec(spec: Partial<RenderSpecValue>): DraftRenderS
     subtitle_cover: spec.subtitle_cover ?? "main",
     masks: spec.masks ?? [],
     watermarks: spec.watermarks ?? [],
-    transform: spec.transform ?? structuredClone(DEFAULT_RENDER_SPEC.transform),
-    audio: spec.audio ?? structuredClone(DEFAULT_RENDER_SPEC.audio),
+    // Field by field: a draft kept from an older version of the app lacks the newer settings.
+    transform: { ...DEFAULT_RENDER_SPEC.transform, ...spec.transform },
+    audio: { ...DEFAULT_RENDER_SPEC.audio, ...spec.audio },
     output: spec.output ?? structuredClone(DEFAULT_RENDER_SPEC.output),
   };
 }
@@ -583,6 +584,15 @@ export function removeWatermark(d: EditorDraft, id: string): EditorDraft {
     d.render_spec.watermarks.filter((w) => w.id !== id),
   );
 }
+/** The shortest part a trim may keep; the engine refuses less. */
+export const MIN_TRIM_MS = 500;
+/** The kept source time, as the engine clamps it (domain/render.py `trim_window`). */
+export function trimWindow(transform: Pick<Transform, "trim_start_ms" | "trim_end_ms">, durationMs: number): { startMs: number; endMs: number } {
+  return {
+    startMs: Math.min(transform.trim_start_ms, Math.max(0, durationMs - MIN_TRIM_MS)),
+    endMs: Math.min(transform.trim_end_ms ?? durationMs, durationMs),
+  };
+}
 export function updateTransform(
   d: EditorDraft,
   patch: Partial<Transform>,
@@ -938,7 +948,7 @@ const validState = shape({
   assets: array(
     shape({
       artifact_id: str,
-      kind: oneOf("watermark", "font"),
+      kind: oneOf("watermark", "font", "music"),
       sha256: str,
       size_bytes: num,
       file_name: str,
@@ -968,7 +978,9 @@ export function migrateDraft(raw: unknown): EditorDraft | null {
     typeof raw.localization_dirty === "boolean" &&
     Number.isInteger(raw.next_draft_seq) &&
     Number(raw.next_draft_seq) >= 1;
-  return ok ? (raw as unknown as EditorDraft) : null;
+  if (!ok) return null;
+  const draft = raw as unknown as EditorDraft;
+  return { ...draft, render_spec: completeRenderSpec(draft.render_spec) };
 }
 
 export function remapId(id: string, idMap: Record<string, string>): string {

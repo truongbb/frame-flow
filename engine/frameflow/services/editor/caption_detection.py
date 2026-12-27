@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.domain.render import MaskKeyframe
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import BackendUnavailable, NotFound, ValidationFailed
+from frameflow.jobs.priority import run_background
 from frameflow.media.extraction.backends import default_backend_registry
 from frameflow.media.extraction.cover import main_region_keyframes
 from frameflow.media.tools import resolve_ffmpeg_tools
@@ -31,12 +31,11 @@ def sample_regions(
     samples = spans if len(spans) <= 8 else [spans[(len(spans) - 1) * i // 7] for i in range(8)]
     found: list[MaskKeyframe] = []
     for start, end in samples:
-        cp = subprocess.run(
+        cp = run_background(
             [str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error",
              "-ss", str((start + end) / 2000), "-i", str(video), "-frames:v", "1",
              "-vf", "scale=w='min(960,iw)':h=-2", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
-            stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=10,
-            creationflags=0x08000000 if sys.platform == "win32" else 0,
+            timeout_s=10,
         )
         if cp.returncode or not cp.stdout:
             raise ValidationFailed("Could not read video frames to locate subtitles")

@@ -10,7 +10,7 @@ import { Field } from "@/components/app/Field";
 import { Section } from "@/components/app/Section";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
-import { AudioMixFields, VoiceSettingsFields, VoiceTrackPlayer } from "@/features/editor/AudioFields";
+import { AddedMusicFields, AudioMixFields, VoiceSettingsFields, VoiceTrackPlayer } from "@/features/editor/AudioFields";
 import { updateAudio } from "@/features/editor/model";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { ACTIVE_JOB_STATES, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
@@ -50,7 +50,7 @@ const useActionsBlocked = () => useStudioSelector((s, e) =>
 
 function Mix() {
   const t = useT();
-  const { studio } = useStudioContext();
+  const { api, projectId, studio } = useStudioContext();
   const spec = useStudioSpec();
   // Sliders are not form controls, so the panel fieldset does not reach them: disabled here in the same states.
   const blocked = useStudioSelector((s, e) => s.saving || s.busy || e.saving || s.detail?.workflow_status === "ai_running");
@@ -60,10 +60,15 @@ function Mix() {
     const state = e.derivedResources?.editor.dependencies.separation ?? "not_needed";
     return state === "missing" && s.owner() === "setup" ? "not_needed" : state;
   });
-  return <Section icon={Icons.audio} title={t("studio.audio.mix")}>
-    <AudioMixFields audio={spec.audio} separation={separation} disabled={blocked}
-      onChange={(patch, key) => studio.getState().editSpec(specOf((d) => updateAudio(d, patch)), key)} />
-  </Section>;
+  const edit = (patch: Partial<typeof spec.audio>, key?: string) => studio.getState().editSpec(specOf((d) => updateAudio(d, patch)), key);
+  return <>
+    <Section icon={Icons.audio} title={t("studio.audio.mix")}>
+      <AudioMixFields audio={spec.audio} separation={separation} disabled={blocked} onChange={edit} />
+    </Section>
+    <Section icon={Icons.audio} title={t("studio.audio.addedMusic")}>
+      <AddedMusicFields api={api} projectId={projectId} audio={spec.audio} disabled={blocked} onChange={edit} />
+    </Section>
+  </>;
 }
 
 function Voice({ detail }: { detail: SourceDetail }) {

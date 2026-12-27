@@ -210,7 +210,7 @@ def test_0019_moves_referenced_voice_keeping_id(tmp_path):
             "Lời thoại mẫu",
         ),
     )
-    assert migrate(db) == SCHEMA_VERSION == 19
+    assert migrate(db) == SCHEMA_VERSION == 20
     row = conn.execute("SELECT * FROM voices").fetchall()
     assert len(row) == 1
     v = row[0]
@@ -281,7 +281,7 @@ def test_0019_missing_file_does_not_fail(tmp_path):
     db, conn = _v18(tmp_path)
     aid = _v18_voice_asset(conn, None, rel_path="presets/gone/assets/never-existed.wav")
     _v18_preset(conn, "Ghost", _ref(aid))
-    assert migrate(db) == 19
+    assert migrate(db) == SCHEMA_VERSION
     assert conn.execute("SELECT rel_path FROM voices WHERE id=?", (aid,)).fetchone()[0] == (
         "presets/gone/assets/never-existed.wav"
     )
@@ -301,4 +301,38 @@ def test_0019_voices_table_enforces_checks(tmp_path):
         row[index] = bad
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(insert, tuple(row))
+    db.close()
+
+
+def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
+    db = Database(tmp_path / "v19.db")
+    assert migrate(db, target=19) == 19
+    conn = db.connection()
+    conn.execute("INSERT INTO projects VALUES('p1','P','/p1',?,?,1)", (T0, T0))
+    source = (
+        "INSERT INTO source_videos(id,project_id,platform,source_ref,source_status,"
+        "editor_revision,created_at,updated_at) VALUES(?,'p1',?,'x','downloaded',1,?,?)"
+    )
+    artifact = (
+        "INSERT INTO artifacts(id,project_id,source_video_id,kind,path,sha256,size_bytes,"
+        "producer_step,producer_config_hash,created_at) VALUES(?,'p1',?,?,?,'h',1,'s','c',?)"
+    )
+    conn.execute(source, ("s1", "bilibili", T0, T0))
+    conn.execute(artifact, ("a1", "s1", "source", "sources/a.mp4", T0))
+    conn.commit()
+    before = {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("source_videos", "artifacts")}
+    indexes = "SELECT name FROM sqlite_master WHERE type='index' ORDER BY name"
+    names = [r[0] for r in conn.execute(indexes)]
+
+    assert migrate(db) == SCHEMA_VERSION
+    for table, rows in before.items():
+        assert [dict(r) for r in conn.execute(f"SELECT * FROM {table}")] == [dict(r) for r in rows]
+    assert [r[0] for r in conn.execute(indexes)] == names
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    for i, platform in enumerate(("tiktok", "facebook", "youtube")):
+        conn.execute(source, (f"n{i}", platform, T0, T0))
+    conn.execute(artifact, ("m1", None, "music", "assets/m.m4a", T0))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(source, ("bad", "vimeo", T0, T0))
     db.close()

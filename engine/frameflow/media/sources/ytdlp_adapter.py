@@ -31,6 +31,10 @@ COMMON_ARGS = (
     "20",
 )
 
+# Sites that also offer 4K: take Full HD (by the short side, so portrait videos keep theirs) and,
+# at that size, the codecs that need no conversion to play.
+FULL_HD_ARGS = ("--no-plugin-dirs", "-S", "res:1080,vcodec:h264,acodec:aac")
+
 PROGRESS_PREFIX = "frameflow-progress:"
 
 
@@ -176,6 +180,12 @@ class YtDlpAdapter:
                 ErrorCode.SOURCE_EXTRACTOR_FAILED,
                 "yt-dlp did not describe a single video",
                 suggestion="Update yt-dlp in Settings and retry.",
+            )
+        if info.get("is_live") or info.get("live_status") == "is_upcoming":
+            raise SourceFailureError(
+                ErrorCode.SOURCE_UNAVAILABLE,
+                "This is a live stream",
+                suggestion="Add the video after the stream has ended.",
             )
         title = info.get("title")
         return SourceMetadata(

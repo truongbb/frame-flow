@@ -2,8 +2,8 @@
 
 **Local-first desktop app for localizing short-form video into Vietnamese.**
 
-FrameFlow takes short videos from Bilibili, Douyin or RedNote (Xiaohongshu), or files you already
-have. It reads the burned-in Chinese subtitles (OCR) or transcribes the speech (ASR), translates
+FrameFlow takes short videos from Bilibili, Douyin, RedNote (Xiaohongshu), TikTok, Facebook or
+YouTube, or files you already have. It reads the burned-in Chinese subtitles (OCR) or transcribes the speech (ASR), translates
 them into Vietnamese, generates a Vietnamese voice-over, lets you review everything in one studio screen,
 and renders the final MP4 with FFmpeg on your own machine. With the default local stack, no
 content leaves your computer apart from the video downloads themselves.
@@ -46,8 +46,8 @@ content leaves your computer apart from the video downloads themselves.
 ## Features
 
 ### Import
-- Paste several links at once (Bilibili, Douyin, RedNote) or add local video files, then
-  **Download all**.
+- Paste several links at once (Bilibili, Douyin, RedNote, TikTok, Facebook, YouTube) or add local
+  video files, then **Download all**. Videos from the last three are fetched at up to Full HD.
 - Downloads use `yt-dlp`, which can be updated or rolled back from **Settings**. A lightweight
   proxy copy is created for fast preview.
 - Per-platform cookies for sign-in-only content are stored encrypted.
@@ -66,7 +66,8 @@ changes asks whether to save them first.
 - Draw additional **logo boxes** (blur or fill) and add a **watermark** (text or image).
 - Adjust font size, colour, outline and background; balance original audio against the
   Vietnamese voice; separate vocals from background music (HDemucs) to mute or duck the original
-  speech while keeping the music; crop or flip the image; choose the output aspect ratio.
+  speech while keeping the music; add your own background music; crop, zoom or flip the image; trim
+  the start and end; choose the output aspect ratio.
 - Choose a voice. F5-TTS (default) **requires a reference voice**: a 3–15 s clip plus its exact
   transcript, uploaded for that video or taken from a preset applied at import. The reference
   applies to that video only. Azure TTS offers its built-in voices instead.

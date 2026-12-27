@@ -291,7 +291,7 @@ def _materialize(
     for asset in body.assets:
         ctx.cancel.raise_if_cancelled()
         p = pinned[asset.artifact_id]
-        if asset.artifact_id in images:
+        if asset.artifact_id in images or asset.artifact_id == spec.audio.music_artifact_id:
             continue
         name = f"fonts/{asset.artifact_id}.{_ext(p.artifact.path, 'ttf')}"
         _place(p.path, wd / name)
@@ -333,6 +333,12 @@ def _materialize(
             background = "background.wav"
             _place(p.path, wd / background)
 
+    music = None
+    if spec.audio.music_artifact_id is not None:
+        p = pinned[spec.audio.music_artifact_id]
+        music = f"music.{_ext(p.artifact.path, 'm4a')}"
+        _place(p.path, wd / music)
+
     final = resolve_render_geometry(
         probe.display_width, probe.display_height, spec.transform, preview=False
     )
@@ -353,6 +359,7 @@ def _materialize(
             fonts_dir="fonts",
             font_file=font_file,
             watermark_text_files=watermark_texts,
+            music=music,
         ),
         probe,
     )
@@ -533,8 +540,10 @@ def run_render(
     files: dict[str, Path] = {"video.mp4": wd / OUTPUT_NAME}
     if purpose == "final":
         speed = snapshot.body.render_spec.transform.speed
-        (wd / "vi.srt").write_text(serialize_srt(snapshot.body.segments, speed=speed), "utf-8")
-        (wd / "vi.vtt").write_text(serialize_vtt(snapshot.body.segments, speed=speed), "utf-8")
+        segments = snapshot.body.segments
+        window = (plan.trim_start_ms, plan.trim_end_ms) if plan.trim_end_ms is not None else None
+        (wd / "vi.srt").write_text(serialize_srt(segments, speed=speed, window=window), "utf-8")
+        (wd / "vi.vtt").write_text(serialize_vtt(segments, speed=speed, window=window), "utf-8")
         files["vi.srt"] = wd / "vi.srt"
         files["vi.vtt"] = wd / "vi.vtt"
         manifest = build_output_manifest(
@@ -543,7 +552,7 @@ def run_render(
             encoder=encoder,
             ffmpeg_version=runtime.ffmpeg_version,
             outputs={name: sha256_file(path) for name, path in files.items()},
-            source_duration_ms=plan.source_duration_ms,
+            source_duration_ms=m.probe.duration_ms,
         )
         (wd / "manifest.json").write_text(
             redact(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True)), "utf-8"

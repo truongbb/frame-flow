@@ -81,6 +81,18 @@ describe("video setup model", () => {
     expect(next.render_spec.masks).toEqual([logo, expect.objectContaining({ id: next.render_spec.subtitle_box_mask_id, rect: region })]);
     expect(setupErrors(next)).toEqual([]);
   });
+  it("keeps the trim and added music with their video, out of presets; zoom travels", () => {
+    const spec = baseSpec();
+    const own = { ...spec, transform: { ...spec.transform, zoom: 2, trim_start_ms: 1_000, trim_end_ms: 5_000 },
+      audio: { ...spec.audio, music_artifact_id: "song", music_name: "a.mp3", music_volume: 0.8 } };
+    const saved = presetFromDraft("P", draftWith({ render_spec: own }), formFromConfig(null)).render_spec_defaults!;
+    expect(saved.transform).toMatchObject({ zoom: 2, trim_start_ms: 0, trim_end_ms: null });
+    expect(saved.audio).toMatchObject({ music_artifact_id: null, music_name: null });
+    const preset = fx.presetValue({ render_spec_defaults: { ...baseSpec(), transform: { ...spec.transform, zoom: 1.2 } } });
+    const next = applyPreset(draftWith({ render_spec: own }), preset, ids).render_spec;
+    expect(next.transform).toMatchObject({ zoom: 1.2, trim_start_ms: 1_000, trim_end_ms: 5_000 });
+    expect(next.audio).toMatchObject({ music_artifact_id: "song", music_name: "a.mp3", music_volume: 0.8 });
+  });
   it("saves a preset that points at the video's library voice, or at none", () => {
     const draft = draftWith();
     const detail = fx.sourceDetail();

@@ -266,6 +266,37 @@ def test_rednote_adapter_selects_only_the_plugin_extractor(
 
 
 @pytest.mark.parametrize(
+    "link,platform",
+    [
+        ("https://www.tiktok.com/@a/video/7301234567890123456", Platform.tiktok),
+        ("https://www.facebook.com/reel/1234567890123", Platform.facebook),
+        ("https://youtu.be/jNQXAC9IVRw", Platform.youtube),
+    ],
+)
+def test_new_platforms_download_at_most_full_hd_in_a_format_the_app_plays(
+    fake_ytdlp, source_services, job_context, make_job, link, platform
+):
+    ref = _ref(link)
+    fake_ytdlp.scenario(ref.source_ref, info={"id": ref.platform_source_id, "duration": 9})
+    adapter = adapter_for(platform, source_services)
+    assert adapter.inspect(ref, _ctx(job_context, make_job)).platform == platform
+    argv = fake_ytdlp.calls()[-1]["argv"]
+    assert argv[argv.index("-S") + 1] == "res:1080,vcodec:h264,acodec:aac"
+    assert "--no-plugin-dirs" in argv and argv[-2:] == ["--", ref.source_ref]
+
+
+@pytest.mark.parametrize("info", [{"is_live": True}, {"live_status": "is_upcoming"}])
+def test_live_stream_is_refused_before_an_endless_download(
+    fake_ytdlp, source_services, job_context, make_job, info
+):
+    ref = _ref("https://youtu.be/jNQXAC9IVRw")
+    fake_ytdlp.scenario(ref.source_ref, info={"id": "jNQXAC9IVRw", **info})
+    with pytest.raises(SourceFailureError) as e:
+        adapter_for(Platform.youtube, source_services).inspect(ref, _ctx(job_context, make_job))
+    assert e.value.code == ErrorCode.SOURCE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
     "info", [{"_type": "playlist", "id": "x", "entries": []}, {"title": "no id"}, "not json"]
 )
 def test_ytdlp_inspect_playlist_or_missing_id_is_extractor_failed(

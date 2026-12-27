@@ -23,7 +23,7 @@ it("gives the subtitle renderer a bundled font that exists in the build, not a p
     output_width: 720, output_height: 1280, content_x: 0, content_y: 0, content_width: 720, content_height: 1280 };
   const manifest = { ...fixturePreview(editor), geometry, fonts: [{ family: "Noto Sans", artifact_id: null, sha256: "0".repeat(64), bundled_file: "NotoSans-Regular.ttf" }] };
   render(<BridgeProvider native={createFakeNative()}>
-    <VideoCanvas projectId="p1" manifest={manifest} draft={draftFromState(editor)} ass="[Script Info]" geometry={manifest.geometry} mode="output"
+    <VideoCanvas projectId="p1" manifest={manifest} draft={draftFromState(editor)} ass={"[Script Info]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,A"} geometry={manifest.geometry} mode="output"
       renderedArtifactId={null} selectedOverlayId={null} onSelectOverlay={() => {}} onMaskChange={() => {}} onWatermarkChange={() => {}} onTime={() => {}}
       createRenderer={create} />
   </BridgeProvider>);

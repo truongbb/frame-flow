@@ -1,4 +1,4 @@
-import { Component, useEffect, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import {
   createHashRouter,
   createMemoryRouter,
@@ -14,19 +14,40 @@ import { useT, type T } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/app/EmptyState";
 import { Icons } from "@/components/app/icons";
+import { LoadingState } from "@/components/app/LoadingState";
 import { AppShell } from "./AppShell";
 import { EngineGate } from "./SidecarGate";
-import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProjectRoute } from "@/features/projects/ProjectRoute";
 import { LibraryPage } from "@/features/sources/LibraryPage";
-import { BatchReviewPage } from "@/features/jobs/BatchReviewPage";
-import { BatchIntakePage } from "@/features/sources/BatchIntakePage";
-import { PresetsPage } from "@/features/presets/PresetsPage";
-import { PresetEditor } from "@/features/presets/PresetEditor";
-import { VoicesPage } from "@/features/voices/VoicesPage";
 import { DiagnosticsPage } from "@/features/diagnostics/DiagnosticsPage";
-import { LegacySourceRedirect, StudioRoute } from "@/features/studio/StudioRoute";
+
+// The first screens are in the main file; the others are read when they are opened, so the app starts with less to load.
+const loaders: (() => Promise<unknown>)[] = [];
+function page<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let ready: ComponentType<P> | null = null;
+  const read = async () => ({ default: (ready ??= await load()) });
+  loaders.push(read);
+  const Loading = lazy(read) as unknown as ComponentType<P>;
+  // A page that is already read shows at once, without passing through the loading state.
+  return function LazyPage(props: P) {
+    const [View] = useState<ComponentType<P>>(() => ready ?? Loading);
+    return <View {...props} />;
+  };
+}
+const StudioRoute = page(async () => (await import("@/features/studio/StudioRoute")).StudioRoute);
+const LegacySourceRedirect = page(async () => (await import("@/features/studio/StudioRoute")).LegacySourceRedirect);
+const BatchIntakePage = page(async () => (await import("@/features/sources/BatchIntakePage")).BatchIntakePage);
+const BatchReviewPage = page(async () => (await import("@/features/jobs/BatchReviewPage")).BatchReviewPage);
+const PresetsPage = page(async () => (await import("@/features/presets/PresetsPage")).PresetsPage);
+const PresetEditor = page(async () => (await import("@/features/presets/PresetEditor")).PresetEditor);
+const VoicesPage = page(async () => (await import("@/features/voices/VoicesPage")).VoicesPage);
+const SettingsPage = page(async () => (await import("@/features/settings/SettingsPage")).SettingsPage);
+
+/** Reads the other screens once the first one is up, so opening them later is immediate. A failure is reported when the screen opens. */
+export async function preloadPages(): Promise<void> {
+  for (const load of loaders) await load().catch(() => undefined);
+}
 
 /** Static data attached to a route object; `focus` hides the sidebar (focus mode). */
 export interface RouteHandle {
@@ -38,6 +59,11 @@ const FOCUS: RouteHandle = { focus: true };
 /** True when any matched route asks for focus mode. */
 export function useFocusMode(): boolean {
   return useMatches().some((m) => (m.handle as RouteHandle | undefined)?.focus === true);
+}
+
+function PageLoading() {
+  const t = useT();
+  return <LoadingState label={t("common.loading")} />;
 }
 
 function NotBuilt() {
@@ -132,7 +158,7 @@ function appRoutes(onLocationChange?: (path: string) => void): RouteObject[] {
     children: [
       { path: "diagnostics", element: <DiagnosticsPage /> },
       {
-        element: <EngineGate><RecoverableRoutes><Outlet /></RecoverableRoutes></EngineGate>,
+        element: <EngineGate><RecoverableRoutes><Suspense fallback={<PageLoading />}><Outlet /></Suspense></RecoverableRoutes></EngineGate>,
         children: [
           { index: true, element: <ProjectsPage /> },
           { path: "projects/:projectId", element: <ProjectRoute><Outlet /></ProjectRoute>, children: withoutIds(createRoutesFromElements(projectChildRoutes())) },

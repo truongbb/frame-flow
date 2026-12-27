@@ -9,6 +9,7 @@ import {
   isDirty,
   mergeSegments,
   migrateDraft,
+  trimWindow,
   patchSegment,
   proposeSplitText,
   rebaseDraft,
@@ -374,4 +375,21 @@ it("times followed captions on the stage as the export does", () => {
   // The first is covered for the whole of its line (1000–2000), the second has only the slack.
   expect(times("follow")).toEqual([[700, 2000], [5500, 7500]]);
   expect(times("main")).toEqual([]);
+});
+
+it("a draft kept from a version without zoom, trim and added music opens unchanged", () => {
+  const d = draftFromState(state);
+  const old = JSON.parse(serializeDraft(d));
+  for (const spec of [old.render_spec, old.base.render_spec]) {
+    for (const k of ["zoom", "trim_start_ms", "trim_end_ms"]) delete spec.transform[k];
+    for (const k of ["music_artifact_id", "music_name", "music_volume"]) delete spec.audio[k];
+  }
+  const opened = migrateDraft(old)!;
+  expect(opened.render_spec).toEqual(d.render_spec);
+  expect(isDirty(opened)).toBe(false);
+});
+it("clamps a trim to the video like the engine", () => {
+  expect(trimWindow({ trim_start_ms: 0, trim_end_ms: null }, 10_000)).toEqual({ startMs: 0, endMs: 10_000 });
+  expect(trimWindow({ trim_start_ms: 2_000, trim_end_ms: 6_000 }, 10_000)).toEqual({ startMs: 2_000, endMs: 6_000 });
+  expect(trimWindow({ trim_start_ms: 50_000, trim_end_ms: 60_000 }, 10_000)).toEqual({ startMs: 9_500, endMs: 10_000 });
 });

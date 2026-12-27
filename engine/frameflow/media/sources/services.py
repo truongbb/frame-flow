@@ -46,6 +46,18 @@ def adapter_for(platform: Platform, services: SourceServices) -> SourceAdapter:
         from frameflow.media.sources.douyin import DouyinAdapter
 
         return DouyinAdapter(tool=tool, credentials=credentials, ffmpeg=ffmpeg)
+    if platform == Platform.tiktok:
+        from frameflow.media.sources.tiktok import TikTokAdapter
+
+        return TikTokAdapter(tool=tool, credentials=credentials, ffmpeg=ffmpeg)
+    if platform == Platform.facebook:
+        from frameflow.media.sources.facebook import FacebookAdapter
+
+        return FacebookAdapter(tool=tool, credentials=credentials, ffmpeg=ffmpeg)
+    if platform == Platform.youtube:
+        from frameflow.media.sources.youtube import YouTubeAdapter
+
+        return YouTubeAdapter(tool=tool, credentials=credentials, ffmpeg=ffmpeg)
     from frameflow.media.sources.rednote import RedNoteAdapter
 
     return RedNoteAdapter(tool=tool, credentials=credentials, ffmpeg=ffmpeg)

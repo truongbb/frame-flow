@@ -342,6 +342,8 @@ def build_snapshot_body(
             for w in value.watermarks
             if w.enabled and w.image_artifact_id is not None
         ]
+        if value.audio.music_artifact_id is not None:
+            referenced.append(value.audio.music_artifact_id)
         for aid in dict.fromkeys(referenced):
             asset = _ready_in_project(conn, aid, project.id)
             if asset is None:

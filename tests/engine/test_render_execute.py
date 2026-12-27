@@ -401,6 +401,33 @@ def test_render_unicode_root_and_hostile_text(
     assert all(str(project_root) not in a for a in argvs[0][1:])
 
 
+def test_trim_zoom_mirror_and_added_music_in_a_real_export(
+    app_db, worker_with_render, project, project_root, make_media, make_artifact, bundled_test_font, full_render
+):
+    from frameflow.domain.render import AudioMix
+
+    r = build_render_ready_source(app_db, project, make_media("quadrants", seconds=4))
+    artifact = make_artifact(kind="music", rel_path="assets/song.wav", content=make_media("tone", seconds=1.0))
+    edit_spec(
+        app_db,
+        r.source.id,
+        transform=Transform(
+            target_width=240, target_height=320, speed=2, zoom=0.5, mirror=True, trim_start_ms=1000, trim_end_ms=3000
+        ),
+        audio=AudioMix(original_volume=0, music_artifact_id=artifact.id, music_name="song.wav", music_volume=1),
+    )
+    snap, job = enqueue_and_run(app_db, worker_with_render, project, r.source)
+    assert job.state == "completed", job.error_detail
+    out = out_dir(project_root, r.source.id, snap.id)
+    info = probe(full_render.tools, out / "video.mp4")
+    assert abs(info.duration_ms - 1000) <= 100 and len(info.audio) == 1
+    frame = frame_rgb(full_render.tools, out / "video.mp4", 0.1, (240, 320))
+    assert max(pixel(frame, 10, 10)) < 30  # zoomed out: black around the picture
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert [m["artifact_id"] for m in manifest["music"]] == [artifact.id]
+    assert manifest["trim"] == {"start_ms": 1000, "end_ms": 3000}
+
+
 def test_no_original_audio_renders_with_voice(
     app_db, worker_with_render, project, project_root, make_media, bundled_test_font, full_render
 ):
@@ -742,6 +769,8 @@ def test_manifest_has_no_secrets(
         "images",
         "separation",
         "speed",
+        "trim",
+        "music",
         "renderer",
         "outputs",
     }

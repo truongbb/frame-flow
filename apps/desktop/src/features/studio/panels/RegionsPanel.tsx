@@ -77,6 +77,7 @@ function RegionsForm() {
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
   const blocked = useEditorState((e) => e.saving) || studioBlocked;
   const durationMs = useEditorState((e) => e.history?.present.base.duration_ms ?? null);
+  const positionMs = useStudio((s) => s.ui.currentMs);
   const edit = (fn: Parameters<typeof specOf>[0], key?: string) => studio.getState().editSpec(specOf(fn), key);
   const boxes = boxesFromSpec(spec);
   const masks = spec.masks ?? [];
@@ -110,7 +111,7 @@ function RegionsForm() {
         onDetected={(box, keyframes) => edit((d) => applySubtitleRegion(d, box, keyframes))} />
     </Section>
     <Section icon={Icons.crop} title={t("studio.regions.framing")}>
-      <TransformFields transform={spec.transform} durationMs={durationMs} disabled={blocked}
+      <TransformFields transform={spec.transform} durationMs={durationMs} positionMs={positionMs} disabled={blocked}
         onChange={(patch, key) => {
           edit((d) => updateTransform(d, patch), key);
           // A custom crop is set on the source frame.

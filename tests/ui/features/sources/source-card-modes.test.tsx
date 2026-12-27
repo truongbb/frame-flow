@@ -287,7 +287,8 @@ describe("card copy and tooltips", () => {
 
 describe("platform label", () => {
   it("shows an unknown platform as received", () => {
-    expect(platformLabel("youtube" as never)).toBe("youtube");
+    expect(platformLabel("vimeo" as never)).toBe("vimeo");
+    expect(platformLabel("youtube")).toBe("YouTube");
     expect(platformLabel("toString" as never)).toBe("toString");
     expect(platformLabel("douyin")).toBe("Douyin");
   });

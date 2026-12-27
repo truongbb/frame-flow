@@ -4,11 +4,15 @@ import { AppProviders, type NativeBridge } from "@/app/providers";
 import type { Locale } from "@/i18n";
 import { SidecarGate } from "@/app/SidecarGate";
 import { AppRouter } from "@/app/routes";
+import { preloadPages } from "@/app/router";
 import type { SidecarConnection } from "@/lib/sidecar";
 import { createMockApi, type MockApi } from "./mock-api";
 import { createFakeEvents } from "./fake-events";
 import { createFakeSidecar } from "./fake-sidecar";
 import { createFakeNative } from "./fake-native";
+
+// As in the app a moment after it starts: every screen is already read.
+await preloadPages();
 
 type UserEvent = ReturnType<typeof userEvent.setup>;
 export interface RenderAppOptions {

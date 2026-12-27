@@ -44,6 +44,12 @@ from frameflow.media.localization.voice_deps import VoiceDependencyReport, check
 from frameflow.services.ai_voice import CurrentAIVoice, current_ai_voice
 from frameflow.services.render import get_render_job_input
 
+_ASSET_KINDS: dict[str, Literal["watermark", "font", "music"]] = {
+    ArtifactKind.watermark: "watermark",
+    ArtifactKind.font: "font",
+    ArtifactKind.music: "music",
+}
+
 
 def _output(conn: sqlite3.Connection, source: SourceVideo, kind: JobKind) -> OutputState:
     jobs = [j for j in list_jobs(conn, source_video_id=source.id) if j.kind == kind]
@@ -111,8 +117,11 @@ def compute_dependencies(
         track = VoiceTrackState(state="stale" if ref else "missing")
     # A current manual or AI track wins over historical tracks made by another engine.
     # When neither is current, inspect the newest saved track for the applicable plan.
-    if (track.state != "current" and source.localization_settings is not None
-            and is_clone_provider(source.localization_settings.voice.provider)):
+    if (
+        track.state != "current"
+        and source.localization_settings is not None
+        and is_clone_provider(source.localization_settings.voice.provider)
+    ):
         saved = conn.execute(
             "SELECT voice_engine FROM ("
             "SELECT voice_engine, updated_at AS saved_at, 0 AS priority "
@@ -124,8 +133,9 @@ def compute_dependencies(
             "ORDER BY revision DESC LIMIT 1)) ORDER BY saved_at DESC, priority DESC LIMIT 1",
             (source.id, source.id, source.editor_revision, source.id, source.editor_revision),
         ).fetchone()
-        changed = bool(saved and saved[0] is not None
-                       and saved[0] != effective_voice_engine(conn, source.id))
+        changed = bool(
+            saved and saved[0] is not None and saved[0] != effective_voice_engine(conn, source.id)
+        )
         if changed:
             track = track.model_copy(update={"engine_changed": True, "state": "stale"})
     media = any(
@@ -252,15 +262,14 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
     assets = [
         AssetRef(
             artifact_id=a.id,
-            kind="watermark" if a.kind == ArtifactKind.watermark else "font",
+            kind=_ASSET_KINDS[a.kind],
             sha256=a.sha256,
             size_bytes=a.size_bytes,
             file_name=PurePosixPath(a.path).name,
             created_at=a.created_at,
         )
         for a in list_artifacts(conn, project.id)
-        if a.kind in (ArtifactKind.watermark, ArtifactKind.font)
-        and a.status == ArtifactStatus.ready
+        if a.kind in _ASSET_KINDS and a.status == ArtifactStatus.ready
     ]
     return EditorState(
         source_id=source.id,

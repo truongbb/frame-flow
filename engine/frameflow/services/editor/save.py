@@ -66,6 +66,12 @@ def validate_render_spec_assets(
             errors["render_spec.subtitle_style.font_artifact_id"] = [
                 "Font artifact is missing or not ready"
             ]
+    if spec.audio.music_artifact_id is not None:
+        a = get_artifact_for_project(conn, spec.audio.music_artifact_id, project_id)
+        if a is None or a.kind != ArtifactKind.music or a.status != ArtifactStatus.ready:
+            errors["render_spec.audio.music_artifact_id"] = [
+                "Music artifact is missing or not ready"
+            ]
     if errors:
         raise ValidationFailed("Invalid render assets", field_errors=errors)
 

@@ -3,6 +3,7 @@
 import type { ExtractionMode, LocalizationSettings, ModelState, Preset } from "@/lib/api/types";
 import { completeRenderSpec, deepEqual, type DraftRenderSpec } from "@/features/editor/model";
 import { needsAsr, needsOcr, type ExtractionFormValue } from "@/features/sources/extraction-form";
+import { NO_ADDED_MUSIC } from "@/features/sources/video-setup-model";
 import type { StudioPanel } from "@/app/paths";
 
 export type PresetGroup = "style" | "extraction" | "voice" | "fitting" | "audio";
@@ -105,7 +106,9 @@ function fittingStatus(preset: Preset, localization: LocalizationSettings | null
 
 function audioStatus(preset: Preset, spec: DraftRenderSpec): GroupResult {
   if (!preset.render_spec_defaults) return { status: "same" };
-  return { status: deepEqual(completeRenderSpec(preset.render_spec_defaults).audio, spec.audio) ? "same" : "differs" };
+  // Added music belongs to the video: a preset never holds any.
+  const mix = (s: DraftRenderSpec) => ({ ...s.audio, ...NO_ADDED_MUSIC });
+  return { status: deepEqual(mix(completeRenderSpec(preset.render_spec_defaults)), mix(spec)) ? "same" : "differs" };
 }
 
 /** The library voice with this content. The transcript is not part of the match, as in the chip's voice row: among voices

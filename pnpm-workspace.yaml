@@ -3,3 +3,5 @@ packages:
 allowBuilds:
   esbuild: true
   lfa-ponyfill: false
+patchedDependencies:
+  jassub@2.5.38: patches/jassub@2.5.38.patch

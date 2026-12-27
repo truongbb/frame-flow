@@ -2,6 +2,8 @@ Platform SVGs are adapted from [Simple Icons](https://simpleicons.org/), distrib
 
 - `rednote.svg`: Xiaohongshu
 - `bilibili.svg`: Bilibili
-- `douyin.svg`: TikTok musical-note mark (shared Douyin identity)
+- `douyin.svg`: TikTok musical-note mark (shared Douyin and TikTok identity)
+- `facebook.svg`: Facebook
+- `youtube.svg`: YouTube
 
 Fill color is white for contrast against each platform background. Brand marks remain the property of their respective owners.

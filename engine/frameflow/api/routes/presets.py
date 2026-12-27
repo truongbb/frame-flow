@@ -63,6 +63,13 @@ def _validate_asset_refs(
             errors[f"body.render_spec_defaults.watermarks.{i}.image_artifact_id"] = [
                 "Unknown watermark image"
             ]
+    if spec.audio.music_artifact_id is not None:
+        # Added music is a project file, and a trim belongs to one video.
+        errors["body.render_spec_defaults.audio.music_artifact_id"] = [
+            "Presets cannot hold added music"
+        ]
+    if spec.transform.trim_start_ms or spec.transform.trim_end_ms is not None:
+        errors["body.render_spec_defaults.transform"] = ["Presets cannot hold a trim"]
     voice = value.voice
     # A dangling id left by an earlier delete must not block edits of other fields.
     unchanged = (

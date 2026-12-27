@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, File, Response, UploadFile
 
@@ -29,8 +29,8 @@ from frameflow.media.sources.services import get_source_services
 
 router = APIRouter(tags=["settings"])
 
-CookiePlatform = Literal["bilibili", "douyin", "rednote"]
-COOKIE_PLATFORMS: tuple[CookiePlatform, ...] = ("bilibili", "douyin", "rednote")
+CookiePlatform = Literal["bilibili", "douyin", "rednote", "tiktok", "facebook", "youtube"]
+COOKIE_PLATFORMS: tuple[CookiePlatform, ...] = get_args(CookiePlatform)
 
 
 def _view(platform: CookiePlatform, cred: SourceCredential | None) -> SourceCredentialView:

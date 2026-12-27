@@ -23,7 +23,6 @@ import logging
 import queue
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import wave
@@ -32,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from frameflow.jobs.priority import background_flags, lower_priority
 from frameflow.media.tts_local.engine import pcm16_wav
 from frameflow.media.tts_local.identity import PEAK_LIMIT, VIENEU_GAP_MS, VIENEU_OUTPUT_RATE
 from frameflow.media.tts_local.vieneu_runtime import MARKER_NAME
@@ -168,8 +168,9 @@ class VieneuEngine:
             errors="replace",
             bufsize=1,
             cwd=str(self._work_dir),
-            creationflags=0x08000000 if sys.platform == "win32" else 0,
+            creationflags=background_flags(),
         )
+        lower_priority(self.process.pid)
         process, replies = self.process, self._replies
         threading.Thread(target=self._pump_stdout, args=(process, replies), daemon=True).start()
         threading.Thread(target=self._pump_stderr, args=(process,), daemon=True).start()

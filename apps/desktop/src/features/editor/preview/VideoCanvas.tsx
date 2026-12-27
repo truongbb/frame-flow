@@ -14,14 +14,16 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { components } from "@/lib/api/schema";
 import type { PreviewManifest, PreviewGeometry } from "@/lib/api/types";
-import { stageMasks, type EditorDraft } from "../model";
+import { stageMasks, trimWindow, type EditorDraft } from "../model";
 import { BUNDLED_FONT_URLS } from "./bundled-fonts";
 import { computeStageLayout, type StageMode } from "./geometry";
 import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
 import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
 import { useMediaUrl } from "./useMediaUrl";
 import { PlayerBar } from "./PlayerBar";
-import { AvSync, previewVolume } from "./sync";
+import { AvSync, musicClock, previewVolume } from "./sync";
+
+const hasLines = (ass: string | null) => !!ass && /^Dialogue:/m.test(ass);
 
 export interface VideoCanvasHandle {
   seek(ms: number): void;
@@ -68,6 +70,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     const voice = useRef<HTMLAudioElement>(null);
     const background = useRef<HTMLAudioElement>(null);
     const vocals = useRef<HTMLAudioElement>(null);
+    const music = useRef<HTMLAudioElement>(null);
     const container = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({ width: 640, height: 360 });
     useEffect(() => {
@@ -88,6 +91,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     }, [fillAvailableHeight]);
     const [positionMs, setPositionMs] = useState(0);
     const [muted, setMuted] = useState(false);
+    const speed = renderedArtifactId ? 1 : draft.render_spec.transform.speed;
     const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
     const bindVideo = useCallback((el: HTMLVideoElement | null) => {
       video.current = el;
@@ -132,6 +136,14 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         ? (manifest.separation?.vocals_artifact_id ?? null)
         : null,
     );
+    // Added music and the trim are part of the edited view only.
+    const edited = !renderedArtifactId && !originalView;
+    const addedMusic = useMediaUrl(projectId, edited ? (draft.render_spec.audio.music_artifact_id ?? null) : null);
+    const durationMs = draft.base.duration_ms ?? null;
+    const kept = edited && durationMs ? trimWindow(draft.render_spec.transform, durationMs) : null;
+    const keptStart = (kept?.startMs ?? 0) / 1000;
+    // No limit when the end is the video's own: the file may run a few frames longer than the stored duration.
+    const keptEnd = kept && durationMs && kept.endMs < durationMs ? kept.endMs / 1000 : Infinity;
     const [fonts, setFonts] = useState<Record<string, string>>({});
     const fontKey = JSON.stringify(manifest.fonts);
     useEffect(() => {
@@ -188,21 +200,50 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       const offs = [voice.current, background.current, vocals.current]
         .filter((a): a is HTMLAudioElement => a !== null)
         .map((a) => sync.addSlave(a));
+      const added = music.current;
+      if (added) offs.push(sync.addSlave(added, musicClock({ startS: keptStart, endS: keptEnd, speed, lengthS: () => added.duration })));
       return () => {
         offs.forEach((off) => off());
         sync.dispose();
       };
-    }, [videoEl, voiceMedia.url, bgMedia.url, vocalsMedia.url]);
+    }, [videoEl, voiceMedia.url, bgMedia.url, vocalsMedia.url, addedMusic.url, keptStart, keptEnd, speed]);
+    // The edited view plays the kept part only: it stops at its end, and Play starts inside it.
+    useEffect(() => {
+      const el = video.current;
+      if (!el || (keptStart === 0 && keptEnd === Infinity)) return;
+      let id = 0;
+      const stopAtEnd = () => {
+        if (el.paused || el.currentTime < keptEnd) return;
+        el.pause();
+        el.currentTime = keptEnd;
+      };
+      const watch = () => {
+        stopAtEnd();
+        if (!el.paused) id = requestAnimationFrame(watch);
+      };
+      const onPlay = () => {
+        if (el.currentTime < keptStart || el.currentTime >= keptEnd - 0.05) el.currentTime = keptStart;
+        cancelAnimationFrame(id);
+        id = requestAnimationFrame(watch);
+      };
+      if (!el.paused) onPlay();
+      el.addEventListener("play", onPlay);
+      // Frames are not drawn while the window is hidden, but the sound goes on.
+      el.addEventListener("timeupdate", stopAtEnd);
+      return () => {
+        cancelAnimationFrame(id);
+        el.removeEventListener("play", onPlay);
+        el.removeEventListener("timeupdate", stopAtEnd);
+      };
+    }, [videoEl, keptStart, keptEnd]);
     // Media element properties are intentionally synchronized imperatively.
     useEffect(() => {
       if (!videoEl) return;
       // eslint-disable-next-line react-hooks/immutability
-      videoEl.playbackRate = renderedArtifactId
-        ? 1
-        : draft.render_spec.transform.speed;
+      videoEl.playbackRate = speed;
       videoEl.preservesPitch = true;
       videoEl.muted = stemMode || muted;
-      for (const track of [voice.current, background.current, vocals.current]) if (track) track.muted = muted;
+      for (const track of [voice.current, background.current, vocals.current, music.current]) if (track) track.muted = muted;
       // A rendered file already contains the mixed voice/music levels. Applying
       // the source gain again would mute its voice when original audio is off.
       videoEl.volume = renderedArtifactId || originalView ? 1 : previewVolume(draft.render_spec.audio.original_volume);
@@ -218,10 +259,12 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         vocals.current.volume = previewVolume(
           draft.render_spec.audio.vocals_volume,
         );
+      if (music.current)
+        music.current.volume = previewVolume(draft.render_spec.audio.music_volume);
     }, [
       videoEl,
       renderedArtifactId,
-      draft.render_spec.transform.speed,
+      speed,
       draft.render_spec.audio,
       stemMode,
       originalView,
@@ -230,6 +273,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       voiceMedia.url,
       bgMedia.url,
       vocalsMedia.url,
+      addedMusic.url,
     ]);
     const retried = useRef<string | null>(null);
     const remembered = useRef(0);
@@ -292,6 +336,11 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       onMaskChange: props.onMaskChange,
       onWatermarkChange: props.onWatermarkChange,
     };
+    // What of the video shows: the kept crop in the edited view, all of it otherwise. A clipped box rather than
+    // clip-path on the video itself, and the mirror on the box, so an off-centre crop is flipped after it is cut.
+    const shown = renderedArtifactId ? layout.stage : mode === "output" ? layout.content : layout.stage;
+    const picture = renderedArtifactId ? layout.stage : layout.video;
+    const cutHere = positionMs < keptStart * 1000 - 40 || positionMs > keptEnd * 1000 + 40;
     const seek = (ms: number) => {
       setPositionMs(ms);
       onTime(ms);
@@ -306,6 +355,17 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         style={{ height: size.height }}
       >
         {(!initialId || unreachable) && <p className="text-muted">{t("studio.stage.mediaMissing")}</p>}
+        <div
+          data-layer="video"
+          className="absolute overflow-hidden"
+          style={{
+            left: shown.x,
+            top: shown.y,
+            width: shown.width,
+            height: shown.height,
+            transform: edited && draft.render_spec.transform.mirror ? "scaleX(-1)" : undefined,
+          }}
+        >
         <video
           ref={bindVideo}
           src={media.url ?? undefined}
@@ -324,27 +384,27 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
           onLoadedMetadata={(e) => {
             if (remembered.current)
               e.currentTarget.currentTime = remembered.current;
+            else if (keptStart > 0) e.currentTarget.currentTime = keptStart;
           }}
           className="absolute max-w-none object-fill"
           style={{
-            left: layout.video.x,
-            top: layout.video.y,
-            width: layout.video.width,
-            height: layout.video.height,
-            transform:
-              !renderedArtifactId && draft.render_spec.transform.mirror
-                ? "scaleX(-1)"
-                : undefined,
-            clipPath:
-              mode === "output" && !renderedArtifactId
-                ? `inset(${((layout.content.y - layout.video.y) / layout.video.height) * 100}% ${((layout.video.x + layout.video.width - layout.content.x - layout.content.width) / layout.video.width) * 100}% ${((layout.video.y + layout.video.height - layout.content.y - layout.content.height) / layout.video.height) * 100}% ${((layout.content.x - layout.video.x) / layout.video.width) * 100}%)`
-                : undefined,
+            left: picture.x - shown.x,
+            top: picture.y - shown.y,
+            width: picture.width,
+            height: picture.height,
           }}
         />
+        </div>
         {loading && (
           <div role="status" aria-label={t("studio.stage.videoLoading")} className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             <span aria-hidden="true" className="size-10 animate-spin rounded-full border-4 border-white/25 border-t-white motion-reduce:animate-none" />
           </div>
+        )}
+        {/* The parts a trim leaves out stay viewable while paused, to choose the start and end again. */}
+        {cutHere && !loading && (
+          <p role="status" className="pointer-events-none absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-md bg-black/75 px-2 py-1 text-sm text-white">
+            {t("studio.stage.trimmedPart")}
+          </p>
         )}
         {failed && (
           <p role="alert" className="relative text-danger">
@@ -356,14 +416,16 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
             <SourceOverlay {...overlays} />
             {mode === "output" && (
               <>
-                <SubtitleLayer
+                {/* Without a line there is nothing to draw, and a canvas that is never drawn can cover the video in
+                    black (WebView2 on Windows, on a video that was just downloaded). */}
+                {hasLines(ass) && <SubtitleLayer
                   ass={ass}
                   fonts={fonts}
                   fallbackFont={draft.render_spec.subtitle_style.font_family}
                   video={videoEl}
                   box={layout.stage}
                   createRenderer={createRenderer}
-                />
+                />}
                 <OutputOverlay {...overlays} />
               </>
             )}
@@ -386,6 +448,14 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
                 aria-label={t("studio.stage.originalVocals")}
                 ref={vocals}
                 src={vocalsMedia.url}
+              />
+            )}{" "}
+            {addedMusic.url && (
+              <audio
+                aria-label={t("studio.stage.addedMusic")}
+                ref={music}
+                src={addedMusic.url}
+                loop
               />
             )}
           </>

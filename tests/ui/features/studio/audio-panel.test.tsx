@@ -7,6 +7,7 @@ import { BridgeProvider } from "@/app/providers";
 import { useMediaUrl } from "@/features/editor/preview/useMediaUrl";
 import { createEditorStore } from "@/features/editor/store";
 import { createEditorPersistence } from "@/features/editor/project-persistence";
+import { AddedMusicFields } from "@/features/editor/AudioFields";
 import { patchSegment } from "@/features/editor/model";
 import type { VideoCanvasHandle } from "@/features/editor/preview/VideoCanvas";
 import { useProjectStore } from "@/features/projects/project-store";
@@ -616,5 +617,43 @@ describe("audio panel: voice track", () => {
     expect(screen.getByRole("button", { name: "Generate voice" })).toBeDisabled();
     expect(screen.getByText("Enable voice for at least one translated subtitle before generating voice.")).toBeVisible();
     studio.getState().dispose();
+  });
+});
+
+describe("added music", () => {
+  const song = (name = "Nhạc nền.mp3") => new File(["x"], name, { type: "audio/mpeg" });
+  const view = (api: MockApi) => {
+    const onChange = vi.fn();
+    const props = { api, projectId: "p1", onChange };
+    const audio = structuredClone(DEFAULT_RENDER_SPEC.audio);
+    const r = render(<AddedMusicFields {...props} audio={audio} />);
+    return { onChange, show: (patch: Partial<typeof audio>) => r.rerender(<AddedMusicFields {...props} audio={{ ...audio, ...patch }} />) };
+  };
+  it("uploads a file, then sets its volume, changes it or takes it out", async () => {
+    const user = userEvent.setup();
+    const { api } = liveApi();
+    let kind: unknown = null;
+    api.on("POST", "/projects/p1/assets", (b: unknown) => { kind = (b as FormData).get("kind"); return { id: "song", kind: "music" }; });
+    const { onChange, show } = view(api);
+    expect(screen.queryByRole("slider")).toBeNull();
+    await user.upload(screen.getByLabelText("Background music file"), song());
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ music_artifact_id: "song", music_name: "Nhạc nền.mp3" }));
+    expect(kind).toBe("music");
+    show({ music_artifact_id: "song", music_name: "Nhạc nền.mp3" });
+    expect(screen.getByText("Nhạc nền.mp3")).toBeVisible();
+    act(() => screen.getByRole("slider", { name: "Music volume" }).focus());
+    await user.keyboard("{Home}");
+    expect(onChange).toHaveBeenLastCalledWith({ music_volume: 0 }, "audio:music_volume");
+    await user.click(screen.getByRole("button", { name: "Remove music" }));
+    expect(onChange).toHaveBeenLastCalledWith({ music_artifact_id: null, music_name: null });
+  });
+  it("says why a file was refused and keeps the mix", async () => {
+    const user = userEvent.setup();
+    const { api } = liveApi();
+    api.on("POST", "/projects/p1/assets", () => { throw new Error("The file has no audio"); });
+    const { onChange } = view(api);
+    await user.upload(screen.getByLabelText("Background music file"), song());
+    expect(await screen.findByRole("alert")).toHaveTextContent("The file has no audio");
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

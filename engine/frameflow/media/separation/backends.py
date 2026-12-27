@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from frameflow.jobs.handlers import CancelToken
+from frameflow.jobs.priority import limit_torch_threads
 from frameflow.media.extraction.backends import DevicePreference, UsedModel
 from frameflow.media.models.catalog import ModelSpec
 
@@ -81,6 +82,7 @@ class TorchaudioHDemucsBackend:
         import torch  # type: ignore[import-not-found]
         from torchaudio.models import hdemucs_high  # type: ignore[import-not-found]
 
+        limit_torch_threads(torch)
         self._torch = torch
         # Architecture only: the pipeline bundle's get_model() would fetch pretrained
         # weights through Torch Hub. Weights come solely from the pinned local file.

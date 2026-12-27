@@ -1741,7 +1741,7 @@ export interface components {
          * ArtifactKind
          * @enum {string}
          */
-        ArtifactKind: "source" | "proxy" | "thumbnail" | "vocals" | "background" | "extraction" | "translation" | "voice" | "voice_track" | "subtitle" | "watermark" | "font" | "snapshot" | "render" | "manifest" | "voice_reference";
+        ArtifactKind: "source" | "proxy" | "thumbnail" | "vocals" | "background" | "extraction" | "translation" | "voice" | "voice_track" | "subtitle" | "watermark" | "font" | "music" | "snapshot" | "render" | "manifest" | "voice_reference";
         /**
          * ArtifactStatus
          * @enum {string}
@@ -1772,7 +1772,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "watermark" | "font";
+            kind: "watermark" | "font" | "music";
             /** Sha256 */
             sha256: string;
             /** Size Bytes */
@@ -1780,8 +1780,17 @@ export interface components {
         };
         /** AudioMix */
         AudioMix: {
+            /** Music Artifact Id */
+            music_artifact_id?: string | null;
             /** @default original */
             music_mode: components["schemas"]["MusicMode"];
+            /** Music Name */
+            music_name?: string | null;
+            /**
+             * Music Volume
+             * @default 0.3
+             */
+            music_volume: number;
             /**
              * Original Volume
              * @default 1
@@ -1993,7 +2002,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "watermark" | "font";
+            kind: "watermark" | "font" | "music";
         };
         /** Body_post_voice_reference_sources__source_id__voice_reference_post */
         Body_post_voice_reference_sources__source_id__voice_reference_post: {
@@ -2929,7 +2938,7 @@ export interface components {
          * Platform
          * @enum {string}
          */
-        Platform: "bilibili" | "douyin" | "rednote" | "local";
+        Platform: "bilibili" | "douyin" | "rednote" | "tiktok" | "facebook" | "youtube" | "local";
         /** Preset */
         Preset: {
             /** @default preview_rendered */
@@ -3460,7 +3469,7 @@ export interface components {
              * Platform
              * @enum {string}
              */
-            platform: "bilibili" | "douyin" | "rednote";
+            platform: "bilibili" | "douyin" | "rednote" | "tiktok" | "facebook" | "youtube";
             /** Present */
             present: boolean;
             status: components["schemas"]["CredentialStatus"] | null;
@@ -3892,6 +3901,18 @@ export interface components {
             target_height?: number | null;
             /** Target Width */
             target_width?: number | null;
+            /** Trim End Ms */
+            trim_end_ms?: number | null;
+            /**
+             * Trim Start Ms
+             * @default 0
+             */
+            trim_start_ms: number;
+            /**
+             * Zoom
+             * @default 1
+             */
+            zoom: number;
         };
         /** TranslateRequest */
         TranslateRequest: {
@@ -8974,7 +8995,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                platform: "bilibili" | "douyin" | "rednote";
+                platform: "bilibili" | "douyin" | "rednote" | "tiktok" | "facebook" | "youtube";
             };
             cookie?: never;
         };
@@ -9063,7 +9084,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                platform: "bilibili" | "douyin" | "rednote";
+                platform: "bilibili" | "douyin" | "rednote" | "tiktok" | "facebook" | "youtube";
             };
             cookie?: never;
         };

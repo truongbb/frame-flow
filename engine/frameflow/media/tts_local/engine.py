@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from frameflow.errors import TtsLocalOom
+from frameflow.jobs.priority import limit_torch_threads
 from frameflow.media.local_resources import GIB, probe_system_resources
 from frameflow.media.tts_local.identity import (
     CFG_STRENGTH,
@@ -123,6 +124,7 @@ class F5Engine:
         from f5_tts.model.utils import get_tokenizer  # type: ignore[import-not-found]
         from omegaconf import OmegaConf  # type: ignore[import-not-found]
 
+        limit_torch_threads(torch)
         available = probe_system_resources(model_dir).available_memory_bytes
         # Small-headroom runs use CPU instead of allocating shared Metal memory.
         resolved = device or ("cpu" if available < 4 * GIB else pick_device(torch))

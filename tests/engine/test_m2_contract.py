@@ -231,7 +231,7 @@ def test_settings_read_bundled_tools_dir_and_disabled_platforms(monkeypatch, tmp
     with pytest.raises(ConfigInvalid):
         SidecarSettings.from_env()
     monkeypatch.setenv("FRAMEFLOW_API_TOKEN", TOKEN)
-    monkeypatch.setenv("FRAMEFLOW_DISABLED_PLATFORMS", "youtube")
+    monkeypatch.setenv("FRAMEFLOW_DISABLED_PLATFORMS", "vimeo")
     with pytest.raises(ConfigInvalid):
         SidecarSettings.from_env()
 

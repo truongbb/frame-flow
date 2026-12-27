@@ -11,7 +11,7 @@ from frameflow.domain.types import Sha256Hex, UtcTimestamp
 
 
 class SourceCredentialView(ApiModel):
-    platform: Literal["bilibili", "douyin", "rednote"]
+    platform: Literal["bilibili", "douyin", "rednote", "tiktok", "facebook", "youtube"]
     present: bool
     kind: CredentialKindField | None
     status: CredentialStatusField | None

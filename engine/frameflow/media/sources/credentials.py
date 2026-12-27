@@ -39,6 +39,9 @@ COOKIE_DOMAINS: Mapping[Platform, tuple[str, ...]] = {
     Platform.bilibili: ("bilibili.com",),
     Platform.douyin: ("douyin.com", "iesdouyin.com"),
     Platform.rednote: ("xiaohongshu.com", "rednote.com", "xhslink.com"),
+    Platform.tiktok: ("tiktok.com",),
+    Platform.facebook: ("facebook.com", "fb.watch"),
+    Platform.youtube: ("youtube.com",),
 }
 MAX_COOKIE_FILE_BYTES = 1_048_576
 KEY_NAME = "source-cookies-key"

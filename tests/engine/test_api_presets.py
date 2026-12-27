@@ -71,6 +71,20 @@ def test_preset_referencing_unknown_or_wrong_kind_asset_is_422(api_client, make_
     assert "body.render_spec_defaults.subtitle_style.font_artifact_id" in fields
 
 
+def test_preset_holds_zoom_but_no_trim_or_added_music(api_client):
+    value = preset_value_json()
+    value["render_spec_defaults"]["transform"]["zoom"] = 1.5
+    assert api_client.post("/presets", json=value).status_code == 201
+    value["render_spec_defaults"]["transform"]["trim_start_ms"] = 1_000
+    value["render_spec_defaults"]["audio"]["music_artifact_id"] = new_id()
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 422
+    assert set(r.json()["field_errors"]) == {
+        "body.render_spec_defaults.transform",
+        "body.render_spec_defaults.audio.music_artifact_id",
+    }
+
+
 def test_upload_preset_asset_stores_under_app_data_and_returns_hash(
     api_client, app_data_dir, make_preset
 ):

@@ -10,8 +10,8 @@ export const DEFAULT_RENDER_SPEC: Required<RenderSpecValue> = {
   subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, background_direction: "horizontal", shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
   masks: [],
   watermarks: [],
-  transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0 },
-  audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15 },
+  transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0, zoom: 1.0, trim_start_ms: 0, trim_end_ms: null },
+  audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15, music_artifact_id: null, music_name: null, music_volume: 0.3 },
   output: { container: "mp4", video_codec: "h264", audio_codec: "aac", video_bitrate_kbps: null, quality_preset: "balanced" },
   subtitle_box: null,
   subtitle_box_mask_id: null,
@@ -36,6 +36,8 @@ type Full = Required<Pick<PresetValue, "extraction_defaults" | "fitting" | "rend
 export function completePresetValue(v: PresetValue): Full {
   const d = newPresetValue();
   const spec = { ...structuredClone(DEFAULT_RENDER_SPEC), ...(v.render_spec_defaults ?? {}) };
+  spec.transform = { ...DEFAULT_RENDER_SPEC.transform, ...spec.transform };
+  spec.audio = { ...DEFAULT_RENDER_SPEC.audio, ...spec.audio };
   return {
     name: v.name, separation: v.separation, auto_run_until: v.auto_run_until,
     extraction_defaults: v.extraction_defaults ?? d.extraction_defaults!,

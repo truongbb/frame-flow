@@ -22,6 +22,7 @@ from typing import IO, Protocol
 import psutil
 
 from frameflow.jobs.handlers import CancelToken, JobCancelled
+from frameflow.jobs.priority import background_flags, lower_priority
 
 POLL_S = 0.1
 EOF_GRACE_S = 1.0
@@ -265,7 +266,7 @@ def _spawn(
     if sys.platform == "win32":  # pragma: no cover - Windows only
         job = _WindowsJob()
         # Remain suspended until owned by the Job Object; never open a console.
-        flags = 0x00000004 | 0x00000200 | 0x08000000
+        flags = 0x00000004 | 0x00000200 | background_flags()
         try:
             proc = subprocess.Popen(argv, creationflags=flags, **common)  # type: ignore[call-overload]
         except BaseException:
@@ -280,6 +281,7 @@ def _spawn(
             raise
         return proc, job
     proc = subprocess.Popen(argv, start_new_session=True, **common)  # type: ignore[call-overload]
+    lower_priority(proc.pid)
     return proc, _PosixGroup(proc.pid)
 
 

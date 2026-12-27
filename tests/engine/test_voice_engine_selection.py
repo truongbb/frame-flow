@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from frameflow.db.connection import Database
-from frameflow.db.migrate import migrate
+from frameflow.db.migrate import SCHEMA_VERSION, migrate
 from frameflow.db.repositories.localization import insert_provider_config_if_missing
 from frameflow.db.repositories.workflow import (
     effective_voice_engine,
@@ -58,7 +58,7 @@ def test_migration_pins_existing_sources_to_f5(tmp_path):
     )
     c.execute("INSERT INTO ai_voice_tracks VALUES('r1','s1',1,1,'a1','[]','h')")
     c.commit()
-    assert migrate(db) == 19
+    assert migrate(db) == SCHEMA_VERSION
     c = db.connection()
     assert c.execute("SELECT voice_engine FROM source_videos").fetchone()[0] == "f5"
     assert c.execute("SELECT voice_engine FROM source_voice_tracks").fetchone()[0] == "f5"
