@@ -166,3 +166,29 @@ def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
     u = get_understanding(ctx.db.connection(), project.id, recap_id, item_id)
     if u is None: raise NotFound('Understanding not found')
     return u.scene_map.get('scenes', []) if isinstance(u.scene_map, dict) else []
+
+@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scripts')
+def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str, body: dict):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    from frameflow.services.recap.scripts import draft_script
+    return draft_script(ctx, item_id, body.get('style','documentary'), body.get('connection_id') or _recap(ctx,project,recap_id).settings.get('ai_connection_id'))
+
+@router.post('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}/regenerate')
+def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    from frameflow.services.recap.scripts import regenerate_script
+    return regenerate_script(ctx, script_id, body.get('instructions',''))
+
+@router.put('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}')
+def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
+    if project_id != project.id: raise NotFound('Project not found')
+    _recap(ctx, project, recap_id)
+    from frameflow.db.repositories.recap import get_recap_script
+    from frameflow.services.recap.scripts import _next_version
+    old=get_recap_script(ctx.db.connection(),script_id)
+    if old is None: raise NotFound('Recap script not found')
+    segs=body.get('scene_segments',old.scene_segments)
+    script=old.model_copy(update={'id':new_id(),'version':_next_version(ctx.db.connection(),old.recap_item_id),'text':body.get('text',old.text),'scene_segments':segs,'status':'draft','created_at':format_utc(ctx.clock.now())})
+    with ctx.db.transaction() as tx: return insert_script_version(tx,project.id,recap_id,script)

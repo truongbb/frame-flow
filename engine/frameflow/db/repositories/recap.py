@@ -234,3 +234,6 @@ def record_recap_attempt(
         ).fetchone()
     )
     return insert(tx, "recap_job_attempts", attempt)
+
+def get_recap_script(conn, script_id: str) -> RecapScript | None:
+    return decode(RecapScript, conn.execute("SELECT * FROM recap_scripts WHERE id=?", (script_id,)).fetchone())
