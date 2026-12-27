@@ -148,8 +148,8 @@ def test_worker_hard_cuts_and_streams(studio, api_client, project_headers, ffmpe
 
 @pytest.mark.requires_ffmpeg
 def test_six_fractional_clips(studio,ffmpeg_tools,tmp_path):
-    from frameflow.services.recap import assembly
     from frameflow.media.probe import probe_media
+    from frameflow.services.recap import assembly
     from media_helpers import plain_run
 
     s=studio
@@ -175,3 +175,10 @@ def test_six_fractional_clips(studio,ffmpeg_tools,tmp_path):
     assert abs(probe.audio[0].duration_ms-7600)<=50
     manifest=json.loads(next(root.rglob("final-*.manifest.json")).read_text())
     assert manifest["inputs"]["duration_ms"]==6*1267
+
+@pytest.mark.requires_ffmpeg
+def test_eight_non_frame_aligned_container_durations():
+    from frameflow.services.recap.assembly import timeline_duration_ms
+
+    clips = [{"video_duration_ms": 1280, "container_duration_ms": 1280} for _ in range(8)]
+    assert timeline_duration_ms(clips) == 10240

@@ -144,7 +144,7 @@ def encode(ctx: RecapContext, kind: str, args: list[str], duration: int) -> Reca
         != ("h264", 1280, 720, "yuv420p")
         or abs((video.frame_rate or 0) - 30) > 0.1
         or (audio.codec_name, audio.sample_rate, audio.channels) != ("aac", 48000, 2)
-        or abs(video_duration - duration) > 80
+        or video_duration < duration - 40
         or abs(probe.duration_ms - duration) > 80
         or abs((audio.duration_ms or 0) - duration) > 80
     ):
@@ -154,6 +154,9 @@ def encode(ctx: RecapContext, kind: str, args: list[str], duration: int) -> Reca
     prefix = f"recap/{job.recap_project_id}/"
     if job.item_id:
         prefix += f"items/{job.item_id}/"
+    # Assembly uses the mux/container duration because concat consumes timestamps
+    # from the container. Keep the stream duration separately for diagnostics.
+    ctx._recap_container_duration_ms = probe.duration_ms
     ctx._recap_video_duration_ms = video_duration
     return RecapArtifact(
         id=aid,

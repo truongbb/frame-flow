@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 def timeline_duration_ms(clips: Sequence[dict[str, Any]]) -> int:
     """Sum the durations of published 30fps clips, preserving their exact frame timeline."""
-    return sum(int(clip.get("video_duration_ms") or 0) for clip in clips)
+    return sum(int(clip.get("container_duration_ms") or clip.get("video_duration_ms") or 0) for clip in clips)
 
 
 def validate_timeline(item_order: Sequence[str], item_ids: Sequence[str]) -> None:
@@ -139,7 +139,10 @@ def assemble_recap(ctx: RecapContext, recap_id: str, timeline_version: int) -> R
     lines = []
     for index, record in enumerate(inputs["clips"]):
         ctx.cancel.raise_if_cancelled()
-        artifact_record = {key: value for key, value in record.items() if key != "video_duration_ms"}
+        artifact_record = {
+            key: value for key, value in record.items()
+            if key not in {"video_duration_ms", "container_duration_ms"}
+        }
         artifact = RecapArtifact.model_validate_json(canonical_json(artifact_record))
         source = verified_file(root, artifact)
         target = ctx.work_dir / f"clip-{index}.mp4"
