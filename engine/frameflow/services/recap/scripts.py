@@ -20,11 +20,12 @@ class ScriptValidation:
     speed_factor: float = 1.0
 
 def _segments(value: Any) -> list[dict]:
-    if isinstance(value, dict): value=value.get('segments')
+    if not isinstance(value, dict): raise ValidationFailed('Provider response must be an object')
+    value=value.get('segments')
     if not isinstance(value,list) or not value: raise ValidationFailed('Provider response must contain non-empty segments JSON')
     out=[]
     for s in value:
-        if not isinstance(s,dict) or not isinstance(s.get('scene_id'),str) or not isinstance(s.get('text'),str): raise ValidationFailed('Malformed script segment')
+        if not isinstance(s,dict) or set(s) != {'scene_id','start_ms','end_ms','text'} or not s['text'].strip() or not isinstance(s.get('scene_id'),str) or not isinstance(s.get('text'),str): raise ValidationFailed('Malformed script segment')
         if type(s.get('start_ms')) is not int or type(s.get('end_ms')) is not int or s['end_ms']<=s['start_ms']: raise ValidationFailed('Malformed segment timestamps')
         out.append(s)
     return out
@@ -45,7 +46,7 @@ def validate_script_segments(script: Any, scene_map: Any, duration_ms: int) -> S
         if missing: errors.append('Missing scene coverage: '+','.join(sorted(missing)))
     if any(s['end_ms']>duration_ms for s in segs): errors.append('Segment exceeds item duration')
     # Vietnamese narration budget: ~14 chars/sec, bounded 0.8..1.2 speed.
-    speed=max(.8,min(1.2,sum(len(s['text']) for s in segs)/max(1,duration_ms)*1000/14))
+    speed=max(.8,min(1.2,sum(len(s['text']) for s in segs)/14))
     blocking=any(s['end_ms']>duration_ms for s in segs)
     return ScriptValidation(not errors, bool(errors), blocking, errors, speed)
 
