@@ -26,7 +26,11 @@ def second_item(s, duration=2500):
             tx,
             s.project.id,
             RecapItem(
-                id=item, recap_project_id=s.rid, ordinal=1, source_kind="local", duration_ms=duration
+                id=item,
+                recap_project_id=s.rid,
+                ordinal=1,
+                source_kind="local",
+                duration_ms=duration,
             ),
         )
         transcript = repo.insert_recap_artifact(
@@ -43,12 +47,15 @@ def second_item(s, duration=2500):
             ),
         )
         prev = repo.get_understanding(tx.conn, s.project.id, s.rid, s.iid)
-        segments = [dict(segment) for segment in repo.get_recap_script(tx.conn,s.sid).scene_segments["segments"]]
-        if duration==1250:
+        segments = [
+            dict(segment)
+            for segment in repo.get_recap_script(tx.conn, s.sid).scene_segments["segments"]
+        ]
+        if duration != 2500:
             for segment in segments:
-                segment["start_ms"]//=2
-                segment["end_ms"]//=2
-            prev=prev.model_copy(update={"scene_map":{"scenes":segments}})
+                segment["start_ms"] = segment["start_ms"] * duration // 2500
+                segment["end_ms"] = segment["end_ms"] * duration // 2500
+            prev = prev.model_copy(update={"scene_map": {"scenes": segments}})
         repo.insert_understanding(
             tx,
             s.project.id,
@@ -67,7 +74,9 @@ def second_item(s, duration=2500):
                     "id": new_id(),
                     "recap_item_id": item,
                     "scene_segments": dict(
-                        before.scene_segments, transcript_artifact_id=transcript.id, segments=segments
+                        before.scene_segments,
+                        transcript_artifact_id=transcript.id,
+                        segments=segments,
                     ),
                 }
             ),
@@ -147,38 +156,101 @@ def test_worker_hard_cuts_and_streams(studio, api_client, project_headers, ffmpe
 
 
 @pytest.mark.requires_ffmpeg
-def test_six_fractional_clips(studio,ffmpeg_tools,tmp_path):
+def test_six_fractional_clips(studio, ffmpeg_tools, tmp_path):
     from frameflow.media.probe import probe_media
     from frameflow.services.recap import assembly
     from media_helpers import plain_run
 
-    s=studio
-    clips=[second_item(s,1250) for _ in range(6)]
-    s.conn.execute("DELETE FROM recap_scripts WHERE recap_item_id=?",(s.iid,))
-    s.conn.execute("DELETE FROM recap_understanding WHERE recap_item_id=?",(s.iid,))
-    s.conn.execute("DELETE FROM recap_artifacts WHERE item_id=?",(s.iid,))
-    s.conn.execute("DELETE FROM recap_items WHERE id=?",(s.iid,))
-    ffmpeg,ffprobe=ffmpeg_tools.require()
-    source=tmp_path/"fractional.mp4"
-    generate(str(ffmpeg),source,"-f","lavfi","-i","color=red:s=160x90:rate=24:duration=1.25","-c:v","libx264")
-    prefix=(s.ctx,s.project.id,s.rid)
+    s = studio
+    clips = [second_item(s, 1250) for _ in range(6)]
+    s.conn.execute("DELETE FROM recap_scripts WHERE recap_item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_understanding WHERE recap_item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_artifacts WHERE item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_items WHERE id=?", (s.iid,))
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    source = tmp_path / "fractional.mp4"
+    generate(
+        str(ffmpeg),
+        source,
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=160x90:rate=24:duration=1.25",
+        "-c:v",
+        "libx264",
+    )
+    prefix = (s.ctx, s.project.id, s.rid)
     for item in clips:
-        nid=add_video(item,source.read_bytes())
-        assert run(s,render.queue_clip(*prefix,item.iid,nid)).status=="completed"
-    timeline=assembly.save_timeline(*prefix,[item.iid for item in clips],0)
-    job=assembly.queue_assembly(*prefix,timeline.version)
-    assert run(s,job).status=="completed",s.conn.execute("SELECT error_code FROM recap_job_attempts ORDER BY rowid DESC").fetchone()[0]
-    root=Path(s.project.root_path)
-    output=next(root.rglob("final-*.mp4"))
-    probe=probe_media(ffprobe,output,plain_run)
-    assert abs(probe.video.duration_ms-7600)<=34
-    assert abs(probe.audio[0].duration_ms-7600)<=50
-    manifest=json.loads(next(root.rglob("final-*.manifest.json")).read_text())
-    assert manifest["inputs"]["duration_ms"]==6*1267
+        nid = add_video(item, source.read_bytes())
+        assert run(s, render.queue_clip(*prefix, item.iid, nid)).status == "completed"
+    timeline = assembly.save_timeline(*prefix, [item.iid for item in clips], 0)
+    job = assembly.queue_assembly(*prefix, timeline.version)
+    assert run(s, job).status == "completed", s.conn.execute(
+        "SELECT error_code FROM recap_job_attempts ORDER BY rowid DESC"
+    ).fetchone()[0]
+    root = Path(s.project.root_path)
+    output = next(root.rglob("final-*.mp4"))
+    probe = probe_media(ffprobe, output, plain_run)
+    assert abs(probe.video.duration_ms - 7600) <= 34
+    assert abs(probe.audio[0].duration_ms - 7600) <= 50
+    manifest = json.loads(next(root.rglob("final-*.manifest.json")).read_text())
+    assert manifest["inputs"]["duration_ms"] == 6 * 1267
+
 
 @pytest.mark.requires_ffmpeg
-def test_eight_non_frame_aligned_container_durations():
-    from frameflow.services.recap.assembly import timeline_duration_ms
+def test_eight_fractional_clips_persist_container_duration_through_assembly(
+    studio, ffmpeg_tools, tmp_path
+):
+    """Render and persist eight 25fps clips before assembling their concat timeline."""
+    from frameflow.media.probe import probe_media
+    from frameflow.services.recap import assembly
+    from media_helpers import plain_run
 
-    clips = [{"video_duration_ms": 1280, "container_duration_ms": 1280} for _ in range(8)]
-    assert timeline_duration_ms(clips) == 10240
+    s = studio
+    clips = [second_item(s, 1280) for _ in range(8)]
+    s.conn.execute("DELETE FROM recap_scripts WHERE recap_item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_understanding WHERE recap_item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_artifacts WHERE item_id=?", (s.iid,))
+    s.conn.execute("DELETE FROM recap_items WHERE id=?", (s.iid,))
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    source = tmp_path / "eight-1.28s-25fps.mp4"
+    generate(
+        str(ffmpeg),
+        source,
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=160x90:rate=25:duration=1.28",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1.28",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "aac",
+    )
+    prefix = (s.ctx, s.project.id, s.rid)
+    for item in clips:
+        nid = add_video(item, source.read_bytes())
+        assert run(s, render.queue_clip(*prefix, item.iid, nid)).status == "completed"
+
+    timeline = assembly.save_timeline(*prefix, [item.iid for item in clips], 0)
+    inputs = assembly._inputs(s.ctx, s.project.id, s.rid, timeline.version)
+    assert inputs["duration_ms"] == 8 * 1280
+    assert {clip["video_duration_ms"] for clip in inputs["clips"]} == {1267}
+    assert {clip["container_duration_ms"] for clip in inputs["clips"]} == {1280}
+
+    job = assembly.queue_assembly(*prefix, timeline.version)
+    assert run(s, job).status == "completed", s.conn.execute(
+        "SELECT error_code FROM recap_job_attempts ORDER BY rowid DESC"
+    ).fetchone()[0]
+    root = Path(s.project.root_path)
+    output = next(root.rglob("final-*.mp4"))
+    probe = probe_media(ffprobe, output, plain_run)
+    assert abs(probe.duration_ms - 8 * 1267) > 80
+    assert abs(probe.duration_ms - 10240) <= 80
+    assert abs(probe.video.duration_ms - 10233) <= 80
+    assert abs(probe.audio[0].duration_ms - 10240) <= 80
+    manifest = json.loads(next(root.rglob("final-*.manifest.json")).read_text())
+    assert manifest["inputs"] == inputs

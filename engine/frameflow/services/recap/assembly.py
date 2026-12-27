@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from collections.abc import Sequence
@@ -29,8 +30,11 @@ if TYPE_CHECKING:
 
 
 def timeline_duration_ms(clips: Sequence[dict[str, Any]]) -> int:
-    """Sum the durations of published 30fps clips, preserving their exact frame timeline."""
-    return sum(int(clip.get("container_duration_ms") or clip.get("video_duration_ms") or 0) for clip in clips)
+    """Concat advances by each clip's mux duration. Older renders only stored video duration."""
+    return sum(
+        int(clip.get("container_duration_ms") or clip.get("video_duration_ms") or 0)
+        for clip in clips
+    )
 
 
 def validate_timeline(item_order: Sequence[str], item_ids: Sequence[str]) -> None:
@@ -106,10 +110,14 @@ def _inputs(app: AppContext, pid: str, rid: str, version: int) -> dict[str, Any]
             raise ValidationFailed("Render every current clip before assembly")
         clip = decode(RecapArtifact, row)
         assert clip is not None
-        import json
         mix_config = json.loads(row["mix_config_json"])
         record = clip.model_dump(mode="json")
-        record["video_duration_ms"] = int(mix_config.get("video_duration_ms") or items[iid].duration_ms or 0)
+        record["video_duration_ms"] = int(
+            mix_config.get("video_duration_ms") or items[iid].duration_ms or 0
+        )
+        record["container_duration_ms"] = int(
+            mix_config.get("container_duration_ms") or record["video_duration_ms"]
+        )
         clips.append(record)
     return {
         "timeline_version": version,
@@ -140,7 +148,8 @@ def assemble_recap(ctx: RecapContext, recap_id: str, timeline_version: int) -> R
     for index, record in enumerate(inputs["clips"]):
         ctx.cancel.raise_if_cancelled()
         artifact_record = {
-            key: value for key, value in record.items()
+            key: value
+            for key, value in record.items()
             if key not in {"video_duration_ms", "container_duration_ms"}
         }
         artifact = RecapArtifact.model_validate_json(canonical_json(artifact_record))

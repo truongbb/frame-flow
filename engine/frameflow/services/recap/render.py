@@ -319,7 +319,12 @@ def handle_clip_render(ctx: RecapContext) -> RecapHandlerOutcome:
                 narration_id=inputs["narration_id"],
                 mix_config={
                     **inputs["mix"],
-                    "video_duration_ms": getattr(ctx, "_recap_video_duration_ms", inputs["duration_ms"]),
+                    "video_duration_ms": getattr(
+                        ctx, "_recap_video_duration_ms", inputs["duration_ms"]
+                    ),
+                    "container_duration_ms": getattr(
+                        ctx, "_recap_container_duration_ms", inputs["duration_ms"]
+                    ),
                 },
                 output_artifact_id=artifact.id,
                 render_snapshot_hash=job.input_hash,
