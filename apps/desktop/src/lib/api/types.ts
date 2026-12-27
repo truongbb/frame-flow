@@ -137,3 +137,12 @@ export type SetupStatus = S["SourceSummaryModel"]["setup_status"];
 export type SourcePhase = S["SourceSummaryModel"]["phase"];
 export type AIModelsDraft = S["AIModelsDraft"];
 export type MusicMode = S["MusicMode"];
+
+// AI Recap Studio contract types generated from the sidecar OpenAPI document.
+export type RecapProject = S["RecapProject"];
+export type RecapJob = S["RecapJob"];
+export type RecapNarration = S["RecapNarration"];
+export type RecapTimeline = S["RecapTimeline"];
+export type RecapVoice = S["RecapVoice"];
+export type RecapJobStatus = S["RecapJobStatus"];
+export type RecapNarrationStatus = S["RecapNarrationStatus"];

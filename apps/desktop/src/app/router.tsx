@@ -43,6 +43,8 @@ const PresetsPage = page(async () => (await import("@/features/presets/PresetsPa
 const PresetEditor = page(async () => (await import("@/features/presets/PresetEditor")).PresetEditor);
 const VoicesPage = page(async () => (await import("@/features/voices/VoicesPage")).VoicesPage);
 const SettingsPage = page(async () => (await import("@/features/settings/SettingsPage")).SettingsPage);
+const RecapRoute = page(async () => (await import("@/features/recap/RecapRoute")).RecapRoute);
+const RecapLanding = page(async () => (await import("@/features/recap/RecapLanding")).RecapLanding);
 
 /** Reads the other screens once the first one is up, so opening them later is immediate. A failure is reported when the screen opens. */
 export async function preloadPages(): Promise<void> {
@@ -84,6 +86,8 @@ export function projectChildRoutes(): ReactNode {
       <Route index element={<LibraryPage />} />
       <Route path="batches/new" element={<BatchIntakePage />} />
       <Route path="batches/:batchId" element={<BatchReviewPage />} />
+      <Route path="recap" element={<RecapLanding />} />
+      <Route path="recap/:recapId" element={<RecapRoute />} handle={FOCUS} />
       <Route path="sources/:sourceId" handle={FOCUS}>
         <Route index element={<StudioRoute />} />
         {/* The old pages' addresses, which source cards still link to. */}

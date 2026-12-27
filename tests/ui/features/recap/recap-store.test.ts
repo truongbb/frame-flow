@@ -1,0 +1,20 @@
+import { describe, expect, it } from "vitest";
+import { createRecapStore } from "@/features/recap/recap-store";
+import { createMockApi } from "../../support/mock-api";
+
+describe("recap store", () => {
+  it("keeps recap state isolated and reorders items", async () => {
+    const api = createMockApi()
+      .on("GET", "/projects/p1/recap/r1", { id: "r1", project_id: "p1", name: "Recap", language: "vi", status: "draft", revision: 1 })
+      .on("GET", "/projects/p1/recap/r1/items", [
+        { id: "i1", recap_project_id: "r1", ordinal: 1, status: "queued", revision: 1 },
+        { id: "i2", recap_project_id: "r1", ordinal: 2, status: "queued", revision: 1 },
+      ]);
+    const store = createRecapStore("p1", "r1");
+    await store.getState().load(api);
+    store.getState().reorder(0, 1);
+    store.getState().setMix("i2", { ducking: false });
+    expect(store.getState().items.map((item) => item.id)).toEqual(["i2", "i1"]);
+    expect(store.getState().mix.i2?.ducking).toBe(false);
+  });
+});

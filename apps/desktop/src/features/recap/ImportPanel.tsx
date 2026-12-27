@@ -1,0 +1,59 @@
+import { useState } from "react";
+import { useApi } from "@/lib/api/context";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { useT } from "@/i18n";
+import { importRecapItems, deleteRecapItem, understandRecapItem, cancelRecapJob, retryRecapJob } from "./api";
+import type { RecapItem } from "./types";
+import type { RecapStore } from "./recap-store";
+
+export function ImportPanel({ store }: { store: RecapStore }) {
+  const t = useT(); const api = useApi();
+  const [input, setInput] = useState(""); const [rights, setRights] = useState(false); const [busy, setBusy] = useState(false);
+  const { projectId, recapId, items, itemState, setItemState, updateItem, appendItems, selectItem, selectedItemId, error } = store();
+  const importItems = async () => {
+    setBusy(true); store.getState().clearError();
+    try {
+      const values = input.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+      const result = await importRecapItems(api, projectId, recapId, { urls: values.join("\n"), rights_acknowledged: rights });
+      const imported = result.filter((item): item is RecapItem => "id" in item);
+      const failures = result.filter((item) => !("id" in item));
+      appendItems(imported);
+      if (failures.length) {
+        appendItems(failures.map((failure, index) => ({ id: `failed-${Date.now()}-${index}`, recap_project_id: recapId, ordinal: items.length + imported.length + index + 1, status: "failed", revision: 0, error_code: failure.error_code, error_message: failure.error_message ?? failure.error_code ?? t("recap.import.failed") })));
+      }
+      if (imported.length) selectItem(imported[0].id);
+      setInput("");
+    } catch (error) { store.getState().setError(error); } finally { setBusy(false); }
+  };
+  const runUnderstanding = async (item: RecapItem) => {
+    setItemState(item.id, { progress: 10, error: null });
+    try { const job = await understandRecapItem(api, projectId, recapId, item.id); setItemState(item.id, { progress: 25, job }); updateItem(item.id, { status: "understanding" }); }
+    catch (error) { setItemState(item.id, { error: { message: error instanceof Error ? error.message : String(error) } }); }
+  };
+  const runAction = async (item: RecapItem, action: "cancel" | "retry") => {
+    const job = itemState[item.id]?.job; if (!job) return;
+    try { const next = action === "cancel" ? await cancelRecapJob(api, projectId, recapId, job.id) : await retryRecapJob(api, projectId, recapId, job.id); setItemState(item.id, { job: next, error: null }); }
+    catch (error) { setItemState(item.id, { error: { message: error instanceof Error ? error.message : String(error) } }); }
+  };
+  return <section className="flex flex-col gap-4" aria-labelledby="recap-import-title">
+    <div><h2 id="recap-import-title" className="text-lg font-semibold text-text-strong">{t("recap.import.title")}</h2><p className="text-sm text-muted">{t("recap.import.help")}</p></div>
+    <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
+      <label htmlFor="recap-import-input" className="text-sm font-medium text-text-strong">{t("recap.import.sources")}</label>
+      <Input id="recap-import-input" value={input} onChange={(event) => setInput(event.target.value)} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
+      <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
+      <Button onClick={() => void importItems()} disabled={busy || !input.trim() || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
+    </div>
+    {error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
+    <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("recap.import.items")}>
+      {items.map((item) => { const state = itemState[item.id]; return <li key={item.id} className={`rounded-lg border p-3 ${selectedItemId === item.id ? "border-accent-border-strong bg-accent-tint" : "border-border bg-surface"}`}>
+        <button type="button" className="flex w-full items-start justify-between gap-3 text-left" onClick={() => selectItem(item.id)}><span className="min-w-0"><strong className="block truncate text-sm text-text-strong">{item.source_url || item.id}</strong><span className="text-xs text-muted">{item.status}</span></span><span className="text-xs text-muted">#{item.ordinal}</span></button>
+        {state && state.progress > 0 && <Progress value={state.progress} aria-label={`${state.progress}%`} className="mt-2" />}
+        {(item.error_message || state?.error) && <p role="alert" className="mt-2 text-sm text-danger">{item.error_message || state?.error?.message}</p>}
+        <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void runUnderstanding(item)} disabled={item.status === "understanding"}>{t("recap.import.understand")}</Button>{state?.job && <Button size="sm" variant="ghost" onClick={() => void runAction(item, state.job?.status === "failed" ? "retry" : "cancel")}>{state.job.status === "failed" ? t("recap.common.retry") : t("recap.common.cancel")}</Button>}<Button size="sm" variant="ghost" onClick={() => void deleteRecapItem(api, projectId, recapId, item.id).then(() => updateItem(item.id, { status: "cancelled" }))}>{t("recap.common.remove")}</Button></div>
+      </li>; })}
+    </ul>
+  </section>;
+}

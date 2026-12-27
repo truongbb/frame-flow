@@ -1,0 +1,14 @@
+import { useState } from "react";
+import type { RecapStore } from "./recap-store";
+import { useApi } from "@/lib/api/context";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n";
+import { assembleRecap, getRecapNarration, renderRecapItem } from "./api";
+
+export function RenderPanel({ store }: { store: RecapStore }) {
+  const t = useT(); const api = useApi(); const state = store(); const [busy, setBusy] = useState(false); const selected = state.selectedItemId; const ordered = state.items;
+  const render = async () => { if (!selected) return; setBusy(true); try { const narration = await getRecapNarration(api, state.projectId, state.recapId, selected); if (narration.status !== "ready") throw new Error(t("recap.render.narrationNotReady")); const job = await renderRecapItem(api, state.projectId, state.recapId, selected, narration.id); store.getState().setItemState(selected, { job, progress: 15 }); } catch (error) { store.getState().setError(error); } finally { setBusy(false); } };
+  const assemble = async () => { setBusy(true); try { await store.getState().persistTimeline(api); const version = store.getState().timelineVersion; if (!version) return; const job = await assembleRecap(api, state.projectId, state.recapId, version); store.getState().setItemState("__project__", { job, progress: 15 }); } catch (error) { store.getState().setError(error); } finally { setBusy(false); } };
+  const move = (index: number, direction: -1 | 1) => { store.getState().reorder(index, index + direction); };
+  return <section className="flex flex-col gap-4" aria-labelledby="recap-render-title"><div><h2 id="recap-render-title" className="text-lg font-semibold text-text-strong">{t("recap.render.title")}</h2><p className="text-sm text-muted">{t("recap.render.help")}</p></div><ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("recap.render.order")}>{ordered.map((item, index) => <li key={item.id} className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface p-3"><span className="truncate text-sm font-medium">{index + 1}. {item.source_url || item.id}</span><span className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => move(index, -1)} disabled={index === 0} aria-label={t("recap.render.moveUp")}>↑</Button><Button size="sm" variant="ghost" onClick={() => move(index, 1)} disabled={index === ordered.length - 1} aria-label={t("recap.render.moveDown")}>↓</Button></span></li>)}</ol><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => void render()} disabled={busy || !selected}>{t("recap.render.renderItem")}</Button><Button onClick={() => void assemble()} disabled={busy || ordered.length === 0}>{busy ? t("recap.common.working") : t("recap.render.assemble")}</Button></div>{state.finalArtifactId && <p role="status" className="text-sm text-ok">{t("recap.render.ready")}</p>}</section>;
+}

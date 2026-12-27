@@ -1,0 +1,78 @@
+import { create, type StoreApi, type UseBoundStore } from "zustand";
+import type { ApiLike } from "@/lib/api/api-like";
+import { toApiError } from "@/lib/use-resource";
+import type { MixSettings, RecapError, RecapItem, RecapItemState, RecapProject, RecapScript, RecapStep } from "./types";
+import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline } from "./api";
+
+const defaultMix: MixSettings = { original_volume: 1, narration_volume: 1, original_muted: false, ducking: true };
+export interface RecapStoreState {
+  projectId: string;
+  recapId: string;
+  project: RecapProject | null;
+  items: RecapItem[];
+  selectedItemId: string | null;
+  activeStep: RecapStep;
+  scriptVersion: number;
+  scripts: Record<string, RecapScript | undefined>;
+  mix: Record<string, MixSettings>;
+  itemState: Record<string, RecapItemState>;
+  timelineVersion: number | null;
+  finalArtifactId: string | null;
+  loading: boolean;
+  error: RecapError | null;
+  load(api: ApiLike): Promise<void>;
+  selectItem(itemId: string | null): void;
+  setStep(step: RecapStep): void;
+  setScript(itemId: string, script: RecapScript): void;
+  setMix(itemId: string, patch: Partial<MixSettings>): void;
+  reorder(from: number, to: number): void;
+  updateItem(itemId: string, patch: Partial<RecapItem>): void;
+  appendItems(items: RecapItem[]): void;
+  setItemState(itemId: string, patch: Partial<RecapItemState>): void;
+  setError(error: unknown): void;
+  clearError(): void;
+  persistMix(api: ApiLike, itemId: string): Promise<void>;
+  persistTimeline(api: ApiLike): Promise<void>;
+  reset(): void;
+}
+
+export type RecapStore = UseBoundStore<StoreApi<RecapStoreState>>;
+
+export function createRecapStore(projectId: string, recapId: string): RecapStore {
+  return create<RecapStoreState>()((set, get) => ({
+    projectId, recapId, project: null, items: [], selectedItemId: null, activeStep: "import", scriptVersion: 0,
+    scripts: {}, mix: {}, itemState: {}, timelineVersion: null, finalArtifactId: null, loading: false, error: null,
+    async load(api) {
+      set({ loading: true, error: null });
+      try {
+        const [project, items] = await Promise.all([getRecap(api, projectId, recapId), listRecapItems(api, projectId, recapId)]);
+        set((state) => ({ project, items, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }));
+      } catch (error) { set({ loading: false, error: toApiError(error) }); }
+    },
+    selectItem: (selectedItemId) => set({ selectedItemId }),
+    setStep: (activeStep) => set({ activeStep }),
+    setScript: (itemId, script) => set((state) => ({ scripts: { ...state.scripts, [itemId]: script }, scriptVersion: script.version })),
+    setMix: (itemId, patch) => set((state) => ({ mix: { ...state.mix, [itemId]: { ...defaultMix, ...state.mix[itemId], ...patch } } })),
+    reorder: (from, to) => set((state) => {
+      if (from === to || from < 0 || to < 0 || from >= state.items.length || to >= state.items.length) return state;
+      const items = [...state.items]; const [item] = items.splice(from, 1); items.splice(to, 0, item);
+      return { items: items.map((value, index) => ({ ...value, ordinal: index + 1 })) };
+    }),
+    updateItem: (itemId, patch) => set((state) => ({ items: state.items.map((item) => item.id === itemId ? { ...item, ...patch } : item) })),
+    appendItems: (items) => set((state) => ({ items: [...state.items, ...items.map((item, index) => ({ ...item, ordinal: item.ordinal ?? state.items.length + index + 1 }))] })),
+    setItemState: (itemId, patch) => set((state) => ({ itemState: { ...state.itemState, [itemId]: { ...(state.itemState[itemId] ?? { progress: 0, error: null, job: null }), ...patch } } })),
+    setError: (error) => set({ error: toApiError(error) }), clearError: () => set({ error: null }),
+    async persistMix(api, itemId) { const mix = { ...defaultMix, ...get().mix[itemId] }; await saveRecapMix(api, projectId, recapId, itemId, mix); set((state) => ({ mix: { ...state.mix, [itemId]: mix } })); },
+    async persistTimeline(api) { const timeline = await saveRecapTimeline(api, projectId, recapId, get().items.map((item) => item.id), get().timelineVersion); set({ timelineVersion: timeline.version }); },
+    reset: () => set({ project: null, items: [], selectedItemId: null, activeStep: "import", scriptVersion: 0, scripts: {}, mix: {}, itemState: {}, timelineVersion: null, finalArtifactId: null, loading: false, error: null }),
+  })) as RecapStore;
+}
+
+let activeStore: RecapStore | null = null;
+let activeKey = "";
+export function useRecapStore(projectId: string, recapId: string): RecapStore {
+  const key = `${projectId}:${recapId}`;
+  if (!activeStore || activeKey !== key) { activeStore = createRecapStore(projectId, recapId); activeKey = key; }
+  return activeStore;
+}
+export { defaultMix };
