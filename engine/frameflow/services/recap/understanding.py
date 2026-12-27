@@ -127,3 +127,24 @@ def understand_item(ctx, item_id: str) -> UnderstandingResult:
     return analyze_cues(
         video, cues, frames=frames, duration_ms=probe.duration_ms, language=language, models=models,
     )
+
+def optional_multimodal(ctx, connection_id, frames):
+    """Submit sampled frames only for an explicitly media-capable connection.
+
+    Missing connection, capability, frames, or provider support is an explicit no-op.
+    """
+    if not connection_id or not frames or not getattr(ctx, "app", None):
+        return None
+    try:
+        from frameflow.ai.runtime import generate_turn
+        from frameflow.api.routes.ai_connections import get_connection
+        connection = get_connection(ctx.app, connection_id)
+        if not connection.capabilities.get("media", False):
+            return None
+        import base64
+        parts = [{"type": "text", "text": "Describe only these sampled video frames."}]
+        parts.extend({"type": "image", "mime_type": "image/jpeg", "data_base64": base64.b64encode(data).decode("ascii")} for _, data in frames)
+        turn = generate_turn(ctx.app, connection_id, [{"role": "user", "content": parts}], [])
+        return getattr(turn, "request_id", None)
+    except Exception:
+        return None
