@@ -40,6 +40,10 @@ export const STYLE_ALLOWLIST: Readonly<Record<string, { keys: readonly string[];
     keys: ["left", "top", "width", "height", "transform", "clipPath"],
     reason: "stage geometry: the measured container height, the video rect, its mirroring and the crop to the output area",
   },
+  "features/editor/preview/WatermarkContent.tsx": {
+    keys: ["opacity", "fontFamily", "fontSize", "color", "WebkitTextStroke", "transform"],
+    reason: "the user's watermark drawn as the export draws it: its font, size, colours, outline and opacity, and the measured lift to the top of its box",
+  },
   "features/jobs/BatchReviewPage.tsx": {
     keys: ["width"],
     reason: "data-driven widths of the completed and failed parts of the batch bar (two segments, which Progress cannot draw)",

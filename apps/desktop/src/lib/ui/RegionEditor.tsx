@@ -28,9 +28,14 @@ type Drag =
   | { kind: "resize"; id: string; handle: Handle; start: Point; current: Point; pointerId: number };
 
 const TONE_CLASS: Record<NonNullable<EditableRect["tone"]>, string> = {
-  region: "border-accent bg-accent/15", mask: "border-danger bg-danger/15", watermark: "border-ok bg-ok/10",
+  region: "bg-accent/15", mask: "bg-danger/15", watermark: "bg-ok/10",
 };
-const RECT = "absolute rounded-sm border-2";
+const TONE_LINE: Record<NonNullable<EditableRect["tone"]>, string> = {
+  region: "border-accent", mask: "border-danger", watermark: "border-ok",
+};
+const RECT = "absolute rounded-sm";
+/** The box's line is its own layer: a border on the box would shrink what `renderRect` draws in it. */
+const LINE = "pointer-events-none absolute inset-0 rounded-sm border-2";
 /** The frame is as wide as its container allows while its height stays within `--region-max-height` (default 420px),
  *  so the aspect ratio always holds and the boxes line up with the media. A container may set the variable. */
 const surfaceWidth = (ratio: number) => `min(100%, calc(var(--region-max-height, 420px) * ${ratio}))`;
@@ -130,13 +135,14 @@ export function RegionEditor({ label, frame, rects, selectedId, onSelect, onChan
           onFocus={() => onSelect(r.id)} onKeyDown={(e) => onKey(e, r)}
           onPointerDown={(e) => { onSelect(r.id); const p = point(e); begin(e, { kind: "move", id: r.id, start: p, current: p, pointerId: e.pointerId }); }}>
           {renderRect?.(r)}
+          <span aria-hidden="true" className={cn(LINE, TONE_LINE[r.tone ?? "region"])} />
           <span className="pointer-events-none absolute -top-5 left-0 rounded-sm bg-accent-solid px-1 text-xs whitespace-nowrap text-on-accent">{r.label}</span>
           {selected && <ResizeHandles label={r.label} onPointerDown={(e, handle) => {
             const p = point(e); begin(e, { kind: "resize", id: r.id, handle, start: p, current: p, pointerId: e.pointerId });
           }} />}
         </div>;
       })}
-      {view.draft && <div className={cn(RECT, TONE_CLASS.region, "pointer-events-none border-dashed")}
+      {view.draft && <div className={cn(RECT, TONE_CLASS.region, "pointer-events-none border-2 border-accent border-dashed")}
         style={{ left: pct(view.draft.x), top: pct(view.draft.y), width: pct(view.draft.width), height: pct(view.draft.height) }} />}
     </div>
     <p className="min-h-4.5 text-sm text-danger" role="status" aria-live="polite">{status}</p>

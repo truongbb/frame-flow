@@ -65,6 +65,9 @@ def _accumulate_usage(totals: dict[str, Any], usage: dict[str, Any]) -> dict[str
     return result
 
 
+_SOURCE_CONTEXT_MARK = "CURRENT SOURCE CONTEXT:\n"
+
+
 class AICoordinator:
     def __init__(
         self,
@@ -421,7 +424,9 @@ class AICoordinator:
             "speech_revision": speech["revision"],
         }
         refresh_needed = any(
-            (issue.get("details") or {}).get("recovery_action") == "refresh_source_context"
+            # A finding is the model's own object, so its ``details`` may be plain text.
+            isinstance(details := issue.get("details"), dict)
+            and details.get("recovery_action") == "refresh_source_context"
             or speech.get("stale") and issue.get("type") == "speech_plan_required"
             for issue in issues
         )
@@ -429,6 +434,15 @@ class AICoordinator:
             from frameflow.ai.tools import source_context
 
             current = source_context(self.ctx, run)
+            # Every request resends the conversation: keep only the latest copy of the source.
+            for message in checkpoint["messages"]:
+                content = message.get("content")
+                if (
+                    message.get("role") == "user"
+                    and isinstance(content, str)
+                    and _SOURCE_CONTEXT_MARK in content
+                ):
+                    message["content"] = "An older source context was here. Use the latest one below."
             checkpoint["messages"].append(
                 {
                     "role": "user",
@@ -439,7 +453,7 @@ class AICoordinator:
                         "rolled back in full. Do not delete subtitles to bypass speech coverage; "
                         "save one complete speech plan covering all current voice-enabled segments. "
                         "Do not repeat the rejected payload or assume the database is corrupt.\n\n"
-                        "CURRENT SOURCE CONTEXT:\n"
+                        + _SOURCE_CONTEXT_MARK
                         + json.dumps(current, ensure_ascii=False)
                     ),
                 }

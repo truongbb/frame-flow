@@ -199,3 +199,41 @@ def test_finishing_early_after_progress_is_not_a_repair(
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "completed", final.error_detail
     assert final.repair_count == 1
+
+
+def test_a_finding_with_text_details_does_not_fail_the_run(
+    run_context, source_with_active_set, project
+):
+    """Findings are the model's own objects: ``details`` can be anything, not only our dict."""
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=10, max_repairs=3)
+    issue = {"type": "typo", "details": "Line 4 is misspelled"}
+    turns, coordinator = _review_run(ctx, [[issue], []])
+
+    _drain(coordinator)
+
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed", final.error_detail
+    assert len(turns) == 2
+
+
+def test_only_the_latest_source_context_stays_in_the_conversation(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    create(source_with_active_set[0], max_turns=10, max_repairs=10)
+    sent = []
+
+    def generate(_connection, _key, messages, *_args, **_kwargs):
+        sent.append(json.dumps(messages, ensure_ascii=False))
+        return AITurn({"role": "assistant", "content": "Trying again."}, [], {})
+
+    def gate(*_):
+        if len(sent) > 3:
+            return {"status": "pass"}
+        details = {"recovery_action": "refresh_source_context"}
+        return {"status": "incomplete", "issues": [{"type": f"rejected-{len(sent)}", "details": details}]}
+
+    _drain(_coordinator(ctx, generate, gate=gate))
+
+    assert [text.count("CURRENT SOURCE CONTEXT:") for text in sent] == [0, 1, 1, 1]

@@ -114,14 +114,15 @@ function RectBox({
         onDelta(d[0], d[1], `keyboard:${++gestureSequence}`, e.shiftKey ? "se" : null);
       }}
       className={cn(
-        "pointer-events-auto absolute cursor-move touch-none border-accent",
-        selected ? "border-2" : "border border-dashed",
+        "pointer-events-auto absolute cursor-move touch-none",
         !enabled && "opacity-30",
         className,
       )}
       style={{ left: box.x, top: box.y, width: box.width, height: box.height, ...style }}
     >
       {children}
+      {/* Its own layer: a border on the box would shrink what the box holds, and the export has no border. */}
+      <span aria-hidden="true" className={cn("pointer-events-none absolute inset-0 border-accent", selected ? "border-2" : "border border-dashed")} />
       {selected && <ResizeHandles label={label} onPointerDown={down} />}
     </div>
   );

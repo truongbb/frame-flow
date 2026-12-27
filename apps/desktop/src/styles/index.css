@@ -96,6 +96,11 @@
   container-type: size;
 }
 
+/* An outlined text whose outline stays outside its letters. */
+@utility paint-stroke-first {
+  paint-order: stroke fill;
+}
+
 /* Video cards: as many columns as fit, so a card never grows with the window. */
 @utility grid-cards {
   grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));

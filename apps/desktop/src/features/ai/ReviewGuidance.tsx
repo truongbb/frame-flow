@@ -21,7 +21,7 @@ export function ReviewGuidance({ run, editorState, onReviewSubtitles, onListenAu
   const pending = countIssues(run.issues);
   const left = pendingChecks(t, pending);
   const problems = reportedProblems(pending);
-  // Text without a translation is a diagnostic: it stays in the technical details.
+  // Shortened here; the full text stays in the technical details.
   const reason = run.error_detail ? compactAIRunError(t, run.error_detail) : null;
   const types = new Set(run.issues.map((i) => String(i.type ?? i.code ?? "")));
   const audioCheck = ["audio_review", "audio_review_required", "audio_review_unavailable"].some((type) => types.has(type));
