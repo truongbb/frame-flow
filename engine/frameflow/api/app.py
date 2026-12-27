@@ -33,7 +33,6 @@ from frameflow.jobs.recap_runtime import start_recap_worker_hook, stop_recap_wor
 from frameflow.jobs.runtime import (
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
-    start_recap_worker_hook,
     stop_job_worker_hook,
 )
 from frameflow.media.localization.jobs import install_localization
