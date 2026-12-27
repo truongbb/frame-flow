@@ -52,3 +52,17 @@ $ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/
 .....                                                                    [100%]
 77 passed in 20.23s
 ```
+
+## Final escalation verification
+
+Added recovery fencing and route-level resume ownership/revision checks. The runtime now acquires an exclusive recap lease, marks interrupted attempts before starting, joins the worker on shutdown, and clears the context worker. Ruff formatting and lint pass for all changed Task 3 Python files.
+
+```text
+$ rtk .venv/bin/ruff check engine/frameflow/jobs/recap_*.py engine/frameflow/services/recap/jobs.py engine/frameflow/api/routes/recap_jobs.py tests/engine/test_recap_worker.py --output-format concise
+All checks passed!
+
+$ rtk .venv/bin/python -m pytest tests/engine/test_recap_worker.py tests/engine/test_recap_jobs.py tests/engine/test_recap_api.py tests/engine/test_recap_ingest.py tests/engine/test_worker.py -q
+........................................................................ [ 91%]
+.......                                                                  [100%]
+79 passed in 10.78s
+```

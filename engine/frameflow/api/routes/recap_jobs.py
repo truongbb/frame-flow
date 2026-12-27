@@ -1,35 +1,60 @@
 from fastapi import APIRouter
+
 from frameflow.api.deps import ContextDep, ProjectDep
-from frameflow.errors import NotFound
-from frameflow.services.recap.jobs import cancel_recap_job,retry_recap_job,resume_recap_item,get_job
 from frameflow.api.routes.recap import _recap
 from frameflow.domain.recap import RecapJob
-router=APIRouter(prefix='/projects/{project_id}/recap/{recap_id}',tags=['recap'])
+from frameflow.errors import NotFound
+from frameflow.services.recap.jobs import (
+    cancel_recap_job,
+    get_job,
+    resume_recap_item,
+    retry_recap_job,
+)
 
-def scope(project_id,project,ctx,recap_id):
-    if project.id!=project_id:raise NotFound("Project not found")
-    _recap(ctx,project,recap_id)
+router = APIRouter(prefix="/projects/{project_id}/recap/{recap_id}", tags=["recap"])
+
+
+def scope(project_id, project, ctx, recap_id):
+    if project.id != project_id:
+        raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+
 
 @router.get("/jobs/{job_id}")
-def status(project_id:str,recap_id:str,job_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
-    scope(project_id,project,ctx,recap_id)
-    return get_job(ctx.db.connection(),recap_id,job_id)
+def status(
+    project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
+) -> RecapJob:
+    scope(project_id, project, ctx, recap_id)
+    return get_job(ctx.db.connection(), recap_id, job_id)
+
 
 @router.post("/jobs/{job_id}/cancel")
-def cancel(project_id:str,recap_id:str,job_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
-    scope(project_id,project,ctx,recap_id)
-    return cancel_recap_job(ctx,recap_id,job_id)
+def cancel(
+    project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
+) -> RecapJob:
+    scope(project_id, project, ctx, recap_id)
+    return cancel_recap_job(ctx, recap_id, job_id)
+
 
 @router.post("/jobs/{job_id}/pause")
-def pause(project_id:str,recap_id:str,job_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
-    scope(project_id,project,ctx,recap_id)
-    return cancel_recap_job(ctx,recap_id,job_id,pause=True)
+def pause(
+    project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
+) -> RecapJob:
+    scope(project_id, project, ctx, recap_id)
+    return cancel_recap_job(ctx, recap_id, job_id, pause=True)
+
 
 @router.post("/jobs/{job_id}/retry")
-def retry(project_id:str,recap_id:str,job_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
-    scope(project_id,project,ctx,recap_id)
-    return retry_recap_job(ctx,recap_id,job_id)
-@router.post('/items/{item_id}/resume')
-def resume(project_id:str,recap_id:str,item_id:str,project:ProjectDep,ctx:ContextDep)->RecapJob:
-    scope(project_id,project,ctx,recap_id)
-    return resume_recap_item(ctx,item_id,recap_id,project_id=project.id)
+def retry(
+    project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
+) -> RecapJob:
+    scope(project_id, project, ctx, recap_id)
+    return retry_recap_job(ctx, recap_id, job_id)
+
+
+@router.post("/items/{item_id}/resume")
+def resume(
+    project_id: str, recap_id: str, item_id: str, project: ProjectDep, ctx: ContextDep
+) -> RecapJob:
+    scope(project_id, project, ctx, recap_id)
+    return resume_recap_item(ctx, item_id, recap_id, project_id=project.id)

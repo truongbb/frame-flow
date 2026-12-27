@@ -1,22 +1,62 @@
-from __future__ import annotations
 import threading
-from .recap_worker import RecapWorker
+
+from frameflow.config import recap_enabled
+from frameflow.errors import DatabaseBusy, WorkerLocked
+from frameflow.jobs.lock import WorkerLock
+from frameflow.jobs.recap_worker import RecapWorker
+
 
 def start_recap_worker_hook(ctx):
-    if getattr(ctx,'recap_worker',None): return
-    worker=RecapWorker(ctx.db,ctx.clock,publisher=ctx.publisher,app=ctx,work_dir=ctx.settings.app_data_dir); ctx.recap_worker=worker
-    stop=threading.Event(); ctx.recap_worker_stop=stop
+    if ctx.recap_worker or not ctx.settings.run_job_worker or not recap_enabled(ctx.settings):
+        return
+    root = ctx.settings.app_data_dir / "recap"
+    lease = WorkerLock(root)
+    try:
+        lease.acquire()
+    except WorkerLocked:
+        return
+    worker = RecapWorker(ctx.db, ctx.clock, publisher=ctx.publisher, app=ctx, work_dir=root / "tmp")
+
     def loop():
-        while not stop.is_set():
-            if not worker.run_once(): stop.wait(.2)
-    t=threading.Thread(target=loop,name='frameflow-recap-worker',daemon=True); ctx.recap_worker_thread=t; t.start()
+        try:
+            while not worker.stopping.is_set():
+                try:
+                    if worker.run_once():
+                        continue
+                except DatabaseBusy:
+                    pass
+                worker.stopping.wait(0.2)
+        finally:
+            lease.release()
+
+    # Only the exclusive recap owner can classify interrupted attempts. Never replay
+    # an external request that might have succeeded before the process disappeared.
+    try:
+        with ctx.db.transaction() as tx:
+            tx.conn.execute(
+                """UPDATE recap_job_attempts SET
+                status=CASE WHEN job_id IN (SELECT id FROM recap_jobs WHERE status IN ('paused','cancelled'))
+                THEN 'cancelled' ELSE 'failed' END, error_code='interrupted',finished_at=?
+                WHERE status='running'""",
+                (tx.now_iso,),
+            )
+            tx.conn.execute("""UPDATE recap_jobs SET status=CASE WHEN stage IN ('import','clip_render','assemble')
+                THEN 'paused' ELSE 'needs_review' END WHERE status='running'""")
+        thread = threading.Thread(target=loop, name="frameflow-recap-worker", daemon=True)
+        ctx.recap_worker = worker
+        ctx.recap_worker_thread = thread
+        thread.start()
+    except BaseException:
+        lease.release()
+        ctx.recap_worker = None
+        ctx.recap_worker_thread = None
+        raise
+
 
 def stop_recap_worker_hook(ctx):
-    worker=getattr(ctx,'recap_worker',None)
-    if worker: worker.stop()
-    stop=getattr(ctx,'recap_worker_stop',None)
-    if stop: stop.set()
-    t=getattr(ctx,'recap_worker_thread',None)
-    if t: t.join(timeout=5)
-    ctx.recap_worker_thread=None
-    ctx.recap_worker=None
+    if ctx.recap_worker:
+        ctx.recap_worker.stop()
+    if ctx.recap_worker_thread:
+        ctx.recap_worker_thread.join()
+    ctx.recap_worker_thread = None
+    ctx.recap_worker = None
