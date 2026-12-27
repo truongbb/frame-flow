@@ -336,3 +336,15 @@ def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(source, ("bad", "vimeo", T0, T0))
     db.close()
+
+
+def test_0021_creates_all_recap_objects(tmp_path):
+    db = Database(tmp_path / "v21.db")
+    assert migrate(db) == 21
+    conn = db.connection()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"recap_projects", "recap_items", "recap_understanding", "recap_scripts", "recap_narrations", "recap_renders", "recap_timelines", "recap_artifacts", "recap_jobs", "recap_job_attempts"} <= tables
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {"recap_projects_project_name", "recap_items_project_ordinal", "recap_jobs_queue"} <= indexes
+    triggers = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    assert "recap_script_version_immutable" in triggers

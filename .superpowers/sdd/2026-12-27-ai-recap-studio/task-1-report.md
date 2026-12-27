@@ -11,3 +11,7 @@ Concerns: repository functions currently rely on callers supplying UUID ownershi
 ## Round 1 fixes
 
 Added recap understanding persistence, artifact namespace validation, ownership checks across repository writes, revision bumps, immutable script trigger, mutable-default fixes, and regenerated API types. Migration suite now passes 12 tests.
+
+## Round 2 fixes
+
+Added migration-21 coverage for all recap tables, indexes, and the immutable-script trigger. Artifact and job inserts now increment the owning recap project revision. Command `pytest tests/engine/test_db_migrations.py -q` completed with 13 passed.

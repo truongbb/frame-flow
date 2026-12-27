@@ -195,7 +195,9 @@ def insert_recap_artifact(tx: Transaction, artifact: RecapArtifact) -> RecapArti
     _require_project(tx.conn, artifact.project_id, artifact.recap_project_id)
     if artifact.item_id is not None:
         _require_item(tx.conn, artifact.project_id, artifact.recap_project_id, artifact.item_id)
-    return insert(tx, "recap_artifacts", artifact)
+    result = insert(tx, "recap_artifacts", artifact)
+    _bump_project(tx, artifact.recap_project_id)
+    return result
 
 
 def insert_recap_job(tx: Transaction, job: RecapJob) -> RecapJob:
@@ -203,7 +205,9 @@ def insert_recap_job(tx: Transaction, job: RecapJob) -> RecapJob:
     if job.item_id is not None:
         _require_item(tx.conn, job.project_id, job.recap_project_id, job.item_id)
     _require_artifact(tx.conn, job.recap_project_id, job.item_id, job.checkpoint_artifact_id)
-    return insert(tx, "recap_jobs", job)
+    result = insert(tx, "recap_jobs", job)
+    _bump_project(tx, job.recap_project_id)
+    return result
 
 
 def claim_next_recap_job(tx: Transaction) -> RecapJob | None:
