@@ -48,3 +48,9 @@ def test_stale_order_duplicate_job_retry_and_cancel(studio, monkeypatch):
         s.conn.execute("SELECT count(*) FROM recap_artifacts WHERE kind='final'").fetchone()[0] == 1
     )
     assert not assembly.latest_timeline(s.ctx, s.rid).output_artifact_id
+
+
+def test_six_non_frame_aligned_clips_keep_published_duration():
+    from frameflow.services.recap.assembly import timeline_duration_ms
+    clips = [{"video_duration_ms": 1250} for _ in range(6)]
+    assert timeline_duration_ms(clips) == 7500

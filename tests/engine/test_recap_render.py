@@ -140,3 +140,21 @@ def test_reject_without_publish(studio, monkeypatch, cause):
         "SELECT * FROM recap_artifacts WHERE kind IN ('clip','manifest')"
     ).fetchall()
     assert not list(Path(s.project.root_path).rglob("clip-*"))
+
+
+def test_rejects_audio_long_video_short(studio, monkeypatch):
+    s = studio
+    nid = add_video(s)
+    job = render.queue_clip(s.ctx, s.project.id, s.rid, s.iid, nid)
+    fake_render(monkeypatch)
+    original = render.probe_media
+
+    def probe(ffprobe, path, runner):
+        value = original(ffprobe, path, runner)
+        value.video.duration_ms = 1000
+        return value
+
+    monkeypatch.setattr(render, "probe_media", probe)
+    result = run(s, job)
+    assert result.status == "failed"
+    assert s.conn.execute("SELECT count(*) FROM recap_artifacts WHERE kind='clip'").fetchone()[0] == 0

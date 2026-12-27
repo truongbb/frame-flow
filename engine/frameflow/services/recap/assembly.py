@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     from frameflow.jobs.recap_worker import RecapContext
 
 
+def timeline_duration_ms(clips: Sequence[dict[str, Any]]) -> int:
+    """Sum the durations of published 30fps clips, preserving their exact frame timeline."""
+    return sum(int(clip.get("video_duration_ms") or 0) for clip in clips)
+
+
 def validate_timeline(item_order: Sequence[str], item_ids: Sequence[str]) -> None:
     if (
         not item_order
@@ -91,7 +96,7 @@ def _inputs(app: AppContext, pid: str, rid: str, version: int) -> dict[str, Any]
     clips = []
     for iid in timeline.item_order:
         row = conn.execute(
-            """SELECT a.*,r.render_snapshot_hash FROM recap_renders r
+            """SELECT a.*,r.render_snapshot_hash,r.mix_config_json FROM recap_renders r
             JOIN recap_artifacts a ON a.id=r.output_artifact_id AND a.item_id=r.recap_item_id
             WHERE r.status='ready' AND a.kind='clip' AND a.status='ready'
             AND a.item_id=? AND a.recap_project_id=? AND a.project_id=? ORDER BY r.rowid DESC LIMIT 1""",
@@ -101,13 +106,17 @@ def _inputs(app: AppContext, pid: str, rid: str, version: int) -> dict[str, Any]
             raise ValidationFailed("Render every current clip before assembly")
         clip = decode(RecapArtifact, row)
         assert clip is not None
-        clips.append(clip.model_dump(mode="json"))
+        import json
+        mix_config = json.loads(row["mix_config_json"])
+        record = clip.model_dump(mode="json")
+        record["video_duration_ms"] = int(mix_config.get("video_duration_ms") or items[iid].duration_ms or 0)
+        clips.append(record)
     return {
         "timeline_version": version,
         "item_order": timeline.item_order,
         "transition": "cut",
         "clips": clips,
-        "duration_ms": sum(item.duration_ms or 0 for item in items.values()),
+        "duration_ms": timeline_duration_ms(clips),
     }
 
 
@@ -130,7 +139,8 @@ def assemble_recap(ctx: RecapContext, recap_id: str, timeline_version: int) -> R
     lines = []
     for index, record in enumerate(inputs["clips"]):
         ctx.cancel.raise_if_cancelled()
-        artifact = RecapArtifact.model_validate_json(canonical_json(record))
+        artifact_record = {key: value for key, value in record.items() if key != "video_duration_ms"}
+        artifact = RecapArtifact.model_validate_json(canonical_json(artifact_record))
         source = verified_file(root, artifact)
         target = ctx.work_dir / f"clip-{index}.mp4"
         try:

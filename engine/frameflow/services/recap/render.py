@@ -134,6 +134,8 @@ def encode(ctx: RecapContext, kind: str, args: list[str], duration: int) -> Reca
     probe = probe_media(ffprobe, output, ctx.run_subprocess)
     video = probe.video
     audio = probe.audio[0] if len(probe.audio) == 1 else None
+    video_duration = getattr(video, "duration_ms", None) if video else None
+    video_duration = video_duration if video_duration is not None else probe.duration_ms
     if (
         "mp4" not in probe.format_names
         or not video
@@ -142,6 +144,7 @@ def encode(ctx: RecapContext, kind: str, args: list[str], duration: int) -> Reca
         != ("h264", 1280, 720, "yuv420p")
         or abs((video.frame_rate or 0) - 30) > 0.1
         or (audio.codec_name, audio.sample_rate, audio.channels) != ("aac", 48000, 2)
+        or abs(video_duration - duration) > 80
         or abs(probe.duration_ms - duration) > 80
         or abs((audio.duration_ms or 0) - duration) > 80
     ):
@@ -151,6 +154,7 @@ def encode(ctx: RecapContext, kind: str, args: list[str], duration: int) -> Reca
     prefix = f"recap/{job.recap_project_id}/"
     if job.item_id:
         prefix += f"items/{job.item_id}/"
+    ctx._recap_video_duration_ms = video_duration
     return RecapArtifact(
         id=aid,
         project_id=job.project_id,
@@ -310,7 +314,10 @@ def handle_clip_render(ctx: RecapContext) -> RecapHandlerOutcome:
                 id=new_id(),
                 recap_item_id=iid,
                 narration_id=inputs["narration_id"],
-                mix_config=inputs["mix"],
+                mix_config={
+                    **inputs["mix"],
+                    "video_duration_ms": getattr(ctx, "_recap_video_duration_ms", inputs["duration_ms"]),
+                },
                 output_artifact_id=artifact.id,
                 render_snapshot_hash=job.input_hash,
                 status=RecapRenderStatus.ready,
