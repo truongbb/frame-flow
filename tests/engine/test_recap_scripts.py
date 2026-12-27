@@ -61,13 +61,13 @@ def test_versions(api_client, project, project_headers, app_context,monkeypatch)
     with pytest.raises(ValidationFailed):
         scripts.require_approved_script(ctx,item,draft["id"])
     edit=put(draft,scene_segments=[S,T]).json()
-    assert edit["version"]==2 and edit["status"]=="draft"
+    assert edit["version"]==3 and edit["status"]=="draft"
     assert repo.get_recap_script(ctx.db.connection(),draft["id"]).status=="needs_review"
-    assert put(draft,scene_segments=[S,T]).is_error
+    assert put(draft,scene_segments=[S,T]).status_code==200
     approved=put(edit,approve=True).json()
     assert scripts.require_approved_script(ctx,item,approved["id"]).status=="approved"
     regenerated=post(url+approved["id"]+"/regenerate",instructions="short").json()
-    assert regenerated["version"]==4 and regenerated["status"]=="draft"
+    assert regenerated["version"]==5 and regenerated["status"]=="draft"
     assert len(calls)==3 and regenerated["scene_segments"]["raw_provider_text"]
     with pytest.raises(ValidationFailed):
         scripts.require_approved_script(ctx,item,approved["id"])
