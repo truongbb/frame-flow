@@ -191,5 +191,5 @@ def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id:
     old=get_recap_script(ctx.db.connection(),script_id)
     if old is None: raise NotFound('Recap script not found')
     segs=body.get('scene_segments',old.scene_segments)
-    script=old.model_copy(update={'id':new_id(),'version':_next_version(ctx.db.connection(),old.recap_item_id),'text':body.get('text',old.text),'scene_segments':segs,'status: ('approved' if body.get('approve') else 'draft'),'created_at':format_utc(ctx.clock.now())})
+    script=old.model_copy(update={'id':new_id(),'version':_next_version(ctx.db.connection(),old.recap_item_id),'text':body.get('text',old.text),'scene_segments':segs,'status': ('approved' if body.get('approve') else 'draft'),'created_at':format_utc(ctx.clock.now())})
     with ctx.db.transaction() as tx: return insert_script_version(tx,project.id,recap_id,script)
