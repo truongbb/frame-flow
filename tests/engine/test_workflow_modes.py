@@ -58,7 +58,7 @@ def test_note_length_limit(app_db, make_source_video):
     with pytest.raises(ValidationError):
         WorkflowSettings(max_turns=201)
     with pytest.raises(ValidationError):
-        WorkflowSettings(max_repairs=11)
+        WorkflowSettings(max_repairs=51)
 
 
 def test_mode_change_does_not_alter_active_run_mode(

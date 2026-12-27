@@ -37,6 +37,7 @@ import youtubeLogo from "@/assets/platforms/youtube.svg";
 import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } from "./pipeline-stages";
 import { StageRing } from "./StageRing";
 import { pendingChecks } from "@/features/ai/pending-checks";
+import { compactAIRunError } from "@/features/ai/run-error";
 import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
@@ -345,7 +346,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         })}
       </ol>
       {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
-      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: engineText(t, summary.ai_run.error) })}
+      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
       {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>

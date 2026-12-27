@@ -84,9 +84,9 @@ export function AIRunPanel({
   const resumeLimitValid = !!run && Number.isInteger(resumeLimit) && resumeLimit <= 200
     && resumeLimit >= run.max_turns && resumeLimit > run.turn_count;
   const resumeTimeout = run ? resumeTimeouts[run.id] ?? run.request_timeout_s ?? 180 : 180;
-  const resumeRepair = run ? resumeRepairs[run.id] ?? Math.min(10,
+  const resumeRepair = run ? resumeRepairs[run.id] ?? Math.min(50,
     run.repair_count >= run.max_repairs ? run.max_repairs + 2 : run.max_repairs) : 5;
-  const resumeRepairValid = !!run && Number.isInteger(resumeRepair) && resumeRepair <= 10
+  const resumeRepairValid = !!run && Number.isInteger(resumeRepair) && resumeRepair <= 50
     && resumeRepair >= run.max_repairs;
   const retryModel = !!run && !!retryModels[run.id];
   const canResume = resumeLimitValid && resumeRepairValid && Number.isInteger(resumeTimeout) && resumeTimeout >= 1
@@ -199,7 +199,7 @@ export function AIRunPanel({
             </Field>
             <Field label={t("studio.ai.run.repairLimit")} htmlFor={`${heading}-resume-repairs`}
               help={t("studio.ai.run.repairHelp", { used: run.repair_count })}>
-              <Input id={`${heading}-resume-repairs`} type="number" min={run.max_repairs} max={10} step={1}
+              <Input id={`${heading}-resume-repairs`} type="number" min={run.max_repairs} max={50} step={1}
                 aria-describedby={`${heading}-resume-repairs-help`}
                 value={Number.isNaN(resumeRepair) ? "" : resumeRepair} disabled={busy}
                 onChange={(e) => setResumeRepairs((limits) => ({ ...limits, [run.id]: e.target.valueAsNumber }))} />

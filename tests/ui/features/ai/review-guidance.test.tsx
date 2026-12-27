@@ -24,4 +24,14 @@ describe("why the AI paused", () => {
     expect(note).toHaveTextContent("The AI reported 1 problem. Open Technical details below to read it.");
     expect(note).not.toHaveTextContent("u4 exceeds its slot");
   });
+  it("keeps stale subtitle diagnostics short while retaining technical details elsewhere", () => {
+    const detail = "Inconsistent segment state: Speech plan references inactive or unknown segments; "
+      + "editor_revision=9, segment=22b7c8c4, and 184 active segments were inspected.";
+    render(<ReviewGuidance run={aiRun({
+      state: "waiting_review", step: "review_required", error_detail: detail, issues: [],
+    })} />);
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("The subtitle list changed while AI was working");
+    expect(note).not.toHaveTextContent("22b7c8c4");
+  });
 });

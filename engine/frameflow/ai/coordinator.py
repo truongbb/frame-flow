@@ -413,12 +413,37 @@ class AICoordinator:
         # A tool batch can record a failing review, then repair that same content.
         # Give a newer revision a fresh review turn; only unchanged inputs count as
         # the same unsuccessful repair. The repair budget still bounds progress.
+        speech = get_speech_plan(self.ctx, run)
         signature = {
             "issues": issue_keys,
             "origin": origin,
             "editor_revision": run["expected_editor_revision"],
-            "speech_revision": get_speech_plan(self.ctx, run)["revision"],
+            "speech_revision": speech["revision"],
         }
+        refresh_needed = any(
+            (issue.get("details") or {}).get("recovery_action") == "refresh_source_context"
+            or speech.get("stale") and issue.get("type") == "speech_plan_required"
+            for issue in issues
+        )
+        if refresh_needed:
+            from frameflow.ai.tools import source_context
+
+            current = source_context(self.ctx, run)
+            checkpoint["messages"].append(
+                {
+                    "role": "user",
+                    "content": (
+                        "A command failed validation or the speech plan is stale. The coordinator "
+                        "has refreshed the current source context below. Use its exact segment IDs "
+                        "and the field errors to correct the rejected command. A failed batch was "
+                        "rolled back in full. Do not delete subtitles to bypass speech coverage; "
+                        "save one complete speech plan covering all current voice-enabled segments. "
+                        "Do not repeat the rejected payload or assume the database is corrupt.\n\n"
+                        "CURRENT SOURCE CONTEXT:\n"
+                        + json.dumps(current, ensure_ascii=False)
+                    ),
+                }
+            )
         if not progressed:
             stopped = None
             if run["repair_count"] >= run["max_repairs"]:

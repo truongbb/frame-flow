@@ -1,9 +1,9 @@
 import type { EditorState } from "@/lib/api/types";
 import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
-import { engineText } from "@/i18n/engine";
 import type { AIRun } from "./ai-api";
 import { countIssues, pendingChecks, reportedProblems } from "./pending-checks";
+import { compactAIRunError } from "./run-error";
 
 export function ReviewGuidance({ run, editorState, onReviewSubtitles, onListenAudio }: {
   run: AIRun;
@@ -22,13 +22,13 @@ export function ReviewGuidance({ run, editorState, onReviewSubtitles, onListenAu
   const left = pendingChecks(t, pending);
   const problems = reportedProblems(pending);
   // Text without a translation is a diagnostic: it stays in the technical details.
-  const reason = run.error_detail ? engineText(t, run.error_detail) : null;
+  const reason = run.error_detail ? compactAIRunError(t, run.error_detail) : null;
   const types = new Set(run.issues.map((i) => String(i.type ?? i.code ?? "")));
   const audioCheck = ["audio_review", "audio_review_required", "audio_review_unavailable"].some((type) => types.has(type));
   return <aside className="flex flex-col gap-2 rounded-md border border-warn-border bg-warn-bg p-3 text-sm text-text-body" role="note"
     aria-label={t("studio.ai.guidance.label")}>
     <strong className="font-semibold text-text-strong">{t(stale.length > 0 ? "studio.ai.guidance.confirmTitle" : "studio.ai.guidance.pausedTitle")}</strong>
-    {reason && reason !== run.error_detail && <p className="m-0">{reason}</p>}
+    {reason && <p className="m-0">{reason}</p>}
     {left.length > 0 && <div>
       <p className="m-0 font-medium text-text-strong">{t("studio.ai.pending.title")}</p>
       <ul className="m-0 list-disc pl-5">{left.map((item) => <li key={item} className="first-letter:uppercase">{item}</li>)}</ul>

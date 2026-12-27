@@ -116,7 +116,7 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
         <Input id={`${id}-turns`} type="number" min={1} max={200} step={1} value={turns} disabled={busy} aria-describedby={`${id}-turns-help`} onChange={(e) => setTurns(e.target.value)} />
       </Field>
       <Field label={t("settings.workflow.maxRepairs")} htmlFor={`${id}-repairs`} help={t("settings.workflow.maxRepairsHelp")}>
-        <Input id={`${id}-repairs`} type="number" min={0} max={10} step={1} value={repairs} disabled={busy} aria-describedby={`${id}-repairs-help`} onChange={(e) => setRepairs(e.target.value)} />
+        <Input id={`${id}-repairs`} type="number" min={0} max={50} step={1} value={repairs} disabled={busy} aria-describedby={`${id}-repairs-help`} onChange={(e) => setRepairs(e.target.value)} />
       </Field>
     </div>}
     <div className="flex items-center gap-3">

@@ -813,12 +813,12 @@ def test_resume_can_raise_exhausted_repair_limit_and_keeps_counts(
     assert (resumed.repair_count, resumed.max_repairs, resumed.turn_count) == (3, 6, 5)
 
 
-def test_create_accepts_ten_repairs(run_context, source_with_active_set):
+def test_create_accepts_fifty_repairs(run_context, source_with_active_set):
     _, create = run_context
     source, _ = source_with_active_set
-    assert create(source, max_repairs=10).max_repairs == 10
+    assert create(source, max_repairs=50).max_repairs == 50
     with pytest.raises(ValueError):
-        AIRunCreate(connection_id="c", expected_editor_revision=0, max_repairs=11)
+        AIRunCreate(connection_id="c", expected_editor_revision=0, max_repairs=51)
 
 
 def test_start_mode_run_is_idempotent_and_requires_connection(

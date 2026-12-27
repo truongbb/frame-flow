@@ -563,3 +563,42 @@ def test_invalid_segment_commands_say_which_field_to_fix(run_context, source_wit
     state = tools.dispatch_tool(ctx, run, "get_source_context", {})
     example = state["command_schema"]["create"]
     _COMMANDS.validate_python([example])
+
+
+def test_unknown_segment_reference_explains_the_failed_command_to_ai(run_context, source_with_active_set):
+    from frameflow.ai import tools
+    from frameflow.domain.types import new_id
+
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    create(source)
+    run = dict(runs.claim(ctx.db), command_id="unknown-reference")
+    unknown = new_id()
+    result = tools.dispatch_tool(ctx, run, "apply_segment_changes", {
+        "commands": [{"op": "patch", "id": unknown, "translated_text": "Bản dịch"}],
+        "reason": "Repair translation", "evidence_ids": [],
+    })
+    assert result["status"] == "error"
+    issue = result["issues"][0]
+    assert "commands[0].id" in issue["field_errors"]
+    assert unknown in issue["detail"]
+    assert "get_source_context" in issue["detail"]
+
+
+def test_speech_plan_reports_unknown_and_uncovered_segments(run_context, source_with_active_set):
+    from frameflow.ai import tools
+    from frameflow.domain.types import new_id
+
+    ctx, create = run_context
+    source, cue = source_with_active_set
+    create(source)
+    run = dict(runs.claim(ctx.db), command_id="stale-speech-plan")
+    unknown = new_id()
+    result = tools.dispatch_tool(ctx, run, "save_speech_plan", {"utterances": [{
+        "id": "utterance", "segment_ids": [unknown], "spoken_text": "Xin chào",
+        "start_ms": 0, "end_ms": 1000, "voice_enabled": True,
+    }]})
+    assert result["status"] == "error"
+    assert result["issues"][0]["details"]["unknown_segment_ids"] == [unknown]
+    assert result["issues"][0]["details"]["missing_segment_ids"] == [cue.id]
+    assert "get_source_context" in result["issues"][0]["detail"]

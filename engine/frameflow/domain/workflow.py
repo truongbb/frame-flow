@@ -24,5 +24,5 @@ class WorkflowSettings(DomainModel):
     default_mode: WorkflowModeField = WorkflowMode.manual
     ai_connection_id: str | None = None
     max_turns: Annotated[int, Field(ge=1, le=200)] = 40
-    max_repairs: Annotated[int, Field(ge=0, le=10)] = 5
+    max_repairs: Annotated[int, Field(ge=0, le=50)] = 5
     voice_engine: VoiceEngineField = DEFAULT_VOICE_ENGINE

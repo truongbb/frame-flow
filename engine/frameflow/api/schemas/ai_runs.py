@@ -22,7 +22,7 @@ class AIRunCreate(BaseModel):
     connection_id: str = Field(min_length=1, max_length=100)
     expected_editor_revision: int = Field(ge=0, strict=True)
     max_turns: int = Field(default=20, ge=1, le=200, strict=True)
-    max_repairs: int = Field(default=3, ge=0, le=10, strict=True)
+    max_repairs: int = Field(default=3, ge=0, le=50, strict=True)
     goal: str | None = Field(default=None, max_length=3000)
     mode: AIRunMode = "manual_tab"
 
@@ -31,7 +31,7 @@ class AIRunResume(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_turns: int | None = Field(default=None, ge=1, le=200, strict=True)
-    max_repairs: int | None = Field(default=None, ge=0, le=10, strict=True)
+    max_repairs: int | None = Field(default=None, ge=0, le=50, strict=True)
     request_timeout_s: int | None = Field(default=None, ge=1, le=300, strict=True)
     retry_model_request: bool = Field(default=False, strict=True)
     expected_editor_revision: int | None = Field(default=None, ge=0, strict=True)

@@ -832,7 +832,12 @@ def dispatch_tool(
     except FrameFlowError as exc:
         if exc.code in ("REVISION_CONFLICT", "ATTEMPT_FENCE_REJECTED"):
             raise
-        return {"status": "error", "issues": [{"type": str(exc.code), "detail": exc.message}]}
+        issue: dict[str, Any] = {"type": str(exc.code), "detail": exc.message}
+        if exc.field_errors:
+            issue["field_errors"] = exc.field_errors
+        if exc.details:
+            issue["details"] = exc.details
+        return {"status": "error", "issues": [issue]}
     except (ValueError, TypeError, KeyError):
         return {
             "status": "error",

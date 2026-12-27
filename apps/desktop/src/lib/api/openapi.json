@@ -640,7 +640,7 @@
           },
           "max_repairs": {
             "default": 3,
-            "maximum": 10.0,
+            "maximum": 50.0,
             "minimum": 0.0,
             "title": "Max Repairs",
             "type": "integer"
@@ -688,7 +688,7 @@
           "max_repairs": {
             "anyOf": [
               {
-                "maximum": 10.0,
+                "maximum": 50.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -8950,7 +8950,7 @@
           },
           "max_repairs": {
             "default": 5,
-            "maximum": 10.0,
+            "maximum": 50.0,
             "minimum": 0.0,
             "title": "Max Repairs",
             "type": "integer"

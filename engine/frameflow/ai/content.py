@@ -258,15 +258,26 @@ def apply_segment_changes(
         active = list_active_segments(tx.conn, extraction_id) if source.active_extraction_id else []
         if any(cmd.op == "patch" and cmd.review_status == "approved" for cmd in validated):
             raise ValidationFailed("Only the editor can approve a segment")
-        result = apply_segment_commands(
-            active,
-            validated,
-            extraction_id=extraction_id,
-            source_video_id=source.id,
-            duration_ms=source.duration_ms,
-            now_iso=tx.now_iso,
-            mark_user_edits=False,
-        )
+        try:
+            result = apply_segment_commands(
+                active,
+                validated,
+                extraction_id=extraction_id,
+                source_video_id=source.id,
+                duration_ms=source.duration_ms,
+                now_iso=tx.now_iso,
+                mark_user_edits=False,
+            )
+        except ValidationFailed as exc:
+            fields = "; ".join(
+                f"{key}: {', '.join(messages)}" for key, messages in exc.field_errors.items()
+            )
+            raise ValidationFailed(
+                f"{exc.message}. Re-read get_source_context and resend only current segment IDs"
+                + (f" ({fields})" if fields else ""),
+                field_errors=exc.field_errors,
+                details={"recovery_action": "refresh_source_context"},
+            ) from exc
         # Set at run creation from user-authored text only (runs.user_opts_in), never from
         # the goal, which can carry AI-written issue text.
         allow_user_edits = bool((run.get("checkpoint") or {}).get("allow_user_edits"))
@@ -401,12 +412,30 @@ def save_speech_plan(
         ids: set[str] = set()
         last_end = 0
         ordered = sorted(validated, key=lambda item: (item.start_ms, item.end_ms, item.id))
+        referenced = {ref for item in ordered for ref in item.segment_ids}
+        spoken = {ref for item in ordered if item.voice_enabled for ref in item.segment_ids}
+        unknown = sorted(referenced - active.keys())
+        missing = sorted({key for key, segment in active.items() if segment.voice_enabled} - spoken)
+        if unknown or missing:
+            message = (
+                "Speech plan references inactive or unknown segments" if unknown
+                else "Speech plan must cover all voice-enabled segments"
+            )
+            raise ValidationFailed(
+                f"{message}. Read get_source_context and rebuild the complete speech plan with "
+                "current segment IDs; do not delete subtitles merely to satisfy coverage.",
+                details={
+                    "recovery_action": "refresh_source_context",
+                    "unknown_segment_ids": unknown[:50],
+                    "missing_segment_ids": missing[:50],
+                    "unknown_segment_count": len(unknown),
+                    "missing_segment_count": len(missing),
+                },
+            )
         for item in ordered:
             refs = set(item.segment_ids)
             if item.id in ids or len(refs) != len(item.segment_ids):
                 raise ValidationFailed("Speech plan contains duplicate segment or utterance ids")
-            if not refs <= active.keys():
-                raise ValidationFailed("Speech plan references inactive or unknown segments")
             if (
                 item.start_ms < last_end
                 or item.end_ms <= item.start_ms
@@ -421,9 +450,6 @@ def save_speech_plan(
                 seen.update(refs)
             ids.add(item.id)
             last_end = item.end_ms
-        missing = {key for key, segment in active.items() if segment.voice_enabled} - seen
-        if missing:
-            raise ValidationFailed("Speech plan must cover all voice-enabled segments")
         before = _latest_plan(tx.conn, source)
         after = [item.model_dump(mode="json") for item in ordered]
         revision = before["revision"]

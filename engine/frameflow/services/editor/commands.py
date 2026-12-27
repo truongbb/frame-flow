@@ -103,7 +103,7 @@ class _Engine:
     def lookup(self, i: int, ref: str, field: str) -> _Work | None:
         w = self.work.get(ref)
         if w is None:
-            self.error(f"commands[{i}].{field}", "Unknown, removed or consumed segment reference")
+            self.error(f"commands[{i}].{field}", f"Unknown, removed or consumed segment reference: {ref}")
         return w
 
     def claim(self, i: int, draft_id: str, field: str) -> bool:
