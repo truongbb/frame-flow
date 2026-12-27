@@ -88,13 +88,19 @@ def asr_input_label(env: ModeEnv) -> str:
 def transcribe(env: ModeEnv, wav: Path) -> tuple[list[Cue], list[str]]:
     if env.asr is None:
         raise RuntimeError("ASR mode needs an ASR backend")
+    # Named before the first segment, which can take minutes on a slow computer.
+    env.progress(0.0, "Recognising speech")
+    device = env.asr.used.device
     raw = env.asr.transcribe(
         wav,
         language=LANGUAGE,
         cancel=env.cancel,
         progress=lambda f: env.progress(f, "Recognising speech"),
     )
-    return validate_asr_cues(raw, duration_ms=env.probe.duration_ms or None)
+    cues, warnings = validate_asr_cues(raw, duration_ms=env.probe.duration_ms or None)
+    if device == "cuda" and env.asr.used.device == "cpu":
+        warnings.insert(0, "cuda_fallback_cpu")
+    return cues, warnings
 
 
 def run_asr(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcome:

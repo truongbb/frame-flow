@@ -279,6 +279,25 @@ def test_progress_is_throttled_to_one_checkpoint_per_second(
     assert progress_counts == [1, 2]
 
 
+def test_a_new_step_is_shown_at_once_but_its_counter_is_throttled(
+    app_db, worker, fake_handlers, make_job, fake_monotonic, publisher
+):
+    """A step can begin right after another one and then stay silent for minutes."""
+
+    def h(ctx):
+        ctx.progress(0.05, "Source inspected")
+        ctx.progress(0.05, "Reading 1 / 20")
+        ctx.progress(0.10, "Reading 2 / 20")
+        messages.extend(e.message for e in publisher.published if e.event_type == "progress")
+        return HandlerOutcome("completed")
+
+    messages = []
+    fake_handlers["extract"] = h
+    make_job(state="queued")
+    worker.run_once()
+    assert messages == ["Source inspected", "Reading 1 / 20"]
+
+
 def test_progress_after_cancel_cancels_token(app_db, worker, fake_handlers, make_job):
     seen = {}
 

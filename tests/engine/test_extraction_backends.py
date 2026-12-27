@@ -249,3 +249,118 @@ def test_faster_whisper_rejects_wav_that_is_not_16k_mono_pcm16(tmp_path):
             cancel=SimpleNamespace(raise_if_cancelled=lambda: None),
             progress=lambda f: None,
         )
+
+
+# --- Whisper on a GPU that cannot really be used --------------------------------------------
+# Seen on Windows with an NVIDIA card but no CUDA toolkit: the model loads, the first encode raises
+# "Library cublas64_12.dll is not found", and the next encode in the same process never returns.
+
+
+@pytest.fixture
+def whisper(monkeypatch):
+    """The real adapter on a fake faster_whisper; ``devices`` records every model it builds."""
+    from types import SimpleNamespace
+
+    from frameflow.media.extraction.backends import faster_whisper as module
+
+    state = SimpleNamespace(module=module, devices=[], cuda_error=None, cuda_cues_before_error=0)
+
+    class WhisperModel:
+        def __init__(self, path, *, device, compute_type, local_files_only):
+            state.devices.append((device, compute_type))
+            self.device = device
+
+        def transcribe(self, audio, **kwargs):
+            def segments():
+                if self.device == "cuda" and state.cuda_error is not None:
+                    for _ in range(state.cuda_cues_before_error):
+                        yield SimpleNamespace(start=0.0, end=0.5, text="gpu", avg_logprob=0.0)
+                    raise state.cuda_error
+                yield SimpleNamespace(start=0.0, end=1.0, text=self.device, avg_logprob=0.0)
+
+            return segments(), SimpleNamespace(duration=1.0)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=WhisperModel))
+    monkeypatch.setattr(module, "_gpu_failed", False)
+    monkeypatch.setattr(module, "_load_windows_library", lambda name: None)
+    return state
+
+
+def _load_whisper():
+    from frameflow.media.models.catalog import MODEL_CATALOG
+
+    spec = next(s for s in MODEL_CATALOG if s.backend == "faster-whisper")
+    return default_backend_registry().load_asr(spec, Path("/m"))
+
+
+def _silence(tmp_path):
+    import wave
+
+    path = tmp_path / "silence.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * 16000)
+    return path
+
+
+def _transcribe(backend, wav):
+    from frameflow.jobs.handlers import CancelToken
+
+    return backend.transcribe(wav, language="zh", cancel=CancelToken(), progress=lambda f: None)
+
+
+def test_whisper_uses_the_cpu_when_windows_lacks_the_cuda_math_library(whisper, monkeypatch):
+    asked = []
+
+    def missing(name):
+        asked.append(name)
+        raise FileNotFoundError(name)
+
+    monkeypatch.setattr(whisper.module.sys, "platform", "win32")
+    monkeypatch.setattr(whisper.module, "_load_windows_library", missing)
+    backend, warnings = _load_whisper()
+    assert asked == ["cublas64_12.dll"]
+    assert whisper.devices == [("cpu", "int8")]  # a CUDA model is never even built
+    assert (backend.used.device, warnings) == ("cpu", ["cuda_fallback_cpu"])
+
+
+def test_whisper_keeps_using_a_gpu_that_works(whisper, monkeypatch, tmp_path):
+    monkeypatch.setattr(whisper.module.sys, "platform", "win32")
+    backend, warnings = _load_whisper()
+    assert [c.text for c in _transcribe(backend, _silence(tmp_path))] == ["cuda"]
+    assert (whisper.devices, backend.used.device, warnings) == ([("cuda", "float16")], "cuda", [])
+
+
+def test_whisper_restarts_on_the_cpu_when_the_gpu_fails_while_transcribing(whisper, tmp_path):
+    whisper.cuda_error = RuntimeError("CUDA failed with error out of memory")
+    whisper.cuda_cues_before_error = 1
+    backend, _ = _load_whisper()
+    assert [c.text for c in _transcribe(backend, _silence(tmp_path))] == ["cpu"]  # no GPU leftovers
+    assert backend.used.device == "cpu"
+    assert _load_whisper()[0].used.device == "cuda"  # full memory does not rule the GPU out
+
+
+def test_whisper_never_returns_to_a_gpu_that_failed(whisper, tmp_path):
+    whisper.cuda_error = RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+    backend, _ = _load_whisper()
+    _transcribe(backend, _silence(tmp_path))
+    whisper.devices.clear()
+    backend, warnings = _load_whisper()  # the retry that used to hang
+    assert whisper.devices == [("cpu", "int8")]
+    assert (backend.used.device, warnings) == ("cpu", ["cuda_fallback_cpu"])
+
+
+def test_whisper_failure_on_the_cpu_is_not_retried(whisper, monkeypatch, tmp_path):
+    monkeypatch.setattr(whisper.module, "_gpu_failed", True)
+    backend, _ = _load_whisper()
+    whisper.devices.clear()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bad model")
+
+    backend._model.transcribe = broken
+    with pytest.raises(RuntimeError, match="bad model"):
+        _transcribe(backend, _silence(tmp_path))
+    assert whisper.devices == []

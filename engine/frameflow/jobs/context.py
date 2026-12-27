@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -34,20 +35,27 @@ class WorkerJobContext:
     monotonic: Callable[[], float] = field(default=lambda: 0.0)
     _last_progress: float | None = field(default=None, init=False, repr=False)
     last_work_fraction: float = field(default=0.0, init=False)
-    _initializing: bool = field(default=False, init=False, repr=False)
+    _step: str | None = field(default=None, init=False, repr=False)
 
     def progress(self, fraction: float, message: str) -> None:
-        """Persist a checkpoint at most once per second; ValueError outside [0, 1]."""
+        """Persist a checkpoint at most once per second, and always when another step begins.
+
+        ValueError outside [0, 1].
+        """
         if not 0.0 <= fraction <= 1.0:
             raise ValueError("progress fraction must be within [0, 1]")
         now = self.monotonic()
-        initializing = message.startswith("Initializing")
-        changed_mode = initializing != self._initializing
-        if not initializing:
+        # Counters such as "3 / 120 segments" are the same step.
+        step = re.sub(r"\d+", "", message)
+        if not message.startswith("Initializing"):
             self.last_work_fraction = fraction
-        if self._last_progress is not None and now - self._last_progress < PROGRESS_INTERVAL_S and not changed_mode:
+        if (
+            step == self._step
+            and self._last_progress is not None
+            and now - self._last_progress < PROGRESS_INTERVAL_S
+        ):
             return
-        self._initializing = initializing
+        self._step = step
         self._last_progress = now
         logging.getLogger("frameflow.jobs.progress").info("%s · %.0f%%", message, fraction * 100)
         try:

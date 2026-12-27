@@ -348,6 +348,8 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
     decode_rect = PixelRect(0, 0, width, height) if detect_subtitles else rect
     fps = env.input.sample_fps
     duration = env.probe.duration_ms or None
+    # Named before sampling, which reports nothing until every frame is written.
+    env.progress(0.0, "Reading on-screen text")
     frames = [
         (n, p)
         for n, p in _decode_frames(env, decode_rect, fps)

@@ -151,6 +151,35 @@ def test_silent_audio_with_no_cues_is_no_content(ffmpeg_tools, tmp_path):
     )
 
 
+@pytest.mark.requires_ffmpeg
+def test_switching_to_the_cpu_while_transcribing_is_reported(ffmpeg_tools, tmp_path):
+    from dataclasses import replace
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "g.mp4", duration_s=2.0)
+    fake = FakeAsrBackend([AsrCue(0, 1000, "你好", 0.9)])
+    fake.used = replace(fake.used, device="cuda")
+
+    def fall_back():
+        fake.used = replace(fake.used, device="cpu")
+
+    fake.on_transcribe = fall_back
+    out = run_asr(mode_env(ffmpeg_tools, clip, tmp_path / "w", mode="asr", asr=fake))
+    assert (out.warnings, out.models[0].device) == (("cuda_fallback_cpu",), "cpu")
+
+
+@pytest.mark.requires_ffmpeg
+def test_step_is_named_before_the_first_result(ffmpeg_tools, tmp_path):
+    """The first segment can take minutes; the card must not keep saying "Source inspected"."""
+    from dataclasses import replace
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "p.mp4", duration_s=2.0)
+    seen, at_start = [], []
+    fake = FakeAsrBackend([], on_transcribe=lambda: at_start.extend(seen))
+    env = mode_env(ffmpeg_tools, clip, tmp_path / "w", mode="asr", asr=fake)
+    run_asr(replace(env, progress=lambda f, msg: seen.append((f, msg))))
+    assert at_start == [(0.0, "Recognising speech")]
+
+
 def test_text_similarity():
     assert text_similarity("你好 世界", "你好世界") == 1.0
     assert text_similarity("今天", "明天") == 0.5
