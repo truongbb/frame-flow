@@ -20,7 +20,7 @@ from . import (
     system,
     tools,
     voices,
-    workflow,
+    workflow, recap_jobs,
 )
 
 ROUTERS = [
@@ -43,7 +43,7 @@ ROUTERS = [
     setup.router,
     tools.router,
     voices.router,
-    workflow.router,
+    workflow.router, recap_jobs.router,
 ]
 
 
