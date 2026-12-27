@@ -10,7 +10,7 @@ from frameflow.domain.recap import RecapProject, RecapItem, RecapJob
 from frameflow.domain.types import new_id
 from frameflow.domain.time import format_utc
 from frameflow.errors import NotFound, ValidationFailed
-from frameflow.services.recap.ingest import import_local_video
+from frameflow.services.recap.ingest import import_local_video, import_video_url
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.media.sources.base import SourceInput, parse_source_input
 from frameflow.errors import SourceReferenceInvalid
@@ -69,10 +69,7 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
    if kind=='url':
     p=urlparse(value)
     if p.scheme not in ('http','https') or not p.netloc: out.append({'url':value,'status':'failed','error_code':'invalid_url'}); continue
-    iid=new_id(); ordinal=tx.conn.execute('SELECT COALESCE(MAX(ordinal),-1)+1 FROM recap_items WHERE recap_project_id=?',(recap_id,)).fetchone()[0]
-    item=insert_recap_item(tx,project.id,RecapItem(id=iid,recap_project_id=recap_id,ordinal=ordinal,source_kind='url',source_url=value))
-    insert_recap_job(tx,RecapJob(id=new_id(),project_id=project.id,recap_project_id=recap_id,item_id=iid,stage='import',input_revision=item.revision,created_at=format_utc(ctx.clock.now())))
-    out.append(item)
+    out.append(import_video_url(project, recap_id, value, None, tx))
    else:
     src=Path(value).expanduser().resolve(); root=Path(project.root_path).resolve()
     if not src.is_relative_to(root): out.append({'path':value,'status':'failed','error_code':'path_outside_project'}); continue

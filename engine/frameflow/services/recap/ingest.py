@@ -2,6 +2,10 @@ from __future__ import annotations
 from pathlib import Path
 from frameflow.domain.recap import RecapArtifact, RecapItem
 from frameflow.domain.types import new_id
+from frameflow.domain.recap import RecapJob
+from frameflow.domain.time import format_utc
+from frameflow.db.repositories.recap import insert_recap_job
+import json
 from frameflow.db.repositories.recap import insert_recap_artifact, insert_recap_item
 from frameflow.media.recap_ingest import normalize_recap_input
 from frameflow.errors import PathOutsideProject
@@ -26,4 +30,7 @@ def import_video_url(project, recap_id: str, url: str, credentials, tx, tools=No
     from frameflow.media.sources.base import SourceInput, parse_source_input
     ref = parse_source_input(SourceInput(kind="url", value=url))
     ordinal = tx.conn.execute("SELECT COALESCE(MAX(ordinal),-1)+1 FROM recap_items WHERE recap_project_id=?", (recap_id,)).fetchone()[0]
-    return insert_recap_item(tx, project.id, RecapItem(id=new_id(), recap_project_id=recap_id, ordinal=ordinal, source_kind="url", source_url=ref.source_ref))
+    item = insert_recap_item(tx, project.id, RecapItem(id=new_id(), recap_project_id=recap_id, ordinal=ordinal, source_kind="url", source_url=ref.source_ref))
+    payload = json.dumps({"source_ref": ref.source_ref, "platform": ref.platform.value, "platform_source_id": ref.platform_source_id, "adapter": f"source:{ref.platform.value}:v1", "rights_acknowledged": True}, sort_keys=True)
+    insert_recap_job(tx, RecapJob(id=new_id(), project_id=project.id, recap_project_id=recap_id, item_id=item.id, stage="import", input_revision=item.revision, input_hash=payload, created_at=format_utc(tx.now())))
+    return item
