@@ -2041,6 +2041,11 @@
       "CapabilitiesResponse": {
         "additionalProperties": false,
         "properties": {
+          "ai_recap_studio": {
+            "default": false,
+            "title": "Ai Recap Studio",
+            "type": "boolean"
+          },
           "architecture": {
             "enum": [
               "arm64",

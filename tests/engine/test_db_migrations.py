@@ -210,7 +210,7 @@ def test_0019_moves_referenced_voice_keeping_id(tmp_path):
             "Lời thoại mẫu",
         ),
     )
-    assert migrate(db) == SCHEMA_VERSION == 20
+    assert migrate(db, target=20) == 20
     row = conn.execute("SELECT * FROM voices").fetchall()
     assert len(row) == 1
     v = row[0]
@@ -324,7 +324,7 @@ def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
     indexes = "SELECT name FROM sqlite_master WHERE type='index' ORDER BY name"
     names = [r[0] for r in conn.execute(indexes)]
 
-    assert migrate(db) == SCHEMA_VERSION
+    assert migrate(db, target=20) == 20
     for table, rows in before.items():
         assert [dict(r) for r in conn.execute(f"SELECT * FROM {table}")] == [dict(r) for r in rows]
     assert [r[0] for r in conn.execute(indexes)] == names

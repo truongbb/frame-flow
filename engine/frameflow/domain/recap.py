@@ -1,15 +1,18 @@
-from frameflow.domain.types import DomainModel, UUIDStr, UtcTimestamp, Ms
-from pydantic import Field
+from typing import Self
+
+from pydantic import Field, model_validator
+
 from frameflow.domain.enums import (
-    RecapProjectStatus,
-    RecapItemStatus,
-    RecapScriptStatus,
-    RecapNarrationStatus,
-    RecapRenderStatus,
-    RecapJobStatus,
     RecapArtifactStatus,
+    RecapItemStatus,
     RecapJobAttemptStatus,
+    RecapJobStatus,
+    RecapNarrationStatus,
+    RecapProjectStatus,
+    RecapRenderStatus,
+    RecapScriptStatus,
 )
+from frameflow.domain.types import DomainModel, Ms, RelPath, Sha256Hex, UtcTimestamp, UUIDStr
 
 
 class RecapProject(DomainModel):
@@ -102,10 +105,21 @@ class RecapArtifact(DomainModel):
     recap_project_id: UUIDStr
     item_id: UUIDStr | None = None
     kind: str
-    rel_path: str
-    sha256: str
-    size_bytes: int
+    rel_path: RelPath
+    sha256: Sha256Hex
+    size_bytes: Ms
     status: RecapArtifactStatus = RecapArtifactStatus.ready
+
+    @model_validator(mode="after")
+    def check_namespace(self) -> Self:
+        prefix = f"recap/{self.recap_project_id}/"
+        if self.item_id is not None:
+            prefix += f"items/{self.item_id}/"
+        if not self.rel_path.startswith(prefix) or (
+            self.item_id is None and self.rel_path.startswith(prefix + "items/")
+        ):
+            raise ValueError("Artifact path must belong to its recap owner")
+        return self
 
 
 class RecapJob(DomainModel):

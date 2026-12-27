@@ -11,3 +11,9 @@ CREATE TABLE recap_artifacts(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERE
 CREATE TABLE recap_jobs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),recap_project_id TEXT NOT NULL REFERENCES recap_projects(id),item_id TEXT,stage TEXT NOT NULL,input_revision INTEGER NOT NULL,input_hash TEXT,status TEXT NOT NULL,checkpoint_artifact_id TEXT,created_at TEXT NOT NULL);
 CREATE INDEX recap_jobs_queue ON recap_jobs(status,created_at);
 CREATE TABLE recap_job_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES recap_jobs(id),attempt_number INTEGER NOT NULL,status TEXT NOT NULL,provider_request_id TEXT,result_state_json TEXT,started_at TEXT NOT NULL,finished_at TEXT,error_code TEXT,UNIQUE(job_id,attempt_number));
+
+CREATE TRIGGER recap_script_version_immutable
+BEFORE UPDATE ON recap_scripts
+BEGIN
+    SELECT RAISE(ABORT, 'Recap script versions are immutable');
+END;

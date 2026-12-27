@@ -105,5 +105,13 @@ def select[M: BaseModel](
 
 
 JSON_FIELDS.update(
-    {"settings", "scene_segments", "mix_config", "item_order", "transition_config", "result_state"}
+    {
+        "settings",
+        "scene_segments",
+        "mix_config",
+        "item_order",
+        "transition_config",
+        "result_state",
+        "scene_map",
+    }
 )

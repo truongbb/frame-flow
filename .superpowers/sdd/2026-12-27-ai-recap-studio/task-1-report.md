@@ -7,3 +7,7 @@ Changes add migration 0021, recap domain models and enums, repository contracts,
 Tests: compile/format checks passed. Migration suite ran 11 passed and 1 failed because the existing test asserts the pre-0021 index list and was not changed. Focused recap tests are absent in this worktree.
 
 Concerns: repository functions currently rely on callers supplying UUID ownership and do not yet expose understanding persistence. Capability field is additive and defaults false.
+
+## Round 1 fixes
+
+Added recap understanding persistence, artifact namespace validation, ownership checks across repository writes, revision bumps, immutable script trigger, mutable-default fixes, and regenerated API types. Migration suite now passes 12 tests.

@@ -2054,6 +2054,11 @@ export interface components {
         /** CapabilitiesResponse */
         CapabilitiesResponse: {
             /**
+             * Ai Recap Studio
+             * @default false
+             */
+            ai_recap_studio: boolean;
+            /**
              * Architecture
              * @enum {string}
              */
