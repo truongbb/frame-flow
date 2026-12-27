@@ -43,3 +43,11 @@ def test_ocr_only_object_cue(confidence, status):
     assert result.language == "vi"
     assert result.transcript == [cue]
     assert result.status == status
+
+def test_optional_multimodal_is_noop_without_media_capability():
+    from frameflow.services.recap.understanding import optional_multimodal
+    assert optional_multimodal(object(), "connection", [(0, b"frame")]) is None
+
+def test_optional_multimodal_no_connection_noop():
+    from frameflow.services.recap.understanding import optional_multimodal
+    assert optional_multimodal(object(), None, [(0, b"frame")]) is None
