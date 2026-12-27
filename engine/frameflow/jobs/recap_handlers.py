@@ -200,6 +200,8 @@ def handle_understanding(ctx):
 
 
 def default_handlers():
+    from frameflow.services.recap.narration import handle_narration
+
     handlers = dict.fromkeys(STAGES, waiting)
-    handlers.update({"import": handle_import, "understand": handle_understanding})
+    handlers.update({"import": handle_import, "understand": handle_understanding, "narration": handle_narration})
     return handlers

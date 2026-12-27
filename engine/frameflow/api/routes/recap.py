@@ -6,8 +6,12 @@ from fastapi import APIRouter, HTTPException
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
-from frameflow.db.repositories.recap import create_recap_project, get_recap_project_for_project, list_recap_items
-from frameflow.domain.recap import RecapProject
+from frameflow.db.repositories.recap import (
+ create_recap_project,
+ get_recap_project_for_project,
+ list_recap_items,
+)
+from frameflow.domain.recap import RecapJob, RecapNarration, RecapProject
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
 from frameflow.errors import (
@@ -18,7 +22,16 @@ from frameflow.errors import (
  ValidationFailed,
 )
 from frameflow.media.sources.services import get_source_services
+from frameflow.services.recap.audio_mix import MixOptions, MixSpec, save_mix
 from frameflow.services.recap.ingest import import_local_video, import_video_url
+from frameflow.services.recap.narration import (
+ NarrationRequest,
+ RecapVoice,
+ current_narration,
+ list_recap_voices,
+ preview_narration,
+ synthesize_narration,
+)
 
 router=APIRouter(tags=['recap'])
 class CreateRecap(ApiModel):
@@ -36,6 +49,63 @@ def _recap(ctx, project, rid):
  r=get_recap_project_for_project(ctx.db.connection(),project.id,rid)
  if r is None: raise NotFound('Recap project not found')
  return r
+
+
+@router.get("/projects/{project_id}/recap/voices")
+def voices(project_id: str, project: ProjectDep, ctx: ContextDep) -> list[RecapVoice]:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    return list_recap_voices(project, ctx=ctx)
+
+
+_ITEM = "/projects/{project_id}/recap/{recap_id}/items/{item_id}"
+
+
+def _require_item(ctx, project_id, project, recap_id, item_id):
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+    if not ctx.db.connection().execute(
+        "SELECT 1 FROM recap_items WHERE id=? AND recap_project_id=?", (item_id, recap_id)
+    ).fetchone():
+        raise NotFound("Recap item not found")
+
+
+@router.post(_ITEM + "/narration/preview", status_code=202)
+def narration_preview(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
+    body: NarrationRequest,
+) -> RecapJob:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return preview_narration(item_id, body.script_id, body.voice_id, body, ctx=ctx)
+
+
+@router.post(_ITEM + "/narration", status_code=202)
+def narration(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
+    body: NarrationRequest,
+) -> RecapJob:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return synthesize_narration(item_id, body.script_id, body.voice_id, body, ctx=ctx)
+
+
+@router.put(_ITEM + "/mix")
+def mix(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
+    body: MixOptions,
+) -> MixSpec:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return save_mix(ctx, recap_id, item_id, body)
+
+
+@router.get(_ITEM + "/narration")
+def get_narration(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
+) -> RecapNarration:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return current_narration(ctx, item_id)
+
+
 @router.post('/projects/{project_id}/recap',response_model=RecapProject,status_code=201)
 def create(project_id:str, project:ProjectDep, ctx:ContextDep, body:CreateRecap):
  if project_id!=project.id: raise NotFound('Project not found')
@@ -165,6 +235,8 @@ def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
 
 @router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scripts')
 def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str, body: dict):
+    from frameflow.services.recap.jobs import require_enabled
+    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     if ctx.db.connection().execute('SELECT 1 FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone() is None: raise NotFound('Recap item not found')
@@ -173,6 +245,8 @@ def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_i
 
 @router.post('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}/regenerate')
 def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
+    from frameflow.services.recap.jobs import require_enabled
+    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     if ctx.db.connection().execute(
@@ -184,6 +258,8 @@ def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDe
 
 @router.put('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}')
 def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
+    from frameflow.services.recap.jobs import require_enabled
+    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     from frameflow.db.repositories.recap import get_recap_script

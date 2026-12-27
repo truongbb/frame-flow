@@ -48,6 +48,16 @@ class ProviderRegistry:
     def adapters(self) -> list[AdapterSpec]:
         return [self._specs[k] for k in sorted(self._specs)]
 
+    def narration_adapters(self) -> list[AdapterSpec]:
+        """Return the registered TTS adapters without changing registry state.
+
+        Recap voice selection deliberately uses this read-only view.  It does not
+        expose provider credentials or mutate the localization registry.
+        """
+        from frameflow.domain.localization import ProviderRole
+
+        return [spec for spec in self.adapters() if spec.capabilities.role == ProviderRole.tts]
+
 
 def default_registry() -> ProviderRegistry:
     """Paid candidates (Anthropic translation, Azure TTS) and the free local adapters."""

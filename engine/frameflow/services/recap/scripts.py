@@ -1,18 +1,21 @@
 import json
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from hashlib import sha256
-from pydantic import BaseModel,ConfigDict,Field,ValidationError
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from frameflow.ai.connections import get_connection
-from frameflow.ai.runtime import generate_turn
 from frameflow.ai.recap_prompts import build_script_prompt
-from frameflow.db.repositories.recap import get_recap_script,insert_script_version
-from frameflow.domain.recap import RecapScript
+from frameflow.ai.runtime import generate_turn
+from frameflow.db.repositories.recap import get_recap_script, insert_script_version
 from frameflow.domain.enums import RecapScriptStatus
 from frameflow.domain.hashing import sha256_json
+from frameflow.domain.recap import RecapScript
 from frameflow.domain.types import new_id
-from frameflow.errors import NotFound,ValidationFailed
+from frameflow.errors import NotFound, ValidationFailed
 from frameflow.security.paths import resolve_project_path
+
 
 class Segment(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True,str_strip_whitespace=True)
@@ -123,9 +126,11 @@ def require_approved_script(ctx,item_id,script_id):
     if (row["id"]!=item_id or old.status!="approved" or old.version!=latest or
         not validate_script_segments(old,json.loads(row["scene_map_json"]),row["duration_ms"]).valid):
         raise ValidationFailed("Current approved script required")
+    if old.text != " ".join(s["text"] for s in metadata["segments"]):
+        raise ValidationFailed("Script text does not match its approved scenes")
     return old
 
-def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False,text=None):
+def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False):
     validation=validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"])
     status = RecapScriptStatus.approved if approve and validation.valid else (
         RecapScriptStatus.draft if validation.valid else RecapScriptStatus.needs_review
@@ -133,7 +138,7 @@ def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False,text=N
     with ctx.db.transaction() as tx:
         if tx.conn.execute("SELECT revision FROM recap_items WHERE id=?",(row["id"],)).fetchone()[0]!=row["revision"]:
             raise ValidationFailed("Stale script input")
-        script=RecapScript(id=new_id(),recap_item_id=row["id"],version=row["version"]+1,language="vi",style=style,text=" ".join(s["text"] for s in segments) if text is None else text,
+        script=RecapScript(id=new_id(),recap_item_id=row["id"],version=row["version"]+1,language="vi",style=style,text=" ".join(s["text"] for s in segments),
             scene_segments=dict(metadata,segments=segments,validation=asdict(validation),transcript_artifact_id=row["transcript_artifact_id"],transcript_sha256=row["sha256"]),
             status=status,
             model_id=model,prompt_hash=prompt_hash,created_at=tx.now_iso)
@@ -143,8 +148,13 @@ def _save(ctx,row,style,segments,metadata,model,prompt_hash,approve=False,text=N
         return insert_script_version(tx,row["project_id"],row["recap_project_id"],script)
 
 def edit_script(ctx,script_id,scene_segments=None,approve=False,text=None):
+    if not isinstance(approve, bool):
+        raise ValidationFailed("approve must be a boolean")
     row,old=_current(ctx,script_id)
     segments=old.scene_segments["segments"] if scene_segments is None else parse_provider_script(json.dumps({"segments":scene_segments}))
+    derived_text = " ".join(s["text"] for s in segments)
+    if text is not None and text != derived_text:
+        raise ValidationFailed("text must match the approved scene segments")
     latest_row=ctx.db.connection().execute(
         "SELECT id FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1",
         (old.recap_item_id,),
@@ -155,9 +165,9 @@ def edit_script(ctx,script_id,scene_segments=None,approve=False,text=None):
         requested_status=RecapScriptStatus.approved if approve and validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else (
             RecapScriptStatus.draft if validate_script_segments(segments,json.loads(row["scene_map_json"]),row["duration_ms"]).valid else RecapScriptStatus.needs_review
         )
-        if scene_segments is not None and latest_segments == segments and latest.status == requested_status and (text is None or text == latest.text):
+        if scene_segments is not None and latest_segments == segments and latest.status == requested_status and derived_text == latest.text:
             return latest
-    return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve,text)
+    return _save(ctx,row,old.style,segments,old.scene_segments,old.model_id,old.prompt_hash,approve)
 
 def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
     if not connection_id:
@@ -185,7 +195,7 @@ def _generate(ctx,row,style,connection_id,previous=None,instructions=""):
         if attempt or "Shorten narration" not in validation.errors:
             break
         messages=[*messages,{"role":"assistant","content":raw},{"role":"user","content":"Rút ngắn từng cảnh theo budget_chars, giữ nguyên mốc thời gian."}]
-    return _save(ctx,row,style,segments,dict(connection_id=connection_id,raw_provider_text=raw,attempts=outputs,provider_hash=row["provider_hash"]),connection.model,sha256_json(messages))
+    return _save(ctx,row,style,segments,{"connection_id": connection_id,"raw_provider_text": raw,"attempts": outputs,"provider_hash": row["provider_hash"]},connection.model,sha256_json(messages))
 
 def draft_script(ctx,item_id,style,connection_id):
     return _generate(ctx,_source(ctx,item_id),style,connection_id)
