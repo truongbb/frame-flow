@@ -158,3 +158,7 @@ def draft_script(ctx,item_id,style,connection_id):
 def regenerate_script(ctx,script_id,instructions):
     row,old=_current(ctx,script_id)
     return _generate(ctx,row,old.style,old.scene_segments["connection_id"],old.scene_segments["segments"],instructions)
+
+def _next_version(conn,item_id):
+    row=conn.execute('SELECT coalesce(max(version),0)+1 AS v FROM recap_scripts WHERE recap_item_id=?',(item_id,)).fetchone()
+    return row['v']
