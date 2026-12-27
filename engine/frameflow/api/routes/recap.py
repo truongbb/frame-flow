@@ -1,20 +1,30 @@
 from __future__ import annotations
-from pathlib import Path
-from urllib.parse import urlparse
-from typing import Annotated
-from fastapi import APIRouter, Body, HTTPException, UploadFile, File
-from pydantic import Field
+
+import subprocess
+
+from fastapi import APIRouter, HTTPException
+
 from frameflow.api.deps import ContextDep, ProjectDep
-from frameflow.db.repositories.recap import create_recap_project, get_recap_project_for_project, list_recap_items, insert_recap_item, insert_recap_job
-from frameflow.domain.recap import RecapProject, RecapItem, RecapJob
-from frameflow.domain.types import new_id
-from frameflow.domain.time import format_utc
-from frameflow.errors import NotFound, ValidationFailed
-from frameflow.services.recap.ingest import import_local_video, import_video_url
-from frameflow.media.tools import resolve_ffmpeg_tools
-from frameflow.media.sources.base import SourceInput, parse_source_input
-from frameflow.errors import SourceReferenceInvalid
 from frameflow.api.schemas.common import ApiModel
+from frameflow.db.repositories.recap import (
+ create_recap_project,
+ get_recap_project_for_project,
+ list_recap_items,
+)
+from frameflow.domain.recap import RecapProject
+from frameflow.domain.time import format_utc
+from frameflow.domain.types import new_id
+from frameflow.errors import (
+ FrameFlowError,
+ NotFound,
+ PathOutsideProject,
+ SourceReferenceInvalid,
+ ValidationFailed,
+)
+from frameflow.media.sources.services import get_source_services
+from frameflow.media.tools import resolve_ffmpeg_tools
+from frameflow.services.recap.ingest import import_local_video, import_video_url
+
 router=APIRouter(tags=['recap'])
 class CreateRecap(ApiModel):
  name: str = 'AI Recap'
@@ -51,37 +61,46 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
  vals=([('path',body.path)] if body.path else [])+([('url',body.url)] if body.url else [])+([('url',u.strip()) for u in (body.urls or '').splitlines() if u.strip()])
  if not vals: raise ValidationFailed('Provide path or URL')
  out=[]
- valid_url_count = 0
- for kind, value in vals:
-  if kind == "url":
-   try:
-    parse_source_input(SourceInput(kind="url", value=value))
-    valid_url_count += 1
-   except SourceReferenceInvalid:
-    pass
-  else:
-   valid_url_count += 1
- if valid_url_count == 0:
-  raise HTTPException(status_code=422, detail="No valid import inputs")
  with ctx.db.transaction() as tx:
-  if body.rights_acknowledged: tx.conn.execute("UPDATE recap_projects SET settings_json=json_set(settings_json,'$.rights_acknowledged',1) WHERE id=?",(recap_id,))
+  if body.rights_acknowledged:
+   tx.conn.execute("UPDATE recap_projects SET settings_json=json_set(settings_json,'$.rights_acknowledged',json('true')) WHERE id=?",(recap_id,))
   for kind,value in vals:
-   if kind=='url':
-    p=urlparse(value)
-    if p.scheme not in ('http','https') or not p.netloc: out.append({'url':value,'status':'failed','error_code':'invalid_url'}); continue
-    out.append(import_video_url(project, recap_id, value, None, tx))
+   if kind=="url":
+    try:
+     out.append(import_video_url(project,recap_id,value,get_source_services(ctx),tx))
+    except (SourceReferenceInvalid,ValueError):
+     out.append({"status":"failed","error_code":"invalid_url"})
    else:
-    src=Path(value).expanduser().resolve(); root=Path(project.root_path).resolve()
-    if not src.is_relative_to(root): out.append({'path':value,'status':'failed','error_code':'path_outside_project'}); continue
-    try: out.append(import_local_video(project,recap_id,str(src),tx, resolve_ffmpeg_tools(ctx.settings)))
-    except Exception as exc: out.append({'path':value,'status':'failed','error_code':'import_failed','error_message':str(exc)})
+    try:
+     out.append(import_local_video(project,recap_id,value,tx,resolve_ffmpeg_tools(ctx.settings)))
+    except PathOutsideProject:
+     out.append({"status":"failed","error_code":"path_outside_project"})
+    except (FrameFlowError,OSError,ValueError,subprocess.SubprocessError):
+     out.append({"status":"failed","error_code":"import_failed"})
+  if all(isinstance(result,dict) and result["error_code"]=="invalid_url" for result in out):
+   raise HTTPException(status_code=422,detail="No valid import inputs")
  return out
+
+def _remove_children(tx, recap_id, item_id=None):
+    args=(recap_id,item_id,item_id)
+    scope="recap_project_id=? AND (? IS NULL OR item_id=?)"
+    tx.conn.execute(f"DELETE FROM recap_job_attempts WHERE job_id IN (SELECT id FROM recap_jobs WHERE {scope})",args)
+    for table in ("recap_jobs","recap_artifacts"):
+        tx.conn.execute(f"DELETE FROM {table} WHERE {scope}",args)
+    for table in ("recap_renders","recap_narrations","recap_scripts","recap_understanding"):
+        tx.conn.execute(f"DELETE FROM {table} WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=? AND (? IS NULL OR id=?))",args)
+    if item_id:
+        tx.conn.execute("UPDATE recap_projects SET settings_json=json_remove(settings_json,?),revision=revision+1 WHERE id=?",(f"$.import_inputs.{item_id}",recap_id))
+    else:
+        tx.conn.execute("DELETE FROM recap_timelines WHERE recap_project_id=?",(recap_id,))
+        tx.conn.execute("DELETE FROM recap_items WHERE recap_project_id=?",(recap_id,))
 
 @router.delete('/projects/{project_id}/recap/{recap_id}', status_code=204)
 def delete_recap(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     with ctx.db.transaction() as tx:
+        _remove_children(tx,recap_id)
         tx.conn.execute('DELETE FROM recap_projects WHERE project_id=? AND id=?',(project.id,recap_id))
 
 @router.delete('/projects/{project_id}/recap/{recap_id}/items/{item_id}', status_code=204)
@@ -89,5 +108,6 @@ def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     with ctx.db.transaction() as tx:
+        _remove_children(tx,recap_id,item_id)
         row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
         if row is None: raise NotFound('Recap item not found')

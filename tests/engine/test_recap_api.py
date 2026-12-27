@@ -7,7 +7,7 @@ def test_recap_create_get_list(api_client, project, project_headers):
 
 def test_recap_url_list_persists_jobs_and_bad_item_isolated(api_client, project, project_headers):
  r=api_client.post(f'/projects/{project.id}/recap',headers=project_headers,json={'rights_acknowledged':True}); rid=r.json()['id']
- r=api_client.post(f'/projects/{project.id}/recap/{rid}/items/import',headers=project_headers,json={'urls':'notaurl\nhttps://example.com/video'}); assert r.status_code==200
+ r=api_client.post(f'/projects/{project.id}/recap/{rid}/items/import',headers=project_headers,json={'urls':'notaurl\nhttps://www.youtube.com/watch?v=abcdefghijk'}); assert r.status_code==200
  assert r.json()[0]['status']=='failed'; assert r.json()[1]['source_kind']=='url'
  assert len(api_client.get(f'/projects/{project.id}/recap/{rid}/items',headers=project_headers).json())==1
 
