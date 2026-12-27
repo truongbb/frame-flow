@@ -12,6 +12,7 @@ from frameflow.ai.coordinator import start_ai_coordinator, stop_ai_coordinator
 from frameflow.ai.media_bridge import install_ai_media
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.api.context import AppContext
+from frameflow.jobs.recap_runtime import start_recap_worker_hook, stop_recap_worker_hook
 from frameflow.api.errors import ErrorEnvelope, domain_error_handler, validation_error_handler
 from frameflow.api.middleware import (
     ErrorBoundaryMiddleware,
