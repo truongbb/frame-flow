@@ -12,7 +12,6 @@ from frameflow.ai.coordinator import start_ai_coordinator, stop_ai_coordinator
 from frameflow.ai.media_bridge import install_ai_media
 from frameflow.api.capabilities import CapabilityProbes
 from frameflow.api.context import AppContext
-from frameflow.jobs.recap_runtime import start_recap_worker_hook, stop_recap_worker_hook
 from frameflow.api.errors import ErrorEnvelope, domain_error_handler, validation_error_handler
 from frameflow.api.middleware import (
     ErrorBoundaryMiddleware,
@@ -28,7 +27,9 @@ from frameflow.db.migrate import migrate
 from frameflow.domain.job import JobEvent
 from frameflow.domain.time import SystemClock
 from frameflow.errors import ErrorCode, FrameFlowError
+from frameflow.jobs.cleanup import cleanup_recap_scratch
 from frameflow.jobs.events import EventPublisher
+from frameflow.jobs.recap_runtime import start_recap_worker_hook, stop_recap_worker_hook
 from frameflow.jobs.runtime import (
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
@@ -72,6 +73,7 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     install_render_handlers,
     acquire_worker_and_recover_hook,
     start_job_worker_hook,
+    lambda ctx: cleanup_recap_scratch(ctx.settings.app_data_dir) if ctx.settings.run_job_worker else None,
     start_recap_worker_hook,
     start_ai_coordinator,
 ]
