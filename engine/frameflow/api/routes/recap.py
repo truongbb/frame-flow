@@ -245,7 +245,7 @@ def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: 
         raise NotFound('Transcript artifact not found')
     return json.loads(path.read_text(encoding="utf-8"))["cues"]
 
-@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes', response_model=list[RecapSceneResponse])
+@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes', response_model=list[RecapSceneResponse], response_model_exclude_unset=True)
 def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
