@@ -520,7 +520,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Recaps */
+        get: operations["list_recaps_projects__project_id__recap_get"];
         put?: never;
         /** Create */
         post: operations["create_projects__project_id__recap_post"];
@@ -657,7 +658,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get Mix */
+        get: operations["get_mix_projects__project_id__recap__recap_id__items__item_id__mix_get"];
         /** Mix */
         put: operations["mix_projects__project_id__recap__recap_id__items__item_id__mix_put"];
         post?: never;
@@ -745,6 +747,23 @@ export interface paths {
         };
         /** Scenes */
         get: operations["scenes_projects__project_id__recap__recap_id__items__item_id__scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/recap/{recap_id}/items/{item_id}/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Script */
+        get: operations["current_script_projects__project_id__recap__recap_id__items__item_id__script_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3869,6 +3888,11 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * RecapJobStatus
+         * @enum {string}
+         */
+        RecapJobStatus: "paused" | "needs_review" | "queued" | "running" | "completed" | "failed" | "cancelled";
         /** RecapNarration */
         RecapNarration: {
             /** Audio Artifact Id */
@@ -3937,6 +3961,24 @@ export interface components {
             /** Updated At */
             updated_at: string;
         };
+        /** RecapProjectResponse */
+        RecapProjectResponse: {
+            /** Id */
+            id: string;
+            /** Language */
+            language: string;
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /** Revision */
+            revision: number;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            };
+            status: components["schemas"]["RecapJobStatus"];
+        };
         /**
          * RecapProjectStatus
          * @enum {string}
@@ -3990,11 +4032,8 @@ export interface components {
             prompt_hash?: string | null;
             /** Recap Item Id */
             recap_item_id: string;
-            /**
-             * Scene Segments
-             * @default []
-             */
-            scene_segments: unknown[] | {
+            /** Scene Segments */
+            scene_segments?: unknown[] | {
                 [key: string]: unknown;
             };
             /** Status */
@@ -4009,7 +4048,7 @@ export interface components {
         /** RecapTimeline */
         RecapTimeline: {
             /** Item Order */
-            item_order?: unknown[];
+            item_order?: string[];
             /** Output Artifact Id */
             output_artifact_id?: string | null;
             /** Recap Project Id */
@@ -4032,6 +4071,8 @@ export interface components {
              * @default 0
              */
             end_ms: number;
+            /** Flags */
+            flags?: string[];
             /**
              * Start Ms
              * @default 0
@@ -8275,6 +8316,39 @@ export interface operations {
             };
         };
     };
+    list_recaps_projects__project_id__recap_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecapProjectResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_projects__project_id__recap_post: {
         parameters: {
             query?: never;
@@ -8589,6 +8663,41 @@ export interface operations {
             };
         };
     };
+    get_mix_projects__project_id__recap__recap_id__items__item_id__mix_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+                recap_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MixSpec"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mix_projects__project_id__recap__recap_id__items__item_id__mix_put: {
         parameters: {
             query?: never;
@@ -8837,6 +8946,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecapSceneResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_script_projects__project_id__recap__recap_id__items__item_id__script_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+                recap_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecapScriptResponse"];
                 };
             };
             /** @description Validation Error */

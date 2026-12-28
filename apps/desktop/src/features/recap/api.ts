@@ -9,6 +9,9 @@ export interface CreateRecapInput { name?: string; language?: string; rights_ack
 export function createRecap(api: ApiLike, projectId: string, body: CreateRecapInput): Promise<RecapProject> {
   return api.post<RecapProject>(`/projects/${enc(projectId)}/recap`, body, { projectId });
 }
+export function listRecaps(api: ApiLike, projectId: string): Promise<RecapProject[]> {
+  return api.get<RecapProject[]>(`/projects/${enc(projectId)}/recap`, { projectId });
+}
 export function getRecap(api: ApiLike, projectId: string, recapId: string): Promise<RecapProject> {
   return api.get<RecapProject>(recapPath(projectId, recapId), { projectId });
 }
@@ -51,6 +54,9 @@ export function previewRecapNarration(api: ApiLike, projectId: string, recapId: 
 export function synthesizeRecapNarration(api: ApiLike, projectId: string, recapId: string, itemId: string, body: NarrationInput): Promise<RecapJob> {
   return api.post<RecapJob>(`${itemPath(projectId, recapId, itemId)}/narration`, body, { projectId });
 }
+export function getRecapMix(api: ApiLike, projectId: string, recapId: string, itemId: string): Promise<MixSettings> {
+  return api.get<MixSettings>(`${itemPath(projectId, recapId, itemId)}/mix`, { projectId });
+}
 export function getRecapNarration(api: ApiLike, projectId: string, recapId: string, itemId: string): Promise<RecapNarration> {
   return api.get<RecapNarration>(`${itemPath(projectId, recapId, itemId)}/narration`, { projectId });
 }
@@ -83,6 +89,9 @@ export function pauseRecapJob(api: ApiLike, projectId: string, recapId: string, 
 }
 export function retryRecapJob(api: ApiLike, projectId: string, recapId: string, jobId: string): Promise<RecapJob> {
   return api.post<RecapJob>(`${recapPath(projectId, recapId)}/jobs/${enc(jobId)}/retry`, undefined, { projectId });
+}
+export function getRecapScript(api: ApiLike, projectId: string, recapId: string, itemId: string): Promise<RecapScript> {
+  return api.get<RecapScript>(`${itemPath(projectId, recapId, itemId)}/script`, { projectId });
 }
 export function recapArtifactUrl(projectId: string, recapId: string, artifactId: string): string {
   return `${recapPath(projectId, recapId)}/artifacts/${enc(artifactId)}/download`;

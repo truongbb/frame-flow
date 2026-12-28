@@ -1252,6 +1252,8 @@ export const en = {
   },
   recap: {
     title: "AI Recap Studio",
+    create: "Create recap",
+    empty: "No recap projects yet.",
     subtitle: "Turn a list of videos into a narrated Vietnamese recap.",
     badge: "Recap",
     backToProject: "Back to project",
@@ -1259,7 +1261,7 @@ export const en = {
     itemCount: "{count} items",
     common: { loading: "Loading recap…", working: "Working…", retry: "Retry", cancel: "Cancel", remove: "Remove", selectItem: "Select an item to continue." },
     steps: { label: "Recap steps", import: "Import", understanding: "Understanding", script: "Script", voice: "Voice & mix", render: "Render" },
-    import: { title: "Import videos", help: "Add one URL per line. Each item keeps its own progress and errors.", sources: "Video URLs", placeholder: "https://…", rights: "I have the rights to use these videos", add: "Add videos", items: "Imported videos", understand: "Understand", failed: "Import failed" },
+    import: { title: "Import videos", help: "Add one URL per line. Each item keeps its own progress and errors.", sources: "Video URLs", file: "Video file", chooseFile: "Choose video file", placeholder: "https://…", rights: "I have the rights to use these videos", add: "Add videos", items: "Imported videos", understand: "Understand", failed: "Import failed" },
     understanding: { title: "Understand the source", help: "Review the transcript and scene map before writing the narration.", refresh: "Load understanding", transcript: "Transcript", scenes: "Scene map" },
     script: { title: "Review the narration", help: "Edit the Vietnamese third-person narration, then approve the current version.", text: "Narration script", generate: "Generate script", approve: "Approve script", saveDraft: "Save draft", approved: "Approved", needsApproval: "Approval required", version: "Version {version}" },
     voice: { title: "Voice and mix", help: "Narration is available after the script is approved.", scriptGate: "Approve the script before choosing a voice.", voice: "Narrator", choose: "Choose a voice", unavailable: "Unavailable", originalVolume: "Original volume", narrationVolume: "Narration volume", muteOriginal: "Mute original audio", ducking: "Duck original under narration", saveMix: "Save mix", preview: "Preview narration", narrate: "Create narration" },

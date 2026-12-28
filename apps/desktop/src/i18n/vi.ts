@@ -1253,6 +1253,8 @@ export const vi = {
   },
   recap: {
     title: "AI Recap Studio",
+    create: "Tạo recap",
+    empty: "Chưa có project recap.",
     subtitle: "Tạo video recap tiếng Việt có lời kể từ danh sách video.",
     badge: "Recap",
     backToProject: "Quay lại dự án",
@@ -1260,7 +1262,7 @@ export const vi = {
     itemCount: "{count} mục",
     common: { loading: "Đang tải recap…", working: "Đang xử lý…", retry: "Thử lại", cancel: "Hủy", remove: "Xóa", selectItem: "Chọn một mục để tiếp tục." },
     steps: { label: "Các bước recap", import: "Nhập video", understanding: "Phân tích", script: "Kịch bản", voice: "Giọng & phối âm", render: "Render" },
-    import: { title: "Nhập video", help: "Mỗi dòng một URL. Mỗi mục có tiến độ và lỗi riêng.", sources: "URL video", placeholder: "https://…", rights: "Tôi có quyền sử dụng các video này", add: "Thêm video", items: "Video đã nhập", understand: "Phân tích", failed: "Nhập thất bại" },
+    import: { title: "Nhập video", help: "Mỗi dòng một URL. Mỗi mục có tiến độ và lỗi riêng.", sources: "URL video", file: "Tệp video", chooseFile: "Chọn tệp video", placeholder: "https://…", rights: "Tôi có quyền sử dụng các video này", add: "Thêm video", items: "Video đã nhập", understand: "Phân tích", failed: "Nhập thất bại" },
     understanding: { title: "Phân tích nguồn", help: "Xem lại transcript và bản đồ cảnh trước khi viết lời kể.", refresh: "Tải kết quả phân tích", transcript: "Transcript", scenes: "Bản đồ cảnh" },
     script: { title: "Duyệt lời kể", help: "Sửa lời kể tiếng Việt ngôi thứ ba rồi duyệt phiên bản hiện tại.", text: "Kịch bản lời kể", generate: "Tạo kịch bản", approve: "Duyệt kịch bản", saveDraft: "Lưu bản nháp", approved: "Đã duyệt", needsApproval: "Cần duyệt", version: "Phiên bản {version}" },
     voice: { title: "Giọng và phối âm", help: "Chỉ có thể tạo lời kể sau khi kịch bản được duyệt.", scriptGate: "Duyệt kịch bản trước khi chọn giọng.", voice: "Người kể", choose: "Chọn giọng", unavailable: "Không khả dụng", originalVolume: "Âm lượng gốc", narrationVolume: "Âm lượng lời kể", muteOriginal: "Tắt âm thanh gốc", ducking: "Giảm âm gốc dưới lời kể", saveMix: "Lưu phối âm", preview: "Xem trước lời kể", narrate: "Tạo lời kể" },

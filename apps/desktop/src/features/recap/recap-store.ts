@@ -2,7 +2,7 @@ import { create, type StoreApi, type UseBoundStore } from "zustand";
 import type { ApiLike } from "@/lib/api/api-like";
 import { toApiError } from "@/lib/use-resource";
 import type { MixSettings, RecapError, RecapImportFailure, RecapItem, RecapItemState, RecapProject, RecapScript, RecapStep } from "./types";
-import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline, getRecapJob, getRecapTimeline, listRecapJobs } from "./api";
+import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline, getRecapJob, getRecapTimeline, listRecapJobs, getRecapScript, getRecapMix, getRecapNarration } from "./api";
 import type { RecapJob } from "./types";
 
 const defaultMix: MixSettings = { original_volume: 1, narration_volume: 1, original_muted: false, ducking: true };
@@ -51,9 +51,17 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
       set({ loading: true, error: null });
       try {
         const [project, items, timeline, jobs] = await Promise.all([getRecap(api, projectId, recapId), listRecapItems(api, projectId, recapId), getRecapTimeline(api, projectId, recapId).catch(() => null), listRecapJobs(api, projectId, recapId).catch(() => [])]);
+        const hydrated = await Promise.all(items.map(async (item) => {
+          const [script, mix, narration] = await Promise.all([
+            getRecapScript(api, projectId, recapId, item.id).catch(() => null),
+            getRecapMix(api, projectId, recapId, item.id).catch(() => null),
+            getRecapNarration(api, projectId, recapId, item.id).catch(() => null),
+          ]);
+          return { item, script, mix, narration };
+        }));
         const seen = new Set<string>();
         const latestJobs = jobs.filter((job) => { const key = job.item_id ?? "__project__"; if (seen.has(key)) return false; seen.add(key); return true; });
-        set((state) => { const itemState = { ...state.itemState }; for (const job of latestJobs) if (job.item_id && !itemState[job.item_id]) itemState[job.item_id] = { progress: 5, error: null, job }; return { project, items, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
+        set((state) => { const itemState = { ...state.itemState }; const scripts = { ...state.scripts }; const mix = { ...state.mix }; for (const value of hydrated) { if (value.script) scripts[value.item.id] = value.script; if (value.mix) mix[value.item.id] = value.mix; if (value.narration) itemState[value.item.id] = { ...(itemState[value.item.id] ?? { progress: 100, error: null, job: null }), narration: value.narration }; } for (const job of latestJobs) if (job.item_id && !itemState[job.item_id]) itemState[job.item_id] = { progress: 5, error: null, job }; return { project, items, scripts, mix, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
         for (const job of latestJobs) get().watchJob(api, job.item_id ?? "__project__", job);
       } catch (error) { set({ loading: false, error: toApiError(error) }); }
     },

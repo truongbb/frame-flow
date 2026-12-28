@@ -14,6 +14,7 @@ from frameflow.api.schemas.common import ApiModel
 from frameflow.api.schemas.recap import (
     RecapItemResponse,
     RecapJobResponse,
+    RecapProjectResponse,
     RecapSceneResponse,
     RecapScriptResponse,
     RecapTranscriptCue,
@@ -22,6 +23,7 @@ from frameflow.db.repositories.recap import (
     create_recap_project,
     get_recap_project_for_project,
     list_recap_items,
+    list_recap_projects,
 )
 from frameflow.db.rows import decode
 from frameflow.domain.project import Project
@@ -30,6 +32,7 @@ from frameflow.domain.recap import (
     RecapJob,
     RecapNarration,
     RecapProject,
+    RecapScript,
     RecapTimeline,
 )
 from frameflow.domain.time import format_utc
@@ -43,7 +46,7 @@ from frameflow.errors import (
 )
 from frameflow.media.sources.services import get_source_services
 from frameflow.services.recap.assembly import latest_timeline, queue_assembly, save_timeline
-from frameflow.services.recap.audio_mix import MixOptions, MixSpec, save_mix
+from frameflow.services.recap.audio_mix import MixOptions, MixSpec, mix_for_item, save_mix
 from frameflow.services.recap.ingest import import_local_video, import_video_url
 from frameflow.services.recap.jobs import require_enabled
 from frameflow.services.recap.narration import (
@@ -174,12 +177,41 @@ def mix(
     return save_mix(ctx, recap_id, item_id, body)
 
 
+@router.get(_ITEM + "/script", response_model=RecapScriptResponse)
+def current_script(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
+) -> RecapScript:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    row = ctx.db.connection().execute(
+        "SELECT * FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1", (item_id,)
+    ).fetchone()
+    script = decode(RecapScript, row)
+    if script is None:
+        raise NotFound("Script not found")
+    return script
+
+
+@router.get(_ITEM + "/mix", response_model=MixSpec)
+def get_mix(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
+) -> MixSpec:
+    _require_item(ctx, project_id, project, recap_id, item_id)
+    return mix_for_item(ctx.db.connection(), recap_id, item_id)
+
+
 @router.get(_ITEM + "/narration")
 def get_narration(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
 ) -> RecapNarration:
     _require_item(ctx, project_id, project, recap_id, item_id)
     return current_narration(ctx, item_id)
+
+
+@router.get("/projects/{project_id}/recap", response_model=list[RecapProjectResponse])
+def list_recaps(project_id: str, project: ProjectDep, ctx: ContextDep) -> list[RecapProject]:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    return list_recap_projects(ctx.db.connection(), project.id)
 
 
 @router.post("/projects/{project_id}/recap", response_model=RecapProject, status_code=201)

@@ -21,6 +21,12 @@ def create_recap_project(tx: Transaction, project: RecapProject) -> RecapProject
     return insert(tx, "recap_projects", project)
 
 
+def list_recap_projects(conn: Connection, project_id: str) -> list[RecapProject]:
+    return select(
+        conn, "recap_projects", RecapProject, "project_id=?", (project_id,), "updated_at DESC,id DESC"
+    )
+
+
 def get_recap_project_for_project(
     conn: Connection, project_id: str, recap_project_id: str
 ) -> RecapProject | None:

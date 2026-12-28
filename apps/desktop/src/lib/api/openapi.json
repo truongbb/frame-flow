@@ -6381,6 +6381,19 @@
         "title": "RecapJobResponse",
         "type": "object"
       },
+      "RecapJobStatus": {
+        "enum": [
+          "paused",
+          "needs_review",
+          "queued",
+          "running",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "title": "RecapJobStatus",
+        "type": "string"
+      },
       "RecapNarration": {
         "additionalProperties": false,
         "properties": {
@@ -6528,6 +6541,49 @@
         "title": "RecapProject",
         "type": "object"
       },
+      "RecapProjectResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RecapJobStatus"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "language",
+          "status",
+          "revision"
+        ],
+        "title": "RecapProjectResponse",
+        "type": "object"
+      },
       "RecapProjectStatus": {
         "enum": [
           "draft",
@@ -6659,7 +6715,6 @@
                 "type": "object"
               }
             ],
-            "default": [],
             "title": "Scene Segments"
           },
           "status": {
@@ -6696,7 +6751,9 @@
         "additionalProperties": false,
         "properties": {
           "item_order": {
-            "items": {},
+            "items": {
+              "type": "string"
+            },
             "title": "Item Order",
             "type": "array"
           },
@@ -6754,6 +6811,13 @@
             "default": 0,
             "title": "End Ms",
             "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
           },
           "start_ms": {
             "default": 0,
@@ -14337,6 +14401,66 @@
       }
     },
     "/projects/{project_id}/recap": {
+      "get": {
+        "operationId": "list_recaps_projects__project_id__recap_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecapProjectResponse"
+                  },
+                  "title": "Response List Recaps Projects  Project Id  Recap Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Recaps",
+        "tags": [
+          "recap"
+        ]
+      },
       "post": {
         "operationId": "create_projects__project_id__recap_post",
         "parameters": [
@@ -14967,6 +15091,80 @@
       }
     },
     "/projects/{project_id}/recap/{recap_id}/items/{item_id}/mix": {
+      "get": {
+        "operationId": "get_mix_projects__project_id__recap__recap_id__items__item_id__mix_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "recap_id",
+            "required": true,
+            "schema": {
+              "title": "Recap Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MixSpec"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mix",
+        "tags": [
+          "recap"
+        ]
+      },
       "put": {
         "operationId": "mix_projects__project_id__recap__recap_id__items__item_id__mix_put",
         "parameters": [
@@ -15535,6 +15733,82 @@
           }
         },
         "summary": "Scenes",
+        "tags": [
+          "recap"
+        ]
+      }
+    },
+    "/projects/{project_id}/recap/{recap_id}/items/{item_id}/script": {
+      "get": {
+        "operationId": "current_script_projects__project_id__recap__recap_id__items__item_id__script_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "recap_id",
+            "required": true,
+            "schema": {
+              "title": "Recap Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecapScriptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Current Script",
         "tags": [
           "recap"
         ]
