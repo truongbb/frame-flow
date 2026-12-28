@@ -345,10 +345,15 @@ def test_disabled_enqueue_rejected(ctx, project, rid):
             tx, project.id, rid, None, "assemble", "hash", enabled=ctx.settings.ai_recap_studio
         )
     job = enqueue(ctx, project, rid)
-    assert not RecapWorker(ctx.db, app=ctx).run_once()
-    cancel_recap_job(ctx, rid, job.id)
+    worker = RecapWorker(
+        ctx.db, app=ctx, handlers={job.stage: lambda _: RecapHandlerOutcome("completed")}
+    )
+    assert worker.run_once()
+    assert read_job(ctx, job).status == "completed"
+    pending = enqueue(ctx, project, rid)
+    cancel_recap_job(ctx, rid, pending.id)
     with pytest.raises(InvalidStateTransition):
-        retry_recap_job(ctx, rid, job.id)
+        retry_recap_job(ctx, rid, pending.id)
 
 
 def test_local_import_does_not_hold_database_writer(ctx, local_import, monkeypatch):

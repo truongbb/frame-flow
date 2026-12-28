@@ -7,7 +7,12 @@ from frameflow.jobs.recap_worker import RecapWorker
 
 
 def start_recap_worker_hook(ctx):
-    if ctx.recap_worker or not ctx.settings.run_job_worker or not recap_enabled(ctx.settings):
+    if ctx.recap_worker or not ctx.settings.run_job_worker:
+        return
+    if not recap_enabled(ctx.settings) and not ctx.db.connection().execute(
+        "SELECT 1 FROM recap_jobs WHERE status IN ('queued','running') "
+        "UNION ALL SELECT 1 FROM recap_job_attempts WHERE status='running' LIMIT 1"
+    ).fetchone():
         return
     root = ctx.settings.app_data_dir / "recap"
     lease = WorkerLock(root)
