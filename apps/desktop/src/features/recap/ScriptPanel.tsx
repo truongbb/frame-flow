@@ -8,7 +8,7 @@ import { createRecapScript, updateRecapScript } from "./api";
 
 export function ScriptPanel({ store }: { store: RecapStore }) {
   const t = useT(); const api = useApi(); const state = store(); const item = state.items.find((candidate) => candidate.id === state.selectedItemId); const script = item ? state.scripts[item.id] : undefined; const [text, setText] = useState(script?.text ?? ""); const [busy, setBusy] = useState(false);
-  useEffect(() => { setText(script?.text ?? ""); }, [item?.id, script?.id, script?.version]);
+  useEffect(() => { setText(script?.text ?? ""); }, [item?.id, script?.id, script?.version, script?.text]);
   if (!item) return <p className="text-sm text-muted">{t("recap.common.selectItem")}</p>;
   const generate = async () => { setBusy(true); try { const value = await createRecapScript(api, state.projectId, state.recapId, item.id); store.getState().setScript(item.id, value); setText(value.text); } catch (error) { store.getState().setError(error); } finally { setBusy(false); } };
   const save = async (approve: boolean) => { if (!script) return; setBusy(true); try { const value = await updateRecapScript(api, state.projectId, state.recapId, script.id, { text, approve }); store.getState().setScript(item.id, value); } catch (error) { store.getState().setError(error); } finally { setBusy(false); } };
