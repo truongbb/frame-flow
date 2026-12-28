@@ -56,7 +56,7 @@ from frameflow.services.recap.render import queue_clip, verified_file
 
 
 def require_recap_mutation(request: Request, ctx: ContextDep) -> None:
-    if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+    if request.method in {"POST", "PUT", "PATCH"}:
         require_enabled(ctx)
 
 
@@ -191,6 +191,7 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
 
 @router.delete('/projects/{project_id}/recap/{recap_id}', status_code=204)
 def delete_recap(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str) -> None:
+    require_enabled(ctx)
     if project_id != project.id:
         raise NotFound("Project not found")
     delete_recap_from_context(ctx, project.id, recap_id)
@@ -200,6 +201,7 @@ def delete_recap(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id
 def delete_item(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
 ) -> None:
+    require_enabled(ctx)
     if project_id != project.id:
         raise NotFound("Project not found")
     delete_recap_item_from_context(ctx, project.id, recap_id, item_id)

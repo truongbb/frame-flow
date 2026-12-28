@@ -33,7 +33,6 @@ def status(
 def cancel(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
-    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id)
 
@@ -42,7 +41,6 @@ def cancel(
 def pause(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
-    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id, pause=True)
 

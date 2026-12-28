@@ -5,7 +5,9 @@ from frameflow.db.repositories.recap import create_recap_project, insert_recap_a
 from frameflow.domain.recap import RecapArtifact, RecapProject
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
-from frameflow.errors import ProjectBusy
+from frameflow.errors import PathOutsideProject, ProjectBusy
+from frameflow.jobs.cleanup import cleanup_recap_scratch
+from frameflow.jobs.lock import WorkerLock
 from frameflow.services.deletion import delete_recap_project
 
 
@@ -54,3 +56,57 @@ def test_disabled_recap_mutation_has_stable_error(api_client, project, project_h
     response = api_client.post(f"/projects/{project.id}/recap", headers=project_headers, json={"name": "R"})
     assert response.status_code == 409
     assert response.json()["code"] == "INVALID_STATE_TRANSITION"
+
+
+def test_cancelled_recap_waits_for_running_attempt(app_db, project):
+    rid, path = _recap(app_db, project)
+    job_id = new_id()
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO recap_jobs(id,project_id,recap_project_id,stage,input_revision,status,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (job_id, project.id, rid, "assemble", 1, "cancelled", tx.now_iso),
+        )
+        tx.conn.execute(
+            "INSERT INTO recap_job_attempts(id,job_id,attempt_number,status,started_at) VALUES(?,?,?,?,?)",
+            (new_id(), job_id, 1, "running", tx.now_iso),
+        )
+    with pytest.raises(ProjectBusy):
+        delete_recap_project(app_db, project.id, rid)
+    assert path.read_bytes() == b"clip"
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE recap_job_attempts SET status='cancelled', finished_at=? WHERE job_id=?",
+            (tx.now_iso, job_id),
+        )
+    assert delete_recap_project(app_db, project.id, rid).deleted_files == 1
+
+
+def test_manifest_never_deletes_files_from_a_replacement_directory(app_db, project):
+    rid, path = _recap(app_db, project)
+    path.unlink()
+    path.mkdir()
+    user_file = path / "keep.txt"
+    user_file.write_text("keep")
+    with pytest.raises(PathOutsideProject):
+        delete_recap_project(app_db, project.id, rid)
+    assert user_file.read_text() == "keep"
+
+
+def test_orphan_recap_scratch_cleanup_uses_worker_lease(tmp_path):
+    recap_root = tmp_path / "recap"
+    orphan = recap_root / "tmp" / "recap-abcdefgh"
+    orphan.mkdir(parents=True)
+    (orphan / "render.partial.mp4").write_bytes(b"partial")
+    protected = recap_root / "tmp" / "keep"
+    protected.mkdir()
+    lease = WorkerLock(recap_root)
+    lease.acquire()
+    try:
+        cleanup_recap_scratch(tmp_path)
+        assert orphan.is_dir()
+    finally:
+        lease.release()
+    cleanup_recap_scratch(tmp_path)
+    assert not orphan.exists()
+    assert protected.is_dir()
