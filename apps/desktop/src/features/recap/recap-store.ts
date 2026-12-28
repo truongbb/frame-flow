@@ -2,7 +2,7 @@ import { create, type StoreApi, type UseBoundStore } from "zustand";
 import type { ApiLike } from "@/lib/api/api-like";
 import { toApiError } from "@/lib/use-resource";
 import type { MixSettings, RecapError, RecapImportFailure, RecapItem, RecapItemState, RecapProject, RecapScript, RecapStep } from "./types";
-import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline, getRecapJob, getRecapTimeline } from "./api";
+import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline, getRecapJob, getRecapTimeline, listRecapJobs } from "./api";
 import type { RecapJob } from "./types";
 
 const defaultMix: MixSettings = { original_volume: 1, narration_volume: 1, original_muted: false, ducking: true };
@@ -50,8 +50,9 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
     async load(api) {
       set({ loading: true, error: null });
       try {
-        const [project, items, timeline] = await Promise.all([getRecap(api, projectId, recapId), listRecapItems(api, projectId, recapId), getRecapTimeline(api, projectId, recapId).catch(() => null)]);
-        set((state) => ({ project, items, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }));
+        const [project, items, timeline, jobs] = await Promise.all([getRecap(api, projectId, recapId), listRecapItems(api, projectId, recapId), getRecapTimeline(api, projectId, recapId).catch(() => null), listRecapJobs(api, projectId, recapId).catch(() => [])]);
+        set((state) => { const itemState = { ...state.itemState }; for (const job of jobs) if (job.item_id && !itemState[job.item_id]) itemState[job.item_id] = { progress: 5, error: null, job }; return { project, items, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
+        for (const job of jobs) if (job.item_id) get().watchJob(api, job.item_id, job);
       } catch (error) { set({ loading: false, error: toApiError(error) }); }
     },
     selectItem: (selectedItemId) => set({ selectedItemId }),

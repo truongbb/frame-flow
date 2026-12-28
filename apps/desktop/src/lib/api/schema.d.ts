@@ -804,6 +804,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/recap/{recap_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["list_jobs_projects__project_id__recap__recap_id__jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/recap/{recap_id}/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -3958,6 +3975,25 @@ export interface components {
          * @enum {string}
          */
         RecapRenderStatus: "pending" | "ready" | "stale" | "failed";
+        /** RecapSceneResponse */
+        RecapSceneResponse: {
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * End Ms
+             * @default 0
+             */
+            end_ms: number;
+            /** Scene Id */
+            scene_id?: string | null;
+            /**
+             * Start Ms
+             * @default 0
+             */
+            start_ms: number;
+            /** Summary */
+            summary?: string | null;
+        };
         /** RecapScriptResponse */
         RecapScriptResponse: {
             /** Created At */
@@ -8818,7 +8854,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapSceneResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -8930,6 +8966,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecapJobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_projects__project_id__recap__recap_id__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                project_id: string;
+                recap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecapJobResponse"][];
                 };
             };
             /** @description Validation Error */

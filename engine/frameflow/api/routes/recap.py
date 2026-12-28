@@ -9,7 +9,7 @@ from pydantic import Field
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
-from frameflow.api.schemas.recap import RecapItemResponse, RecapJobResponse, RecapScriptResponse, RecapTranscriptCue
+from frameflow.api.schemas.recap import RecapItemResponse, RecapJobResponse, RecapScriptResponse, RecapTranscriptCue, RecapSceneResponse
 from frameflow.db.repositories.recap import (
  create_recap_project,
  get_recap_project_for_project,
@@ -248,7 +248,7 @@ def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: 
         raise NotFound('Transcript artifact not found')
     return json.loads(path.read_text(encoding="utf-8"))["cues"]
 
-@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes')
+@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scenes', response_model=list[RecapSceneResponse])
 def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
@@ -344,6 +344,14 @@ def assemble(
     _recap(ctx, project, recap_id)
     return queue_assembly(ctx, project.id, recap_id, body.timeline_version)
 
+
+
+@router.get(_RECAP + "/jobs", response_model=list[RecapJobResponse])
+def list_jobs(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str):
+    if project_id != project.id: raise NotFound("Project not found")
+    _recap(ctx, project, recap_id)
+    from frameflow.db.rows import select
+    return select(ctx.db.connection(), "recap_jobs", RecapJob, "recap_project_id=?", (recap_id,), "rowid DESC")
 
 @router.get(_RECAP + "/artifacts/{artifact_id}/download", response_class=FileResponse)
 def download_recap_artifact(

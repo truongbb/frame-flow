@@ -61,3 +61,11 @@ class RecapTranscriptCue(ApiModel):
     end_ms: int = 0
     text: str
     confidence: float | None = None
+
+
+class RecapSceneResponse(ApiModel):
+    scene_id: str | None = None
+    start_ms: int = 0
+    end_ms: int = 0
+    confidence: float | None = None
+    summary: str | None = None

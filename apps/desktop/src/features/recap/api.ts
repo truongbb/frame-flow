@@ -69,6 +69,9 @@ export function saveRecapTimeline(api: ApiLike, projectId: string, recapId: stri
 export function assembleRecap(api: ApiLike, projectId: string, recapId: string, timelineVersion: number): Promise<RecapJob> {
   return api.post<RecapJob>(`${recapPath(projectId, recapId)}/assemble`, { timeline_version: timelineVersion }, { projectId });
 }
+export function listRecapJobs(api: ApiLike, projectId: string, recapId: string): Promise<RecapJob[]> {
+  return api.get<RecapJob[]>(`${recapPath(projectId, recapId)}/jobs`, { projectId });
+}
 export function getRecapJob(api: ApiLike, projectId: string, recapId: string, jobId: string): Promise<RecapJob> {
   return api.get<RecapJob>(`${recapPath(projectId, recapId)}/jobs/${enc(jobId)}`, { projectId });
 }

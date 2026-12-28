@@ -6637,6 +6637,56 @@
         "title": "RecapRenderStatus",
         "type": "string"
       },
+      "RecapSceneResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "end_ms": {
+            "default": 0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "scene_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Id"
+          },
+          "start_ms": {
+            "default": 0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "RecapSceneResponse",
+        "type": "object"
+      },
       "RecapScriptResponse": {
         "additionalProperties": false,
         "properties": {
@@ -15542,7 +15592,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecapSceneResponse"
+                  },
+                  "title": "Response Scenes Projects  Project Id  Recap  Recap Id  Items  Item Id  Scenes Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -15803,6 +15859,77 @@
           }
         },
         "summary": "Understand",
+        "tags": [
+          "recap"
+        ]
+      }
+    },
+    "/projects/{project_id}/recap/{recap_id}/jobs": {
+      "get": {
+        "operationId": "list_jobs_projects__project_id__recap__recap_id__jobs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "recap_id",
+            "required": true,
+            "schema": {
+              "title": "Recap Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecapJobResponse"
+                  },
+                  "title": "Response List Jobs Projects  Project Id  Recap  Recap Id  Jobs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Jobs",
         "tags": [
           "recap"
         ]
