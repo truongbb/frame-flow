@@ -32,6 +32,8 @@ class RecapContext:
     cancel: CancelToken
     app: AppContext | None
     work_dir: Path
+    _recap_video_duration_ms: int | None = field(default=None, init=False)
+    _recap_container_duration_ms: int | None = field(default=None, init=False)
 
     @property
     def checkpoint_artifact_id(self) -> str | None:
@@ -46,13 +48,10 @@ class RecapContext:
         cwd: Path | None = None,
         **kwargs: Any,
     ) -> subprocess.CompletedProcess[bytes]:
+        if env is not None:
+            kwargs["env"] = env
         return run_cancellable_subprocess(
-            argv,
-            cancel=self.cancel,
-            cwd=cwd or self.work_dir,
-            timeout_s=timeout_s,
-            env=env,
-            **kwargs,
+            argv, cancel=self.cancel, cwd=cwd or self.work_dir, timeout_s=timeout_s, **kwargs
         )
 
 

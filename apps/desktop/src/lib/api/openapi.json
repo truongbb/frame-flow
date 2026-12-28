@@ -6561,6 +6561,16 @@
             ],
             "title": "Confidence"
           },
+          "cue_end": {
+            "default": 0,
+            "title": "Cue End",
+            "type": "integer"
+          },
+          "cue_start": {
+            "default": 0,
+            "title": "Cue Start",
+            "type": "integer"
+          },
           "end_ms": {
             "default": 0,
             "title": "End Ms",
@@ -14496,14 +14506,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeletionResult"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "422": {

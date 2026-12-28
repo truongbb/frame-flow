@@ -3952,6 +3952,16 @@ export interface components {
             /** Confidence */
             confidence?: number | null;
             /**
+             * Cue End
+             * @default 0
+             */
+            cue_end: number;
+            /**
+             * Cue Start
+             * @default 0
+             */
+            cue_start: number;
+            /**
              * End Ms
              * @default 0
              */
@@ -8384,13 +8394,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["DeletionResult"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
