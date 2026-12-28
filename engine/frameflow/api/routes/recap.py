@@ -72,6 +72,10 @@ def job_response(job: RecapJob) -> RecapJobResponse:
     return RecapJobResponse.model_validate(job.model_dump(mode="json"))
 
 
+def script_response(script: Any) -> RecapScriptResponse:
+    return RecapScriptResponse.model_validate(script.model_dump(mode="json"))
+
+
 class CreateRecap(ApiModel):
     name: str = "AI Recap"
     language: str = "vi"
@@ -397,7 +401,7 @@ def create_script(
         raise NotFound("Recap item not found")
     from frameflow.services.recap.scripts import draft_script
 
-    return RecapScriptResponse.model_validate(
+    return script_response(
         draft_script(
             ctx,
             item_id,
@@ -435,9 +439,7 @@ def regenerate_script_route(
         raise NotFound("Recap script not found")
     from frameflow.services.recap.scripts import regenerate_script
 
-    return RecapScriptResponse.model_validate(
-        regenerate_script(ctx, script_id, body.get("instructions", ""))
-    )
+    return script_response(regenerate_script(ctx, script_id, body.get("instructions", "")))
 
 
 @router.put(
@@ -478,7 +480,7 @@ def edit_script(
         approve=body.get("approve", False),
         text=body.get("text"),
     )
-    return RecapScriptResponse.model_validate(result)
+    return script_response(result)
 
 
 _RECAP = "/projects/{project_id}/recap/{recap_id}"
