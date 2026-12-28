@@ -25,6 +25,7 @@ export function ImportPanel({ store }: { store: RecapStore }) {
         store.getState().setImportErrors(failures);
       }
       if (imported.length) selectItem(imported[0].id);
+      await store.getState().load(api);
       setInput("");
     } catch (error) { store.getState().setError(error); } finally { setBusy(false); }
   };
