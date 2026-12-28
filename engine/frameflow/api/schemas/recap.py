@@ -1,4 +1,5 @@
 from frameflow.api.schemas.common import ApiModel
+from frameflow.domain.enums import RecapJobStatus
 
 
 class RecapProjectResponse(ApiModel):
@@ -6,7 +7,7 @@ class RecapProjectResponse(ApiModel):
     project_id: str
     name: str
     language: str
-    status: str
+    status: RecapJobStatus
     revision: int
     settings: dict = {}
 

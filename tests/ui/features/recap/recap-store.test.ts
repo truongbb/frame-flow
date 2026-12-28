@@ -29,3 +29,17 @@ it("polls a recap job and publishes completed artifact state", async () => {
   expect(store.getState().finalArtifactId).toBe("artifact-1");
   expect(store.getState().itemState.__project__?.progress).toBe(100);
 });
+
+it("keeps only the newest job per item when reopening", async () => {
+  const api = createMockApi()
+    .on("GET", "/projects/p1/recap/r1", { id: "r1", project_id: "p1", name: "Recap", language: "vi", status: "draft", revision: 1 })
+    .on("GET", "/projects/p1/recap/r1/items", [{ id: "i1", recap_project_id: "r1", ordinal: 1, status: "narrated", revision: 1 }])
+    .on("GET", "/projects/p1/recap/r1/timeline", null)
+    .on("GET", "/projects/p1/recap/r1/jobs", [
+      { id: "new", item_id: "i1", stage: "narration", status: "running", project_id: "p1", recap_project_id: "r1", input_revision: 1 },
+      { id: "old", item_id: "i1", stage: "understand", status: "completed", project_id: "p1", recap_project_id: "r1", input_revision: 1 },
+    ]);
+  const store = createRecapStore("p1", "r1");
+  await store.getState().load(api);
+  expect(store.getState().itemState.i1?.job?.id).toBe("new");
+});

@@ -51,8 +51,10 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
       set({ loading: true, error: null });
       try {
         const [project, items, timeline, jobs] = await Promise.all([getRecap(api, projectId, recapId), listRecapItems(api, projectId, recapId), getRecapTimeline(api, projectId, recapId).catch(() => null), listRecapJobs(api, projectId, recapId).catch(() => [])]);
-        set((state) => { const itemState = { ...state.itemState }; for (const job of jobs) if (job.item_id && !itemState[job.item_id]) itemState[job.item_id] = { progress: 5, error: null, job }; return { project, items, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
-        for (const job of jobs) if (job.item_id) get().watchJob(api, job.item_id, job);
+        const seen = new Set<string>();
+        const latestJobs = jobs.filter((job) => { const key = job.item_id ?? "__project__"; if (seen.has(key)) return false; seen.add(key); return true; });
+        set((state) => { const itemState = { ...state.itemState }; for (const job of latestJobs) if (job.item_id && !itemState[job.item_id]) itemState[job.item_id] = { progress: 5, error: null, job }; return { project, items, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
+        for (const job of latestJobs) get().watchJob(api, job.item_id ?? "__project__", job);
       } catch (error) { set({ loading: false, error: toApiError(error) }); }
     },
     selectItem: (selectedItemId) => set({ selectedItemId }),
