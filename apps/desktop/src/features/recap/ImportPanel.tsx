@@ -53,8 +53,17 @@ export function ImportPanel({ store, native }: { store: RecapStore; native?: Nat
       <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
       <input ref={fileInput} id="recap-import-file" type="file" multiple accept="video/*,.mp4,.mkv,.mov,.webm" className="hidden" aria-label={t("recap.import.file")} onChange={(event) => {
         const files = Array.from(event.target.files ?? []);
-        const paths = files.map((file) => (file as File & { path?: string }).path ?? file.name);
-        if (paths.length) { setFilePaths(paths); setInput(files.map((file) => file.name).join("\n")); }
+        const paths = files.map((file) => (file as File & { path?: string }).path);
+        if (paths.length && paths.every((path): path is string => Boolean(path))) {
+          setFilePaths(paths); setInput(files.map((file) => file.name).join("\n"));
+        } else if (files.length) {
+          // Browser File objects do not expose a filesystem path. Sending the
+          // display name as `path` would make the import fail later and could
+          // cause the worker to read an unrelated file. Use the native picker
+          // (desktop mode) or a future upload endpoint instead.
+          setFilePaths([]); setInput(""); event.currentTarget.value = "";
+          store.getState().setError(new Error("Selecting local files from a browser is not supported. Use the desktop app's file picker."));
+        }
       }} />
       <Button type="button" variant="outline" onClick={() => {
         if (!native || !isDesktop()) { fileInput.current?.click(); return; }

@@ -10,7 +10,8 @@ import type { RecapVoice } from "./types";
 
 export function VoiceMixPanel({ store }: { store: RecapStore }) {
   const t = useT(); const api = useApi(); const state = store(); const item = state.items.find((candidate) => candidate.id === state.selectedItemId); const script = item ? state.scripts[item.id] : undefined; const [voices, setVoices] = useState<RecapVoice[]>([]); const [voiceId, setVoiceId] = useState(""); const [busy, setBusy] = useState(false); const mix = item ? state.mix[item.id] ?? defaultMix : defaultMix;
-  useEffect(() => { setVoiceId(""); }, [state.selectedItemId]);
+  const hydratedVoiceId = item ? state.itemState[item.id]?.narration?.voice_id ?? "" : "";
+  useEffect(() => { setVoiceId(hydratedVoiceId); }, [state.selectedItemId, hydratedVoiceId]);
   useEffect(() => { void listRecapVoices(api, state.projectId).then(setVoices).catch((error) => store.getState().setError(error)); }, [api, state.projectId, store]);
   if (!item || !script) return <p className="text-sm text-muted">{t("recap.voice.scriptGate")}</p>;
   const update = (patch: Partial<import("./types").MixSettings>) => { if (item) store.getState().setMix(item.id, patch); };
