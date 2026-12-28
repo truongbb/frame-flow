@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 # AI extraction evidence uses a separate hidden tree; the rest of `.frameflow`
 # remains outside the folders this cleanup owns.
-OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs", "ai", ".frameflow/ai"}
+OWNED_DIRS = {"sources", "work", "assets", "snapshots", "previews", "outputs", "ai", "recap", ".frameflow/ai"}
 # Remaining rows in these tables can reference shared artifacts, including JSON
 # references without SQL foreign keys. Never remove files still used by them.
 REFERENCE_TABLES = (
@@ -88,6 +88,76 @@ def _files(root: Path, rel: str) -> list[Path]:
     return found
 
 
+def _recap_rows(conn: sqlite3.Connection, project_id: str, recap_id: str | None = None) -> list[sqlite3.Row]:
+    query = "SELECT * FROM recap_artifacts WHERE project_id=?" + (" AND recap_project_id=?" if recap_id else "")
+    args = (project_id, recap_id) if recap_id else (project_id,)
+    return list(conn.execute(query, args))
+
+
+def _delete_recap_rows(conn: sqlite3.Connection, project_id: str, recap_id: str) -> None:
+    """Delete a recap subtree after its manifest paths have been journaled."""
+    owned = conn.execute(
+        "SELECT 1 FROM recap_projects WHERE id=? AND project_id=?", (recap_id, project_id)
+    ).fetchone()
+    if owned is None:
+        raise NotFound("Recap project not found")
+    # Children are removed explicitly because the recap migration deliberately keeps
+    # foreign keys strict and does not cascade into a shared project database.
+    conn.execute("DELETE FROM recap_job_attempts WHERE job_id IN (SELECT id FROM recap_jobs WHERE recap_project_id=?)", (recap_id,))
+    conn.execute("DELETE FROM recap_jobs WHERE recap_project_id=?", (recap_id,))
+    conn.execute("DELETE FROM recap_renders WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=?)", (recap_id,))
+    conn.execute("DELETE FROM recap_narrations WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=?)", (recap_id,))
+    conn.execute("DELETE FROM recap_scripts WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=?)", (recap_id,))
+    conn.execute("DELETE FROM recap_understanding WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=?)", (recap_id,))
+    conn.execute("DELETE FROM recap_timelines WHERE recap_project_id=?", (recap_id,))
+    conn.execute("DELETE FROM recap_items WHERE recap_project_id=?", (recap_id,))
+    conn.execute("DELETE FROM recap_artifacts WHERE recap_project_id=?", (recap_id,))
+    conn.execute("DELETE FROM recap_projects WHERE id=? AND project_id=?", (recap_id, project_id))
+
+
+def delete_recap_project(
+    db: Database,
+    project_id: str,
+    recap_id: str,
+    *,
+    current_job_id: Callable[[], str | None] = lambda: None,
+) -> DeletionResult:
+    """Delete a recap and journal only manifest-owned files under its project root."""
+    cleanup_id = new_id()
+    with db.transaction() as tx:
+        conn = tx.conn
+        project = get_project(conn, project_id)
+        if project is None:
+            raise NotFound("Project not found")
+        if not Path(project.root_path).is_dir():
+            raise ProjectRootInvalid("The project folder is unavailable. Reconnect it before deleting its files")
+        if conn.execute("SELECT 1 FROM recap_projects WHERE id=? AND project_id=?", (recap_id, project_id)).fetchone() is None:
+            raise NotFound("Recap project not found")
+        active = [r[0] for r in conn.execute(
+            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND status IN ('queued','running')", (recap_id,)
+        )]
+        if current_job_id() in active or active:
+            raise ProjectBusy("Cancel running and queued recap jobs before deleting this recap project")
+        paths: list[str] = []
+        for row in _recap_rows(conn, project_id, recap_id):
+            rel = row["rel_path"]
+            prefix = f"recap/{recap_id}/"
+            if not isinstance(rel, str) or not rel.startswith(prefix):
+                raise PathOutsideProject("Refusing to remove an uncontained recap artifact")
+            paths.append(rel)
+        root = Path(project.root_path).resolve(strict=True)
+        entries = []
+        for rel in sorted(set(paths)):
+            for path in _files(root, rel):
+                stat = path.lstat()
+                entries.append({"path": path.relative_to(root).as_posix(), "identity": [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]})
+        if entries:
+            conn.execute("INSERT INTO pending_file_deletions VALUES(?,?,?,?)", (cleanup_id, str(root), json.dumps(entries), tx.now_iso))
+        _delete_recap_rows(conn, project_id, recap_id)
+    removed, pending = _cleanup_pending(db, cleanup_id)
+    return DeletionResult(True, removed, pending)
+
+
 def delete_workspace(
     db: Database,
     project_id: str,
@@ -129,6 +199,19 @@ def delete_workspace(
                 (project_id, json.dumps(sources)) if batch_id else (project_id,),
             )
         ]
+        # Recap jobs use a separate queue and therefore need an independent busy check.
+        recap_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM recap_projects WHERE project_id=?", (project_id,)
+        )] if not batch_id else []
+        recap_job_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) AND status IN ('queued','running')",
+            (json.dumps(recap_ids),),
+        )] if recap_ids else []
+        if recap_job_ids or current_job_id() in recap_job_ids:
+            raise ProjectBusy("Cancel running and queued recap jobs before deleting this project")
+        recap_files = [r[0] for r in conn.execute(
+            "SELECT rel_path FROM recap_artifacts WHERE project_id=?", (project_id,)
+        )] if not batch_id else []
         job_json = json.dumps(jobs)
         if (
             current_job_id() in jobs
@@ -248,6 +331,11 @@ def delete_workspace(
             planned.add(f"sources/{row['id']}")
         planned.update(f"work/{jid}" for jid in jobs)
         planned.update(f"snapshots/{sid}.json" for sid in snapshots)
+        # Recap files are removable only through their manifest rows and namespace.
+        for rel in recap_files:
+            if not isinstance(rel, str) or not rel.startswith("recap/"):
+                raise PathOutsideProject("Refusing to remove an uncontained recap artifact")
+        planned.update(recap_files)
         root = Path(project.root_path)
         if root.exists():
             root = root.resolve(strict=True)
@@ -277,6 +365,9 @@ def delete_workspace(
                     (cleanup_id, str(root), json.dumps(entries), tx.now_iso),
                 )
         remove("artifacts", "id", list(deleting))
+        if not batch_id:
+            for rid in recap_ids:
+                _delete_recap_rows(conn, project_id, rid)
         if not batch_id:
             # A cross-project reference cannot justify dangling project FKs.
             if referenced & candidates:

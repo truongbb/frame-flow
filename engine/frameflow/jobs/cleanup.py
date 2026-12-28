@@ -249,6 +249,34 @@ def _delete(project: Project, files: list[str]) -> None:
             log.warning("Cleanup could not delete a planned file")
 
 
+def _delete_recap_orphans(project: Project, active_recap_ids: set[str]) -> None:
+    """Remove abandoned worker scratch files in a known recap temp namespace.
+
+    A worker's TemporaryDirectory is normally removed on exit. This recovery pass
+    handles a crash without scanning arbitrary project files or trusting a path from
+    an unregistered artifact row.
+    """
+    root = Path(project.root_path).resolve()
+    recap_root = root / "recap"
+    if not recap_root.is_dir() or recap_root.is_symlink():
+        return
+    for recap_dir in recap_root.iterdir():
+        if recap_dir.is_symlink() or not recap_dir.is_dir() or recap_dir.name in active_recap_ids:
+            continue
+        scratch = recap_dir / "tmp"
+        if scratch.is_symlink() or not scratch.is_dir() or not scratch.resolve().is_relative_to(root):
+            continue
+        for directory, dirs, names in __import__("os").walk(scratch, followlinks=False):
+            dirs[:] = [name for name in dirs if not (Path(directory) / name).is_symlink()]
+            for name in names:
+                path = Path(directory) / name
+                try:
+                    if path.is_file() and path.resolve().is_relative_to(root):
+                        path.unlink()
+                except OSError:
+                    log.warning("Cleanup could not delete recap scratch file: %s", path)
+
+
 def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     project = get_project(ctx.db.connection(), ctx.job.project_id or "")
     if project is None:
@@ -260,7 +288,12 @@ def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     scanned_scratch = _scan_scratch_files(project, work_paths)
     with ctx.db.transaction() as tx:
         plan = plan_cleanup(tx, project, now=now, scanned_scratch=scanned_scratch)
+        active_recap_ids = {r[0] for r in tx.conn.execute(
+            "SELECT DISTINCT recap_project_id FROM recap_jobs WHERE project_id=? AND status IN ('queued','running')",
+            (project.id,),
+        )}
         tx.after_commit(lambda: _delete(project, plan.files))
+        tx.after_commit(lambda: _delete_recap_orphans(project, active_recap_ids))
     return HandlerOutcome("completed")
 
 
