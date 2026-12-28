@@ -6,6 +6,8 @@ import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import Connection
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from pydantic import Field
@@ -52,6 +54,10 @@ from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled, 
 from frameflow.services.recap.scripts import require_approved_script
 from frameflow.services.voices import safe_voice_file
 
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
+    from frameflow.db.connection import Transaction
+
 
 class RecapVoice(ApiModel):
     voice_id: str
@@ -77,7 +83,7 @@ class NarrationAdapter:
     native_id: str
     reference: ReferenceVoice | None
 
-    def identity(self):
+    def identity(self) -> str:
         reference = self.reference
         settings = VoiceSettings(
             provider=self.config.provider_id,
@@ -89,7 +95,7 @@ class NarrationAdapter:
         return raw_tts_key(text="", config=self.config, voice=settings)
 
 
-def _catalog(ctx, selected=None):
+def _catalog(ctx: Any, selected: str | None = None) -> Any:
     if not localization_runtime_configured():
         return
     conn = ctx.db.connection()
@@ -137,11 +143,11 @@ def _catalog(ctx, selected=None):
                 yield NarrationAdapter(voice, config, native.voice_id, reference)
 
 
-def list_recap_voices(project, *, ctx):
+def list_recap_voices(project: Any, *, ctx: AppContext) -> list[RecapVoice]:
     return [adapter.voice for adapter in _catalog(ctx)]
 
 
-def current_narration(ctx, item_id):
+def current_narration(ctx: AppContext, item_id: str) -> RecapNarration:
     row = (
         ctx.db.connection()
         .execute(
@@ -154,11 +160,15 @@ def current_narration(ctx, item_id):
     if not row:
         raise NotFound("Narration not found")
     narration = decode(RecapNarration, row)
+    if narration is None:
+        raise NotFound("Narration not found")
     require_approved_script(ctx, item_id, narration.script_id)
     return narration
 
 
-def _inputs(ctx, item_id, request, preview):
+def _inputs(
+    ctx: AppContext, item_id: str, request: NarrationRequest, preview: bool
+) -> tuple[Any, NarrationAdapter, list[dict[str, Any]], str]:
     item = (
         ctx.db.connection()
         .execute(
@@ -181,14 +191,15 @@ def _inputs(ctx, item_id, request, preview):
         raise ValidationFailed(
             "Consent required to send the approved narration text to this provider"
         )
-    segments = script.scene_segments["segments"]
+    metadata = cast(dict[str, Any], script.scene_segments)
+    segments = cast(list[dict[str, Any]], metadata["segments"])
     digest = sha256_json(
         {
             "version": 1,
             "segments": segments,
             "text": script.text,
             "duration": item["duration_ms"],
-            "transcript": script.scene_segments.get("transcript_sha256"),
+            "transcript": metadata.get("transcript_sha256"),
             "options": request.model_dump(exclude={"script_id", "allow_cloud"}),
             "voice": adapter.identity(),
             "preview": preview,
@@ -197,7 +208,9 @@ def _inputs(ctx, item_id, request, preview):
     return item, adapter, segments, digest
 
 
-def _queue(ctx, item_id, script_id, voice_id, options, preview):
+def _queue(
+    ctx: AppContext, item_id: str, script_id: str, voice_id: str, options: Any, preview: bool
+) -> Any:
     require_enabled(ctx)
     values = options.model_dump() if isinstance(options, NarrationRequest) else dict(options or {})
     request = NarrationRequest.model_validate(
@@ -219,11 +232,15 @@ def _queue(ctx, item_id, script_id, voice_id, options, preview):
     return job
 
 
-def preview_narration(item_id, script_id, voice_id, options=None, *, ctx):
+def preview_narration(
+    item_id: str, script_id: str, voice_id: str, options: Any = None, *, ctx: AppContext
+) -> Any:
     return _queue(ctx, item_id, script_id, voice_id, options, True)
 
 
-def synthesize_narration(item_id, script_id, voice_id, options=None, *, ctx):
+def synthesize_narration(
+    item_id: str, script_id: str, voice_id: str, options: Any = None, *, ctx: AppContext
+) -> Any:
     return _queue(ctx, item_id, script_id, voice_id, options, False)
 
 
@@ -231,7 +248,14 @@ class RewriteRequired(Exception):
     """The reviewed scene cannot be made to fit without cutting speech."""
 
 
-def _generate(ctx, adapter, segments, request, duration, output):
+def _generate(
+    ctx: Any,
+    adapter: NarrationAdapter,
+    segments: list[dict[str, Any]],
+    request: NarrationRequest,
+    duration: int,
+    output: Path,
+) -> None:
     audio = current_localization_runtime().audio
     audio.ensure_available()
     provider = build_tts_for_config(adapter.config)
@@ -322,25 +346,27 @@ def _generate(ctx, adapter, segments, request, duration, output):
     assemble_voice_track(entries, duration_ms=duration, dst=output)
 
 
-def _cached(conn, item, kind, prefix):
+def _cached(conn: Connection, item: Any, kind: str, prefix: str) -> RecapArtifact | None:
     for row in conn.execute(
         """SELECT * FROM recap_artifacts WHERE project_id=? AND recap_project_id=? AND item_id=?
         AND kind=? AND status='ready' AND rel_path GLOB ? ORDER BY rowid DESC""",
         (item["project_id"], item["recap_project_id"], item["id"], kind, prefix + "*.wav"),
     ):
         artifact = decode(RecapArtifact, row)
+        if artifact is None:
+            continue
         path = resolve_project_path(Path(item["root_path"]), artifact.rel_path)
         if path.is_file() and sha256_file(path) == artifact.sha256:
             return artifact
     return None
 
 
-def handle_narration(ctx):
+def handle_narration(ctx: Any) -> RecapHandlerOutcome:
     job = ctx.job
     conn = ctx.db.connection()
     rid, pid, iid = job.recap_project_id, job.project_id, job.item_id
 
-    def frozen():
+    def frozen() -> tuple[NarrationRequest, bool, Any, NarrationAdapter, list[dict[str, Any]], str]:
         row = conn.execute(
             "SELECT settings_json FROM recap_projects WHERE project_id=? AND id=?", (pid, rid)
         ).fetchone()
@@ -381,7 +407,7 @@ def handle_narration(ctx):
                 f"Shorten scene {exc} and approve the revised script before synthesizing again."
             )
 
-            def review(tx):
+            def review(tx: Transaction) -> None:
                 frozen()
                 if preview:
                     return
@@ -412,7 +438,7 @@ def handle_narration(ctx):
     else:
         artifact = cached
 
-    def publish(tx):
+    def publish(tx: Transaction) -> None:
         frozen()
         ctx.cancel.raise_if_cancelled()
         dest = resolve_project_path(Path(item["root_path"]), artifact.rel_path)
