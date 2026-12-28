@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from frameflow.errors import PathOutsideProject, ProjectBusy
 from frameflow.jobs.cleanup import cleanup_recap_scratch
 from frameflow.jobs.lock import WorkerLock
 from frameflow.services.deletion import delete_recap_project
+from frameflow.services.recap.ingest import import_local_video
 from frameflow.services.recap.jobs import enqueue_recap_stage
 
 
@@ -53,6 +55,26 @@ def test_recap_delete_uses_manifest_and_removes_file(app_db, project):
         .execute("SELECT 1 FROM recap_projects WHERE id=?", (rid,))
         .fetchone()
     )
+
+
+def test_recap_delete_removes_external_import_snapshot(app_db, project, tmp_path):
+    rid, _ = _recap(app_db, project)
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE recap_projects SET settings_json=json_set(settings_json, '$.rights_acknowledged', json('true')) WHERE id=?", (rid,))
+    source = tmp_path / "outside.mp4"
+    source.write_bytes(b"snapshot")
+    with app_db.transaction() as tx:
+        item = import_local_video(project, rid, str(source), tx)
+        payload = json.loads(tx.conn.execute(
+            "SELECT json_extract(settings_json, ?) FROM recap_projects WHERE id=?",
+            (f"$.import_inputs.{item.id}", rid),
+        ).fetchone()[0])
+    snapshot = Path(project.root_path) / payload["path"]
+    assert snapshot.exists()
+    with app_db.transaction() as tx:
+        tx.conn.execute("DELETE FROM recap_jobs WHERE recap_project_id=?", (rid,))
+    assert delete_recap_project(app_db, project.id, rid).deleted
+    assert not snapshot.exists()
 
 
 def test_recap_delete_blocks_running_job(app_db, project):

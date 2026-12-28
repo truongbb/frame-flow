@@ -117,6 +117,25 @@ def _recap_files(
         ):
             raise PathOutsideProject("Refusing to remove an uncontained recap artifact")
         paths.add(path)
+    project_rows = conn.execute(
+        "SELECT id, settings_json FROM recap_projects WHERE project_id=? AND (? IS NULL OR id=?)",
+        (project_id, recap_id, recap_id),
+    )
+    for row in project_rows:
+        settings = json.loads(row["settings_json"])
+        inputs = settings.get("import_inputs", {})
+        selected = inputs.items() if item_id is None else ((item_id, inputs[item_id]),) if item_id in inputs else ()
+        for imported_item_id, payload in selected:
+            rel_value = payload.get("path") if isinstance(payload, dict) else None
+            if not isinstance(rel_value, str):
+                continue
+            path = normalize_rel_path(rel_value)
+            namespace = f"recap/{row['id']}/imports/"
+            if not path.startswith(namespace) or path.count("/") != namespace.count("/"):
+                raise PathOutsideProject("Refusing to remove an uncontained recap import")
+            if not UUID.fullmatch(path.removeprefix(namespace).rsplit(".", 1)[0]):
+                raise PathOutsideProject("Refusing to remove an uncontained recap import")
+            paths.add(path)
     return paths
 
 
