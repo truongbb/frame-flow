@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import shutil
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -217,7 +218,7 @@ def publish_video(
                 shutil.copyfile(source, temp)
                 ctx.cancel.raise_if_cancelled()
                 temp.replace(dest)
-        tx.on_rollback(lambda path=dest: path.unlink(missing_ok=True))
+        tx.on_rollback(partial(dest.unlink, missing_ok=True))
     ctx.cancel.raise_if_cancelled()
 
 
@@ -319,12 +320,9 @@ def handle_clip_render(ctx: RecapContext) -> RecapHandlerOutcome:
                 narration_id=inputs["narration_id"],
                 mix_config={
                     **inputs["mix"],
-                    "video_duration_ms": getattr(
-                        ctx, "_recap_video_duration_ms", inputs["duration_ms"]
-                    ),
-                    "container_duration_ms": getattr(
-                        ctx, "_recap_container_duration_ms", inputs["duration_ms"]
-                    ),
+                    "video_duration_ms": ctx._recap_video_duration_ms or inputs["duration_ms"],
+                    "container_duration_ms": ctx._recap_container_duration_ms
+                    or inputs["duration_ms"],
                 },
                 output_artifact_id=artifact.id,
                 render_snapshot_hash=job.input_hash,

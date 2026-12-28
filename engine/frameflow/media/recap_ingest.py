@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from frameflow.domain.hashing import sha256_file
 from frameflow.jobs.handlers import CancelToken
@@ -21,14 +23,18 @@ class NormalizedVideo:
 
 
 def normalize_recap_input(
-    source_path: Path, work_dir: Path, tools: FfmpegTools, *, runner=None
+    source_path: Path,
+    work_dir: Path,
+    tools: FfmpegTools,
+    *,
+    runner: Callable[..., Any] | None = None,
 ) -> NormalizedVideo:
     source_path = Path(source_path)
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
     ffmpeg, ffprobe = require_ffmpeg(tools)
 
-    def run(argv, timeout_s):
+    def run(argv: list[str], timeout_s: float) -> Any:
         if runner:
             return runner(argv, timeout_s=timeout_s)
         return run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=timeout_s)
