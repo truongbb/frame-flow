@@ -26,3 +26,25 @@ def test_recap_openapi_declares_item_script_and_job_responses(api_client):
     components = schema["components"]["schemas"]
     assert {"RecapItemResponse", "RecapScriptResponse", "RecapJobResponse", "RecapTranscriptCue"} <= components.keys()
     assert schema["paths"]["/projects/{project_id}/recap/{recap_id}/items"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["items"]["$ref"].endswith("/RecapItemResponse")
+
+
+def test_recap_collection_lists_only_projects_in_requested_workspace(api_client, make_project, app_context):
+    from dataclasses import replace
+
+    app_context.settings = replace(app_context.settings, ai_recap_studio=True)
+    project, other = make_project(), make_project()
+    for value, name in ((project, "First recap"), (other, "Other recap")):
+        base = f"/projects/{value.id}/recap"
+        headers = {"X-FrameFlow-Project": value.id}
+        assert api_client.get(base, headers=headers).json() == []
+        create = api_client.post(base, headers=headers, json={"name": name})
+        assert create.status_code == 201, create.text
+        listed = api_client.get(base, headers=headers)
+        assert listed.status_code == 200, listed.text
+        assert [(row["id"], row["name"], row["status"]) for row in listed.json()] == [
+            (create.json()["id"], name, "draft")
+        ]
+    response = api_client.get(
+        f"/projects/{other.id}/recap", headers={"X-FrameFlow-Project": project.id}
+    )
+    assert response.status_code == 404

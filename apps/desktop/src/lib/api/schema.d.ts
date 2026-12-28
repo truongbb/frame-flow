@@ -3888,11 +3888,6 @@ export interface components {
             /** Status */
             status: string;
         };
-        /**
-         * RecapJobStatus
-         * @enum {string}
-         */
-        RecapJobStatus: "paused" | "needs_review" | "queued" | "running" | "completed" | "failed" | "cancelled";
         /** RecapNarration */
         RecapNarration: {
             /** Audio Artifact Id */
@@ -3977,7 +3972,7 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             };
-            status: components["schemas"]["RecapJobStatus"];
+            status: components["schemas"]["RecapProjectStatus"];
         };
         /**
          * RecapProjectStatus

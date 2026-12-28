@@ -3,7 +3,7 @@ from typing import Any
 from pydantic import Field
 
 from frameflow.api.schemas.common import ApiModel
-from frameflow.domain.enums import RecapJobStatus
+from frameflow.domain.enums import RecapProjectStatus
 
 
 class RecapProjectResponse(ApiModel):
@@ -11,7 +11,7 @@ class RecapProjectResponse(ApiModel):
     project_id: str
     name: str
     language: str
-    status: RecapJobStatus
+    status: RecapProjectStatus
     revision: int
     settings: dict[str, Any] = Field(default_factory=dict)
 

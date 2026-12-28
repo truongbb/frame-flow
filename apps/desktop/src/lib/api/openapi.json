@@ -6381,19 +6381,6 @@
         "title": "RecapJobResponse",
         "type": "object"
       },
-      "RecapJobStatus": {
-        "enum": [
-          "paused",
-          "needs_review",
-          "queued",
-          "running",
-          "completed",
-          "failed",
-          "cancelled"
-        ],
-        "title": "RecapJobStatus",
-        "type": "string"
-      },
       "RecapNarration": {
         "additionalProperties": false,
         "properties": {
@@ -6570,7 +6557,7 @@
             "type": "object"
           },
           "status": {
-            "$ref": "#/components/schemas/RecapJobStatus"
+            "$ref": "#/components/schemas/RecapProjectStatus"
           }
         },
         "required": [
