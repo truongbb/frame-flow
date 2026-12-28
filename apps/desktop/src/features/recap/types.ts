@@ -23,6 +23,7 @@ export interface RecapItem {
   duration_ms?: number | null;
   error_code?: string | null;
   error_message?: string | null;
+  progress?: number | null;
 }
 
 export interface RecapJob {
@@ -35,6 +36,10 @@ export interface RecapJob {
   status: RecapJobStatus | string;
   error_code?: string | null;
   error_message?: string | null;
+  checkpoint_artifact_id?: string | null;
+  input_hash?: string | null;
+  created_at?: string;
+  progress?: number | null;
 }
 
 export interface RecapScript {

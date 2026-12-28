@@ -9,6 +9,7 @@ from pydantic import Field
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
+from frameflow.api.schemas.recap import RecapItemResponse, RecapJobResponse, RecapScriptResponse, RecapTranscriptCue
 from frameflow.db.repositories.recap import (
  create_recap_project,
  get_recap_project_for_project,
@@ -94,7 +95,7 @@ def _require_item(ctx, project_id, project, recap_id, item_id):
         raise NotFound("Recap item not found")
 
 
-@router.post(_ITEM + "/narration/preview", status_code=202)
+@router.post(_ITEM + "/narration/preview", status_code=202, response_model=RecapJobResponse)
 def narration_preview(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
     body: NarrationRequest,
@@ -103,7 +104,7 @@ def narration_preview(
     return preview_narration(item_id, body.script_id, body.voice_id, body, ctx=ctx)
 
 
-@router.post(_ITEM + "/narration", status_code=202)
+@router.post(_ITEM + "/narration", status_code=202, response_model=RecapJobResponse)
 def narration(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
     body: NarrationRequest,
@@ -141,11 +142,11 @@ def create(project_id:str, project:ProjectDep, ctx:ContextDep, body:CreateRecap)
 def get(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
  if project_id!=project.id: raise NotFound('Project not found')
  return _recap(ctx,project,recap_id)
-@router.get('/projects/{project_id}/recap/{recap_id}/items')
+@router.get('/projects/{project_id}/recap/{recap_id}/items', response_model=list[RecapItemResponse])
 def items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
  if project_id!=project.id: raise NotFound('Project not found')
  _recap(ctx,project,recap_id); return list_recap_items(ctx.db.connection(),project.id,recap_id)
-@router.post('/projects/{project_id}/recap/{recap_id}/items/import')
+@router.post('/projects/{project_id}/recap/{recap_id}/items/import', response_model=list[RecapItemResponse | dict])
 def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str, body:ImportRequest):
  if project_id!=project.id: raise NotFound('Project not found')
  from frameflow.services.recap.jobs import require_enabled
@@ -206,7 +207,7 @@ def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str
         row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
         if row is None: raise NotFound('Recap item not found')
 
-@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand', status_code=202)
+@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand', status_code=202, response_model=RecapJobResponse)
 def understand(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
     from frameflow.domain.hashing import sha256_json
     from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled
@@ -223,7 +224,7 @@ def understand(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: 
             sha256_json({"sha256": source["sha256"], "language": source["source_language"]}),
         )
 
-@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/transcript')
+@router.get('/projects/{project_id}/recap/{recap_id}/items/{item_id}/transcript', response_model=list[RecapTranscriptCue])
 def transcript(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
@@ -256,7 +257,7 @@ def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
     if u is None: raise NotFound('Understanding not found')
     return u.scene_map.get('scenes', []) if isinstance(u.scene_map, dict) else []
 
-@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scripts')
+@router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scripts', response_model=RecapScriptResponse)
 def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str, body: dict):
     from frameflow.services.recap.jobs import require_enabled
     require_enabled(ctx)
@@ -266,7 +267,7 @@ def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_i
     from frameflow.services.recap.scripts import draft_script
     return draft_script(ctx, item_id, body.get('style','documentary'), body.get('connection_id') or _recap(ctx,project,recap_id).settings.get('ai_connection_id'))
 
-@router.post('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}/regenerate')
+@router.post('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}/regenerate', response_model=RecapScriptResponse)
 def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
     from frameflow.services.recap.jobs import require_enabled
     require_enabled(ctx)
@@ -279,7 +280,7 @@ def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDe
     from frameflow.services.recap.scripts import regenerate_script
     return regenerate_script(ctx, script_id, body.get('instructions',''))
 
-@router.put('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}')
+@router.put('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}', response_model=RecapScriptResponse)
 def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
     from frameflow.services.recap.jobs import require_enabled
     require_enabled(ctx)
@@ -306,7 +307,7 @@ def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id:
 _RECAP = "/projects/{project_id}/recap/{recap_id}"
 
 
-@router.post(_ITEM + "/render", status_code=202)
+@router.post(_ITEM + "/render", status_code=202, response_model=RecapJobResponse)
 def render_item(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str,
     body: RenderRequest,
@@ -334,7 +335,7 @@ def get_timeline(
     return latest_timeline(ctx, recap_id)
 
 
-@router.post(_RECAP + "/assemble", status_code=202)
+@router.post(_RECAP + "/assemble", status_code=202, response_model=RecapJobResponse)
 def assemble(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, body: AssembleRequest,
 ) -> RecapJob:

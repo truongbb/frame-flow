@@ -4,6 +4,9 @@ import { LocaleProvider } from "@/i18n";
 import { createRecapStore } from "@/features/recap/recap-store";
 import { ImportPanel } from "@/features/recap/ImportPanel";
 import { ScriptPanel } from "@/features/recap/ScriptPanel";
+import { UnderstandingPanel } from "@/features/recap/UnderstandingPanel";
+import { createMockApi } from "../../support/mock-api";
+import { renderWithApi } from "../../support/render-with-api";
 
 describe("recap panels", () => {
   it("shows independent import rows and keeps narration behind script approval", () => {
@@ -23,4 +26,15 @@ describe("recap panels", () => {
     expect(screen.getByRole("button", { name: "Generate script" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve script" })).not.toBeInTheDocument();
   });
+});
+
+it("renders the server cue array as readable transcript text", async () => {
+  const api = createMockApi()
+    .on("GET", "/projects/p1/recap/r1/items/i1/transcript", [{ start_ms: 120, end_ms: 800, text: "Xin chào" }])
+    .on("GET", "/projects/p1/recap/r1/items/i1/scenes", [{ scene_id: "s1" }]);
+  const store = createRecapStore("p1", "r1");
+  store.setState({ items: [{ id: "i1", recap_project_id: "r1", ordinal: 1, status: "needs_review", revision: 1 }], selectedItemId: "i1" });
+  const { user } = renderWithApi(<UnderstandingPanel store={store} />, api);
+  await user.click(screen.getByRole("button", { name: "Load understanding" }));
+  expect(await screen.findByDisplayValue(/Xin chào/)).toHaveValue("[120-800] Xin chào");
 });

@@ -30,12 +30,12 @@ export function ImportPanel({ store }: { store: RecapStore }) {
   };
   const runUnderstanding = async (item: RecapItem) => {
     setItemState(item.id, { progress: 10, error: null });
-    try { const job = await understandRecapItem(api, projectId, recapId, item.id); setItemState(item.id, { progress: 25, job }); updateItem(item.id, { status: "understanding" }); }
+    try { const job = await understandRecapItem(api, projectId, recapId, item.id); setItemState(item.id, { progress: 25, job }); updateItem(item.id, { status: "understanding" }); store.getState().watchJob(api, item.id, job); }
     catch (error) { setItemState(item.id, { error: { message: error instanceof Error ? error.message : String(error) } }); }
   };
   const runAction = async (item: RecapItem, action: "cancel" | "retry") => {
     const job = itemState[item.id]?.job; if (!job) return;
-    try { const next = action === "cancel" ? await cancelRecapJob(api, projectId, recapId, job.id) : await retryRecapJob(api, projectId, recapId, job.id); setItemState(item.id, { job: next, error: null }); }
+    try { const next = action === "cancel" ? await cancelRecapJob(api, projectId, recapId, job.id) : await retryRecapJob(api, projectId, recapId, job.id); setItemState(item.id, { job: next, error: null }); store.getState().watchJob(api, item.id, next); }
     catch (error) { setItemState(item.id, { error: { message: error instanceof Error ? error.message : String(error) } }); }
   };
   return <section className="flex flex-col gap-4" aria-labelledby="recap-import-title">
@@ -52,7 +52,7 @@ export function ImportPanel({ store }: { store: RecapStore }) {
         <button type="button" className="flex w-full items-start justify-between gap-3 text-left" onClick={() => selectItem(item.id)}><span className="min-w-0"><strong className="block truncate text-sm text-text-strong">{item.source_url || item.id}</strong><span className="text-xs text-muted">{item.status}</span></span><span className="text-xs text-muted">#{item.ordinal}</span></button>
         {state && state.progress > 0 && <Progress value={state.progress} aria-label={`${state.progress}%`} className="mt-2" />}
         {(item.error_message || state?.error) && <p role="alert" className="mt-2 text-sm text-danger">{item.error_message || state?.error?.message}</p>}
-        <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void runUnderstanding(item)} disabled={item.status === "understanding"}>{t("recap.import.understand")}</Button>{state?.job && <Button size="sm" variant="ghost" onClick={() => void runAction(item, state.job?.status === "failed" ? "retry" : "cancel")}>{state.job.status === "failed" ? t("recap.common.retry") : t("recap.common.cancel")}</Button>}<Button size="sm" variant="ghost" onClick={() => void deleteRecapItem(api, projectId, recapId, item.id).then(() => updateItem(item.id, { status: "cancelled" }))}>{t("recap.common.remove")}</Button></div>
+        <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void runUnderstanding(item)} disabled={item.status === "understanding"}>{t("recap.import.understand")}</Button>{state?.job && <Button size="sm" variant="ghost" onClick={() => void runAction(item, state.job?.status === "failed" ? "retry" : "cancel")}>{state.job.status === "failed" ? t("recap.common.retry") : t("recap.common.cancel")}</Button>}<Button size="sm" variant="ghost" onClick={() => void deleteRecapItem(api, projectId, recapId, item.id).then(() => { store.getState().removeItem(item.id); return store.getState().load(api); })}>{t("recap.common.remove")}</Button></div>
       </li>; })}
     </ul>
   </section>;

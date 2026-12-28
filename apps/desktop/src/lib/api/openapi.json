@@ -6166,6 +6166,111 @@
         "title": "ProviderSettingsView",
         "type": "object"
       },
+      "RecapItemResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "recap_project_id": {
+            "title": "Recap Project Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Artifact Id"
+          },
+          "source_kind": {
+            "default": "video",
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Language"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "recap_project_id",
+          "ordinal",
+          "status",
+          "revision"
+        ],
+        "title": "RecapItemResponse",
+        "type": "object"
+      },
       "RecapJob": {
         "additionalProperties": false,
         "properties": {
@@ -6241,6 +6346,116 @@
           "created_at"
         ],
         "title": "RecapJob",
+        "type": "object"
+      },
+      "RecapJobResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "checkpoint_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Artifact Id"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Hash"
+          },
+          "input_revision": {
+            "title": "Input Revision",
+            "type": "integer"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "recap_project_id": {
+            "title": "Recap Project Id",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "recap_project_id",
+          "stage",
+          "input_revision",
+          "status",
+          "created_at"
+        ],
+        "title": "RecapJobResponse",
         "type": "object"
       },
       "RecapJobStatus": {
@@ -6422,6 +6637,91 @@
         "title": "RecapRenderStatus",
         "type": "string"
       },
+      "RecapScriptResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "prompt_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Hash"
+          },
+          "recap_item_id": {
+            "title": "Recap Item Id",
+            "type": "string"
+          },
+          "scene_segments": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "default": [],
+            "title": "Scene Segments"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "style": {
+            "title": "Style",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "recap_item_id",
+          "version",
+          "language",
+          "style",
+          "text",
+          "status",
+          "created_at"
+        ],
+        "title": "RecapScriptResponse",
+        "type": "object"
+      },
       "RecapTimeline": {
         "additionalProperties": false,
         "properties": {
@@ -6464,6 +6764,41 @@
           "version"
         ],
         "title": "RecapTimeline",
+        "type": "object"
+      },
+      "RecapTranscriptCue": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "end_ms": {
+            "default": 0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "default": 0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "RecapTranscriptCue",
         "type": "object"
       },
       "RecapVoice": {
@@ -14409,7 +14744,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -14475,7 +14810,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecapItemResponse"
+                  },
+                  "title": "Response Items Projects  Project Id  Recap  Recap Id  Items Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -14550,7 +14891,21 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecapItemResponse"
+                      },
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "title": "Response Import Items Projects  Project Id  Recap  Recap Id  Items Import Post",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -14864,7 +15219,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -14950,7 +15305,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -15036,7 +15391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -15273,7 +15628,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecapScriptResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -15347,7 +15704,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RecapTranscriptCue"
+                  },
+                  "title": "Response Transcript Projects  Project Id  Recap  Recap Id  Items  Item Id  Transcript Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -15421,7 +15784,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecapJobResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -15811,7 +16176,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecapScriptResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -15897,7 +16264,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecapScriptResponse"
+                }
               }
             },
             "description": "Successful Response"

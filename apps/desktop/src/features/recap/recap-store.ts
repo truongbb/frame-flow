@@ -2,7 +2,8 @@ import { create, type StoreApi, type UseBoundStore } from "zustand";
 import type { ApiLike } from "@/lib/api/api-like";
 import { toApiError } from "@/lib/use-resource";
 import type { MixSettings, RecapError, RecapItem, RecapItemState, RecapProject, RecapScript, RecapStep } from "./types";
-import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline } from "./api";
+import { getRecap, listRecapItems, saveRecapMix, saveRecapTimeline, getRecapJob } from "./api";
+import type { RecapJob } from "./types";
 
 const defaultMix: MixSettings = { original_volume: 1, narration_volume: 1, original_muted: false, ducking: true };
 export interface RecapStoreState {
@@ -33,6 +34,8 @@ export interface RecapStoreState {
   clearError(): void;
   persistMix(api: ApiLike, itemId: string): Promise<void>;
   persistTimeline(api: ApiLike): Promise<void>;
+  watchJob(api: ApiLike, key: string, job: RecapJob): void;
+  removeItem(itemId: string): void;
   reset(): void;
 }
 
@@ -61,6 +64,35 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
     updateItem: (itemId, patch) => set((state) => ({ items: state.items.map((item) => item.id === itemId ? { ...item, ...patch } : item) })),
     appendItems: (items) => set((state) => ({ items: [...state.items, ...items.map((item, index) => ({ ...item, ordinal: item.ordinal ?? state.items.length + index + 1 }))] })),
     setItemState: (itemId, patch) => set((state) => ({ itemState: { ...state.itemState, [itemId]: { ...(state.itemState[itemId] ?? { progress: 0, error: null, job: null }), ...patch } } })),
+    watchJob(api, key, initial) {
+      const old = activePolls.get(`${projectId}:${recapId}:${key}`); if (old) clearTimeout(old);
+      const pollKey = `${projectId}:${recapId}:${key}`;
+      const tick = async (job: RecapJob) => {
+        try {
+          const latest = job.status === "queued" || job.status === "running" ? await getRecapJob(api, projectId, recapId, job.id) : job;
+          const terminal = ["completed", "failed", "cancelled", "paused"].includes(String(latest.status));
+          const progress = terminal ? (latest.status === "completed" ? 100 : (get().itemState[key]?.progress ?? 0)) : latest.status === "running" ? Math.max(50, get().itemState[key]?.progress ?? 0) : Math.max(5, get().itemState[key]?.progress ?? 0);
+          set((state) => ({ itemState: { ...state.itemState, [key]: { ...(state.itemState[key] ?? { progress: 0, error: null, job: null }), job: latest, progress, error: latest.error_message ? { message: latest.error_message } : latest.status === "failed" ? { message: latest.error_code ?? "Job failed" } : null } } }));
+          if (key === "__project__" && latest.status === "completed" && latest.checkpoint_artifact_id) set({ finalArtifactId: latest.checkpoint_artifact_id });
+          if (latest.status === "completed" && key !== "__project__") {
+            const status = latest.stage === "understand" ? "needs_review" : latest.stage === "narration" ? "narrated" : latest.stage === "clip_render" ? "rendered" : undefined;
+            if (status) get().updateItem(key, { status });
+          }
+          if (latest.status === "failed" && key !== "__project__") get().updateItem(key, { status: "failed", error_code: latest.error_code ?? null, error_message: latest.error_message ?? latest.error_code ?? "Job failed" });
+          if (!terminal) activePolls.set(pollKey, setTimeout(() => void tick(latest), 750)); else activePolls.delete(pollKey);
+        } catch (error) {
+          set((state) => ({ itemState: { ...state.itemState, [key]: { ...(state.itemState[key] ?? { progress: 0, error: null, job: null }), error: { message: error instanceof Error ? error.message : String(error) } } } }));
+          activePolls.set(pollKey, setTimeout(() => void tick(job), 1500));
+        }
+      };
+      void tick(initial);
+    },
+    removeItem: (itemId) => set((state) => {
+      const items = state.items.filter((item) => item.id !== itemId);
+      const itemState = { ...state.itemState }; delete itemState[itemId];
+      const selectedItemId = state.selectedItemId === itemId ? (items[0]?.id ?? null) : state.selectedItemId;
+      return { items, selectedItemId, itemState };
+    }),
     setError: (error) => set({ error: toApiError(error) }), clearError: () => set({ error: null }),
     async persistMix(api, itemId) { const mix = { ...defaultMix, ...get().mix[itemId] }; await saveRecapMix(api, projectId, recapId, itemId, mix); set((state) => ({ mix: { ...state.mix, [itemId]: mix } })); },
     async persistTimeline(api) { const timeline = await saveRecapTimeline(api, projectId, recapId, get().items.map((item) => item.id), get().timelineVersion); set({ timelineVersion: timeline.version }); },
@@ -68,6 +100,7 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
   })) as RecapStore;
 }
 
+const activePolls = new Map<string, ReturnType<typeof setTimeout>>();
 let activeStore: RecapStore | null = null;
 let activeKey = "";
 export function useRecapStore(projectId: string, recapId: string): RecapStore {

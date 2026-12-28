@@ -15,3 +15,10 @@ def test_recap_url_list_persists_jobs_and_bad_item_isolated(api_client, project,
 
 def test_recap_cross_project_rejected(api_client, project, make_project, project_headers):
  other=make_project(); r=api_client.post(f'/projects/{other.id}/recap',headers=project_headers,json={}); assert r.status_code==404
+
+
+def test_recap_openapi_declares_item_script_and_job_responses(api_client):
+    schema = api_client.app.openapi()
+    components = schema["components"]["schemas"]
+    assert {"RecapItemResponse", "RecapScriptResponse", "RecapJobResponse", "RecapTranscriptCue"} <= components.keys()
+    assert schema["paths"]["/projects/{project_id}/recap/{recap_id}/items"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["items"]["$ref"].endswith("/RecapItemResponse")

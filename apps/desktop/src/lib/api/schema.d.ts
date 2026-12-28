@@ -3793,6 +3793,36 @@ export interface components {
             /** Usage Today */
             usage_today: number;
         };
+        /** RecapItemResponse */
+        RecapItemResponse: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Id */
+            id: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Recap Project Id */
+            recap_project_id: string;
+            /** Revision */
+            revision: number;
+            /** Source Artifact Id */
+            source_artifact_id?: string | null;
+            /**
+             * Source Kind
+             * @default video
+             */
+            source_kind: string;
+            /** Source Language */
+            source_language?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Status */
+            status: string;
+        };
         /** RecapJob */
         RecapJob: {
             /** Checkpoint Artifact Id */
@@ -3815,6 +3845,35 @@ export interface components {
             stage: string;
             /** @default queued */
             status: components["schemas"]["RecapJobStatus"];
+        };
+        /** RecapJobResponse */
+        RecapJobResponse: {
+            /** Checkpoint Artifact Id */
+            checkpoint_artifact_id?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Id */
+            id: string;
+            /** Input Hash */
+            input_hash?: string | null;
+            /** Input Revision */
+            input_revision: number;
+            /** Item Id */
+            item_id?: string | null;
+            /** Progress */
+            progress?: number | null;
+            /** Project Id */
+            project_id: string;
+            /** Recap Project Id */
+            recap_project_id: string;
+            /** Stage */
+            stage: string;
+            /** Status */
+            status: string;
         };
         /**
          * RecapJobStatus
@@ -3899,6 +3958,36 @@ export interface components {
          * @enum {string}
          */
         RecapRenderStatus: "pending" | "ready" | "stale" | "failed";
+        /** RecapScriptResponse */
+        RecapScriptResponse: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Language */
+            language: string;
+            /** Model Id */
+            model_id?: string | null;
+            /** Prompt Hash */
+            prompt_hash?: string | null;
+            /** Recap Item Id */
+            recap_item_id: string;
+            /**
+             * Scene Segments
+             * @default []
+             */
+            scene_segments: unknown[] | {
+                [key: string]: unknown;
+            };
+            /** Status */
+            status: string;
+            /** Style */
+            style: string;
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
+        };
         /** RecapTimeline */
         RecapTimeline: {
             /** Item Order */
@@ -3915,6 +4004,23 @@ export interface components {
             };
             /** Version */
             version: number;
+        };
+        /** RecapTranscriptCue */
+        RecapTranscriptCue: {
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * End Ms
+             * @default 0
+             */
+            end_ms: number;
+            /**
+             * Start Ms
+             * @default 0
+             */
+            start_ms: number;
+            /** Text */
+            text: string;
         };
         /** RecapVoice */
         RecapVoice: {
@@ -8344,7 +8450,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8378,7 +8484,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapItemResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -8416,7 +8522,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": (components["schemas"]["RecapItemResponse"] | {
+                        [key: string]: unknown;
+                    })[];
                 };
             };
             /** @description Validation Error */
@@ -8562,7 +8670,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8601,7 +8709,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8640,7 +8748,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8751,7 +8859,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapScriptResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8786,7 +8894,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapTranscriptCue"][];
                 };
             };
             /** @description Validation Error */
@@ -8821,7 +8929,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9002,7 +9110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapScriptResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9043,7 +9151,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecapScriptResponse"];
                 };
             };
             /** @description Validation Error */

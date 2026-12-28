@@ -18,3 +18,14 @@ describe("recap store", () => {
     expect(store.getState().mix.i2?.ducking).toBe(false);
   });
 });
+
+it("polls a recap job and publishes completed artifact state", async () => {
+  const api = createMockApi()
+    .on("GET", "/projects/p1/recap/r1/jobs/j1", { id: "j1", project_id: "p1", recap_project_id: "r1", item_id: null, stage: "assemble", input_revision: 1, status: "completed", checkpoint_artifact_id: "artifact-1" });
+  const store = createRecapStore("p1", "r1");
+  store.getState().setItemState("__project__", { progress: 15, job: { id: "j1", project_id: "p1", recap_project_id: "r1", stage: "assemble", input_revision: 1, status: "running" } });
+  store.getState().watchJob(api, "__project__", store.getState().itemState.__project__!.job!);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(store.getState().finalArtifactId).toBe("artifact-1");
+  expect(store.getState().itemState.__project__?.progress).toBe(100);
+});

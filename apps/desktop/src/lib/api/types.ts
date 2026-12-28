@@ -146,3 +146,10 @@ export type RecapTimeline = S["RecapTimeline"];
 export type RecapVoice = S["RecapVoice"];
 export type RecapJobStatus = S["RecapJobStatus"];
 export type RecapNarrationStatus = S["RecapNarrationStatus"];
+
+// AI Recap Studio response aliases are generated from the backend OpenAPI contract.
+export type RecapProjectResponse = S["RecapProject"];
+export type RecapItemResponse = S["RecapItemResponse"];
+export type RecapJobResponse = S["RecapJobResponse"];
+export type RecapScriptResponse = S["RecapScriptResponse"];
+export type RecapTranscriptCue = S["RecapTranscriptCue"];
