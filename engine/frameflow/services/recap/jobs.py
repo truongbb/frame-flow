@@ -1,19 +1,33 @@
+from __future__ import annotations
+
+from sqlite3 import Connection
+from typing import TYPE_CHECKING, Protocol, cast
+
 from frameflow.config import recap_enabled
+from frameflow.db.connection import Transaction
 from frameflow.db.repositories.recap import insert_recap_job
 from frameflow.db.rows import decode
 from frameflow.domain.recap import RecapJob
 from frameflow.domain.types import new_id
 from frameflow.errors import InvalidStateTransition, NotFound
 
+
+class RecapWorkerLike(Protocol):
+    def cancel(self, job_id: str) -> None: ...
+
+
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
+
 STAGES = ("import", "understand", "script", "narration", "clip_render", "assemble")
 
 
-def require_enabled(ctx):
+def require_enabled(ctx: AppContext) -> None:
     if not recap_enabled(ctx.settings):
         raise InvalidStateTransition("AI Recap Studio disabled")
 
 
-def revision(conn, rid, item):
+def revision(conn: Connection, rid: str, item: str | None) -> int:
     row = (
         conn.execute(
             "SELECT revision FROM recap_items WHERE id=? AND recap_project_id=?", (item, rid)
@@ -23,10 +37,19 @@ def revision(conn, rid, item):
     )
     if not row:
         raise NotFound("Recap input missing")
-    return row[0]
+    return int(row[0])
 
 
-def enqueue_recap_stage(tx, project_id, recap_id, item_id, stage, input_hash, *, enabled=True):
+def enqueue_recap_stage(
+    tx: Transaction,
+    project_id: str,
+    recap_id: str,
+    item_id: str | None,
+    stage: str,
+    input_hash: str,
+    *,
+    enabled: bool = True,
+) -> RecapJob:
     if not enabled:
         raise InvalidStateTransition("AI Recap Studio disabled")
     if stage not in STAGES or (item_id is None) != (stage == "assemble") or not input_hash:
@@ -43,12 +66,15 @@ def enqueue_recap_stage(tx, project_id, recap_id, item_id, stage, input_hash, *,
         return existing
     if item_id is None:
         # Inserting a project-level job increments the project revision once.
-        active = decode(RecapJob, tx.conn.execute(
-            '''SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=?
+        active = decode(
+            RecapJob,
+            tx.conn.execute(
+                """SELECT * FROM recap_jobs WHERE project_id=? AND recap_project_id=?
                AND stage='assemble' AND input_hash=? AND input_revision=?
-               AND status IN ('queued','running') LIMIT 1''',
-            (project_id, recap_id, input_hash, rev - 1),
-        ).fetchone())
+               AND status IN ('queued','running') LIMIT 1""",
+                (project_id, recap_id, input_hash, rev - 1),
+            ).fetchone(),
+        )
         if active:
             return active
     return insert_recap_job(
@@ -59,14 +85,14 @@ def enqueue_recap_stage(tx, project_id, recap_id, item_id, stage, input_hash, *,
             recap_project_id=recap_id,
             item_id=item_id,
             stage=stage,
-        input_revision=rev,
+            input_revision=rev,
             input_hash=input_hash,
             created_at=tx.now_iso,
         ),
     )
 
 
-def get_job(conn, rid, jid):
+def get_job(conn: Connection, rid: str, jid: str) -> RecapJob:
     job = decode(
         RecapJob,
         conn.execute(
@@ -78,7 +104,9 @@ def get_job(conn, rid, jid):
     return job
 
 
-def cancel_recap_job(ctx, recap_id, job_id, *, pause=False):
+def cancel_recap_job(
+    ctx: AppContext, recap_id: str, job_id: str, *, pause: bool = False
+) -> RecapJob:
     with ctx.db.transaction() as tx:
         job = get_job(tx.conn, recap_id, job_id)
         if job.status not in ("queued", "running", "paused"):
@@ -89,11 +117,12 @@ def cancel_recap_job(ctx, recap_id, job_id, *, pause=False):
         )
         result = get_job(tx.conn, recap_id, job_id)
     if ctx.recap_worker:
-        ctx.recap_worker.cancel(job_id)
+        worker = cast(RecapWorkerLike, ctx.recap_worker)
+        worker.cancel(job_id)
     return result
 
 
-def _retry(tx, recap_id, job_id):
+def _retry(tx: Transaction, recap_id: str, job_id: str) -> RecapJob:
     job = get_job(tx.conn, recap_id, job_id)
     running = tx.conn.execute(
         "SELECT 1 FROM recap_job_attempts WHERE job_id=? AND status='running'", (job_id,)
@@ -108,13 +137,13 @@ def _retry(tx, recap_id, job_id):
     return get_job(tx.conn, recap_id, job_id)
 
 
-def retry_recap_job(ctx, recap_id, job_id):
+def retry_recap_job(ctx: AppContext, recap_id: str, job_id: str) -> RecapJob:
     require_enabled(ctx)
     with ctx.db.transaction() as tx:
         return _retry(tx, recap_id, job_id)
 
 
-def resume_recap_item(ctx, item_id, recap_id, *, project_id):
+def resume_recap_item(ctx: AppContext, item_id: str, recap_id: str, *, project_id: str) -> RecapJob:
     require_enabled(ctx)
     with ctx.db.transaction() as tx:
         row = tx.conn.execute(

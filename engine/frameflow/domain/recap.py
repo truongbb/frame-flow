@@ -1,4 +1,4 @@
-from typing import Self
+from typing import Any, Self
 
 from pydantic import Field, model_validator
 
@@ -21,7 +21,7 @@ class RecapProject(DomainModel):
     name: str
     language: str = "vi"
     status: RecapProjectStatus = RecapProjectStatus.draft
-    settings: dict = Field(default_factory=dict)
+    settings: dict[str, Any] = Field(default_factory=dict)
     revision: int = 1
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
@@ -45,7 +45,7 @@ class RecapItem(DomainModel):
 class RecapUnderstanding(DomainModel):
     recap_item_id: UUIDStr
     transcript_artifact_id: UUIDStr | None = None
-    scene_map: dict | list = Field(default_factory=dict)
+    scene_map: dict[str, Any] | list[Any] = Field(default_factory=dict)
     model_id: str
     config_hash: str
     revision: int = 1
@@ -58,7 +58,7 @@ class RecapScript(DomainModel):
     language: str
     style: str
     text: str
-    scene_segments: list | dict = Field(default_factory=list)
+    scene_segments: list[Any] | dict[str, Any] = Field(default_factory=list)
     model_id: str | None = None
     prompt_hash: str | None = None
     status: RecapScriptStatus = RecapScriptStatus.draft
@@ -83,7 +83,7 @@ class RecapRender(DomainModel):
     id: UUIDStr
     recap_item_id: UUIDStr
     narration_id: UUIDStr
-    mix_config: dict = Field(default_factory=dict)
+    mix_config: dict[str, Any] = Field(default_factory=dict)
     output_artifact_id: UUIDStr | None = None
     status: RecapRenderStatus = RecapRenderStatus.pending
     render_snapshot_hash: str | None = None
@@ -93,8 +93,8 @@ class RecapRender(DomainModel):
 class RecapTimeline(DomainModel):
     recap_project_id: UUIDStr
     version: int
-    item_order: list = Field(default_factory=list)
-    transition_config: dict = Field(default_factory=dict)
+    item_order: list[str] = Field(default_factory=list)
+    transition_config: dict[str, Any] = Field(default_factory=dict)
     output_artifact_id: UUIDStr | None = None
     status: RecapRenderStatus = RecapRenderStatus.pending
 
@@ -141,7 +141,7 @@ class RecapJobAttempt(DomainModel):
     attempt_number: int
     status: RecapJobAttemptStatus
     provider_request_id: str | None = None
-    result_state: dict | None = None
+    result_state: dict[str, Any] | None = None
     started_at: UtcTimestamp
     finished_at: UtcTimestamp | None = None
     error_code: str | None = None

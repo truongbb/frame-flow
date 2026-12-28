@@ -1,13 +1,19 @@
+from __future__ import annotations
+
 """Validated source/narration mix snapshots and a two-input FFmpeg graph."""
 
 import json
-from typing import Annotated
+from sqlite3 import Connection
+from typing import TYPE_CHECKING, Annotated
 
 from pydantic import Field, ValidationError
 
 from frameflow.api.schemas.common import ApiModel
 from frameflow.errors import NotFound, ValidationFailed
 from frameflow.services.recap.jobs import require_enabled
+
+if TYPE_CHECKING:
+    from frameflow.api.context import AppContext
 
 Gain = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
@@ -22,10 +28,10 @@ class MixOptions(ApiModel):
 class MixSpec(MixOptions):
     item_id: str
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, object]:
         return self.model_dump(mode="json")
 
-    def ffmpeg_filter(self, *, has_original=True) -> str:
+    def ffmpeg_filter(self, *, has_original: bool = True) -> str:
         """Input 0 is always the video. Input 1 is the voice WAV, even for silent video."""
         narration = f"[1:a]volume={self.narration_volume:.6f}"
         if not has_original:
@@ -43,7 +49,13 @@ class MixSpec(MixOptions):
         return graph + "[narr]amix=inputs=2:duration=longest:normalize=0[aout]"
 
 
-def build_mix_spec(item_id, original_volume=1.0, narration_volume=1.0, muted=False, ducking=True):
+def build_mix_spec(
+    item_id: str,
+    original_volume: float = 1.0,
+    narration_volume: float = 1.0,
+    muted: bool = False,
+    ducking: bool = True,
+) -> MixSpec:
     try:
         spec = MixSpec(
             item_id=item_id,
@@ -57,7 +69,7 @@ def build_mix_spec(item_id, original_volume=1.0, narration_volume=1.0, muted=Fal
     return spec.model_copy(update={"original_volume": 0.0}) if muted else spec
 
 
-def mix_for_item(conn, recap_id, item_id) -> MixSpec:
+def mix_for_item(conn: Connection, recap_id: str, item_id: str) -> MixSpec:
     row = conn.execute(
         """SELECT p.settings_json FROM recap_projects p JOIN recap_items i
         ON i.recap_project_id=p.id WHERE p.id=? AND i.id=?""",
@@ -69,7 +81,7 @@ def mix_for_item(conn, recap_id, item_id) -> MixSpec:
     return MixSpec.model_validate({**saved, "item_id": item_id})
 
 
-def save_mix(ctx, recap_id, item_id, body):
+def save_mix(ctx: AppContext, recap_id: str, item_id: str, body: MixOptions) -> MixSpec:
     require_enabled(ctx)
     spec = build_mix_spec(
         item_id, body.original_volume, body.narration_volume, body.original_muted, body.ducking
