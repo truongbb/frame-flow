@@ -98,6 +98,8 @@ export interface RecapError {
   message: string;
 }
 
+export interface RecapImportFailure { status: "failed"; error_code?: string; error_message?: string; }
+
 export interface RecapItemState {
   progress: number;
   error: RecapError | null;

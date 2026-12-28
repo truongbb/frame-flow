@@ -6,23 +6,23 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { useT } from "@/i18n";
 import { importRecapItems, deleteRecapItem, understandRecapItem, cancelRecapJob, retryRecapJob } from "./api";
-import type { RecapItem } from "./types";
+import type { RecapItem, RecapImportFailure } from "./types";
 import type { RecapStore } from "./recap-store";
 
 export function ImportPanel({ store }: { store: RecapStore }) {
   const t = useT(); const api = useApi();
   const [input, setInput] = useState(""); const [rights, setRights] = useState(false); const [busy, setBusy] = useState(false);
-  const { projectId, recapId, items, itemState, setItemState, updateItem, appendItems, selectItem, selectedItemId, error } = store();
+  const { projectId, recapId, items, itemState, setItemState, updateItem, appendItems, selectItem, selectedItemId, error, importErrors } = store();
   const importItems = async () => {
     setBusy(true); store.getState().clearError();
     try {
       const values = input.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
       const result = await importRecapItems(api, projectId, recapId, { urls: values.join("\n"), rights_acknowledged: rights });
       const imported = result.filter((item): item is RecapItem => "id" in item);
-      const failures = result.filter((item) => !("id" in item));
+      const failures = result.filter((item): item is RecapImportFailure => !("id" in item));
       appendItems(imported);
       if (failures.length) {
-        appendItems(failures.map((failure, index) => ({ id: `failed-${Date.now()}-${index}`, recap_project_id: recapId, ordinal: items.length + imported.length + index + 1, status: "failed", revision: 0, error_code: failure.error_code, error_message: failure.error_message ?? failure.error_code ?? t("recap.import.failed") })));
+        store.getState().setImportErrors(failures);
       }
       if (imported.length) selectItem(imported[0].id);
       setInput("");
@@ -46,7 +46,7 @@ export function ImportPanel({ store }: { store: RecapStore }) {
       <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
       <Button onClick={() => void importItems()} disabled={busy || !input.trim() || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
     </div>
-    {error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
+    {importErrors.map((failure, index) => <p role="alert" key={`import-error-${index}`} className="text-sm text-danger">{failure.error_message ?? failure.error_code ?? t("recap.import.failed")}</p>)}{error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
     <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("recap.import.items")}>
       {items.map((item) => { const state = itemState[item.id]; return <li key={item.id} className={`rounded-lg border p-3 ${selectedItemId === item.id ? "border-accent-border-strong bg-accent-tint" : "border-border bg-surface"}`}>
         <button type="button" className="flex w-full items-start justify-between gap-3 text-left" onClick={() => selectItem(item.id)}><span className="min-w-0"><strong className="block truncate text-sm text-text-strong">{item.source_url || item.id}</strong><span className="text-xs text-muted">{item.status}</span></span><span className="text-xs text-muted">#{item.ordinal}</span></button>
