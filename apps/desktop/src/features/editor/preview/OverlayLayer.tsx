@@ -29,6 +29,8 @@ export interface OverlayLayerProps {
   masks: readonly S["Mask"][];
   watermarks: readonly S["Watermark"][];
   subtitleStyle?: SubtitleStyle;
+  segments?: readonly { start_ms: number; end_ms: number; translated_text: string | null }[];
+  subtitleMaskId?: string | null;
   selectedId: string | null;
   positionMs?: number;
   onSelect(id: string | null): void;
@@ -137,6 +139,33 @@ function captionMargin(r: Mask["rect"]): Mask["rect"] {
     height: Math.min(1, r.y + r.height + padY) - y,
   };
 }
+function lineRect(r: Mask["rect"]): Mask["rect"] {
+  const centre = r.x + r.width / 2;
+  const half = Math.max(r.width / 2, Math.min(0.45, centre, 1 - centre));
+  const x = Math.max(0, centre - half);
+  return { ...r, x, width: Math.min(1, centre + half) - x };
+}
+/** Keep the live cover aligned with the output's conservative text-width estimate. */
+function expandForText(r: Mask["rect"], text: string | null, style: SubtitleStyle | undefined, g: PreviewGeometry): Mask["rect"] {
+  if (!text?.trim() || !style) return r;
+  const width = Math.max(...text.split(/\r\n|\r|\n/).map((line) =>
+    [...line].reduce((n, c) => n + (c.codePointAt(0)! >= 0x2e80 ? 0.95 : 0.47), 0) * style.font_size_px));
+  const pad = Math.max(Math.round(style.outline_px), Math.round(style.font_size_px * 0.2));
+  const target = (width + 2 * pad) * g.crop_width / (g.source_width * g.content_width);
+  const w = Math.max(r.width, Math.min(1, target)), centre = r.x + r.width / 2;
+  const lines = Math.max(1, text.split(/\r\n|\r|\n/).length);
+  const targetHeight = (lines * style.font_size_px * 1.5 + 2 * Math.max(pad, style.outline_px + style.shadow_px))
+    * g.crop_height / (g.source_height * g.content_height);
+  const h = Math.max(r.height, Math.min(1, targetHeight));
+  const cy = r.y + r.height / 2;
+  return {
+    ...r,
+    x: w <= r.width ? r.x : Math.min(Math.max(0, centre - w / 2), 1 - w),
+    y: h <= r.height ? r.y : Math.min(Math.max(0, cy - h / 2), 1 - h),
+    width: w,
+    height: h,
+  };
+}
 export function SourceOverlay(p: OverlayLayerProps) {
   const {
     layout: l,
@@ -173,12 +202,16 @@ export function SourceOverlay(p: OverlayLayerProps) {
           ? { background: m.fill_rgba ?? "#000000FF" }
           : { backdropFilter: `blur(${((m.blur_radius ?? 20) * l.content.width) / g.crop_width}px)` };
         if (m.captions?.length) return m.captions.filter(at).map((k, i) => {
-          const o = display(captionMargin(k.rect));
+          const text = (p.segments ?? []).filter((s) => s.translated_text && s.end_ms > k.start_ms && s.start_ms < k.end_ms)
+            .map((s) => s.translated_text!).sort((a, b) => b.length - a.length)[0] ?? null;
+          const o = display(captionMargin(expandForText(lineRect(k.rect), text, p.subtitleStyle, g)));
           return <div key={`${m.id}:${k.start_ms}:${i}`} data-cover-caption="" className="absolute"
             style={{ left: o.x, top: o.y, width: o.width, height: o.height, ...cover }} />;
         });
         if (frames.length && !frame) return null;
-        const rect = frame?.rect ?? m.rect;
+        const original = frame?.rect ?? m.rect;
+        const text = m.id === p.subtitleMaskId ? (p.segments ?? []).find(at)?.translated_text ?? null : null;
+        const rect = expandForText(original, text, p.subtitleStyle, g);
         return (
           <RectBox
             label={t("studio.stage.maskBox", { id: m.id })}

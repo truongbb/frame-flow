@@ -20,8 +20,8 @@ beforeEach(() => {
 
 const MY_BOX = { x: 0.1, y: 0.1, width: 0.8, height: 0.1 };
 const AI_BOX = { x: 0.05, y: 0.8, width: 0.9, height: 0.15 };
-const RUNNING = { workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "ai_running",
-  ai_run: { id: "run-1", mode: "ai_review", state: "running", step: "x", turn_count: 1, max_turns: 40, detail: null } } as const;
+const RUNNING = { workflow_status: "ai_running",
+  ai_run: { id: "run-1", state: "running", step: "x", turn_count: 1, max_turns: 40, detail: null } } as const;
 const editorState = (over: Parameters<typeof fixtureEditorState>[0] = {}) =>
   fixtureEditorState({ project_id: "p1", source_id: "s1", active_extraction_id: null, ...over });
 const save = () => screen.getByRole("button", { name: "Save" });
@@ -75,7 +75,7 @@ describe("layout conflict", () => {
 
 describe("AI lock", () => {
   it("editor read-only while AI runs and pause cancels", async () => {
-    const api = studioApi({ detail: { ...RUNNING, jobs: [] } }).on("POST", "/ai-runs/run-1/cancel", { ...aiRun({ state: "cancelled", mode: "ai_review" }) });
+    const api = studioApi({ detail: { ...RUNNING, jobs: [] } }).on("POST", "/ai-runs/run-1/cancel", { ...aiRun({ state: "cancelled", }) });
     const { user } = renderStudio({ api, panel: "subtitles" });
     expect(await screen.findByText("AI is running")).toBeVisible();
     expect(save()).toBeDisabled();
@@ -229,7 +229,7 @@ describe("conflicts and notices", () => {
   it("shows a failed Start, which nothing else on the page reports", async () => {
     const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };
     const api = studioApi({ setupStatus: "ready_to_start", editor: { render_spec: { ...fixtureEditorState().render_spec, subtitle_box: BOX } },
-      detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } })
+      detail: {} })
       .fail("POST", "/sources/s1/start", { status: 422, code: "AI_CONNECTION_REQUIRED" as never, message: "Pick an AI connection first" });
     const { user } = renderStudio({ api });
     await user.click(await screen.findByRole("button", { name: "Start processing" }));

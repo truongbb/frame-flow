@@ -1204,6 +1204,29 @@ def test_the_cover_follows_each_caption(make_snapshot_body):
     assert other.rect.y + other.rect.h > 240
 
 
+def test_subtitle_cover_expands_for_long_vietnamese_line(make_snapshot_body):
+    """The blur follows the rendered Vietnamese width, not only the OCR glyph box."""
+    mask = Mask.model_validate({
+        "id": new_id(),
+        "rect": {"x": 0.25, "y": 0.7, "width": 0.5, "height": 0.08},
+        "mode": "blur", "blur_radius": 20,
+    })
+    spec = default_render_spec_value().model_copy(update={
+        "subtitle_box": mask.rect,
+        "subtitle_box_mask_id": mask.id,
+        "masks": [mask],
+    })
+    plan = build_render_plan(
+        make_snapshot_body(
+            render_spec=spec,
+            segments=[segment(0, 0, 1000, "Một câu tiếng Việt rất dài cần che hết")],
+        ),
+        probe=make_probe(1000, 1000), inputs=make_inputs(), preview=False,
+    )
+    (step,) = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+    assert step.rect.w > 500
+
+
 # --- zoom, trim and added music ---
 
 

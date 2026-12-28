@@ -70,6 +70,22 @@ def _setup_definitions() -> list[dict[str, Any]]:
             ["asset_id"],
         ),
         _definition(
+            "set_caption_regions",
+            "Confirm OCR caption candidates after inspecting recent source frames. Posters, signs, packaging and filmed scene text must be scene and are never covered. Label regions are shown without voice by default.",
+            {
+                "regions": {"type": "array", "items": {"type": "object", "properties": {
+                    "track_id": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["dialogue", "label", "scene"]},
+                    "voice": {"type": "boolean"},
+                    "style": {"type": "object"},
+                    "translations": {"type": "array", "items": {"type": "object"}},
+                }, "required": ["track_id", "kind"], "additionalProperties": False}},
+                "evidence_ids": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+            },
+            ["regions", "evidence_ids", "reason"],
+        ),
+        _definition(
             "set_subtitle_layout",
             "Set the subtitle box, style fields (merged into the current style) and masks for "
             "static logos or watermarks. Extraction already puts the box on the main caption "
@@ -95,8 +111,12 @@ def _setup_definitions() -> list[dict[str, Any]]:
                 },
                 "style": {
                     "type": "object",
-                    "description": "SubtitleStyle fields, e.g. font_size_px, primary_color "
-                    "(#RRGGBBAA), outline_px, alignment (1-9), margin_vertical_px.",
+                    "description": "SubtitleStyle fields, e.g. font_size_px, font_weight "
+                    "(100-900 in steps of 100, 400 regular, 700 bold), primary_color "
+                    "(#RRGGBBAA), outline_px, alignment (1-9), margin_vertical_px, "
+                    "background_rgba (#RRGGBBAA box behind the text), background_shape "
+                    "(square | rounded | pill) and background_radius_px (0-200, corner radius "
+                    "in output pixels, used by rounded).",
                 },
                 "reason": {"type": "string"},
             },
@@ -105,40 +125,12 @@ def _setup_definitions() -> list[dict[str, Any]]:
     ]
 
 
-_MODE_EXTRAS = {
-    "manual_tab": (),
-    "ai_review": ("run_separation", "set_subtitle_layout"),
-    "ai_auto": (
-        "run_extraction",
-        "run_separation",
-        "list_voice_references",
-        "select_voice_reference",
-        "set_subtitle_layout",
-    ),
-}
-
-
-def tool_definitions(mode: str = "manual_tab") -> list[dict[str, Any]]:
-    """Per-mode tool set. AI modes stop at an approved preview, so they never get render_final."""
-    if mode not in _MODE_EXTRAS:
-        raise ValueError(f"Unknown AI run mode {mode!r}")
+def tool_definitions() -> list[dict[str, Any]]:
+    """The AI's tool set. A run stops at an approved preview: the user exports the final video."""
+    extras = _setup_definitions()
     base = _base_definitions()
-    if mode == "manual_tab":
-        return base
-    extras = [d for d in _setup_definitions() if d["name"] in _MODE_EXTRAS[mode]]
-    if mode != "ai_auto":
-        # Only AI auto chooses the mix; AI review keeps the user's audio setup.
-        extras = [_without_music_mode(d) if d["name"] == "run_separation" else d for d in extras]
-    base = [d for d in base if d["name"] != "render_final"]
     tail = [d for d in base if d["name"] in ("request_review", "finish_run")]
     return [d for d in base if d not in tail] + extras + tail
-
-
-def _without_music_mode(definition: dict[str, Any]) -> dict[str, Any]:
-    properties = {
-        k: v for k, v in definition["parameters"]["properties"].items() if k != "music_mode"
-    }
-    return {**definition, "parameters": {**definition["parameters"], "properties": properties}}
 
 
 def _base_definitions() -> list[dict[str, Any]]:
@@ -276,10 +268,6 @@ def _base_definitions() -> list[dict[str, Any]]:
             ["artifact_id", "timestamps_ms"],
         ),
         _definition(
-            "render_final",
-            "Render final output only after current source/translation/audio/preview gates pass.",
-        ),
-        _definition(
             "request_review",
             "Pause for user review when media capability, facts or quality remain uncertain.",
             {"reason": string},
@@ -287,9 +275,37 @@ def _base_definitions() -> list[dict[str, Any]]:
         ),
         _definition(
             "finish_run",
-            "Check final gates. Finishing requires reviewed final output, not model text.",
+            "Check the quality gates. Finishing requires a reviewed preview, not model text.",
         ),
     ]
+
+
+def _user_owned(
+    ctx: AppContext, run: dict[str, Any], source: Any, active: list[Any], spec: Any
+) -> dict[str, Any]:
+    """What the user set by hand: the run keeps it, and the tools refuse to overwrite it."""
+    allow_user_edits = bool((run.get("checkpoint") or {}).get("allow_user_edits"))
+    locked = [
+        s.id
+        for s in active
+        if s.review_status == "approved" or (s.user_edited_at is not None and not allow_user_edits)
+    ]
+    return {
+        "locked_segment_ids": locked,
+        "subtitle_style_fields": list(spec.user_style_fields) if spec else [],
+        "subtitle_box": bool(spec and spec.subtitle_box_user_set),
+        "subtitle_region_changed_since_extraction": setup.subtitle_region_changed(
+            ctx.db.connection(), source, spec
+        ),
+        "rules": (
+            "Locked segments (edited or approved by the user) keep their source text, timing "
+            "and translation; a locked cue without a translation still takes translated_text. "
+            "User-set style fields and a user-set subtitle box are kept: set_subtitle_layout "
+            "and update_render_spec leave them as they are. If "
+            "subtitle_region_changed_since_extraction is true, the user moved the subtitle box "
+            "after the subtitles were extracted: call run_extraction again for the new region."
+        ),
+    }
 
 
 def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
@@ -300,17 +316,27 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
         else []
     )
     from frameflow.ai.content import get_speech_plan
+    from frameflow.db.repositories.extractions import get_extraction
     from frameflow.db.repositories.render_specs import get_render_spec
 
     spec = get_render_spec(ctx.db.connection(), source.id)
+    extraction = (
+        get_extraction(ctx.db.connection(), source.active_extraction_id)
+        if source.active_extraction_id
+        else None
+    )
     return {
         "status": "ok",
         "source_id": source.id,
+        "user_owned": _user_owned(ctx, run, source, active, spec.value if spec else None),
         "duration_ms": source.duration_ms,
         "editor_revision": source.editor_revision,
         "segments": [s.model_dump(mode="json") for s in active],
         "speech_plan": get_speech_plan(ctx, run),
         "candidates": media.candidate_views(ctx, run),
+        "caption_tracks": extraction.confidence_summary.get("caption_tracks", [])
+        if extraction
+        else [],
         "render_spec": spec.value.model_dump(mode="json") if spec else None,
         "localization_settings": source.localization_settings.model_dump(mode="json")
         if source.localization_settings
@@ -330,28 +356,22 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_AI_MODES = ("ai_review", "ai_auto")
-_DEFAULT_GOALS = {
-    "manual_tab": "Localize, repair, render and review the final video.",
-    "ai_review": "Review and repair the draft localization, then approve a preview.",
-    "ai_auto": "Prepare the source, localize it and approve a preview.",
-}
+_DEFAULT_GOAL = "Prepare the source, localize it and approve a preview."
 
 
 def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]]:
     from frameflow.ai.runs import run_voice_engine
 
-    mode = run.get("mode") or "manual_tab"
     return [
         {
             "role": "system",
-            "content": workflow_prompt(mode, run_voice_engine(run, ctx.db.connection())),
+            "content": workflow_prompt(run_voice_engine(run, ctx.db.connection())),
         },
         {
             "role": "user",
             "content": json.dumps(
                 {
-                    "goal": run.get("goal") or _DEFAULT_GOALS[mode],
+                    "goal": run.get("goal") or _DEFAULT_GOAL,
                     "source": source_context(ctx, run),
                     "limits": {"max_turns": run["max_turns"], "max_repairs": run["max_repairs"]},
                 },
@@ -515,7 +535,6 @@ def readiness(
     run: dict[str, Any],
     *,
     include_preview: bool = False,
-    include_final: bool = False,
 ) -> dict[str, Any]:
     from frameflow.ai.content import get_speech_plan
 
@@ -523,6 +542,20 @@ def readiness(
     speech = get_speech_plan(ctx, run)
     reports = _latest_reports(ctx, run)
     issues = []
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    spec = get_render_spec(ctx.db.connection(), source.id)
+    if setup.subtitle_region_changed(
+        ctx.db.connection(), source, spec.value if spec else None
+    ) and not setup.extraction_attempted(ctx.db.connection(), run["id"]):
+        issues.append(
+            {
+                "type": "subtitle_region_changed",
+                "detail": "The user moved the subtitle box after the subtitles were extracted. "
+                "Call run_extraction (ocr or hybrid) to read the subtitles in the new region "
+                "before reviewing; it keeps user-edited cues until the user approves the new set.",
+            }
+        )
     for scope in ("source", "translation"):
         if reports.get((scope, source.id), {}).get("status") != "pass":
             issues.append(
@@ -571,7 +604,7 @@ def readiness(
                     "detail": "Listen and compare against spoken_text; check pronunciation and pace.",
                 }
             )
-    for scope, required in (("preview", include_preview), ("final", include_final)):
+    for scope, required in (("preview", include_preview),):
         if not required:
             continue
         operation = (
@@ -604,7 +637,7 @@ def readiness(
 
 
 def check_completion(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
-    return readiness(ctx, run, include_preview=True, include_final=run.get("mode") not in _AI_MODES)
+    return readiness(ctx, run, include_preview=True)
 
 
 def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
@@ -648,6 +681,33 @@ def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
     return value.model_copy(update={"subtitle_box_mask_id": linked.id, "masks": masks})
 
 
+def _keep_user_owned(base: Any, value: Any) -> tuple[Any, list[str]]:
+    """``value`` with every setting the user made by hand put back as ``base`` has it.
+
+    The ownership markers themselves are never taken from the AI: ``base`` is the saved spec,
+    and only the user's own saves change them. Returns the fields that were put back.
+    """
+    kept: list[str] = []
+    style = value.subtitle_style
+    for name in base.user_style_fields:
+        if getattr(style, name) != getattr(base.subtitle_style, name):
+            style = style.model_copy(update={name: getattr(base.subtitle_style, name)})
+            kept.append(f"subtitle_style.{name}")
+    box = value.subtitle_box
+    if base.subtitle_box_user_set and box != base.subtitle_box:
+        box = base.subtitle_box
+        kept.append("subtitle_box")
+    restored = value.model_copy(
+        update={
+            "subtitle_style": style,
+            "subtitle_box": box,
+            "user_style_fields": list(base.user_style_fields),
+            "subtitle_box_user_set": base.subtitle_box_user_set,
+        }
+    )
+    return restored, kept
+
+
 def _update_render(
     ctx: AppContext,
     run: dict[str, Any],
@@ -672,7 +732,7 @@ def _update_render(
     from pydantic import ValidationError
 
     try:
-        value = normalize_subtitle_box_masks(RenderSpecValue.model_validate(render_spec))
+        value = RenderSpecValue.model_validate(render_spec)
     except ValidationError as exc:
         # Name the fields: the AI has few repairs, and a bare refusal gives it nothing to fix.
         errors = [
@@ -690,6 +750,8 @@ def _update_render(
         if prior is None and not allow_create:
             raise ValidationFailed("Save the video's render setup first")
         base = prior.value if prior is not None else default_render_spec_value()
+        value, kept_user = _keep_user_owned(base, value)
+        value = normalize_subtitle_box_masks(value)
         audio = (
             value.audio.model_copy(update={"music_mode": base.audio.music_mode})
             if allow_music_mode
@@ -725,7 +787,19 @@ def _update_render(
             "DELETE FROM ai_quality_reports WHERE run_id=? AND kind IN ('preview','final')",
             (run["id"],),
         )
-    return {"status": "ok", "render_spec_revision": source.editor_revision, "reason": reason}
+    result: dict[str, Any] = {
+        "status": "ok",
+        "render_spec_revision": source.editor_revision,
+        "reason": reason,
+    }
+    if kept_user:
+        result["kept_user_settings"] = kept_user
+        result["note"] = (
+            "These fields were set by the user, so they were kept as they are: "
+            + ", ".join(kept_user)
+            + ". Do not try to change them."
+        )
+    return result
 
 
 def dispatch_tool(
@@ -734,7 +808,7 @@ def dispatch_tool(
     """Never trust model-provided project/run identifiers or filesystem paths."""
     from frameflow.ai.content import apply_segment_changes, save_speech_plan
 
-    known = {t["name"]: t for t in tool_definitions(run.get("mode") or "manual_tab")}
+    known = {t["name"]: t for t in tool_definitions()}
     if name not in known or not isinstance(arguments, dict):
         return {
             "status": "error",
@@ -759,6 +833,9 @@ def dispatch_tool(
             return setup.select_voice_reference(ctx, run, **arguments)
         if name == "set_subtitle_layout":
             return setup.set_subtitle_layout(ctx, run, **arguments)
+        if name == "set_caption_regions":
+            from frameflow.ai.caption_regions import set_caption_regions
+            return set_caption_regions(ctx, run, **arguments)
         if name == "get_source_context":
             return source_context(ctx, run)
         if name == "get_frames":
@@ -794,11 +871,6 @@ def dispatch_tool(
             return _update_render(ctx, run, keep_region=True, **arguments)
         if name == "render_preview":
             return media.enqueue_render(ctx, run)
-        if name == "render_final":
-            gate = readiness(ctx, run, include_preview=True)
-            if gate["status"] != "pass":
-                return {"status": "error", "issues": gate["issues"]}
-            return media.enqueue_render(ctx, run, final=True)
         if name == "inspect_preview":
             result = media.get_frames(
                 ctx, run, arguments["timestamps_ms"], arguments["artifact_id"]

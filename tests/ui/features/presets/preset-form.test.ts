@@ -17,6 +17,9 @@ describe("preset form", () => {
     expect(v.render_spec_defaults!.masks![0].blur_radius).toBe(12);
     expect(Array.isArray(changed.render_spec_defaults!.masks)).toBe(true);
   });
+  it("starts a new preset with the engine's subtitle weight and box corner defaults", () => {
+    expect(newPresetValue().render_spec_defaults!.subtitle_style).toMatchObject({ font_weight: 400, background_shape: "square", background_radius_px: 12 });
+  });
   it("validates sample_fps, merge gap and max_speed; an OCR preset no longer needs a region (plan B4.7)", () => {
     const v = { ...newPresetValue(), name: "A", extraction_defaults: { ...newPresetValue().extraction_defaults!, mode: "ocr" as const, region: null, sample_fps: 6 } };
     const e = validatePresetValue({ ...v, fitting: { ...v.fitting!, max_speed: 1.6 } });

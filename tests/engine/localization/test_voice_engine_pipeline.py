@@ -45,31 +45,6 @@ def test_resolve_uses_job_engine_after_override_changes(app_db, localized_source
     assert resolved["settings"]["voice"]["provider"] == "f5"
 
 
-def test_start_requires_reference_for_every_clone_engine(app_db, make_source_video):
-    import pytest
-    from frameflow.db.repositories.localization import insert_provider_config_if_missing
-    from frameflow.domain.localization import ProviderConfig
-    from frameflow.domain.preset import (
-        FittingOptions,
-        LocalizationSettings,
-        TranslationProfile,
-        VoiceSettings,
-    )
-    from frameflow.errors import DependenciesStale
-    from frameflow.services.source_start import _check_voice_setup
-
-    for engine in VoiceEngine:
-        source = make_source_video(localization_settings=LocalizationSettings(voice=VoiceSettings(provider=engine.value), translation_profile=TranslationProfile(), fitting=FittingOptions()))
-        with app_db.transaction() as tx:
-            set_source_voice_engine(tx, source.id, engine)
-            insert_provider_config_if_missing(tx, ProviderConfig(
-                provider_id=engine.value, role="tts", adapter=f"{engine.value}_local",
-                model=None, updated_at=tx.now_iso,
-            ))
-        with pytest.raises(DependenciesStale):
-            _check_voice_setup(app_db.connection(), source)
-
-
 @pytest.mark.parametrize("with_manual,current_engine,expected", [(False, "f5", True), (True, "vizip", False)])
 def test_editor_notice_uses_ai_track_engine(app_db, project, make_source_video, make_artifact,
                                          with_manual, current_engine, expected):

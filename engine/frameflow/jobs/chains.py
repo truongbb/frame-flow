@@ -30,7 +30,6 @@ from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
 from frameflow.domain.preset import Preset
 from frameflow.domain.project import Project
-from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.source import SourceVideo
 from frameflow.errors import (
     DependenciesStale,
@@ -41,8 +40,7 @@ from frameflow.errors import (
 )
 from frameflow.jobs.batch_status import refresh_batch_status
 from frameflow.jobs.service import create_job, enqueue_job
-from frameflow.media.extraction.inputs import ExtractJobInput
-from frameflow.media.extraction.service import create_chain_extract_job, enqueue_extraction
+from frameflow.media.extraction.service import create_chain_extract_job
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
 from frameflow.media.separation.service import create_separate_job
 from frameflow.media.sources.services import source_job_input_hash
@@ -105,9 +103,6 @@ def build_chain(
     source: SourceVideo,
     kinds: Sequence[JobKind],
     preset: Preset | None,
-    *,
-    prepared_extract: ExtractJobInput | None = None,
-    deferred_config_revision: int | None = None,
 ) -> list[Job]:
     """Create the jobs last-to-first (state created) and enqueue only the head."""
     jobs: list[Job] = []
@@ -130,23 +125,7 @@ def build_chain(
                 next_job_id=next_id,
             )
         elif kind == JobKind.extract:
-            if prepared_extract is None:
-                job = create_chain_extract_job(
-                    tx,
-                    source_video_id=source.id,
-                    next_job_id=next_id,
-                    expected_config_revision=deferred_config_revision,
-                )
-            else:
-                job, _ = enqueue_extraction(
-                    tx,
-                    source_video_id=source.id,
-                    expected_config_revision=prepared_extract.config_revision,
-                    source_hash=prepared_extract.source_hash,
-                    prepared_input=prepared_extract,
-                    next_job_id=next_id,
-                    enqueue=False,
-                )
+            job = create_chain_extract_job(tx, source_video_id=source.id, next_job_id=next_id)
         elif kind == JobKind.translate:
             job = create_translate_job(tx, source=source, segment_refs=None, next_job_id=next_id)
         elif kind == JobKind.tts:
@@ -169,33 +148,6 @@ def build_chain(
     if jobs:
         jobs[0] = enqueue_job(tx, jobs[0].id)
     return jobs
-
-
-def chain_kinds_for_source(
-    source: SourceVideo,
-    *,
-    until: AutoRunUntil | Literal["translated"],
-    render_spec: RenderSpecValue | None = None,
-    separation_ready: bool = False,
-) -> list[JobKind]:
-    """Per-source Start: the source's own state decides the steps; no preset is required.
-
-    Download is never part of it (Start needs a downloaded source); proxy runs only when the
-    source has none; separation runs when the chosen music mode needs it and none is ready.
-    """
-    separate = (
-        render_spec is not None
-        and render_spec.audio.music_mode != MusicMode.original
-        and not separation_ready
-    )
-    last = CHAIN_ORDER.index(_UNTIL[until])
-    return [
-        k
-        for k in CHAIN_ORDER[: last + 1]
-        if k != JobKind.download
-        and (k != JobKind.proxy or source.proxy_path is None)
-        and (k != JobKind.separate or separate)
-    ]
 
 
 @dataclass(frozen=True)

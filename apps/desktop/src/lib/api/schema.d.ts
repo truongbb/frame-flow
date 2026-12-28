@@ -775,7 +775,8 @@ export interface paths {
         get: operations["source_detail_sources__source_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Source */
+        delete: operations["delete_source_sources__source_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1549,12 +1550,6 @@ export interface components {
              * @default 20
              */
             max_turns: number;
-            /**
-             * Mode
-             * @default manual_tab
-             * @enum {string}
-             */
-            mode: "manual_tab" | "ai_review" | "ai_auto";
         };
         /** AIRunResume */
         AIRunResume: {
@@ -1611,11 +1606,6 @@ export interface components {
             max_repairs: number;
             /** Max Turns */
             max_turns: number;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "manual_tab" | "ai_review" | "ai_auto";
             /** Repair Count */
             repair_count: number;
             /** Request Timeout S */
@@ -1950,7 +1940,7 @@ export interface components {
              * Setup Status
              * @enum {string}
              */
-            setup_status: "downloading" | "needs_setup" | "ready_to_start" | "processing" | "review" | "done" | "failed";
+            setup_status: "downloading" | "ready_to_start" | "processing" | "review" | "done" | "failed";
             source: components["schemas"]["SourceVideo"];
         };
         /** BatchStartRequest */
@@ -2220,6 +2210,8 @@ export interface components {
             id: string;
             /** Ordinal */
             ordinal: number;
+            /** Region Id */
+            region_id?: string | null;
             review_status: components["schemas"]["ReviewStatus"];
             /** Source Confidence */
             source_confidence: number | null;
@@ -2267,7 +2259,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "RECAP_DISABLED" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -3028,6 +3020,8 @@ export interface components {
             /** Segments */
             segments: components["schemas"]["PreviewAssSegment"][];
             subtitle_box?: components["schemas"]["NormalizedRect"] | null;
+            /** Subtitle Regions */
+            subtitle_regions?: components["schemas"]["SubtitleRegion"][];
             subtitle_style: components["schemas"]["SubtitleStyle"];
             transform: components["schemas"]["Transform"];
         };
@@ -3043,6 +3037,8 @@ export interface components {
             end_ms: number;
             /** Id */
             id: string;
+            /** Region Id */
+            region_id?: string | null;
             /** Source Text */
             source_text: string;
             /** Start Ms */
@@ -3309,13 +3305,22 @@ export interface components {
             /** Subtitle Box Mask Id */
             subtitle_box_mask_id?: string | null;
             /**
+             * Subtitle Box User Set
+             * @default false
+             */
+            subtitle_box_user_set: boolean;
+            /**
              * Subtitle Cover
              * @default main
              * @enum {string}
              */
             subtitle_cover: "main" | "follow";
+            /** Subtitle Regions */
+            subtitle_regions?: components["schemas"]["SubtitleRegion"][];
             subtitle_style?: components["schemas"]["SubtitleStyle"];
             transform?: components["schemas"]["Transform"];
+            /** User Style Fields */
+            user_style_fields?: string[];
             /** Watermarks */
             watermarks?: components["schemas"]["Watermark"][];
         };
@@ -3441,8 +3446,6 @@ export interface components {
             id: string;
             /** Max Turns */
             max_turns: number;
-            /** Mode */
-            mode: string;
             /** Pending */
             pending: {
                 [key: string]: number;
@@ -3480,7 +3483,6 @@ export interface components {
             ai_run: components["schemas"]["SourceAIRunModel"] | null;
             current_job: components["schemas"]["Job"] | null;
             effective_voice_engine: components["schemas"]["VoiceEngine"];
-            effective_workflow_mode: components["schemas"]["WorkflowMode"];
             extraction_config?: components["schemas"]["ExtractionConfig"] | null;
             /** Jobs */
             jobs: components["schemas"]["Job"][];
@@ -3504,14 +3506,13 @@ export interface components {
              * Setup Status
              * @enum {string}
              */
-            setup_status: "downloading" | "needs_setup" | "ready_to_start" | "processing" | "review" | "done" | "failed";
+            setup_status: "downloading" | "ready_to_start" | "processing" | "review" | "done" | "failed";
             source: components["schemas"]["SourceVideo"];
             /** Source Artifact Id */
             source_artifact_id: string | null;
             /** Thumbnail Artifact Id */
             thumbnail_artifact_id: string | null;
             voice_engine: components["schemas"]["VoiceEngine"] | null;
-            workflow_mode: components["schemas"]["WorkflowMode"] | null;
             /** Workflow Note */
             workflow_note: string | null;
             /**
@@ -3575,16 +3576,8 @@ export interface components {
         SourceStartRequest: {
             /** Expected Editor Revision */
             expected_editor_revision: number;
-            /** Expected Extraction Config Revision */
-            expected_extraction_config_revision?: number | null;
             /** Start From */
-            start_from?: ("download" | "extract" | "translate" | "tts") | null;
-            /**
-             * Until
-             * @default preview_rendered
-             * @enum {string}
-             */
-            until: "translated" | "voiced" | "preview_rendered";
+            start_from?: "download" | null;
         };
         /** SourceStartResponse */
         SourceStartResponse: {
@@ -3606,7 +3599,6 @@ export interface components {
             ai_run: components["schemas"]["SourceAIRunModel"] | null;
             current_job: components["schemas"]["Job"] | null;
             effective_voice_engine: components["schemas"]["VoiceEngine"];
-            effective_workflow_mode: components["schemas"]["WorkflowMode"];
             latest_render: components["schemas"]["LatestRenderModel"] | null;
             /** Pending Extraction Id */
             pending_extraction_id: string | null;
@@ -3626,14 +3618,13 @@ export interface components {
              * Setup Status
              * @enum {string}
              */
-            setup_status: "downloading" | "needs_setup" | "ready_to_start" | "processing" | "review" | "done" | "failed";
+            setup_status: "downloading" | "ready_to_start" | "processing" | "review" | "done" | "failed";
             source: components["schemas"]["SourceVideo"];
             /** Source Artifact Id */
             source_artifact_id: string | null;
             /** Thumbnail Artifact Id */
             thumbnail_artifact_id: string | null;
             voice_engine: components["schemas"]["VoiceEngine"] | null;
-            workflow_mode: components["schemas"]["WorkflowMode"] | null;
             /** Workflow Note */
             workflow_note: string | null;
             /**
@@ -3707,14 +3698,11 @@ export interface components {
         };
         /** SourceWorkflowPut */
         SourceWorkflowPut: {
-            mode: components["schemas"]["WorkflowMode"] | null;
             /** Note */
             note: string | null;
         };
         /** SourceWorkflowView */
         SourceWorkflowView: {
-            effective_mode: components["schemas"]["WorkflowMode"];
-            mode: components["schemas"]["WorkflowMode"] | null;
             /** Note */
             note: string | null;
         };
@@ -3759,15 +3747,6 @@ export interface components {
             /** Started */
             started: boolean;
         };
-        /** StartReadyRequest */
-        StartReadyRequest: {
-            /**
-             * Until
-             * @default preview_rendered
-             * @enum {string}
-             */
-            until: "translated" | "voiced" | "preview_rendered";
-        };
         /** StartReadyResponse */
         StartReadyResponse: {
             /** Batch Id */
@@ -3781,6 +3760,30 @@ export interface components {
             job_ids: string[];
             /** Source Id */
             source_id: string;
+        };
+        /** SubtitleRegion */
+        SubtitleRegion: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dialogue" | "label";
+            /** Mask Id */
+            mask_id?: string | null;
+            rect: components["schemas"]["NormalizedRect"];
+            style?: components["schemas"]["SubtitleStyle"] | null;
+            /**
+             * Voice
+             * @default false
+             */
+            voice: boolean;
         };
         /**
          * SubtitleRegionResponse
@@ -3806,8 +3809,19 @@ export interface components {
             background_direction: "horizontal" | "vertical";
             /** Background End Rgba */
             background_end_rgba?: string | null;
+            /**
+             * Background Radius Px
+             * @default 12
+             */
+            background_radius_px: number;
             /** Background Rgba */
             background_rgba?: string | null;
+            /**
+             * Background Shape
+             * @default square
+             * @enum {string}
+             */
+            background_shape: "square" | "rounded" | "pill";
             /** Font Artifact Id */
             font_artifact_id?: string | null;
             /**
@@ -3820,6 +3834,11 @@ export interface components {
              * @default 48
              */
             font_size_px: number;
+            /**
+             * Font Weight
+             * @default 400
+             */
+            font_weight: number;
             /**
              * Margin Left Px
              * @default 40
@@ -4150,17 +4169,10 @@ export interface components {
          * @enum {string}
          */
         WatermarkKind: "text" | "image";
-        /**
-         * WorkflowMode
-         * @enum {string}
-         */
-        WorkflowMode: "manual" | "ai_review" | "ai_auto";
         /** WorkflowSettings */
         WorkflowSettings: {
             /** Ai Connection Id */
             ai_connection_id?: string | null;
-            /** @default manual */
-            default_mode: components["schemas"]["WorkflowMode"];
             /**
              * Max Repairs
              * @default 5
@@ -5205,11 +5217,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["StartReadyRequest"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -9447,6 +9455,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_source_sources__source_id__delete: {
+        parameters: {
+            query: {
+                delete_files: boolean;
+            };
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResult"];
                 };
             };
             /** @description Unauthorized */

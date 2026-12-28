@@ -68,6 +68,7 @@ def build_segments(
     source_video_id: str,
     duration_ms: int | None,
     now_iso: str,
+    region_id: str | None = None,
 ) -> list[Segment]:
     segments: list[Segment] = []
     for ordinal, cue in enumerate(clip_cues(cues, duration_ms)):
@@ -85,7 +86,8 @@ def build_segments(
                 source_confidence=cue.confidence,
                 review_status=ReviewStatus.needs_review if needs_review else ReviewStatus.untouched,
                 content_hash=segment_content_hash(cue.text, None, cue.start_ms, cue.end_ms, True),
-                voice_enabled=True,
+                voice_enabled=region_id is None,
+                region_id=region_id,
                 updated_at=now_iso,
                 user_edited_at=None,
             )

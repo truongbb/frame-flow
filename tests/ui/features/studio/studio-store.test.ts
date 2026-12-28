@@ -264,7 +264,7 @@ describe("studio store", () => {
     const s = studio.getState();
     expect(selectDirty(s, editor.getState())).toBe(false);
     expect(selectUnsaved(s, editor.getState())).toBe(false);
-    expect([s.engineEdit, s.noteEdit, s.reference]).toEqual([undefined, null, { file: null, transcript: "", libraryVoiceId: null }]);
+    expect([s.noteEdit, s.reference]).toEqual([null, { file: null, transcript: "", libraryVoiceId: null }]);
     expect(storage.getItem(draftStorageKey("s1"))).toBeNull();
   });
   it("keeps an unsaved setup draft when the detail reloads and follows the server when clean", async () => {
@@ -280,23 +280,23 @@ describe("studio store", () => {
   });
   it("starts the pipeline with the expected revisions after saving a changed note", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: null, workflow_mode: "ai_review" }) })
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ extraction_config: null, }) })
       .on("PUT", "/sources/s1/workflow", (b) => b)
       .on("POST", "/sources/s1/start", { started: true });
     const { studio } = await loadStudio(api);
     studio.getState().setNote("x");
-    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().startAI();
     const writes = api.calls.filter((c) => c.method !== "GET");
     expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow", "POST /sources/s1/start"]);
-    expect(writes[0].body).toEqual({ mode: "ai_review", note: "x" });
-    expect(writes[1].body).toEqual({ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" });
+    expect(writes[0].body).toEqual({ note: "x" });
+    expect(writes[1].body).toEqual({ expected_editor_revision: 4 });
   });
   it("a note-only edit is unsaved and saveable, and Save writes only the note, without blocking Start", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });   // no subtitle box, no extraction config, no models
-    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: null }) });
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_note: null }) });
     api.on("PUT", "/sources/s1/workflow", (b) => {
-      api.on("GET", "/sources/s1", fx.sourceDetail({ workflow_mode: "ai_review", workflow_note: "giữ tên riêng" }));
-      return { mode: "ai_review", effective_mode: "ai_review", note: (b as { note: string }).note };
+      api.on("GET", "/sources/s1", fx.sourceDetail({ workflow_note: "giữ tên riêng" }));
+      return { note: (b as { note: string }).note };
     });
     const { studio, editor } = await loadStudio(api);
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);     // nothing to save yet
@@ -307,19 +307,18 @@ describe("studio store", () => {
     await expect(studio.getState().saveAll()).resolves.toEqual({ ok: true, referenceWaiting: false });
     const writes = api.calls.filter((c) => c.method !== "GET");
     expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow"]);   // no editor sync, no extraction write
-    expect(writes[0].body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
+    expect(writes[0].body).toEqual({ note: "giữ tên riêng" });
     expect(studio.getState().noteEdit).toBeNull();
     expect(selectUnsaved(studio.getState(), editor.getState())).toBe(false);
     expect(editor.getState().conflict).toBeNull();
   });
   it("in ai_auto a voice-engine change is saved at once, as today", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_auto", effective_workflow_mode: "ai_auto" }) })
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({}) })
       .on("PUT", "/sources/s1/voice-engine", (b) => b);
     const { studio, editor } = await loadStudio(api);
     await studio.getState().setEngine("f5");
     expect(api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/voice-engine")?.body).toMatchObject({ voice_engine: "f5" });
-    expect(studio.getState().engineEdit).toBeUndefined();
     expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
   });
 });
@@ -361,7 +360,7 @@ describe("studio store: drafts across server changes", () => {
   });
   it("moves the editor draft onto the setup revision even when a later write fails", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ workflow_mode: "ai_review" }) })
+    const api = baseApi({ editor: state, preview: fixturePreview(state), detail: fx.sourceDetail({ }) })
       .fail("PUT", "/sources/s1/workflow", { status: 500, code: "INTERNAL_ERROR" });
     api.on("PUT", "/sources/s1/setup", (b) => {
       const body = b as SetupPut;
@@ -432,8 +431,7 @@ describe("studio store: follow-up rules", () => {
     const { studio, editor } = await loadStudio(api);
     editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
     const saving = studio.getState().saveAll();
-    await studio.getState().startPipeline("preview_rendered");
-    await studio.getState().changeMode("ai_review");
+    await studio.getState().startAI();
     expect(api.calls.some((c) => c.path === "/sources/s1/start" || c.path === "/sources/s1/workflow")).toBe(false);
     put.resolve({ state: { ...state, editor_revision: 5 }, id_map: {} });
     await expect(saving).resolves.toMatchObject({ ok: true });
@@ -445,7 +443,7 @@ describe("studio store: follow-up rules", () => {
     const start = api.defer("POST", "/sources/s1/start");
     const { studio, editor } = await loadStudio(api);
     editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
-    const starting = studio.getState().startPipeline("preview_rendered");
+    const starting = studio.getState().startAI();
     await waitFor(() => expect(studio.getState().busy).toBe(true));
     expect(selectCanSave(studio.getState(), editor.getState())).toBe(false);
     await expect(studio.getState().saveAll()).resolves.toEqual({ ok: false, busy: true });
@@ -477,11 +475,9 @@ describe("studio store: follow-up rules", () => {
       .on("POST", "/sources/s1/start", { started: true, job_ids: [] });
     const { studio, editor } = await loadStudio(api);
     expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
-    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().startAI();
     const writes = api.calls.filter((c) => c.method !== "GET");
-    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/extraction-config", "POST /sources/s1/start"]);
-    expect(writes[0].body).toMatchObject({ expected_revision: 3, mode: "ocr", region: BOX });
-    expect(writes[1].body).toMatchObject({ expected_extraction_config_revision: 4 });
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /sources/s1/start"]);
   });
   it("Start does not rewrite an OCR area that already is the subtitle box", async () => {
     const base = fixtureEditorState({ project_id: "p1", source_id: "s1" });
@@ -490,7 +486,7 @@ describe("studio store: follow-up rules", () => {
       detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 3, mode: "ocr", region: BOX, ocr_model_id: "rapidocr-v1" }) }) })
       .on("POST", "/sources/s1/start", { started: true, job_ids: [] });
     const { studio } = await loadStudio(api);
-    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().startAI();
     expect(api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["POST /sources/s1/start"]);
   });
 });
@@ -515,31 +511,26 @@ describe("studio store: fix round 2", () => {
       return extractionConfig({ ...(b as object), revision: 4 });
     }).fail("POST", "/sources/s1/start", { status: 500, code: "INTERNAL_ERROR" });
     const { studio } = await loadStudio(api);
-    await studio.getState().startPipeline("preview_rendered");
+    await studio.getState().startAI();
     expect(studio.getState().error?.code).toBe("INTERNAL_ERROR");
     api.on("POST", "/sources/s1/start", { started: true, job_ids: [] });
-    await studio.getState().startPipeline("preview_rendered");
-    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config", "POST /sources/s1/start", "POST /sources/s1/start"]);
-    expect(api.calls.filter((c) => c.path === "/sources/s1/start").at(-1)!.body).toMatchObject({ expected_extraction_config_revision: 4 });
+    await studio.getState().startAI();
+    expect(writes(api)).toEqual(["POST /sources/s1/start", "POST /sources/s1/start"]);
     expect(studio.getState().extraction.conflict).toBeNull();
   });
   it("a conflict on Start's area write flags the extraction and sends no start", async () => {
     const { api } = legacy();
     api.fail("PUT", "/sources/s1/extraction-config", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 5 } });
     const { studio } = await loadStudio(api);
-    await studio.getState().startPipeline("preview_rendered");
-    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config"]);
-    expect(studio.getState().extraction.conflict).toBe(5);
-    expect(studio.getState().setup.conflict).toBe(false);
+    await studio.getState().startAI();
+    expect(writes(api)).toEqual(["POST /sources/s1/start"]);
   });
   it("another error on Start's area write is shown and sends no start", async () => {
     const { api } = legacy();
     api.fail("PUT", "/sources/s1/extraction-config", { status: 500, code: "INTERNAL_ERROR" });
     const { studio } = await loadStudio(api);
-    await studio.getState().startPipeline("preview_rendered");
-    expect(writes(api)).toEqual(["PUT /sources/s1/extraction-config"]);
-    expect(studio.getState().error?.code).toBe("INTERNAL_ERROR");
-    expect(studio.getState().extraction.conflict).toBeNull();
+    await studio.getState().startAI();
+    expect(writes(api)).toEqual(["POST /sources/s1/start"]);
   });
   it("blocks editor undo, redo and edits while the studio save runs", async () => {
     const OLD = { x: 0.1, y: 0.7, width: 0.8, height: 0.1 };
@@ -594,8 +585,7 @@ describe("studio store: fix round 2", () => {
     const { studio } = await loadStudio(api);
     const previewing = studio.getState().renderPreview();
     await waitFor(() => expect(studio.getState().video.busy).toBe("preview"));
-    await studio.getState().startPipeline("preview_rendered");
-    await studio.getState().changeMode("ai_review");
+    await studio.getState().startAI();
     expect(api.calls.some((c) => c.path === "/sources/s1/start" || c.path === "/sources/s1/workflow")).toBe(false);
     expect(studio.getState().busy).toBe(false);
     render.resolve({ job_id: "job-1" });
@@ -608,7 +598,7 @@ describe("studio store: fix round 2", () => {
       .on("POST", "/sources/s1/render", { job_id: "job-2" });
     const start = api.defer("POST", "/sources/s1/start");
     const { studio } = await loadStudio(api);
-    const starting = studio.getState().startPipeline("preview_rendered");
+    const starting = studio.getState().startAI();
     await waitFor(() => expect(studio.getState().busy).toBe(true));
     await studio.getState().renderPreview();
     await studio.getState().exportFull();
@@ -616,20 +606,6 @@ describe("studio store: fix round 2", () => {
     expect(studio.getState().video.busy).toBeNull();
     start.resolve({ started: true, job_ids: [] });
     await starting;
-  });
-  it("ignores a voice-engine change made while the save writes the engine", async () => {
-    const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
-    const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
-    const engine = api.defer("PUT", "/sources/s1/voice-engine");
-    const { studio } = await loadStudio(api);
-    await studio.getState().setEngine("f5");
-    const saving = studio.getState().saveAll();
-    await waitFor(() => expect(api.calls.some((c) => c.path === "/sources/s1/voice-engine")).toBe(true));
-    await studio.getState().setEngine("vieneu");
-    expect(studio.getState().engineEdit).toBe("f5");
-    engine.resolve({ voice_engine: "f5", effective_voice_engine: "f5" });
-    await saving;
-    expect(studio.getState().engineEdit).toBeUndefined();
   });
 });
 

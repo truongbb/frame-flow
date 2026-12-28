@@ -7,7 +7,7 @@ from frameflow.services.deletion import DeletionResult, delete_workspace
 
 
 def delete_from_context(
-    ctx: AppContext, project_id: str, *, batch_id: str | None = None
+    ctx: AppContext, project_id: str, *, batch_id: str | None = None, source_id: str | None = None
 ) -> DeletionResult:
     temporary_lock = None
     if ctx.worker_lock is None:
@@ -23,6 +23,7 @@ def delete_from_context(
             ctx.db,
             project_id,
             batch_id=batch_id,
+            source_id=source_id,
             current_job_id=lambda: ctx.worker.current_job_id if ctx.worker else None,
         )
     finally:

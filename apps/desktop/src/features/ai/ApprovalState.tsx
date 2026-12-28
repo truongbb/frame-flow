@@ -42,7 +42,7 @@ export function ApprovalState({ api, projectId, sourceId, note, onNoteChange, re
   const noteId = useId();
   const source = useResource(() => getSource(api, projectId, sourceId), [api, projectId, sourceId, revision]);
   const runs = useResource(() => listAIRuns(api, projectId, sourceId), [api, projectId, sourceId]);
-  const last = runs.data?.runs.find((r) => r.mode !== "manual_tab"); // newest AI-mode run (engine uses the same rule)
+  const last = runs.data?.runs[0]; // the newest run (engine uses the same rule)
   const runActive = !!runs.data?.runs.some((r) => !["completed", "failed", "cancelled"].includes(r.state));
   const lastId = last?.id;
   const summary = useResource(

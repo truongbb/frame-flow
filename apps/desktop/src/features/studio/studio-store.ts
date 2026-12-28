@@ -5,7 +5,7 @@ import { readTimelineSide, type TimelineSide } from "./timeline-side";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, ExtractionConfig, LocalizationSettings, ModelState, Preset, SourceDetail, SourceStartResponse, VoiceReferenceResponse, WorkflowMode } from "@/lib/api/types";
+import type { EditorState, LocalizationSettings, ModelState, Preset, SourceDetail, SourceStartResponse, VoiceReferenceResponse } from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -23,7 +23,6 @@ import {
 import {
   formFromConfig, needsAsr, needsOcr, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
 } from "@/features/sources/extraction-form";
-import type { PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { completeRenderSpec, deepEqual, isDirty, setLocalization, withServerReference, type DraftRenderSpec } from "@/features/editor/model";
 import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
 import type { StageMode } from "@/features/editor/preview/geometry";
@@ -63,7 +62,7 @@ export interface StudioState {
   setup: { draft: SetupDraft | null; baseline: SetupDraft | null; conflict: boolean };
   extraction: { form: ExtractionFormValue | null; baseline: ExtractionFormValue | null; savedRevision: number | null;
                 serverErrors: Record<string, string[]>; conflict: number | null };
-  engineEdit: VoiceEngine | null | undefined; noteEdit: string | null; reference: PendingReference;
+  noteEdit: string | null; reference: PendingReference;
   saveToLibrary: SaveToLibrary | null;
   /** The preset the last Apply chose, with its revision at that moment, until Save records it (spec §6.3). */
   appliedPresetPending: AppliedPreset | null;
@@ -85,8 +84,8 @@ export interface StudioState {
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
-  startPipeline(until: PipelineUntil): Promise<void>;
-  changeMode(mode: WorkflowMode | null): Promise<void>;
+  /** Hand the video to the AI (the only workflow); an AI run that already finished is simply run again. */
+  startAI(): Promise<void>;
   renderPreview(): Promise<void>; exportFull(): Promise<void>; generateVoice(): Promise<void>; rebuildVoiceTrack(): Promise<void>;
   /** The Subtitles panel's Start and "Use new subtitles", run like Start: the studio is busy until each settles. */
   startExtractionJob(): Promise<ExtractionRequestResult>;
@@ -144,7 +143,6 @@ function rebaseSetup(draft: SetupDraft, oldBase: SetupDraft, newBase: SetupDraft
     extraction_mode: newBase.extraction_mode,
   };
 }
-const engineChanged = (s: StudioState) => s.engineEdit !== undefined && !!s.detail && s.engineEdit !== s.detail.voice_engine;
 const noteChanged = (s: StudioState) => s.noteEdit !== null && s.noteEdit !== (s.detail?.workflow_note ?? "");
 function extractionChanged(s: StudioState, e: EditorStoreState): boolean {
   const { form, baseline } = s.extraction;
@@ -157,7 +155,7 @@ function extractionValid(s: StudioState, e: EditorStoreState): boolean {
 
 /** Unsaved drafts that a video action does not save itself: it saves only the editor draft. */
 export function selectDirtyOutsideEditor(s: StudioState, e: EditorStoreState): boolean {
-  return pendingSetup(s) || engineChanged(s) || s.reference.file !== null || extractionChanged(s, e);
+  return pendingSetup(s) || s.reference.file !== null || extractionChanged(s, e);
 }
 /** Drafts that block Start, the AI draft actions and the stage actions. A changed AI note is NOT part of it. */
 export function selectDirty(s: StudioState, e: EditorStoreState): boolean {
@@ -347,12 +345,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           }
         }
       }
-      if (engineChanged(get())) {
-        try { await putSourceVoiceEngine(api, p, s, get().engineEdit ?? null); set({ engineEdit: undefined }); }
-        catch (err) { return stop("setup", err); }
-      }
       if (noteChanged(get())) {
-        try { await putSourceWorkflow(api, p, s, { mode: get().detail!.workflow_mode, note: get().noteEdit || null }); set({ noteEdit: null }); }
+        try { await putSourceWorkflow(api, p, s, { note: get().noteEdit || null }); set({ noteEdit: null }); }
         catch (err) { return stop("setup", err); }
       }
 
@@ -518,7 +512,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       status: "loading", error: null, detail: null, models: [],
       setup: { draft: null, baseline: null, conflict: false },
       extraction: { form: null, baseline: null, savedRevision: null, serverErrors: {}, conflict: null },
-      engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null,
+      noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null,
       saving: false, saveFailure: null, busy: false,
       ui: { stageMode: "output", draw: null, sample: false, boxKind: "subtitle", selectedBoxId: null, currentMs: 0, timelineVisible: true, timelineSide: readTimelineSide(), follow: true },
       video: { jobId: null, voiceJobId: null, busy: null, notice: null, error: null },
@@ -568,12 +562,9 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         patchExtraction({ form: { ...form, [k]: v }, serverErrors: errors });
       },
       async setEngine(engine) {
-        const detail = get().detail;
-        if (!detail || get().saving) return;
-        // AI auto has no Save step for it: the choice applies at once.
-        if (detail.effective_workflow_mode === "ai_auto") {
-          await run(async () => { await putSourceVoiceEngine(api, p, s, engine); await fetchDetail(); });
-        } else set({ engineEdit: engine });
+        if (!get().detail || get().saving) return;
+        // The choice applies at once: there is no Save step for it.
+        await run(async () => { await putSourceVoiceEngine(api, p, s, engine); await fetchDetail(); });
       },
       setNote(n) { if (!get().saving) set({ noteEdit: n }); },
       setReference(r) {
@@ -617,7 +608,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         set({
           setup: { ...st.setup, draft: st.setup.baseline },
           extraction: { ...st.extraction, form: st.extraction.baseline, serverErrors: {} },
-          engineEdit: undefined, noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null, saveFailure: null,
+          noteEdit: null, reference: NO_REFERENCE, saveToLibrary: null, appliedPresetPending: null, saveFailure: null,
         });
         if (!ed().saving) ed().discardDraft();
       },
@@ -625,7 +616,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         if (get().saving) return;
         if (part === "setup") {
           // Also reloads the editor state the setup draft is built on.
-          set({ setup: { draft: null, baseline: null, conflict: false }, engineEdit: undefined, appliedPresetPending: null });
+          set({ setup: { draft: null, baseline: null, conflict: false }, appliedPresetPending: null });
           adoptedEditor = null;
           ed().refreshResources();
         } else {
@@ -635,58 +626,20 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         }
         await get().reloadDetail();
       },
-      startPipeline(until) {
+      startAI() {
         return run(async () => {
           const st = get();
           const detail = st.detail;
           if (!detail) return;
-          if (noteChanged(st)) await putSourceWorkflow(api, p, s, { mode: detail.workflow_mode, note: st.noteEdit || null });
-          // The OCR area is the subtitle box. A legacy config whose stored area differs is not a change (no Save is
-          // asked for), but the pipeline must not extract from the old area: write the box first. The check reads the
-          // adopted extraction baseline, which a successful write updates even when the start below fails.
-          const { baseline, savedRevision } = get().extraction;
-          let configRevision = savedRevision;
-          let wroteConfig = false;
-          const box = draftBox(get(), ed());
-          if (baseline && savedRevision !== null && OCR_MODES.has(baseline.mode) && box && stableJson(baseline.region) !== stableJson(box)) {
-            let saved: ExtractionConfig;
-            try { saved = await saveExtractionConfig(api, p, s, savedRevision, extractionValue(baseline, box)); } catch (err) {
-              const a = toApiError(err);
-              if (a.code !== "REVISION_CONFLICT") throw err;
-              patchExtraction({ conflict: typeof a.details?.current_revision === "number" ? a.details.current_revision : -1 });
-              return;
-            }
-            const adopted = withDefaultModels(formFromConfig(saved), get().models);
-            patchExtraction({ form: adopted, baseline: adopted, savedRevision: saved.revision });
-            configRevision = saved.revision;
-            wroteConfig = true;
-          }
-          let r: SourceStartResponse;
-          try {
-            r = await startSource(api, p, s, {
-              expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
-              expected_extraction_config_revision: configRevision,
-              until,
-            });
-          } catch (err) {
-            // Keep the detail in step with the config just written: the next Save's setup PUT sends its revision.
-            if (wroteConfig) await get().reloadDetail();
-            throw err;
-          }
+          if (noteChanged(st)) await putSourceWorkflow(api, p, s, { note: st.noteEdit || null });
+          // The engine reads the subtitle box itself: an AI run re-extracts when the box moved since the last extraction.
+          const r: SourceStartResponse = await startSource(api, p, s, {
+            expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
+          });
           await fetchDetail();
           set({ noteEdit: null });
           if (!r.started) { notify(translate(detail.workflow_status === "ai_needs_you" ? "studio.start.aiPaused" : "studio.start.alreadyRunning"), "warning"); return; }
-          notify(translate(detail.effective_workflow_mode !== "manual" ? "studio.start.startedAi"
-            : until === "translated" ? "studio.start.startedTranslated" : "studio.start.startedPreview"));
-        });
-      },
-      changeMode(mode) {
-        return run(async () => {
-          const st = get();
-          const note = st.noteEdit ?? st.detail?.workflow_note ?? "";
-          await putSourceWorkflow(api, p, s, { mode, note: note || null });
-          set({ noteEdit: null });
-          await fetchDetail();
+          notify(translate("studio.start.startedAi"));
         });
       },
 

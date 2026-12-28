@@ -10,7 +10,6 @@ from fastapi import APIRouter, File, Form, Response, UploadFile
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
-from frameflow.api.routes.tools import RegistryDep
 from frameflow.api.schemas.setup import (
     AppliedPresetPut,
     AppliedPresetResponse,
@@ -18,7 +17,6 @@ from frameflow.api.schemas.setup import (
     SetupResponse,
     SourceStartRequest,
     SourceStartResponse,
-    StartReadyRequest,
     StartReadyResponse,
     VoiceReferenceResponse,
 )
@@ -60,7 +58,6 @@ def post_source_start(
     response: Response,
     project: ProjectDep,
     ctx: ContextDep,
-    registry: RegistryDep,
 ) -> SourceStartResponse:
     """202 with the new chain, or 200 with the jobs of the chain that is already active."""
     result = start_source(
@@ -68,10 +65,7 @@ def post_source_start(
         project_id=project.id,
         source_id=source_id,
         expected_editor_revision=body.expected_editor_revision,
-        expected_extraction_config_revision=body.expected_extraction_config_revision,
-        until=body.until,
         start_from=body.start_from,
-        registry=registry,
         after_commit=ctx.worker.wake if ctx.worker else None,
     )
     if not result.started:
@@ -87,11 +81,7 @@ def post_source_start(
     responses=ERROR_RESPONSES,
 )
 def post_batch_start_ready(
-    batch_id: str,
-    project: ProjectDep,
-    ctx: ContextDep,
-    registry: RegistryDep,
-    body: StartReadyRequest | None = None,
+    batch_id: str, project: ProjectDep, ctx: ContextDep
 ) -> StartReadyResponse:
     if get_batch_for_project(ctx.db.connection(), batch_id, project.id) is None:
         raise NotFound("Batch not found")
@@ -99,8 +89,6 @@ def post_batch_start_ready(
         ctx.db,
         project_id=project.id,
         batch_id=batch_id,
-        until=(body or StartReadyRequest()).until,
-        registry=registry,
         after_commit=ctx.worker.wake if ctx.worker else None,
     )
     return StartReadyResponse.model_validate(

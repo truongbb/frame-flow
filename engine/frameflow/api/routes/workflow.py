@@ -13,14 +13,13 @@ from frameflow.api.schemas.workflow import (
 )
 from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.db.repositories.workflow import (
-    effective_mode,
     effective_voice_engine,
     get_source_voice_engine,
-    get_source_workflow,
+    get_source_workflow_note,
     get_workflow_settings,
     put_workflow_settings,
     set_source_voice_engine,
-    set_source_workflow,
+    set_source_workflow_note,
 )
 from frameflow.domain.workflow import WorkflowSettings
 from frameflow.errors import NotFound
@@ -49,11 +48,8 @@ def put_source_workflow(
     if get_source_video_for_project(ctx.db.connection(), source_id, project.id) is None:
         raise NotFound("Source not found")
     with ctx.db.transaction() as tx:
-        set_source_workflow(tx, source_id, mode=body.mode, note=body.note)
-        mode, note = get_source_workflow(tx.conn, source_id)
-        return SourceWorkflowView(
-            mode=mode, effective_mode=effective_mode(tx.conn, source_id), note=note
-        )
+        set_source_workflow_note(tx, source_id, note=body.note)
+        return SourceWorkflowView(note=get_source_workflow_note(tx.conn, source_id))
 
 
 @router.get("/voice-engines", response_model=VoiceEnginesView, responses=ERROR_RESPONSES)

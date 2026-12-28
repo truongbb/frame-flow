@@ -5,63 +5,28 @@ import { IconButton } from "@/components/app/IconButton";
 import { Section } from "@/components/app/Section";
 import { Icons } from "@/components/app/icons";
 import { NativeSelect } from "@/components/app/NativeSelect";
+import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
 import type { DraftRenderSpec } from "@/features/editor/model";
 import { applySubtitleRegion, updateTransform, upsertMask, upsertWatermark } from "@/features/editor/model";
 import {
   AddMaskButton, AddWatermarkButtons, CoverScopeField, MaskFields, OverlaySelect, RecalculateRegion, TransformFields, WatermarkFields,
 } from "@/features/editor/OverlayFields";
-import { AIChosenSettings } from "@/features/sources/AIChosenSettings";
 import {
-  boxesFromSpec, setSubtitleCover, setupErrors, subtitleCover, SUBTITLE_BOX_ID, type SetupBox, type SetupBoxKind,
+  boxesFromSpec, setSubtitleCover, setupErrors, subtitleCover, REGION_BOX_PREFIX, SUBTITLE_BOX_ID, type SetupBox, type SetupBoxKind,
 } from "@/features/sources/video-setup-model";
-import type { SetupStatus, SourceDetail } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 import { hasPlayablePreview, specOf } from "../save-model";
 import { removeBox, selectBox, selectLayer } from "../setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
-/** Before processing, AI auto picks the regions itself. */
-const AI_PICKS: ReadonlySet<SetupStatus> = new Set(["downloading", "needs_setup", "ready_to_start"]);
-
-/** The Regions & masks panel: setup boxes, watermarks, masks and framing, all edited through `studio.editSpec`. */
+/** The Regions & masks panel: setup boxes, watermarks, masks and framing, all edited through `studio.editSpec`.
+ *  The AI keeps what is set here, before or after it ran. */
 export function RegionsPanel() {
   const detail = useStudio((s) => s.detail);
   if (!detail) return null;
-  if (detail.effective_workflow_mode === "ai_auto" && AI_PICKS.has(detail.setup_status)) return <AIChosenRegions detail={detail} />;
-  return <>
-    {detail.effective_workflow_mode !== "ai_auto" && AI_PICKS.has(detail.setup_status) && <LetAIPick />}
-    <RegionsForm />
-  </>;
-}
-
-/** The way back from drawing the boxes yourself (AIChosenRegions' own button leads here). */
-function LetAIPick() {
-  const t = useT();
-  const { studio } = useStudioContext();
-  const busy = useStudio((s) => s.saving || s.busy || s.video.busy !== null);
-  return <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-accent-border bg-accent-tint px-3 py-2">
-    <p className="text-sm text-text-body">{t("studio.regions.letAIHelp")}</p>
-    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void studio.getState().changeMode("ai_auto")}>
-      <Icons.ai aria-hidden="true" />{t("studio.regions.letAI")}
-    </Button>
-  </div>;
-}
-
-function AIChosenRegions({ detail }: { detail: SourceDetail }) {
-  const t = useT();
-  const { studio } = useStudioContext();
-  const spec = useStudioSpec();
-  const localization = useStudioSelector((s) => s.localization());
-  const mode = useStudio((s) => s.extraction.form?.mode ?? s.setup.draft?.extraction_mode ?? "ocr");
-  // A mode change is dropped while a save, run action or video action starts (studio-store.ts).
-  const busy = useStudio((s) => s.saving || s.busy || s.video.busy !== null);
-  return <div className="flex flex-col gap-3">
-    <p className="text-sm text-muted">{t("studio.ai.autoExplain")}</p>
-    <AIChosenSettings draft={{ render_spec: spec, localization_settings: localization, extraction_mode: mode }} detail={detail} busy={busy}
-      onSwitch={() => void studio.getState().changeMode("ai_review")} />
-  </div>;
+  return <RegionsForm />;
 }
 
 function RegionsForm() {
@@ -71,7 +36,8 @@ function RegionsForm() {
   const spec = useStudioSpec();
   // The selected box, kept in step with the canvas's selected layer by selectBox/selectLayer (setup-boxes.ts).
   const selectedBoxId = useStudio((s) => s.ui.selectedBoxId);
-  const layerId = selectedBoxId === SUBTITLE_BOX_ID ? spec.subtitle_box_mask_id ?? null : selectedBoxId;
+  const selectedRegion = spec.subtitle_regions.find((r) => `${REGION_BOX_PREFIX}${r.id}` === selectedBoxId);
+  const layerId = selectedRegion?.mask_id ?? (selectedBoxId === SUBTITLE_BOX_ID ? spec.subtitle_box_mask_id ?? null : selectedBoxId);
   // Sliders sit outside the panel fieldset's reach (they are not form controls), so they are disabled here, in the
   // same states as the fieldset.
   const studioBlocked = useStudio((s) => s.saving || s.busy || s.detail?.workflow_status === "ai_running");
@@ -88,8 +54,20 @@ function RegionsForm() {
 
   return <div className="flex flex-col gap-3">
     <Section icon={Icons.region} title={t("studio.regions.boxes")}>
+      {spec.subtitle_regions?.length ? <div className="flex flex-col gap-1" aria-label={t("studio.regions.captionRegions")}>
+        {spec.subtitle_regions.map((region) => <div key={region.id} className="flex items-center justify-between rounded border border-border px-2 py-1 text-sm">
+          <Button type="button" size="sm" variant="ghost" aria-pressed={selectedBoxId === `${REGION_BOX_PREFIX}${region.id}`}
+            onClick={() => selectBox(ctx, `${REGION_BOX_PREFIX}${region.id}`)}>
+            {t(region.kind === "label" ? "studio.regions.captionRegionLabel" : "studio.regions.captionRegionDialogue")}
+          </Button>
+          <Switch checked={region.enabled} disabled={blocked} aria-label={`${t("studio.regions.captionRegionEnabled")} ${region.id}`} onCheckedChange={(enabled) =>
+            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, enabled } : r) } }))} />
+          <Switch checked={region.voice} disabled={blocked || !region.enabled} aria-label={`${t("studio.regions.captionRegionVoice")} ${region.id}`} onCheckedChange={(voice) =>
+            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, voice } : r) } }))} />
+        </div>)}
+      </div> : null}
       <DrawButtons kinds={["subtitle", "logo"]} />
-      <BoxList boxes={boxes.filter((b) => b.kind !== "watermark")} label={t("studio.regions.boxList")} selectedBoxId={selectedBoxId} spec={spec} />
+      <BoxList boxes={boxes.filter((b) => b.kind !== "watermark" && !b.id.startsWith(REGION_BOX_PREFIX))} label={t("studio.regions.boxList")} selectedBoxId={selectedBoxId} spec={spec} />
       <SubtitleCover spec={spec} />
       <SetupErrors spec={spec} />
     </Section>

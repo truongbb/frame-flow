@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID, uuid5
 
@@ -32,13 +33,14 @@ from frameflow.domain.render import (
 )
 from frameflow.domain.segment import Segment, segment_content_hash
 from frameflow.domain.types import NormalizedRect
-from frameflow.errors import NotFound, ValidationFailed
+from frameflow.errors import FrameFlowError, NotFound, ValidationFailed
 from frameflow.media.render import (
     BUNDLED_FONTS,
     RenderGeometry,
     resolve_render_geometry,
 )
 from frameflow.media.render.subtitles import place_subtitles
+from frameflow.security.paths import resolve_existing_project_file
 from frameflow.services.editor.state import compute_dependencies
 
 PREVIEW_ID_NAMESPACE = UUID("ad788777-134a-54ec-b7e4-cc0df74dc4f0")
@@ -55,11 +57,32 @@ class PreviewCue:
     source_text: str
     translated_text: str | None
     voice_enabled: bool
+    region_id: str | None
     content_hash: str
 
 
 def to_preview_geometry(g: RenderGeometry) -> PreviewGeometry:
     return PreviewGeometry.model_validate(g.__dict__)
+
+
+def custom_font_path(
+    conn: sqlite3.Connection, project: Project, style: SubtitleStyle
+) -> Path | None:
+    """The file of the uploaded font a style uses (for measuring rounded boxes), if it is there."""
+    if not style.font_artifact_id:
+        return None
+    a = get_artifact(conn, style.font_artifact_id)
+    if not (
+        a
+        and a.project_id == project.id
+        and a.kind == ArtifactKind.font
+        and a.status == ArtifactStatus.ready
+    ):
+        return None
+    try:
+        return resolve_existing_project_file(Path(project.root_path), a.path)
+    except FrameFlowError:
+        return None
 
 
 def build_preview_ass(
@@ -70,6 +93,8 @@ def build_preview_ass(
     subtitle_box: NormalizedRect | None = None,
     captions: Sequence[MaskKeyframe] = (),
     mirror: bool = False,
+    font_path: Path | None = None,
+    subtitle_regions: Sequence[object] = (),
 ) -> str:
     seen = set()
     rows = []
@@ -90,19 +115,21 @@ def build_preview_ass(
                 source_text=s.source_text,
                 translated_text=s.translated_text,
                 voice_enabled=s.voice_enabled,
+                region_id=getattr(s, "region_id", None),
                 content_hash=segment_content_hash(
                     s.source_text, s.translated_text, s.start_ms, s.end_ms, s.voice_enabled
                 ),
             )
         )
     spec = RenderSpecValue(
-        subtitle_style=style, subtitle_box=subtitle_box, transform=Transform(mirror=mirror)
+        subtitle_style=style, subtitle_box=subtitle_box, transform=Transform(mirror=mirror),
+        subtitle_regions=list(cast(Any, subtitle_regions)),
     )
     if captions and subtitle_box:
         spec = normalize_subtitle_box_masks(spec.model_copy(update={"subtitle_cover": "follow"}))
         cover = spec.masks[0].model_copy(update={"captions": list(captions)})
         spec = spec.model_copy(update={"masks": [cover]})
-    return place_subtitles(rows, spec, geometry)
+    return place_subtitles(rows, spec, geometry, font_path=font_path)
 
 
 def build_preview_manifest(
@@ -147,16 +174,18 @@ def build_preview_manifest(
             spec.subtitle_style,
             g,
             subtitle_box=spec.subtitle_box,
+            subtitle_regions=spec.subtitle_regions,
             captions=followed_captions(spec),
             mirror=spec.transform.mirror,
+            font_path=custom_font_path(conn, project, spec.subtitle_style),
         )
 
     def ref(a: Artifact | None, kind: Literal["source", "proxy"]) -> MediaRef | None:
         return MediaRef(artifact_id=a.id, kind=kind, sha256=a.sha256) if a else None
 
     fonts = [
-        FontRef(family=f.family, sha256=f.sha256, bundled_file=f.file_name)
-        for f in BUNDLED_FONTS.values()
+        FontRef(family=f.ass_name, sha256=f.sha256, bundled_file=f.file_name)
+        for f in BUNDLED_FONTS
     ]
     if spec.subtitle_style.font_artifact_id:
         a = get_artifact(conn, spec.subtitle_style.font_artifact_id)

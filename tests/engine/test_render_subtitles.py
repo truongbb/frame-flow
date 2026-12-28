@@ -8,11 +8,14 @@ from frameflow.media.render import (
     DEFAULT_FONT_FAMILY,
     BundledFont,
     ass_color,
+    bundled_face,
+    bundled_faces,
     bundled_font_path,
     serialize_ass,
     serialize_srt,
     serialize_vtt,
     to_output_ms,
+    verify_bundled_face,
     verify_bundled_font,
 )
 from frameflow.media.render import fonts as fonts_module
@@ -171,15 +174,40 @@ def test_ass_color_conversion():
         ass_color("red")
 
 
+WEIGHT_FACES = {
+    100: ("Thin", "Noto Sans Thin"),
+    200: ("ExtraLight", "Noto Sans ExtraLight"),
+    300: ("Light", "Noto Sans Light"),
+    400: ("Regular", "Noto Sans"),
+    500: ("Medium", "Noto Sans Medium"),
+    600: ("SemiBold", "Noto Sans SemiBold"),
+    700: ("Bold", "Noto Sans Bold"),
+    800: ("ExtraBold", "Noto Sans ExtraBold"),
+    900: ("Black", "Noto Sans Black"),
+}
+
+
 def test_bundled_font_registry_shape():
-    font = BUNDLED_FONTS["Noto Sans"]
-    assert DEFAULT_FONT_FAMILY == "Noto Sans" and font == BundledFont(
-        "Noto Sans", "NotoSans-Regular.ttf", font.sha256
-    )
+    assert DEFAULT_FONT_FAMILY == "Noto Sans"
+    assert [f.weight for f in BUNDLED_FONTS] == list(WEIGHT_FACES)
+    for font in BUNDLED_FONTS:
+        style, ass_name = WEIGHT_FACES[font.weight]
+        assert font == BundledFont("Noto Sans", f"NotoSans-{style}.ttf", font.sha256, font.weight, ass_name)
+        assert len(font.sha256) == 64
+    assert len({f.sha256 for f in BUNDLED_FONTS}) == len(BUNDLED_FONTS)
     assert bundled_font_path("Noto Sans").name == "NotoSans-Regular.ttf"
+    assert bundled_font_path("noto sans", 700).name == "NotoSans-Bold.ttf"
     assert bundled_font_path("Noto Sans").parent.name == "fonts"
     with pytest.raises(KeyError):
         bundled_font_path("Comic Sans")
+
+
+def test_bundled_face_is_the_nearest_weight():
+    assert bundled_face("Noto Sans", 400).weight == 400
+    assert bundled_face("Noto Sans", 650).weight == 600  # a tie goes to the lighter face
+    assert bundled_face("Noto Sans", 1000).weight == 900
+    assert [f.weight for f in bundled_faces("Noto Sans")] == list(WEIGHT_FACES)
+    assert bundled_faces("Comic Sans") == ()
 
 
 def test_verify_bundled_font_checks_presence_licence_and_hash(tmp_path, monkeypatch):
@@ -188,7 +216,7 @@ def test_verify_bundled_font_checks_presence_licence_and_hash(tmp_path, monkeypa
     monkeypatch.setattr(
         fonts_module,
         "BUNDLED_FONTS",
-        {"Test Sans": BundledFont("Test Sans", "Test.ttf", sha256_bytes(payload))},
+        (BundledFont("Test Sans", "Test.ttf", sha256_bytes(payload)),),
     )
     with pytest.raises(FileNotFoundError):
         verify_bundled_font("Test Sans")
@@ -205,9 +233,16 @@ def test_verify_bundled_font_checks_presence_licence_and_hash(tmp_path, monkeypa
 
 
 def test_bundled_fonts_present_hashed_and_licensed():
-    f = BUNDLED_FONTS["Noto Sans"]
-    p = bundled_font_path("Noto Sans")
-    assert p.exists() and sha256_file(p) == f.sha256 and (p.parent / "OFL.txt").exists()
+    """Every shipped weight is the pinned file from the notofonts release, next to its licence."""
+    for f in BUNDLED_FONTS:
+        p = fonts_module.FONTS_DIR / f.file_name
+        assert p.exists() and sha256_file(p) == f.sha256, f.file_name
+        assert verify_bundled_face(f) == p
+    assert (fonts_module.FONTS_DIR / "OFL.txt").exists()
+    # no unregistered font file rides along in the package
+    assert {f.file_name for f in BUNDLED_FONTS} == {
+        p.name for p in fonts_module.FONTS_DIR.glob("*.ttf")
+    }
 
 
 @pytest.mark.requires_ffmpeg

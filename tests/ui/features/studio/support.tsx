@@ -17,7 +17,7 @@ export function studioApi(o: {
 } = {}): MockApi {
   const editor = fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null, ...o.editor });
   const detail = fx.sourceDetail(merge<DeepPartial<SourceDetail>>(
-    { source: { id: "s1" }, setup_status: o.setupStatus ?? "needs_setup", extraction_config: null }, o.detail));
+    { source: { id: "s1" }, setup_status: o.setupStatus ?? "ready_to_start", extraction_config: null }, o.detail));
   return createMockApi()
     .on("GET", "/projects/p1", fx.project())
     .on("GET", "/sources/s1", detail)
@@ -27,7 +27,7 @@ export function studioApi(o: {
     .on("GET", "/presets", [])
     .on("GET", "/voices", [])
     .on("GET", "/settings/providers", fx.providers())
-    .on("GET", "/settings/workflow", { default_mode: "manual", ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 })
+    .on("GET", "/settings/workflow", { ai_connection_id: "connection-1", max_turns: 40, max_repairs: 5 })
     .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })
     .on("GET", "/voice-engines", { engines: [] })
     .on("GET", "/sources/s1/ai-runs", { runs: [] });

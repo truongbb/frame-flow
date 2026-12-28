@@ -20,6 +20,7 @@ const OWN_ESCAPE = '[role="dialog"], [role="alertdialog"], [role="menu"], [role=
 const sampleSegment = (draft: EditorDraft): DraftSegment => ({
   id: "draft:sample", start_ms: 0, end_ms: draft.base.duration_ms ?? 3_600_000, source_text: SAMPLE_LINE, translated_text: SAMPLE_LINE,
   voice_enabled: false, translation_status: "complete", review_status: "approved", committed: null,
+  region_id: null,
 });
 
 /**

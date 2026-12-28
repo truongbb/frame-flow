@@ -11,7 +11,7 @@ export function useReviewPreview(): { available: boolean; review(): void; dialog
   const { projectId, sourceId, player } = useStudioContext();
   const navigate = useNavigate();
   const dep = useEditorState((e) => e.derivedResources?.preview.dependencies.preview_render);
-  const approving = useStudio((s) => s.detail?.effective_workflow_mode !== "manual" && s.detail?.workflow_status === "awaiting_approval");
+  const approving = useStudio((s) => s.detail?.workflow_status === "awaiting_approval");
   // The engine compares the preview with the saved video only; edits still in the draft make it out of date too.
   const dirty = useStudioSelector(selectDirty);
   const [open, setOpen] = useState(false);

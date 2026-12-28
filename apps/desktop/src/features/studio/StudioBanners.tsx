@@ -62,7 +62,7 @@ const resumesAsIs = (run: { state: string; step: string }) => run.step === "conn
 function AIStoppedBanner() {
   const t = useT();
   const { api, projectId, studio, editor, setPanel } = useStudioContext();
-  const run = useStudio((s) => (s.detail && s.detail.effective_workflow_mode !== "manual" ? s.detail.ai_run : null));
+  const run = useStudio((s) => s.detail?.ai_run ?? null);
   const revision = useStudio((s) => s.detail?.source.editor_revision);
   const busy = useStudioSelector((s, e) => s.saving || s.busy || e.saving);
   const block = useStudioSelector(draftBlock);

@@ -20,12 +20,14 @@ export function useDraftAss(
           end_ms: s.end_ms,
           source_text: s.source_text,
           translated_text: s.translated_text,
-          voice_enabled: s.voice_enabled,
+          voice_enabled: s.voice_enabled && (!s.region_id || draft.render_spec.subtitle_regions.find((r) => r.id === s.region_id)?.voice !== false),
+          region_id: s.region_id,
         })),
         subtitle_style: draft.render_spec.subtitle_style,
         transform: draft.render_spec.transform,
         subtitle_box: draft.render_spec.subtitle_box,
         captions: followedCaptions(draft.render_spec),
+        subtitle_regions: draft.render_spec.subtitle_regions,
       })
     : null;
   useEffect(() => {

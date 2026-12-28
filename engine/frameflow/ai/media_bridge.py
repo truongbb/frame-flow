@@ -408,11 +408,10 @@ def synthesize(
     settings = effective_localization_settings(ctx.db.connection(), source, engine=engine)
     assert settings is not None
     voice = settings.voice
-    if run.get("mode") == "ai_auto":
-        # AI auto requires a library reference for the frozen clone engine.
-        refused = _ai_auto_voice_refusal(ctx, source, settings=settings, engine=engine)
-        if refused is not None:
-            return refused
+    # The AI requires a library reference for the frozen clone engine.
+    refused = _ai_auto_voice_refusal(ctx, source, settings=settings, engine=engine)
+    if refused is not None:
+        return refused
     config = get_effective_provider_config(ctx.db.connection(), voice.provider, ProviderRole.tts)
     if config is None:
         raise ValidationFailed("The selected TTS provider is not configured")

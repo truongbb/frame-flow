@@ -93,6 +93,7 @@ def delete_workspace(
     project_id: str,
     *,
     batch_id: str | None = None,
+    source_id: str | None = None,
     current_job_id: Callable[[], str | None] = lambda: None,
 ) -> DeletionResult:
     cleanup_id = new_id()
@@ -109,10 +110,13 @@ def delete_workspace(
         source_rows = list(
             conn.execute(
                 "SELECT * FROM source_videos WHERE project_id=?"
-                + (" AND batch_id=?" if batch_id else ""),
-                (project_id, batch_id) if batch_id else (project_id,),
+                + (" AND batch_id=?" if batch_id else "")
+                + (" AND id=?" if source_id else ""),
+                tuple(x for x in (project_id, batch_id, source_id) if x is not None),
             )
         )
+        if source_id and not source_rows:
+            raise NotFound("Source not found")
         if (
             batch_id
             and not conn.execute(
@@ -224,7 +228,7 @@ def delete_workspace(
         remove("source_videos", "id", sources)
         if batch_id:
             remove("batches", "id", [batch_id])
-        else:
+        elif not source_id:
             remove("batches", "project_id", [project_id])
         referenced = set().union(
             *(
@@ -277,7 +281,7 @@ def delete_workspace(
                     (cleanup_id, str(root), json.dumps(entries), tx.now_iso),
                 )
         remove("artifacts", "id", list(deleting))
-        if not batch_id:
+        if not batch_id and not source_id:
             # A cross-project reference cannot justify dangling project FKs.
             if referenced & candidates:
                 raise ProjectBusy("Another project still references files in this project")

@@ -355,7 +355,7 @@ def test_bundled_font_copied_once_per_project(app_db, make_project, bundled_test
     a = ensure_bundled_font_artifact(app_db, p)
     b = ensure_bundled_font_artifact(app_db, p)
     assert a.id == b.id and a.kind == "font" and a.producer_step == BUNDLED_FONT_STEP
-    assert a.sha256 == fonts_module.BUNDLED_FONTS["Noto Sans"].sha256
+    assert a.sha256 == fonts_module.bundled_face("Noto Sans").sha256
 
 
 def test_bundled_font_recopied_when_file_deleted(app_db, make_project, bundled_test_font):

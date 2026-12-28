@@ -1,15 +1,20 @@
+import json
 from sqlite3 import Connection
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.domain.voice_engine import VoiceEngine
-from frameflow.domain.workflow import NOTE_MAX_CHARS, WorkflowMode, WorkflowSettings
+from frameflow.domain.workflow import NOTE_MAX_CHARS, WorkflowSettings
 from frameflow.errors import NotFound, ValidationFailed
 
 
 def get_workflow_settings(conn: Connection) -> WorkflowSettings:
     row = conn.execute("SELECT value_json FROM workflow_settings WHERE id=1").fetchone()
-    return WorkflowSettings() if row is None else WorkflowSettings.model_validate_json(row[0])
+    if row is None:
+        return WorkflowSettings()
+    value = json.loads(row[0])
+    value.pop("default_mode", None)  # written by versions that still had manual / AI review
+    return WorkflowSettings.model_validate(value)
 
 
 def put_workflow_settings(tx: Transaction, value: WorkflowSettings) -> WorkflowSettings:
@@ -22,48 +27,36 @@ def put_workflow_settings(tx: Transaction, value: WorkflowSettings) -> WorkflowS
     return value
 
 
-def get_source_workflow(conn: Connection, source_id: str) -> tuple[WorkflowMode | None, str | None]:
+def get_source_workflow_note(conn: Connection, source_id: str) -> str | None:
     row = conn.execute(
-        "SELECT workflow_mode, workflow_note FROM source_videos WHERE id=?", (source_id,)
+        "SELECT workflow_note FROM source_videos WHERE id=?", (source_id,)
     ).fetchone()
     if row is None:
         raise NotFound("Source not found")
-    return (WorkflowMode(row[0]) if row[0] else None, row[1])
+    return str(row[0]) if row[0] is not None else None
 
 
-def get_source_workflow_state(
-    conn: Connection, source_id: str
-) -> tuple[WorkflowMode | None, str | None, str | None]:
-    """(workflow_mode, workflow_note, workflow_blocked) in one query."""
+def get_source_workflow_state(conn: Connection, source_id: str) -> tuple[str | None, str | None]:
+    """(workflow_note, workflow_blocked) in one query."""
     row = conn.execute(
-        "SELECT workflow_mode, workflow_note, workflow_blocked FROM source_videos WHERE id=?",
-        (source_id,),
+        "SELECT workflow_note, workflow_blocked FROM source_videos WHERE id=?", (source_id,)
     ).fetchone()
     if row is None:
         raise NotFound("Source not found")
-    return (WorkflowMode(row[0]) if row[0] else None, row[1], row[2])
+    return (row[0], row[1])
 
 
-def set_source_workflow(
-    tx: Transaction, source_id: str, *, mode: WorkflowMode | str | None, note: str | None
-) -> None:
+def set_source_workflow_note(tx: Transaction, source_id: str, *, note: str | None) -> None:
     if note is not None and len(note) > NOTE_MAX_CHARS:
         raise ValidationFailed(
             "Note is too long", field_errors={"body.note": [f"At most {NOTE_MAX_CHARS} characters"]}
         )
-    value = WorkflowMode(mode).value if mode is not None else None
-    old = tx.conn.execute(
-        "SELECT workflow_mode FROM source_videos WHERE id=?", (source_id,)
-    ).fetchone()
-    if old is None:
-        raise NotFound("Source not found")
-    tx.conn.execute(
-        "UPDATE source_videos SET workflow_mode=?, workflow_note=?, updated_at=? WHERE id=?",
-        (value, note, tx.now_iso, source_id),
+    cur = tx.conn.execute(
+        "UPDATE source_videos SET workflow_note=?, updated_at=? WHERE id=?",
+        (note, tx.now_iso, source_id),
     )
-    if old[0] != value:
-        # A new mode is a new attempt: a stale "AI config missing" flag no longer applies.
-        set_workflow_blocked(tx, source_id, None)
+    if cur.rowcount == 0:
+        raise NotFound("Source not found")
 
 
 def set_workflow_blocked(tx: Transaction, source_id: str, reason: str | None) -> None:
@@ -81,11 +74,6 @@ def set_workflow_blocked(tx: Transaction, source_id: str, reason: str | None) ->
     row = tx.conn.execute("SELECT batch_id FROM source_videos WHERE id=?", (source_id,)).fetchone()
     if row is not None and row[0]:
         bump_batch_revision(tx, row[0])
-
-
-def effective_mode(conn: Connection, source_id: str) -> WorkflowMode:
-    mode, _ = get_source_workflow(conn, source_id)
-    return mode or get_workflow_settings(conn).default_mode
 
 
 def get_source_voice_engine(conn: Connection, source_id: str) -> VoiceEngine | None:

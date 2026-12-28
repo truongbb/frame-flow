@@ -3,17 +3,16 @@ import { useMediaUrl } from "@/lib/media-url";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
 import { paths } from "@/app/paths";
-import type { SetupStatus, SourceSummaryModel, WorkflowMode } from "@/lib/api/types";
+import type { SetupStatus, SourceSummaryModel } from "@/lib/api/types";
 import { useApi } from "@/lib/api/context";
-import { getSource, startExtraction, startSource } from "./api";
-import { retryJob, renderReady } from "@/features/jobs/api";
+import { getSource, startSource } from "./api";
+import { retryJob } from "@/features/jobs/api";
 import { RetryDialog } from "@/features/jobs/RetryDialog";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
-import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { IconButton } from "@/components/app/IconButton";
 import { StatusBadge } from "@/components/app/StatusBadge";
-import { Icons, type LucideIcon } from "@/components/app/icons";
+import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -38,16 +37,14 @@ import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } f
 import { StageRing } from "./StageRing";
 import { pendingChecks } from "@/features/ai/pending-checks";
 import { compactAIRunError } from "@/features/ai/run-error";
-import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
 import { JobProgress } from "@/lib/ui/JobProgress";
-import { PipelineStartDialog, type PipelineUntil } from "./PipelineStartDialog";
+import { ConfirmDialog } from "@/components/app/ConfirmDialog";
+import { deleteSource } from "./api";
 
 const SETUP_TONE: Record<SetupStatus, Tone> = {
-  downloading: "info", needs_setup: "warn", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
+  downloading: "info", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
 };
 
-const MODE_TONE: Record<WorkflowMode, Tone> = { manual: "neutral", ai_review: "info", ai_auto: "accent" };
-const MODE_ICON: Record<WorkflowMode, LucideIcon> = { manual: Icons.manual, ai_review: Icons.review, ai_auto: Icons.ai };
 type WorkflowStatusKey = Exclude<SourceSummaryModel["workflow_status"], "none">;
 const WORKFLOW_STATUS_TONE: Record<WorkflowStatusKey, Tone> = {
   ai_running: "info", awaiting_approval: "warn", ai_needs_you: "warn", ai_config_missing: "danger",
@@ -84,7 +81,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const api = useApi();
   const navigate = useNavigate();
   // Subscribing to the locale re-renders the card on a language switch, so getter-based copy
-  // (WORKFLOW_MODES, pipelineStages, attentionLabel) is read again in the new language.
+  // (pipelineStages, attentionLabel) is read again in the new language.
   const t = useT();
   const { locale } = useLocale();
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
@@ -92,8 +89,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const [submittedKey, setSubmittedKey] = useState<string | null>(null);
   const inFlight = useRef(false);
   const [retryDialog, setRetryDialog] = useState(false);
-  const [rerunExtractionDialog, setRerunExtractionDialog] = useState(false);
-  const [startDialog, setStartDialog] = useState<StageKey | "restart" | null>(null);
+  const [deleteDialog, setDeleteDialog] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const { source, review, latest_render: render, current_job: currentJob } = summary;
   const summaryKey = `${source.editor_revision}:${review.job_id}:${review.job_revision}:${currentJob?.revision}:${render?.revision}`;
@@ -110,10 +107,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const outcomeUnknown = review.reasons.includes("PROVIDER_OUTCOME_UNKNOWN");
   const errorCode = frontierJob?.error_code ?? (outcomeUnknown ? "PROVIDER_OUTCOME_UNKNOWN" : null);
   const stages = pipelineStages(summary, frontierState, renderState);
-  const aiMode = summary.effective_workflow_mode !== "manual";
   const aiActive = aiRunActive(summary);
-  const modeInfo = WORKFLOW_MODES.find((m) => m.value === summary.effective_workflow_mode);
-  const ModeIcon = modeInfo && MODE_ICON[modeInfo.value];
   const workflowStatus = summary.workflow_status === "none" ? null
     : { label: statusLabel(t, "batch.card.workflowStatus", summary.workflow_status), tone: WORKFLOW_STATUS_TONE[summary.workflow_status] ?? "neutral" };
   // The old approval address; it opens the studio on Review video.
@@ -144,12 +138,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const downloadRetryable = review.job_kind === "download" && !!review.job_id && retryable;
   const nextStage = stages.find((s) => !["done", "skipped"].includes(s.state));
   const extractionNeedsReview = !!summary.pending_extraction_id;
-  const staleInputs = review.reasons.includes("DEPENDENCIES_STALE");
-  const vietsubReview = review.reasons.includes("VIETSUB_REVIEW_REQUIRED");
-  const reviewAction = extractionNeedsReview ? t("batch.card.reviewNewSubtitles") : aiMode ? null
-    : staleInputs ? t("batch.card.restartTranslation") : vietsubReview ? t("batch.card.reviewVietsub") : null;
-  const reviewHint = extractionNeedsReview ? t("batch.card.newSubtitlesHint")
-    : vietsubReview ? t("batch.card.vietsubHint") : t("batch.card.staleHint");
+  const reviewAction = extractionNeedsReview ? t("batch.card.reviewNewSubtitles") : null;
   const stageDestination = (key: StageKey): string | null => {
     if (key === "download") return paths.setup(projectId, source.id);
     if (key === "extract") return paths.extraction(projectId, source.id);
@@ -160,79 +149,25 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     const destination = stageDestination(key);
     if (destination) navigate(destination);
   };
-  async function rerunExtraction() {
+  async function runStage(key: StageKey, acknowledge = false) {
     if (inFlight.current || running || awaitingRefresh) return;
     inFlight.current = true; setPending(true); setActionError(null);
     try {
-      const detail = await getSource(api, projectId, source.id);
-      if (!detail.extraction_config?.revision || !detail.source.source_hash) {
-        throw new Error(t("batch.card.needsSaveFirst"));
-      }
-      await startExtraction(api, projectId, source.id, detail.extraction_config.revision, detail.source.source_hash);
-      setRerunExtractionDialog(false);
-      navigate(paths.extraction(projectId, source.id));
-      await onChanged?.();
-    } catch (error) {
-      setActionError(toApiError(error));
-    } finally { inFlight.current = false; setPending(false); }
-  }
-  async function restartTranslation(until: PipelineUntil) {
-    if (inFlight.current || running || awaitingRefresh || extractionNeedsReview) return;
-    inFlight.current = true; setPending(true); setActionError(null);
-    try {
-      const detail = await getSource(api, projectId, source.id);
-      if (detail.pending_extraction) { navigate(paths.extraction(projectId, source.id)); return; }
-      const result = await startSource(api, projectId, source.id, {
-        expected_editor_revision: detail.source.editor_revision,
-        expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
-        until, start_from: "translate",
-      });
-      if (!result.started) throw new Error(t("batch.card.anotherStepNeedsAttention"));
-      setSubmittedKey(summaryKey);
-      setStartDialog(null);
-      await onChanged?.();
-    } catch (error) {
-      // Close the start dialog so the error banner under it is visible.
-      setStartDialog(null); setActionError(toApiError(error));
-    } finally { inFlight.current = false; setPending(false); }
-  }
-  function requestStage(key: StageKey) {
-    if (!retryable && ["extract", "translate"].includes(key) && !extractionNeedsReview && !staleInputs) setStartDialog(key);
-    else void runStage(key);
-  }
-  async function runStage(key: StageKey, acknowledge = false, until: PipelineUntil = "preview_rendered") {
-    if (inFlight.current || running || awaitingRefresh) return;
-    inFlight.current = true; setPending(true); setActionError(null);
-    try {
-      if (key === "extract" && extractionNeedsReview) { navigate(paths.extraction(projectId, source.id)); return; }
-      if (nextStage?.state === "review" && !retryable) { navigate(paths.editor(projectId, source.id)); return; }
       if (retryable && review.job_id && key === nextStage?.key) {
         if (outcomeUnknown && !acknowledge) { setRetryDialog(true); return; }
         const job = await retryJob(api, projectId, review.job_id, acknowledge);
         useSyncStore.getState().applyJobSnapshot(job);
-      } else if (key === "render" && source.batch_id) {
-        const result = await renderReady(api, projectId, source.batch_id, [source.id]);
-        const failure = result.results.find((r) => r.error_code);
-        if (failure) throw new Error(attentionLabel(failure.error_code!));
-      } else if (key !== "render") {
-        if (key !== "download" && summary.setup_status === "needs_setup") {
-          navigate(paths.setup(projectId, source.id)); return;
-        }
+      } else if (key === "download") {
         const detail = await getSource(api, projectId, source.id);
-        if (detail.pending_extraction) { navigate(paths.extraction(projectId, source.id)); return; }
         const result = await startSource(api, projectId, source.id, {
-          expected_editor_revision: detail.source.editor_revision,
-          expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
-          until, start_from: key,
+          expected_editor_revision: detail.source.editor_revision, start_from: "download",
         });
         if (!result.started) throw new Error(t("batch.card.anotherStepNeedsAttention"));
       }
       setSubmittedKey(summaryKey);
-      setStartDialog(null);
       setRetryDialog(false);
       await onChanged?.();
     } catch (error) {
-      setStartDialog(null);
       const converted = toApiError(error);
       if (isApiError(converted, "ACKNOWLEDGEMENT_REQUIRED")) setRetryDialog(true);
       else setActionError(converted);
@@ -240,16 +175,21 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   }
   const stageName = (s: (typeof stages)[number], opensDetail: boolean): string => {
     if (opensDetail) return t("batch.stages.openStage", { label: s.label });
-    if (aiMode) return s.detail;
-    if (s.key === "download" && s.state === "failed") return t("batch.stages.downloadFailed");
-    if (staleInputs && s.key === nextStage?.key) return t("batch.stages.reviewStage", { label: s.label });
-    if (["done", "skipped"].includes(s.state)) return s.detail;
-    const verb = retryable && s.key === nextStage?.key ? "retryStage" : s.state === "review" ? "reviewStage" : "startStage";
-    return t(`batch.stages.${verb}`, { label: s.label });
+    return s.detail;
   };
   const downloadFailedHere = downloadRetryable && stages[0].state === "failed";
-  const canRegenerate = !aiMode && stages.some((s) => s.key === "extract" && s.state === "done");
   const locked = pending || running || awaitingRefresh;
+  async function removeSource() {
+    if (deletePending) return;
+    setDeletePending(true);
+    try {
+      const result = await deleteSource(api, projectId, source.id);
+      notify(result.cleanup_pending ? t("batch.card.deleteCleanupPending") : t("batch.card.deleted"), result.cleanup_pending ? "warning" : "success");
+      setDeleteDialog(false);
+      await onChanged?.();
+    } catch (error) { setActionError(toApiError(error)); }
+    finally { setDeletePending(false); }
+  }
   const platform = platformLabel(source.platform);
   /** The title link is the keyboard way in; a click anywhere on the card that is not a control of its own does the same. */
   function openCard(e: MouseEvent<HTMLElement>) {
@@ -272,14 +212,9 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           {source.platform === "local" ? <Icons.video aria-hidden="true" className="size-4" /> : <img className="size-4" src={PLATFORM_LOGO[source.platform]} alt="" />}
         </span>
       </Hint>
-      {modeInfo && ModeIcon && <Hint content={<><span className="font-medium">{modeInfo.label}</span><span className="mt-1 block text-xs">{aiActive ? t("studio.rail.aiRunning") : modeInfo.help}</span></>}>
-        <span className={cn("inline-flex size-7 items-center justify-center rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-accent/40", STAGE_TONE_CLASS[MODE_TONE[modeInfo.value]])}
-          data-slot="mode" data-tone={MODE_TONE[modeInfo.value]} role="img" aria-label={modeInfo.label} aria-description={aiActive ? t("studio.rail.aiRunning") : undefined} tabIndex={0}>
-          <span className={cn("inline-flex size-full items-center justify-center rounded-sm", aiActive && "bg-accent-solid text-on-accent motion-safe:animate-pulse")}>
-            <ModeIcon aria-hidden="true" className="size-4" />
-          </span>
-        </span>
-      </Hint>}
+      </div>
+      <div className="absolute right-2 bottom-2 rounded-md bg-surface">
+        <IconButton icon={Icons.delete} size="sm" variant="destructive" label={t("batch.card.deleteVideo", { title })} onClick={() => setDeleteDialog(true)} />
       </div>
       {issues.length > 0 && !reviewAction && <div className="absolute top-2 right-2 rounded-md bg-surface">
         <IconButton
@@ -304,13 +239,12 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           size="sm"
           className="text-warn"
           label={reviewAction}
-          tooltip={reviewHint}
+          tooltip={t("batch.card.newSubtitlesHint")}
           disabled={locked}
-          onClick={() => extractionNeedsReview ? navigate(paths.extraction(projectId, source.id)) : vietsubReview ? navigate(paths.editor(projectId, source.id)) : setStartDialog("restart")}
+          onClick={() => navigate(paths.extraction(projectId, source.id))}
         />}
-        {(downloadFailedHere || canRegenerate) && <span className="ml-auto inline-flex">
-          {downloadFailedHere && <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />}
-          {canRegenerate && <IconButton icon={Icons.regenerate} size="sm" label={t("batch.card.regenerate")} disabled={locked} onClick={() => setRerunExtractionDialog(true)} />}
+        {downloadFailedHere && <span className="ml-auto inline-flex">
+          <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />
         </span>}
       </div>
       <Link className="truncate text-md font-medium text-text-strong hover:underline" to={paths.setup(projectId, source.id)} title={title}>{title}</Link>
@@ -319,10 +253,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           const detail = stageDestination(s.key);
           const opensDetail = s.state === "done" && !!detail;
           const isNext = s.key === nextStage?.key;
-          const disabled = !opensDetail && (aiMode || pending || awaitingRefresh || running || (extractionNeedsReview && !["download", "extract"].includes(s.key)) || !isNext || (s.key === "render" && !source.batch_id));
+          const disabled = !opensDetail;
           const StageIcon = Icons[s.icon];
           const inProgress = s.key === activeStage || (!activeStage && s.state === "running");
-          const hint = s.key === activeStage && activeHint ? `${s.label}: ${activeHint}` : `${s.detail}${opensDetail ? t("batch.stages.openDetails") : !running && isNext ? t("batch.stages.clickToContinue") : ""}`;
+          const hint = s.key === activeStage && activeHint ? `${s.label}: ${activeHint}` : `${s.detail}${opensDetail ? t("batch.stages.openDetails") : ""}`;
           return <li key={s.key} className={cn("flex items-center", i > 0 && "flex-1")} data-slot="stage" data-state={s.state}>
             {i > 0 && <span aria-hidden="true" className={cn("mx-1.5 h-0.5 flex-1 rounded-full", ["done", "skipped"].includes(stages[i - 1].state) ? "bg-ok-border" : "bg-border")} />}
             <Hint content={hint}>
@@ -335,7 +269,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
                   disabled={disabled}
                   aria-label={stageName(s, opensDetail)}
                   aria-current={isNext ? "step" : undefined}
-                  onClick={() => opensDetail || staleInputs ? openStageDetail(s.key) : requestStage(s.key)}
+                  onClick={() => openStageDetail(s.key)}
                 >
                   <StageIcon aria-hidden="true" />
                 </Button>
@@ -346,19 +280,16 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         })}
       </ol>
       {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
-      {aiMode && summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
+      {summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
-      {aiMode && summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
+      {summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}
-      {!aiMode && !running && review.job_kind === "translate" && frontierState === "completed" && <p className="text-sm text-muted">
-        {t("batch.card.vietsubReady")} <Link className="text-accent-strong underline-offset-4 hover:underline" to={paths.editor(projectId, source.id)}>{t("batch.card.reviewInEditor")}</Link>
-      </p>}
       {running && active && activeLabel && <JobProgress bar={false} label={activeLabel} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
-      {startDialog && <PipelineStartDialog pending={pending} onClose={() => setStartDialog(null)} onStart={(until) => void (startDialog === "restart" ? restartTranslation(until) : runStage(startDialog, false, until))} />}
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
-      <ConfirmDialog open={rerunExtractionDialog} destructive={false} title={t("batch.card.regenerateTitle")} message={t("batch.card.regenerateMessage")} confirmLabel={t("batch.card.regenerate")} onCancel={() => setRerunExtractionDialog(false)} onConfirm={() => void rerunExtraction()} pending={pending} />
+      <ConfirmDialog open={deleteDialog} pending={deletePending} title={t("batch.card.deleteVideoTitle")} message={t("batch.card.deleteVideoMessage", { title })}
+        confirmLabel={t("batch.card.deleteVideoConfirm")} onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)} />
       {render && renderState === "completed" && <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
       </div>}

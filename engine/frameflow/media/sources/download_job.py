@@ -205,15 +205,16 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
         if probe.video is None:
             raise MediaProbeFailed("The downloaded file has no video stream")
         ctx.cancel.raise_if_cancelled()
-        thumb = ctx.work_dir / "thumbnail.jpg"
-        cp = ctx.run_subprocess(
-            _thumbnail_argv(
-                ffmpeg, dl.path, thumb, duration_ms=probe.duration_ms, index=probe.video.index
-            ),
-            timeout_s=120,
-        )
-        if cp.returncode != 0 or not thumb.is_file():
-            raise MediaTranscodeFailed("Could not create a thumbnail")
+        thumb = dl.thumbnail_path if dl.thumbnail_path and dl.thumbnail_path.is_file() else ctx.work_dir / "thumbnail.jpg"
+        if thumb == ctx.work_dir / "thumbnail.jpg":
+            cp = ctx.run_subprocess(
+                _thumbnail_argv(
+                    ffmpeg, dl.path, thumb, duration_ms=probe.duration_ms, index=probe.video.index
+                ),
+                timeout_s=120,
+            )
+            if cp.returncode != 0 or not thumb.is_file():
+                raise MediaTranscodeFailed("Could not create a thumbnail")
         generation = f"sources/{source.id}/generations/{ctx.attempt.id}"
         source_rel = f"{generation}/original.{dl.ext}"
         thumb_rel = f"{generation}/thumbnail.jpg"

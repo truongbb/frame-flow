@@ -149,7 +149,9 @@ def expand_subtitle_cover(
     region, timed = found
     spec = get_render_spec(tx.conn, source_id)
     value = spec.value if spec is not None else default_render_spec_value()
-    value = normalize_subtitle_box_masks(value.model_copy(update={"subtitle_box": region}))
+    # A box the user drew or moved stays theirs; the blur below still follows the captions.
+    box = value.subtitle_box if value.subtitle_box_user_set and value.subtitle_box else region
+    value = normalize_subtitle_box_masks(value.model_copy(update={"subtitle_box": box}))
     masks = [
         m.model_copy(update={"keyframes": timed if m.enabled else []})
         if m.id == value.subtitle_box_mask_id

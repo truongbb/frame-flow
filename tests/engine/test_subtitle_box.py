@@ -77,6 +77,51 @@ def test_ass_box_long_vietnamese_two_line_and_background():
     assert "&H7F332211" in ass
 
 
+def test_multiple_regions_keep_own_styles_and_skip_disabled():
+    from frameflow.domain.render import SubtitleRegion
+
+    cues = [
+        SimpleNamespace(start_ms=0, end_ms=1000, translated_text="Xin chào", region_id=None),
+        SimpleNamespace(start_ms=0, end_ms=1000, translated_text="Nhãn", region_id="label"),
+        SimpleNamespace(start_ms=0, end_ms=1000, translated_text="Ẩn", region_id="hidden"),
+    ]
+    spec = RenderSpecValue(
+        subtitle_box=box(0.05, 0.7, 0.9, 0.1),
+        subtitle_regions=[
+            SubtitleRegion(id="label", kind="label", rect=box(0.1, 0.1, 0.3, 0.1),
+                           style=SubtitleStyle(primary_color="#FF0000FF")),
+            SubtitleRegion(id="hidden", kind="label", rect=box(0.5, 0.1, 0.3, 0.1), enabled=False),
+        ],
+    )
+    ass = place_subtitles(cues, spec, resolve_render_geometry(1000, 1000, spec.transform))
+    assert "Style: Region_0," in ass
+    assert "&H000000FF" in ass
+    assert "Xin chào" in ass and "Nhãn" in ass and "Ẩn" not in ass
+    assert r"\pos(250,150)" in ass
+
+
+def test_long_vietnamese_line_expands_ass_box_and_blur_rect():
+    cue = SimpleNamespace(
+        start_ms=0,
+        end_ms=2000,
+        translated_text="Mình ghé bên cạnh mua một phần bánh lương bì, rất ngon và đầy đặn",
+    )
+    region = box(0.35, 0.72, 0.3, 0.08)
+    spec = RenderSpecValue(subtitle_box=region)
+    geometry = resolve_render_geometry(1920, 1080, spec.transform)
+    ass = place_subtitles([cue], spec, geometry)
+    # A line box is supplied for this cue, so its placement width grows beyond
+    # the narrow OCR rectangle and the translation remains inside the cover.
+    pos = re.search(r"\\pos\((\d+),(\d+)\)", ass)
+    assert pos and int(pos.group(1)) == 960
+    assert "Mình ghé bên cạnh" in ass
+    from frameflow.media.render.subtitles import expanded_subtitle_rect
+
+    expanded = expanded_subtitle_rect(region, cue.translated_text, spec.subtitle_style, geometry)
+    assert expanded.width > region.width
+    assert expanded.height >= region.height
+
+
 def test_preview_and_render_ass_are_byte_identical():
     cue = SimpleNamespace(
         id="draft:one",

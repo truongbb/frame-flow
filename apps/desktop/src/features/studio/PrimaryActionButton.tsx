@@ -36,7 +36,6 @@ export function PrimaryActionButton({ action, secondary = false }: { action: Pri
     case "retry": return <RetryAction jobId={action.jobId} jobState={action.jobState} errorCode={action.errorCode} />;
     case "reviewAI": return panel === "review" ? null : <ActionButton icon={Icons.approve} label="studio.primary.reviewAI" secondary={secondary} onClick={() => setPanel("review")} />;
     case "start": return <StartAction />;
-    case "generateVoice": return <VideoAction kind="generateVoice" />;
     case "export": return <VideoAction kind="export" />;
     case "openOutput": return <ActionButton icon={Icons.folder} label="studio.primary.openOutput" onClick={openOutput} />;
     case "none": return null;
@@ -79,11 +78,8 @@ function SaveAction() {
 }
 
 function StartAction() {
-  const { reasons, disabled, begin, dialog } = useStartPipeline();
-  return <>
-    <ActionButton icon={Icons.start} label="studio.primary.start" disabled={disabled} reasons={reasons} onClick={begin} />
-    {dialog}
-  </>;
+  const { reasons, disabled, begin } = useStartPipeline();
+  return <ActionButton icon={Icons.start} label="studio.primary.start" disabled={disabled} reasons={reasons} onClick={begin} />;
 }
 
 /** Makes the voice or exports the video, then follows the queued job in the top bar. */

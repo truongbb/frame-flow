@@ -231,7 +231,7 @@ export function AIRunPanel({
           {!TERMINAL.has(run.state) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmCancel(true)}>
             <Icons.cancel aria-hidden="true" />{t("studio.ai.run.cancel")}
           </Button>}
-          {run.mode !== "manual_tab" && run.id === runs.data?.runs[0]?.id && (run.state === "cancelled" || run.state === "failed") && <Button type="button" size="sm"
+          {run.id === runs.data?.runs[0]?.id && (run.state === "cancelled" || run.state === "failed") && <Button type="button" size="sm"
             disabled={busy || draftBlocked || actionsBlocked || !!active} onClick={() => void runAgain()}>
             <Icons.start aria-hidden="true" />{t("studio.ai.run.runAgain")}
           </Button>}

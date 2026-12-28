@@ -140,7 +140,7 @@ describe("leaving the studio", () => {
     expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
   });
   it("a typed AI note alone still asks before leaving", async () => {
-    const { user } = renderStudio({ api: studioApi({ detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } }), panel: "ai" });
+    const { user } = renderStudio({ api: studioApi({ detail: {} }), panel: "ai" });
     await user.type(await screen.findByLabelText(/note/i), "giữ tên riêng");
     await user.click(backLink());
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
@@ -172,22 +172,6 @@ describe("a save that cannot finish keeps the user in the studio", () => {
     expect(await dialog.findByRole("alert")).toHaveTextContent("The video changed elsewhere. Reload it before saving again.");
     expect(editorPut(api)).toHaveLength(1);
     expect(location()).toBe(SUBTITLES);
-  });
-  it("Save and leave while a mode change is being written says so and stays", async () => {
-    const api = studioApi({ preview: "playable" });
-    const { user, location } = renderStudio({ api, panel: "ai" });
-    await screen.findByRole("button", { name: "Audio & voice" });
-    act(() => studio().setNote("giữ tên riêng"));
-    const mode = api.defer("PUT", "/sources/s1/workflow");
-    act(() => { void studio().changeMode("ai_review"); });
-    await waitFor(() => expect(studio().busy).toBe(true));
-    const dialog = await leave(user);
-    await choose(user, "Save and leave");
-    const alert = await dialog.findByRole("alert");
-    expect(alert).toHaveTextContent("The project is busy. Try again when the current job finishes.");
-    expect(alert).not.toHaveTextContent("undefined");
-    expect(location()).toBe("/projects/p1/sources/s1?panel=ai");
-    await act(async () => { mode.reject(new Error("stop")); });
   });
   it("Save and leave stays when the save had to skip an invalid extraction form", async () => {
     const api = studioApi();
@@ -259,7 +243,7 @@ describe("workspace navigation", () => {
   it("asks before leaving for another video and starts the next video clean", async () => {
     const second = fixtureEditorState({ project_id: "p1", source_id: "s2" });
     const api = studioApi()
-      .on("GET", "/sources/s2", fx.sourceDetail({ source: { id: "s2", title: "Second video" }, effective_workflow_mode: "ai_review", workflow_note: "saved note" }))
+      .on("GET", "/sources/s2", fx.sourceDetail({ source: { id: "s2", title: "Second video" }, workflow_note: "saved note" }))
       .on("GET", "/sources/s2/editor", second)
       .on("GET", "/sources/s2/preview", fixturePreview(second))
       .on("GET", "/sources/s2/ai-runs", { runs: [] });
@@ -273,7 +257,7 @@ describe("workspace navigation", () => {
     expect(localStorage.getItem("frameflow.editor.draft.s1")).toBeNull();
   });
   it.each([["subtitles", "Subtitles"], ["ai", "AI"]] as const)("marks only the open panel as current on ?panel=%s", async (panel, name) => {
-    renderStudio({ api: studioApi({ detail: { effective_workflow_mode: "ai_auto" } }), panel });
+    renderStudio({ api: studioApi({ detail: {} }), panel });
     const rail = within(await screen.findByRole("toolbar", { name: "Studio panels" }));
     expect(rail.getAllByRole("button", { pressed: true })).toEqual([rail.getByRole("button", { name })]);
   });

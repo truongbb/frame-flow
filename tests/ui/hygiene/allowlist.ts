@@ -53,8 +53,8 @@ export const STYLE_ALLOWLIST: Readonly<Record<string, { keys: readonly string[];
     reason: "preview of the user's watermark opacity",
   },
   "features/studio/StageRegionEditor.tsx": {
-    keys: ["fontSize", "color", "background", "WebkitTextStroke"],
-    reason: "sample line in the user's subtitle style, sized against its box; FittedFrame passes the measured height as --region-max-height; `style={spec.subtitle_style}` is SubtitleSample's own prop, not a CSS style",
+    keys: ["fontFamily", "fontWeight", "fontSize", "color", "background", "borderRadius", "padding", "WebkitTextStroke"],
+    reason: "sample line in the user's subtitle style (font weight, box corners and padding included), sized against its box; FittedFrame passes the measured height as --region-max-height; `style={spec.subtitle_style}` is SubtitleSample's own prop, not a CSS style",
   },
   "lib/ui/RegionEditor.tsx": {
     keys: ["aspectRatio", "left", "top", "width", "height"],

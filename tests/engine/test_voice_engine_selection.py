@@ -9,6 +9,7 @@ from frameflow.db.repositories.localization import insert_provider_config_if_mis
 from frameflow.db.repositories.workflow import (
     effective_voice_engine,
     get_source_voice_engine,
+    get_workflow_settings,
     put_workflow_settings,
     set_source_voice_engine,
 )
@@ -85,9 +86,11 @@ def test_new_source_follows_settings_and_override_wins(app_db, make_source_video
         set_source_voice_engine(tx, "missing", VoiceEngine.f5)
 
 
-def test_old_workflow_settings_json_reads_as_vizip():
+def test_old_workflow_settings_json_reads_as_vizip(app_db):
     old = '{"default_mode":"manual","ai_connection_id":null,"max_turns":40,"max_repairs":5}'
-    assert WorkflowSettings.model_validate_json(old).voice_engine is VoiceEngine.vizip
+    with app_db.transaction() as tx:
+        tx.conn.execute("INSERT INTO workflow_settings VALUES(1,?,?)", (old, tx.now_iso))
+    assert get_workflow_settings(app_db.connection()).voice_engine is VoiceEngine.vizip
 
 
 def _settings(provider: str) -> LocalizationSettings:
@@ -240,7 +243,6 @@ def test_workflow_settings_default_engine_is_vizip(api_client):
     saved = api_client.put(
         "/settings/workflow",
         json={
-            "default_mode": "manual",
             "ai_connection_id": None,
             "max_turns": 40,
             "max_repairs": 5,

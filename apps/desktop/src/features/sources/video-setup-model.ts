@@ -13,6 +13,7 @@ export type SetupBoxKind = "subtitle" | "logo" | "watermark";
 export type SetupBox = EditableRect & { kind: SetupBoxKind };
 
 export const SUBTITLE_BOX_ID = "subtitle-box";
+export const REGION_BOX_PREFIX = "caption-region:";
 export const SAMPLE_LINE = "Phụ đề tiếng Việt mẫu…";
 /** Same default as the engine's normalize_subtitle_box_masks. */
 export const SUBTITLE_BLUR_RADIUS = 20;
@@ -51,7 +52,10 @@ export function draftFromServer(editor: EditorState, detail: SourceDetail): Setu
 export function boxesFromSpec(spec: DraftRenderSpec): SetupBox[] {
   const boxes: SetupBox[] = [];
   if (spec.subtitle_box) boxes.push({ id: SUBTITLE_BOX_ID, rect: spec.subtitle_box, label: translate("studio.stage.boxes.subtitle"), tone: "region", kind: "subtitle" });
-  (spec.masks ?? []).filter((m) => m.id !== spec.subtitle_box_mask_id).forEach((m, i) =>
+  const regionMasks = new Set((spec.subtitle_regions ?? []).map((r) => r.mask_id));
+  (spec.subtitle_regions ?? []).forEach((r) => boxes.push({ id: `${REGION_BOX_PREFIX}${r.id}`, rect: r.rect,
+    label: translate("studio.stage.boxes.subtitle"), tone: "region", kind: "subtitle" }));
+  (spec.masks ?? []).filter((m) => m.id !== spec.subtitle_box_mask_id && !regionMasks.has(m.id)).forEach((m, i) =>
     boxes.push({ id: m.id, rect: m.rect, label: translate("studio.regions.logoN", { n: i + 1 }), tone: "mask", kind: "logo" }));
   (spec.watermarks ?? []).forEach((w, i) =>
     boxes.push({ id: w.id, rect: w.rect, label: w.kind === "text" && w.text ? translate("studio.regions.watermarkNamed", { text: w.text }) : translate("studio.regions.watermarkN", { n: i + 1 }), tone: "watermark", kind: "watermark" }));
@@ -79,7 +83,7 @@ export function linkSubtitleMask(spec: DraftRenderSpec, makeId: () => string = n
 
 /** Writes the edited boxes back into the spec; untouched fields of existing masks/watermarks are kept. */
 export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () => string = newId): DraftRenderSpec {
-  const subtitle = boxes.find((b) => b.kind === "subtitle");
+  const subtitle = boxes.find((b) => b.id === SUBTITLE_BOX_ID);
   const linked = spec.subtitle_box_mask_id ?? null;
   const oldMasks = new Map((spec.masks ?? []).map((m) => [m.id, m]));
   const oldMarks = new Map((spec.watermarks ?? []).map((w) => [w.id, w]));
@@ -93,10 +97,19 @@ export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () 
       font_size_px: 48, font_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 2 };
   });
   const linkedMask = linked ? oldMasks.get(linked) : undefined;
+  const regions = (spec.subtitle_regions ?? []).flatMap((region) => {
+    const box = boxes.find((b) => b.id === `${REGION_BOX_PREFIX}${region.id}`);
+    return box ? [{ ...region, rect: box.rect }] : [];
+  });
+  const regionalMasks = regions.flatMap((r) => {
+    const mask = r.mask_id ? oldMasks.get(r.mask_id) : undefined;
+    return mask ? [{ ...mask, rect: r.rect, keyframes: (mask.keyframes ?? []).map((k) => ({ ...k, rect: r.rect })) }] : [];
+  });
   return linkSubtitleMask({
     ...spec,
     subtitle_box: subtitle?.rect ?? null,
-    masks: linkedMask ? [...logos, linkedMask] : logos,
+    subtitle_regions: regions,
+    masks: [...logos, ...regionalMasks, ...(linkedMask ? [linkedMask] : [])],
     watermarks: marks,
   }, makeId);
 }
@@ -147,9 +160,8 @@ export function setupPayload(draft: SetupDraft, editor: EditorState, detail: Sou
 }
 
 const STARTABLE: ReadonlySet<SetupStatus> = new Set(["ready_to_start", "review", "done", "failed"]);
-export function canStartFrom(status: SetupStatus, withoutSetup = false): boolean {
-  // ai_auto picks its own parameters, so a video that still needs setup can start.
-  return STARTABLE.has(status) || (withoutSetup && status === "needs_setup");
+export function canStartFrom(status: SetupStatus): boolean {
+  return STARTABLE.has(status);
 }
 
 
@@ -225,6 +237,8 @@ export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<E
     // Project fonts and image watermarks are project artifacts: they cannot move into the preset library.
     render_spec_defaults: {
       ...spec,
+      // What this video's user set belongs to the video, not to the preset.
+      user_style_fields: [], subtitle_box_user_set: false,
       subtitle_style: { ...spec.subtitle_style, font_artifact_id: null },
       watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text").map((w) => w.font_artifact_id
         ? { ...w, font_artifact_id: null } : w),

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { RenderSpecValue, SubtitleStyle } from "@/lib/api/types";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -129,10 +129,61 @@ describe("text style panel", () => {
     expect(undo).toBeDisabled();
   });
 
+  it("sets the text weight from a labelled list", async () => {
+    const { user, style, studio } = await renderPanel(studioApi());
+    const weight = screen.getByLabelText("Text weight");
+    expect(weight).toHaveValue("400");
+    expect(screen.getByRole("option", { name: "Regular 400" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Bold 700" })).toBeInTheDocument();
+    expect(within(weight).getAllByRole("option")).toHaveLength(9);
+    await user.selectOptions(weight, "800");
+    expect(style().font_weight).toBe(800);
+    expect(weight).toHaveValue("800");
+    expect(screen.queryByText(/synthesized bold/)).toBeNull();
+    studio.getState().dispose();
+  });
+
+  it("warns that an uploaded font file cannot change weight", async () => {
+    const { studio } = await renderPanel(studioApi({ editor: { render_spec: renderSpec({ font_artifact_id: "font-1" }) } }));
+    expect(screen.getByLabelText("Text weight")).toHaveAccessibleDescription(/synthesized bold/);
+    studio.getState().dispose();
+  });
+
+  it("sets the background's corners, asking for a radius only when rounded", async () => {
+    const { user, style, studio } = await renderPanel(studioApi({ editor: { render_spec: renderSpec({ background_rgba: "#102030B3" }) } }));
+    const shapes = within(screen.getByRole("radiogroup", { name: "Background corners" }));
+    expect(shapes.getByRole("radio", { name: "Square" })).toBeChecked();
+    expect(screen.queryByLabelText("Corner radius (px)")).toBeNull();
+    await user.click(shapes.getByRole("radio", { name: "Rounded" }));
+    expect(style().background_shape).toBe("rounded");
+    const radius = screen.getByLabelText("Corner radius (px)");
+    expect(radius).toHaveValue(12);
+    fireEvent.change(radius, { target: { value: "24" } });
+    expect(style().background_radius_px).toBe(24);
+    fireEvent.change(radius, { target: { value: "500" } });
+    expect(style().background_radius_px).toBe(200);
+    await user.click(shapes.getByRole("radio", { name: "Pill" }));
+    expect(style().background_shape).toBe("pill");
+    expect(shapes.getByRole("radio", { name: "Pill" })).toBeChecked();
+    expect(screen.queryByLabelText("Corner radius (px)")).toBeNull();
+    // A gradient background keeps the corner controls.
+    await user.selectOptions(screen.getByLabelText("Background style"), "gradient");
+    expect(screen.getByRole("radiogroup", { name: "Background corners" })).toBeInTheDocument();
+    studio.getState().dispose();
+  });
+
+  it("has no corner controls without a background", async () => {
+    const { studio } = await renderPanel(studioApi());
+    expect(screen.queryByRole("radiogroup", { name: "Background corners" })).toBeNull();
+    studio.getState().dispose();
+  });
+
   it("is translated into Vietnamese", async () => {
     renderStudio({ api: studioApi({ preview: "playable" }), panel: "text", locale: "vi" });
     expect(await screen.findByLabelText("Cỡ chữ phụ đề (px)")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Nền sau phụ đề" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Hiện câu mẫu trên video" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Độ đậm chữ")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Đậm 700" })).toBeInTheDocument();
   });
 });

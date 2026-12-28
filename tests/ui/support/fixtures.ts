@@ -15,8 +15,8 @@ export function merge<T>(base: T, over?: unknown): T {
 const T0 = "2026-12-11T08:00:00.000Z";
 
 const defaultRenderSpec = (): Required<RenderSpecValue> => ({
-  subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, background_direction: "horizontal", shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
-  masks: [], watermarks: [], subtitle_box: null, subtitle_box_mask_id: null, subtitle_cover: "main",
+  subtitle_style: { font_artifact_id: null, font_family: "Noto Sans", font_size_px: 48, font_weight: 400, primary_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 3.0, background_direction: "horizontal", background_shape: "square", background_radius_px: 12, shadow_px: 0.0, alignment: 2, margin_left_px: 40, margin_right_px: 40, margin_vertical_px: 60 },
+  masks: [], watermarks: [], subtitle_box: null, subtitle_box_mask_id: null, subtitle_cover: "main", subtitle_regions: [], user_style_fields: [], subtitle_box_user_set: false,
   transform: { crop_preset: "original", crop_rect: null, target_width: null, target_height: null, mirror: false, speed: 1.0, zoom: 1.0, trim_start_ms: 0, trim_end_ms: null },
   audio: { original_volume: 1.0, voice_volume: 1.0, music_mode: "original", vocals_volume: 0.15, music_artifact_id: null, music_name: null, music_volume: 0.3 },
   output: { container: "mp4", video_codec: "h264", audio_codec: "aac", video_bitrate_kbps: null, quality_preset: "balanced" },
@@ -62,8 +62,8 @@ function source(o?: unknown): SourceSummaryModel["source"] {
 function sourceSummary(o?: DeepPartial<SourceSummaryModel>): SourceSummaryModel {
   return merge<SourceSummaryModel>({
     source: source(), review: review(), source_artifact_id: "sa1", proxy_artifact_id: null, thumbnail_artifact_id: null,
-    active_extraction_status: null, pending_extraction_id: null, current_job: null, latest_render: null, setup_status: "needs_setup", phase: "downloaded",
-    workflow_mode: null, workflow_note: null, effective_workflow_mode: "manual",
+    active_extraction_status: null, pending_extraction_id: null, current_job: null, latest_render: null, setup_status: "ready_to_start", phase: "downloaded",
+    workflow_note: null,
     voice_engine: null, effective_voice_engine: "vizip",
     ai_run: null, workflow_status: "none",
   }, o);
@@ -89,7 +89,7 @@ export const fx = {
   }, o),
   /** A batch as the project's batch table lists it. */
   batchRow: (o?: DeepPartial<BatchPage["items"][number]>): BatchPage["items"][number] => merge<BatchPage["items"][number]>({ ...fx.batchView().batch, phase: "downloading", rendered_count: 0 }, o),
-  batchItem: (o?: DeepPartial<BatchSourceItem>): BatchSourceItem => merge<BatchSourceItem>({ source: source(), review: review(), setup_status: "needs_setup" }, o),
+  batchItem: (o?: DeepPartial<BatchSourceItem>): BatchSourceItem => merge<BatchSourceItem>({ source: source(), review: review(), setup_status: "ready_to_start" }, o),
   source,
   sourceSummary,
   sourceDetail: (o?: DeepPartial<SourceDetail>): SourceDetail => merge<SourceDetail>({ ...sourceSummary(), jobs: [], extraction_config: null, pending_extraction: null }, o),

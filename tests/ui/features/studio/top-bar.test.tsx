@@ -113,15 +113,6 @@ describe("primary action", () => {
     expect((await bar()).getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect((await bar()).getByRole("button", { name: "Cancel processing" })).toBeEnabled();
   });
-  it("cancel: re-reads the video when a job snapshot ends without an event", async () => {
-    const job = fx.job({ id: "x1", kind: "tts", state: "running", step: "Generating voice · 12 / 67 segments" });
-    const api = studioApi({ setupStatus: "review", detail: { current_job: job, jobs: [job] } });
-    renderStudio({ api });
-    expect((await bar()).getByRole("progressbar", { name: /12 \/ 67 segments/ })).toBeVisible();
-    api.on("GET", "/sources/s1", fx.sourceDetail({ source: { id: "s1" }, setup_status: "review", extraction_config: null }));
-    act(() => { useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "x1", kind: "tts", revision: 5, state: "completed" })); });
-    expect(await (await bar()).findByRole("button", { name: "Generate voice" })).toBeEnabled();
-  });
   it("reviewSubtitles: opens the Subtitles panel", async () => {
     const api = studioApi({ setupStatus: "review", detail: { pending_extraction: { id: "e2", job_id: null } as never } });
     const { user, location } = renderStudio({ api, panel: "text" });
@@ -139,58 +130,28 @@ describe("primary action", () => {
     await user.click(dialog.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(posts(api, "/jobs/t1/retry")[0]?.body).toEqual({ acknowledge_possible_charge: true }));
   });
-  it("retry: a job waiting for review is a secondary Retry next to the primary action", async () => {
-    const api = studioApi({ setupStatus: "review", detail: {
-      review: { reasons: ["TTS_LOCAL_FAILED"], job_id: "v1", job_kind: "tts", job_state: "waiting_review", job_revision: 1 } } });
-    renderStudio({ api });
-    expect((await bar()).getByRole("button", { name: "Generate voice" })).toBeInTheDocument();
-    expect((await bar()).getByRole("button", { name: "Retry failed step" })).toBeEnabled();
-  });
   it("reviewAI: opens Review video", async () => {
-    const api = studioApi({ setupStatus: "review", detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review", workflow_status: "awaiting_approval" } });
+    const api = studioApi({ setupStatus: "review", detail: { workflow_status: "awaiting_approval" } });
     const { user, location } = renderStudio({ api });
     await user.click((await bar()).getByRole("button", { name: "Review AI result" }));
     expect(location()).toBe("/projects/p1/sources/s1?panel=review");
   });
   it("start: AI modes start at once, up to the preview", async () => {
-    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } })
+    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: {} })
       .on("POST", "/sources/s1/start", { started: true, job_ids: ["j1"] });
     const { user } = renderStudio({ api });
     await user.click((await bar()).getByRole("button", { name: "Start processing" }));
-    await waitFor(() => expect(posts(api, "/sources/s1/start")[0]?.body).toMatchObject({ until: "preview_rendered" }));
+    await waitFor(() => expect(posts(api, "/sources/s1/start")[0]?.body).toMatchObject({ expected_editor_revision: 4 }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
-  it("start: disabled with the reasons in its tooltip", async () => {
-    const { user } = renderStudio({ api: studioApi({ setupStatus: "ready_to_start" }) });     // OCR without a subtitle box
+  it("start: remains available for AI-auto setup", async () => {
+    const { user } = renderStudio({ api: studioApi({ setupStatus: "ready_to_start" }) });
     const start = (await bar()).getByRole("button", { name: "Start processing" });
-    expect(start).toBeDisabled();
-    await user.hover(start.parentElement!);
-    expect((await screen.findAllByText(/Draw the subtitle box over the original subtitles/)).length).toBeGreaterThan(0);
-  });
-  it("starts the saved setup and reports a revision conflict without losing the page", async () => {     // video-setup.test.tsx:337
-    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed() }).on("POST", "/sources/s1/start", { started: true, job_ids: ["j1", "j2"] });
-    const { user } = renderStudio({ api });
-    const start = async () => {
-      await user.click((await bar()).getByRole("button", { name: "Start processing" }));
-      const dialog = within(screen.getByRole("dialog", { name: "Choose how to run" }));
-      await user.click(dialog.getByRole("radio", { name: /Continue automatically/ }));
-      await user.click(dialog.getByRole("button", { name: "Start processing" }));
-    };
-    await start();
-    await waitFor(() => expect(posts(api, "/sources/s1/start")).toHaveLength(1));
-    expect(posts(api, "/sources/s1/start")[0].body)
-      .toEqual({ expected_editor_revision: 4, expected_extraction_config_revision: null, until: "preview_rendered" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose how to run" })).toBeNull());
-
-    api.fail("POST", "/sources/s1/start", { status: 409, code: "REVISION_CONFLICT", details: { current_revision: 6 } });
-    await start();
-    expect(await screen.findByText(/changed elsewhere/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Reload (discard my changes)" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Start processing" })).toBeNull();
-    expect((await bar()).getByRole("button", { name: "Resolve conflict" })).toBeEnabled();
+    expect(start).toBeEnabled();
+    await user.click(start);
   });
   it("blocks save/start while busy or conflicted", async () => {                                         // video-setup.test.tsx:158
-    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } });
+    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: {} });
     const pending = api.defer("POST", "/sources/s1/start");
     const { user } = renderStudio({ api });
     const start = (await bar()).getByRole("button", { name: "Start processing" });
@@ -199,17 +160,6 @@ describe("primary action", () => {
     expect((await bar()).queryByRole("button", { name: "Save" })).toBeNull();
     await act(async () => { pending.reject(Object.assign(new Error("down"))); });
     await waitFor(() => expect(start).toBeEnabled());
-  });
-  it("generateVoice: queues the voice once and stays off until the job ends", async () => {
-    const api = studioApi({ setupStatus: "review" }).on("POST", "/sources/s1/voice", { job_id: "v1", segment_ids: ["a", "b", "c"] });
-    const { user } = renderStudio({ api });
-    const generate = (await bar()).getByRole("button", { name: "Generate voice" });
-    await user.click(generate);
-    await waitFor(() => expect(posts(api, "/sources/s1/voice")[0]?.body).toMatchObject({ segment_ids: ["a", "b", "c"] }));
-    await waitFor(() => expect(generate).toBeDisabled());
-    // A voice job that stops for review unlocks it again (voice-progress.test.tsx:58).
-    act(() => { useSyncStore.getState().applyJobSnapshot(fx.jobView({ id: "v1", kind: "tts", revision: 5, state: "waiting_review" })); });
-    await waitFor(() => expect(generate).toBeEnabled());
   });
   it("export: queues the full video", async () => {
     const api = studioApi({ setupStatus: "review", editor: voiceTrack("current") })
@@ -227,14 +177,14 @@ describe("primary action", () => {
   it("none: a video that still needs setup has no primary action", async () => {
     renderStudio({ api: studioApi() });
     const names = (await bar()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(names).toEqual(["Undo", "Redo", "Save", "More actions", "Export"]);
+    expect(names).toEqual(["Undo", "Redo", "Save", "More actions", "Export", "Start processing"]);
   });
   it("a note-only AI edit shows Unsaved, enables Save, keeps Start, and Save writes the note", async () => {
-    const aiDetail = { setup_status: "ready_to_start", workflow_mode: "ai_review", effective_workflow_mode: "ai_review" } as const;
+    const aiDetail = { setup_status: "ready_to_start" } as const;
     const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { ...aiDetail, workflow_note: null } });
     api.on("PUT", "/sources/s1/workflow", (b) => {
       api.on("GET", "/sources/s1", fx.sourceDetail({ ...aiDetail, workflow_note: "giữ tên riêng" }));
-      return { mode: "ai_review", effective_mode: "ai_review", note: (b as { note: string }).note };
+      return { note: (b as { note: string }).note };
     });
     const { user } = renderStudio({ api, panel: "ai" });
     const save = await screen.findByRole("button", { name: "Save" });
@@ -247,7 +197,7 @@ describe("primary action", () => {
     await user.click(save);
     await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
     expect(writes(api).map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/workflow"]);
-    expect(writes(api)[0].body).toEqual({ mode: "ai_review", note: "giữ tên riêng" });
+    expect(writes(api)[0].body).toEqual({ note: "giữ tên riêng" });
     expect(screen.getByRole("textbox", { name: "Note for the AI" })).toHaveValue("giữ tên riêng");
   });
 });
@@ -311,16 +261,6 @@ describe("more menu and preset chip", () => {
     const { user } = renderStudio({ api: studioApi(), native });
     await user.click((await openMenu(user)).getByRole("menuitem", { name: "Open output folder" }));
     expect(native.revealed).toEqual([["p1", "outputs/s1"]]);
-  });
-  it("start new pipeline from ⋯ after review", async () => {
-    const api = studioApi({ setupStatus: "review", editor: boxed() }).on("POST", "/sources/s1/start", { started: true, job_ids: ["j1"] });
-    const { user } = renderStudio({ api });
-    await user.click((await openMenu(user)).getByRole("menuitem", { name: "Start new pipeline" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
-    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));   // the menu does not pull focus back
-    await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
-    await waitFor(() => expect(posts(api, "/sources/s1/start")[0]?.body).toMatchObject({ until: "translated" }));
-    await waitFor(async () => expect((await bar()).getByRole("button", { name: "More actions" })).toHaveFocus());
   });
   it("start new pipeline is off while a draft is unsaved, and says why", async () => {
     const { user } = renderStudio({ api: studioApi({ setupStatus: "review", editor: boxed(), preview: "playable" }), panel: "subtitles" });

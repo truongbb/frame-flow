@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from frameflow.domain.types import NormalizedRect
 from frameflow.media.compute import choose_accelerator
@@ -72,7 +72,7 @@ class RapidOcrBackend:
 
         files = {Path(f.rel_path).stem: model_dir / f.rel_path for f in spec.files}
         providers = set(onnxruntime.get_available_providers())
-        requested = device
+        requested: str = device
         if requested == "auto":
             requested = "cuda" if "CUDAExecutionProvider" in providers else (
                 "dml" if sys.platform == "win32" and "DmlExecutionProvider" in providers else "cpu"
@@ -81,7 +81,7 @@ class RapidOcrBackend:
             requested = "cpu"
         if requested == "dml" and "DmlExecutionProvider" not in providers:
             requested = "cpu"
-        selected = choose_accelerator(requested)
+        selected: str = str(choose_accelerator(cast(DevicePreference, requested)))
         flags = {
             "det_use_cuda": selected == "cuda", "cls_use_cuda": selected == "cuda", "rec_use_cuda": selected == "cuda",
             "det_use_dml": selected == "dml", "cls_use_dml": selected == "dml", "rec_use_dml": selected == "dml",
@@ -130,17 +130,22 @@ class RapidOcrBackend:
         ]
         return OcrResult("\n".join(texts), sum(box.confidence for box in boxes) / len(boxes))
 
-    def recognize_subtitles(self, image: np.ndarray, region: NormalizedRect) -> OcrResult:
-        """Find caption bands anew on each frame; the setup rectangle is a hint."""
-        from frameflow.media.extraction.ocr import clean_ocr_text
-
-        height, width = (int(size) for size in image.shape[:2])
-        self.last_subtitle_bounds: NormalizedRect | None = None
+    def _subtitle_bands(self, image: np.ndarray) -> list[list[_TextBox]]:
+        """Find every spatially distinct text band in one frame."""
         boxes = [box for box in self._boxes(image) if box.confidence >= 0.5]
         rows = _reading_rows(boxes)
         bands: list[list[_TextBox]] = []
+        groups: list[list[_TextBox]] = []
         for row in rows:
-            group = row.boxes
+            # Distant boxes on the same baseline may be separate overlays.
+            for box in sorted(row.boxes, key=lambda b: b.left):
+                if groups and groups[-1] and groups[-1][0] in row.boxes:
+                    previous_box = groups[-1][-1]
+                    if box.left - previous_box.right <= max(box.height, previous_box.height) * 2:
+                        groups[-1].append(box)
+                        continue
+                groups.append([box])
+        for group in groups:
             if bands:
                 previous = bands[-1]
                 gap = min(b.top for b in group) - max(b.bottom for b in previous)
@@ -157,36 +162,61 @@ class RapidOcrBackend:
                     previous.extend(group)
                     continue
             bands.append(list(group))
+        return bands
+
+    def recognize_all_subtitles(self, image: np.ndarray, region: NormalizedRect) -> list[Any]:
+        """Return all OCR bands as unconfirmed caption candidates."""
+        from frameflow.media.extraction.caption_tracks import CaptionBand
+        from frameflow.media.extraction.ocr import clean_ocr_text
+
+        height, width = (int(size) for size in image.shape[:2])
+        output = []
+        for band in self._subtitle_bands(image):
+            result = self._result(band)
+            left = max(0.0, min(b.left for b in band) - 4) / width
+            top = max(0.0, min(b.top for b in band) - 4) / height
+            right = min(float(width), max(b.right for b in band) + 4) / width
+            bottom = min(float(height), max(b.bottom for b in band) + 4) / height
+            if right <= left or bottom <= top:
+                continue
+            output.append(CaptionBand(
+                text=clean_ocr_text(result.text), confidence=result.confidence,
+                rect=NormalizedRect(x=left, y=top, width=right-left, height=bottom-top),
+                glyph_height=median(b.height for b in band) / height,
+            ))
+        return output
+
+    def recognize_subtitles(self, image: np.ndarray, region: NormalizedRect) -> OcrResult:
+        """Compatibility API: choose the best single band using the setup hint."""
+        self.last_subtitle_bounds: NormalizedRect | None = None
+        bands = self.recognize_all_subtitles(image, region)
+        return self.select_subtitle_band(bands, region)
+
+    def select_subtitle_band(self, bands: list[Any], region: NormalizedRect) -> OcrResult:
+        """Select a legacy result from an already recognized set of bands."""
+        self.last_subtitle_bounds = None
         if not bands:
             return OcrResult("", None)
 
-        def score(band: list[_TextBox]) -> float:
-            left, right = min(b.left for b in band) / width, max(b.right for b in band) / width
-            y = sum(b.center_y for b in band) / len(band) / height
+        def score(band: Any) -> float:
+            left, right = band.rect.x, band.rect.x + band.rect.width
+            y = band.rect.y + band.rect.height / 2
             center = (left + right) / 2
             coverage = min(1.0, (right - left) / 0.6)
-            # Caption-like geometry wins over small corner logos. Proximity to
-            # setup helps ties but never excludes a caption outside that box.
-            return (
-                coverage * 2
-                + (1 - abs(center - 0.5) * 2)
+            return float(
+                
+                coverage * 2 + (1 - abs(center - 0.5) * 2)
                 + (0.6 if y >= 0.4 else 0)
                 - abs(y - (region.y + region.height / 2)) * 0.5
-                + sum(b.confidence for b in band) / len(band) * 0.2
+                + (band.confidence or 0) * 0.2
+                
             )
 
         chosen = max(bands, key=score)
         if score(chosen) < 2:
             return OcrResult("", None)
-        result = self._result(chosen)
-        left = max(0.0, min(b.left for b in chosen) - 4) / width
-        top = max(0.0, min(b.top for b in chosen) - 4) / height
-        right = min(float(width), max(b.right for b in chosen) + 4) / width
-        bottom = min(float(height), max(b.bottom for b in chosen) + 4) / height
-        self.last_subtitle_bounds = NormalizedRect(
-            x=left, y=top, width=right - left, height=bottom - top
-        )
-        return OcrResult(clean_ocr_text(result.text), result.confidence)
+        self.last_subtitle_bounds = chosen.rect
+        return OcrResult(chosen.text, chosen.confidence)
 
 
 def create_rapidocr(spec: ModelSpec, model_dir: Path, device: DevicePreference) -> RapidOcrBackend:

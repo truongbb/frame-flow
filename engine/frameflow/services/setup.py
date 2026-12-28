@@ -23,7 +23,12 @@ from frameflow.domain.enums import ArtifactKind, ArtifactStatus, ExtractionMode,
 from frameflow.domain.extraction import ExtractionConfig
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.preset import LocalizationSettings, default_preset_value
-from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
+from frameflow.domain.render import (
+    RenderSpec,
+    RenderSpecValue,
+    carry_user_ownership,
+    normalize_subtitle_box_masks,
+)
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import NormalizedRect, new_id
 from frameflow.errors import NotFound, RevisionConflict, ValidationFailed
@@ -149,7 +154,9 @@ def save_setup(db: Database, *, project_id: str, source_id: str, request: SetupP
             settings = default_localization_settings()
         settings_changed = settings is not None and settings != source.localization_settings
         render_spec = apply_cover_scope(
-            normalize_subtitle_box_masks(request.render_spec),
+            normalize_subtitle_box_masks(
+                carry_user_ownership(old_spec.value if old_spec else None, request.render_spec)
+            ),
             source_keyframes(tx.conn, source.active_extraction_id),
         )
         validate_render_spec_assets(tx.conn, project_id=project_id, spec=render_spec)

@@ -835,3 +835,75 @@ def test_timed_cover_moves_and_disappears_in_real_render(
     assert not all(bright(pixel(gap, x, 40)) for x in (20, 120, 220))
     assert not all(bright(pixel(moved, x, 40)) for x in (20, 120, 220))
     assert all(bright(pixel(moved, x, 270)) for x in (20, 120, 220))
+
+
+def _boxed_frame(app_db, worker, project, project_root, make_media, full_render, **style_fields):
+    """Render the first cue ("Xin chào") with a white box and black text; (frame, ass, box)."""
+    from frameflow.domain.render import SubtitleStyle
+
+    r = build_render_ready_source(app_db, project, make_media("quadrants", seconds=4))
+    style = SubtitleStyle(
+        font_size_px=40,
+        outline_px=0.0,
+        primary_color="#000000FF",
+        background_rgba="#FFFFFFFF",
+        alignment=5,
+        **style_fields,
+    )
+    edit_spec(
+        app_db,
+        r.source.id,
+        transform=Transform(target_width=240, target_height=320),
+        subtitle_style=style,
+    )
+    snap, job = enqueue_and_run(app_db, worker, project, r.source)
+    assert job.state == "completed", job.error_detail
+    video = out_dir(project_root, r.source.id, snap.id) / "video.mp4"
+    ass = (project_root / "work" / job.id / "attempt-1" / "subtitles" / "vi.ass").read_text("utf-8")
+    return frame_rgb(full_render.tools, video, 0.5, (240, 320)), ass
+
+
+def _box_rect(ass):
+    """(left, top, width, height) of the rounded box drawn in the script."""
+    import re
+
+    pos = re.search(r"\\an7\\pos\((\d+),(\d+)\)\\p1", ass)
+    nums = [float(n) for n in re.findall(r"[\d.]+", ass.split("\\p1", 1)[1].split("}", 1)[1])]
+    return int(pos[1]), int(pos[2]), round(nums[2] + nums[0]), round(nums[11] + nums[0])
+
+
+def _ink(frame, region):
+    x0, y0, x1, y1 = region
+    return sum(dark(pixel(frame, x, y)) for x in range(x0, x1) for y in range(y0, y1))
+
+
+def test_rounded_box_is_drawn_with_round_corners_in_a_real_render(
+    app_db, worker_with_render, project, project_root, make_media, full_render
+):
+    args = (app_db, worker_with_render, project, project_root, make_media, full_render)
+    rounded, ass = _boxed_frame(*args, background_shape="rounded", background_radius_px=20)
+    square, _ = _boxed_frame(*args, background_shape="square")
+    left, top, width, height = _box_rect(ass)
+    # the box edge is white in both; the corner pixel is white only where the box is square
+    for frame in (square, rounded):
+        assert bright(pixel(frame, left + width // 2, top + 2))
+        assert bright(pixel(frame, left + 2, top + height // 2))
+    assert bright(pixel(square, left + 1, top + 1))
+    assert not bright(pixel(rounded, left + 1, top + 1))
+    assert not bright(pixel(rounded, left + width - 2, top + height - 2))
+    # the text sits inside the box, in black
+    assert _ink(rounded, (left, top, left + width, top + height)) > 40
+
+
+def test_heavier_weight_draws_more_ink_in_a_real_render(
+    app_db, worker_with_render, project, project_root, make_media, full_render
+):
+    """Each weight is its own bundled face (not synthesized): thin text has clearly less ink."""
+    args = (app_db, worker_with_render, project, project_root, make_media, full_render)
+    ink = {}
+    for weight in (300, 400, 800):
+        frame, ass = _boxed_frame(*args, font_weight=weight, background_shape="rounded")
+        left, top, width, height = _box_rect(ass)
+        ink[weight] = _ink(frame, (left + 6, top + 6, left + width - 6, top + height - 6))
+    assert ink[300] < ink[400] < ink[800]
+    assert ink[800] > ink[400] * 1.15

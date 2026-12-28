@@ -128,12 +128,7 @@ class AICoordinator:
             tool_definitions = self.definitions
 
         checkpoint = run["checkpoint"]
-        # The default definitions are per run mode; injected test definitions take no mode.
-        definitions = (
-            tool_definitions(run.get("mode") or "manual_tab")
-            if self.definitions is None
-            else tool_definitions()
-        )
+        definitions = tool_definitions()
         checkpoint["evidence_loop_blocked"] = _repeated_evidence(checkpoint["messages"])
         if checkpoint["evidence_loop_blocked"]:
             definitions = [d for d in definitions if d["name"] not in _EVIDENCE_TOOLS]

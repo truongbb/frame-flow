@@ -11,7 +11,7 @@ export function connection(overrides: Partial<AIConnection> = {}): AIConnection 
 
 export function aiRun(overrides: Partial<AIRun> = {}): AIRun {
   return {
-    id: "run-1", source_id: "src-1", connection_id: "connection-1", mode: "manual_tab", state: "queued", step: "queued",
+    id: "run-1", source_id: "src-1", connection_id: "connection-1", state: "queued", step: "queued",
     turn_count: 0, repair_count: 0, max_turns: 20, max_repairs: 3, error_detail: null, issues: [], changes: [], usage: {},
     created_at: "2026-12-18T00:00:00Z", updated_at: "2026-12-18T00:00:00Z", ...overrides,
   };

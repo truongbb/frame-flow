@@ -18,11 +18,11 @@ const paused = aiRun({
 });
 
 it("can run AI again after cancelling, using the saved video and note", async () => {
-  const stopped = aiRun({ mode: "ai_auto", state: "cancelled", step: "cancelled" });
+  const stopped = aiRun({ state: "cancelled", step: "cancelled" });
   const api = createMockApi()
     .on("GET", sourceRuns, { runs: [stopped] })
     .on("GET", `${runPath}/changes`, { changes: [] })
-    .on("POST", `${sourceRuns}/continue`, aiRun({ id: "run-2", mode: "ai_auto", state: "queued" }))
+    .on("POST", `${sourceRuns}/continue`, aiRun({ id: "run-2", state: "queued" }))
     .on("GET", "/ai-runs/run-2/changes", { changes: [] });
   const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
     draftBlocked={false} onSourceChange={vi.fn()} />, api);
@@ -35,7 +35,7 @@ it("can run AI again after cancelling, using the saved video and note", async ()
 });
 
 it("keeps Run AI again visible but disabled until edits are saved", async () => {
-  const api = createMockApi().on("GET", sourceRuns, { runs: [aiRun({ mode: "ai_auto", state: "cancelled" })] })
+  const api = createMockApi().on("GET", sourceRuns, { runs: [aiRun({ state: "cancelled" })] })
     .on("GET", `${runPath}/changes`, { changes: [] });
   renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
     draftBlocked onSourceChange={vi.fn()} />, api);
@@ -98,7 +98,7 @@ it("extends an exhausted run in place when resuming", async () => {
 it("explains what the review checkpoint needs when subtitles were already approved", async () => {
   const api = createMockApi()
     .on("GET", AI_CONNECTIONS, { connections: [connection()] })
-    .on("GET", sourceRuns, { runs: [aiRun({ mode: "ai_auto", state: "waiting_review", step: "review_required", issues: [] })] })
+    .on("GET", sourceRuns, { runs: [aiRun({ state: "waiting_review", step: "review_required", issues: [] })] })
     .on("GET", `${runPath}/changes`, { changes: [] });
   renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
   expect(await screen.findByRole("note", { name: "Review required" })).toHaveTextContent("AI saved its progress before pausing");

@@ -31,7 +31,12 @@ from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus, VoiceArtifactStatus
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.project import Project
-from frameflow.domain.render import RenderSpec, RenderSpecValue, normalize_subtitle_box_masks
+from frameflow.domain.render import (
+    RenderSpec,
+    RenderSpecValue,
+    carry_user_ownership,
+    normalize_subtitle_box_masks,
+)
 from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
@@ -291,9 +296,13 @@ def save_editor_draft(
             duration_ms=source.duration_ms,
             now_iso=tx.now_iso,
         )
-        # Plan B: the subtitle box keeps its linked blur mask whatever the editor sent.
+        old_spec = get_render_spec(tx.conn, source.id)
+        # Plan B: the subtitle box keeps its linked blur mask whatever the editor sent. What the
+        # user changed in the style or the box is theirs from now on: an AI run keeps it.
         render_spec = apply_cover_scope(
-            normalize_subtitle_box_masks(request.render_spec),
+            normalize_subtitle_box_masks(
+                carry_user_ownership(old_spec.value if old_spec else None, request.render_spec)
+            ),
             source_keyframes(tx.conn, source.active_extraction_id),
         )
         validate_render_spec_assets(tx.conn, project_id=project.id, spec=render_spec)
@@ -307,7 +316,6 @@ def save_editor_draft(
         persist_segment_changes(
             tx, source, active, result, new_settings=request.localization_settings
         )
-        old_spec = get_render_spec(tx.conn, source.id)
         upsert_render_spec(
             tx,
             RenderSpec(

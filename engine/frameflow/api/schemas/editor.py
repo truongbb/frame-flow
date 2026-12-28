@@ -15,7 +15,13 @@ from frameflow.domain.enums import (
     TranslationStatusField,
 )
 from frameflow.domain.preset import LocalizationSettings
-from frameflow.domain.render import MaskKeyframe, RenderSpecValue, SubtitleStyle, Transform
+from frameflow.domain.render import (
+    MaskKeyframe,
+    RenderSpecValue,
+    SubtitleRegion,
+    SubtitleStyle,
+    Transform,
+)
 from frameflow.domain.types import Ms, NormalizedRect, UUIDStr
 
 DraftId = Annotated[str, StringConstraints(pattern=r"^draft:[A-Za-z0-9_-]{1,64}$")]
@@ -110,6 +116,7 @@ class EditorSegment(ApiModel):
     translation_status: TranslationStatusField
     review_status: ReviewStatusField
     voice_enabled: bool
+    region_id: str | None = None
     content_hash: str
     voice: SegmentVoiceState
 
@@ -244,6 +251,7 @@ class PreviewAssSegment(ApiModel):
     source_text: SegmentText
     translated_text: SegmentText | None
     voice_enabled: bool = True
+    region_id: str | None = None
 
 
 class PreviewAssRequest(ApiModel):
@@ -253,6 +261,7 @@ class PreviewAssRequest(ApiModel):
     subtitle_box: NormalizedRect | None = None
     # The captions the lines follow (the cover's ``captions``); empty: every line in the box.
     captions: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
+    subtitle_regions: list[SubtitleRegion] = Field(default_factory=list)
 
 
 class PreviewAssResponse(ApiModel):

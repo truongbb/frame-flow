@@ -6,8 +6,8 @@ from pydantic import ValidationError
 
 
 def test_prompt_mentions_seed_only_for_seedable_engines():
-    assert "seed_variant" in workflow_prompt("ai_auto", VoiceEngine.vizip)
-    assert "seed_variant" not in workflow_prompt("ai_auto", VoiceEngine.f5)
+    assert "seed_variant" in workflow_prompt(VoiceEngine.vizip)
+    assert "seed_variant" not in workflow_prompt(VoiceEngine.f5)
 
 
 def test_seed_variant_is_bounded():
@@ -63,6 +63,8 @@ def test_ai_synthesis_pauses_when_engine_not_installed(
     from frameflow.ai import content, media_bridge, runs
     from frameflow.db.repositories.sources import get_source_video, set_localization_settings
 
+    # The saved-reference gate comes first and has its own test; this one needs the engine check.
+    monkeypatch.setattr(media_bridge, "_ai_auto_voice_refusal", lambda *a, **k: None)
     ctx, create = run_context
     source, cues = localized_source([(0, 1000, "hi")])
     from frameflow.media.localization.provider_settings import seed_default_providers

@@ -11,7 +11,6 @@ from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import PositiveMs, UUIDStr
 from frameflow.domain.voice_engine import VoiceEngineField
-from frameflow.domain.workflow import WorkflowModeField
 from frameflow.services.source_view import SetupStatus, SourcePhase, SourceSummary, WorkflowStatus
 
 
@@ -41,7 +40,6 @@ class LatestRenderModel(ApiModel):
 
 class SourceAIRunModel(ApiModel):
     id: str
-    mode: str
     state: str
     step: str
     turn_count: int
@@ -62,8 +60,6 @@ class SourceSummaryModel(ApiModel):
     pending_extraction_id: str | None
     current_job: Job | None
     latest_render: LatestRenderModel | None
-    workflow_mode: WorkflowModeField | None
-    effective_workflow_mode: WorkflowModeField
     workflow_note: str | None
     ai_run: SourceAIRunModel | None
     workflow_status: WorkflowStatus
@@ -86,8 +82,6 @@ class SourceSummaryModel(ApiModel):
             "active_extraction_status": s.active_extraction_status,
             "pending_extraction_id": s.pending_extraction_id,
             "current_job": s.current_job,
-            "workflow_mode": s.workflow_mode,
-            "effective_workflow_mode": s.effective_workflow_mode,
             "workflow_note": s.workflow_note,
             "workflow_status": s.workflow_status,
             "phase": s.phase,

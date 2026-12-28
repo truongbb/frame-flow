@@ -8,7 +8,6 @@ import { Icons } from "@/components/app/icons";
 import { useT, type MessageKey } from "@/i18n";
 import type { EditorStoreState } from "@/features/editor/store";
 import { ExportMenu } from "./ExportMenu";
-import { ModeSelect } from "./ModeSelect";
 import { MoreMenu } from "./MoreMenu";
 import { PresetChip } from "./PresetChip";
 import { PrimaryActionButton, RetryAction } from "./PrimaryActionButton";
@@ -21,7 +20,7 @@ interface TopBarView { saving: boolean; unsaved: boolean; canSave: boolean; bloc
 
 function topBarView(s: StudioState, e: EditorStoreState): TopBarView {
   const saving = s.saving || e.saving;
-  // A run action (start, mode, engine) blocks edits and Save the same way a save does.
+  // A run action (start, engine) blocks edits and Save the same way a save does.
   const blocked = saving || s.busy;
   const canSave = selectCanSave(s, e) && !s.busy;
   return {
@@ -50,7 +49,7 @@ function useTopBarView(): TopBarView {
   return useSyncExternalStore(source.subscribe, source.read);
 }
 
-/** The studio's own bar: the processing mode; then save state, undo/redo/save, the ⋯ and Export menus and the primary action. */
+/** The studio's own bar: the preset chip; then save state, undo/redo/save, the ⋯ and Export menus and the primary action. */
 export function TopBar() {
   const t = useT();
   const { studio, editor } = useStudioContext();
@@ -59,7 +58,6 @@ export function TopBar() {
   return (
     <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 py-1">
       <div className="flex min-w-0 items-center gap-2">
-        <ModeSelect />
         <PresetChip />
       </div>
       <div className="flex min-w-0 items-center gap-3">

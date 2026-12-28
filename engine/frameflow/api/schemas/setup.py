@@ -10,8 +10,6 @@ from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.types import NormalizedRect, PositiveMs, UUIDStr
 
-StartUntil = Literal["translated", "voiced", "preview_rendered"]
-
 
 class SetupPut(ApiModel):
     expected_editor_revision: int
@@ -37,20 +35,15 @@ class SetupResponse(ApiModel):
 
 class SourceStartRequest(ApiModel):
     expected_editor_revision: int
-    expected_extraction_config_revision: int | None = None
-    until: StartUntil = "preview_rendered"
-    start_from: Literal["download", "extract", "translate", "tts"] | None = None
+    # "download": fetch (and proxy) a source that is not downloaded yet, then run the AI.
+    start_from: Literal["download"] | None = None
 
 
 class SourceStartResponse(ApiModel):
     started: bool
     job_ids: list[UUIDStr]
-    # AI modes: the run this Start queued (or the one already active).
+    # The AI run this Start queued (or the one already active).
     ai_run_id: UUIDStr | None = None
-
-
-class StartReadyRequest(ApiModel):
-    until: StartUntil = "preview_rendered"
 
 
 class StartReadyItem(ApiModel):

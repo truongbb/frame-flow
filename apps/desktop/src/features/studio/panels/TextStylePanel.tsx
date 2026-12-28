@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { useT } from "@/i18n";
+import { useT, type MessageKey } from "@/i18n";
 import type { SubtitleStyle } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,19 @@ import { opacityOf, rgbOf, withOpacity, withRgb } from "../colors";
 import { hasPlayablePreview, specOf } from "../save-model";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSpec } from "../use-studio-spec";
+import { REGION_BOX_PREFIX } from "@/features/sources/video-setup-model";
+
+const WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
+const WEIGHT_NAMES: Record<(typeof WEIGHTS)[number], MessageKey> = {
+  100: "studio.text.weight100", 200: "studio.text.weight200", 300: "studio.text.weight300", 400: "studio.text.weight400",
+  500: "studio.text.weight500", 600: "studio.text.weight600", 700: "studio.text.weight700", 800: "studio.text.weight800",
+  900: "studio.text.weight900",
+};
+const SHAPES: readonly { value: SubtitleStyle["background_shape"]; label: MessageKey }[] = [
+  { value: "square", label: "studio.text.cornerSquare" },
+  { value: "rounded", label: "studio.text.cornerRounded" },
+  { value: "pill", label: "studio.text.cornerPill" },
+];
 
 /** The background colour a newly enabled subtitle background starts with. */
 const DEFAULT_BACKGROUND = "#000000B3";
@@ -63,10 +76,13 @@ export function TextStylePanel() {
   const t = useT();
   const { studio } = useStudioContext();
   const spec = useStudioSpec();
-  const style = spec.subtitle_style;
+  const selectedBoxId = useStudio((s) => s.ui.selectedBoxId);
+  const selectedRegion = spec.subtitle_regions.find((r) => `${REGION_BOX_PREFIX}${r.id}` === selectedBoxId);
+  const style = selectedRegion?.style ?? spec.subtitle_style;
   const id = useId();
   const ids = { size: `${id}-size`, text: `${id}-text`, outlineColour: `${id}-outline-colour`, outline: `${id}-outline`,
     background: `${id}-background`, backgroundColour: `${id}-background-colour`,
+    weight: `${id}-weight`, shape: `${id}-shape`, radius: `${id}-radius`,
     backgroundKind: `${id}-background-kind`, backgroundEnd: `${id}-background-end`, direction: `${id}-background-direction` };
   const playable = useEditorState((e) => hasPlayablePreview(e.derivedResources?.preview ?? null));
   const sample = useStudio((s) => s.ui.sample);
@@ -74,14 +90,31 @@ export function TextStylePanel() {
   useEffect(() => () => studio.getState().setUi({ sample: false }), [studio]);
   // Typing and colour dragging coalesce per field (`key`); each background toggle is its own undo step.
   const setStyle = (patch: Partial<SubtitleStyle>, key?: string) =>
-    studio.getState().editSpec(specOf((d) => updateSubtitleStyle(d, patch)), key);
+    studio.getState().editSpec(specOf((d) => selectedRegion
+      ? { ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === selectedRegion.id ? { ...r, style: { ...(r.style ?? d.render_spec.subtitle_style), ...patch } } : r) } }
+      : updateSubtitleStyle(d, patch)), key);
 
   return (
     <div className="flex flex-col gap-3">
       <Section icon={Icons.textStyle} title={t("studio.text.title")}>
+        {selectedRegion && <div className="flex items-center gap-2">
+          <Switch id={`${id}-inherit`} checked={!selectedRegion.style}
+            onCheckedChange={(inherit) => studio.getState().editSpec(specOf((d) => ({
+              ...d,
+              render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === selectedRegion.id
+                ? { ...r, style: inherit ? null : { ...d.render_spec.subtitle_style } } : r) },
+            })))} />
+          <label htmlFor={`${id}-inherit`} className="text-sm font-medium text-text-strong">{t("studio.regions.inheritMainStyle")}</label>
+        </div>}
         <Field label={t("studio.text.size")} htmlFor={ids.size} help={t("studio.text.sizeHelp")}>
           <ClampedNumber id={ids.size} value={style.font_size_px} min={8} max={200} whole describedBy={`${ids.size}-help`}
             onValue={(n) => setStyle({ font_size_px: n }, "style:font_size")} />
+        </Field>
+        <Field label={t("studio.text.weight")} htmlFor={ids.weight} help={style.font_artifact_id ? t("studio.text.weightCustomFontHint") : undefined}>
+          <NativeSelect id={ids.weight} value={String(style.font_weight ?? 400)} aria-describedby={style.font_artifact_id ? `${ids.weight}-help` : undefined}
+            onChange={(e) => setStyle({ font_weight: Number(e.target.value) }, "style:font_weight")}>
+            {WEIGHTS.map((w) => <option key={w} value={w}>{t("studio.text.weightOption", { name: t(WEIGHT_NAMES[w]), weight: w })}</option>)}
+          </NativeSelect>
         </Field>
         <FieldPair>
           <Field label={t("studio.text.textColour")} htmlFor={ids.text}>
@@ -126,6 +159,20 @@ export function TextStylePanel() {
               </NativeSelect>
             </Field>
           </>}
+          <div className="flex flex-col gap-1.5">
+            <span id={ids.shape} className="text-sm font-medium text-text-strong">{t("studio.text.cornerShape")}</span>
+            <div role="radiogroup" aria-labelledby={ids.shape} className="grid grid-cols-3 gap-1.5">
+              {SHAPES.map(({ value, label }) => {
+                const on = (style.background_shape ?? "square") === value;
+                return <Button key={value} type="button" role="radio" aria-checked={on} size="sm" variant={on ? "default" : "outline"}
+                  onClick={() => setStyle({ background_shape: value }, "style:background_shape")}>{t(label)}</Button>;
+              })}
+            </div>
+          </div>
+          {style.background_shape === "rounded" && <Field label={t("studio.text.cornerRadius")} htmlFor={ids.radius} help={t("studio.text.cornerRadiusHelp")}>
+            <ClampedNumber id={ids.radius} value={style.background_radius_px ?? 12} min={0} max={200} whole describedBy={`${ids.radius}-help`}
+              onValue={(n) => setStyle({ background_radius_px: n }, "style:background_radius")} />
+          </Field>}
           <p className="text-sm text-muted">{t("studio.text.blurHint")}</p>
         </>}
         <div className="flex flex-col items-start gap-1.5">

@@ -6,13 +6,11 @@ import pytest
 from extraction_fixtures import register_source_file
 from frameflow.api.routes.tools import get_model_registry
 from frameflow.db.repositories.extractions import get_extraction_config
-from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.jobs import get_job, list_jobs
 from frameflow.db.repositories.sources import get_source_video
-from frameflow.domain.enums import AutoRunUntil, JobAttemptState, JobKind, JobState
+from frameflow.domain.enums import JobAttemptState, JobKind, JobState
 from frameflow.domain.render import Mask, RenderSpecValue, normalize_subtitle_box_masks
 from frameflow.domain.types import NormalizedRect, new_id
-from frameflow.jobs.chains import chain_kinds_for_source
 from frameflow.jobs.service import start_attempt, transition_job
 from media_fixtures import make_clip
 from test_voice_reference import TRANSCRIPT, wav_bytes
@@ -61,29 +59,6 @@ def test_box_creates_moves_and_removes_its_linked_mask_only():
     removed = normalize_subtitle_box_masks(moved.model_copy(update={"subtitle_box": None}))
     assert removed.subtitle_box_mask_id is None
     assert removed.masks == [logo]
-
-
-def test_chain_kinds_for_source_skips_download_existing_proxy_and_ready_separation(
-    make_source_video,
-):
-    src = make_source_video(source_status="downloaded")
-    spec = RenderSpecValue()
-    assert chain_kinds_for_source(src, until=AutoRunUntil.voiced, render_spec=spec) == [
-        JobKind.proxy,
-        JobKind.extract,
-        JobKind.translate,
-        JobKind.tts,
-    ]
-    with_proxy = src.model_copy(update={"proxy_path": "sources/x/proxy.mp4"})
-    music = spec.model_copy(
-        update={"audio": spec.audio.model_copy(update={"music_mode": "background_only"})}
-    )
-    assert chain_kinds_for_source(
-        with_proxy, until=AutoRunUntil.preview_rendered, render_spec=music
-    ) == [JobKind.separate, JobKind.extract, JobKind.translate, JobKind.tts, JobKind.preview_render]
-    assert JobKind.separate not in chain_kinds_for_source(
-        with_proxy, until=AutoRunUntil.voiced, render_spec=music, separation_ready=True
-    )
 
 
 # --- API ------------------------------------------------------------------------------
@@ -193,18 +168,15 @@ def test_setup_save_rejects_stale_revisions_mismatched_region_and_tiny_box(
     assert tiny.status_code == 422
 
 
-def test_setup_status_follows_download_setup_and_start(
+def test_setup_status_follows_download_and_never_asks_for_setup(
     client, project_headers, make_downloaded, make_source_video
 ):
     queued = make_source_video()
     assert _state(client, project_headers, queued.id)[0]["setup_status"] == "downloading"
+    # The AI chooses every parameter itself: a downloaded video is ready without any setup.
     src = make_downloaded()
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
-    # OCR without a box still needs setup.
+    assert _state(client, project_headers, src.id)[0]["setup_status"] == "ready_to_start"
     r = _put(client, project_headers, src.id, render_spec=_spec(), extraction_mode="ocr")
-    assert r.status_code == 200, r.text
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
-    r = _put(client, project_headers, src.id, render_spec=_spec(subtitle_box=BOX), cfg_rev=1)
     assert r.status_code == 200, r.text
     assert _state(client, project_headers, src.id)[0]["setup_status"] == "ready_to_start"
 
@@ -234,35 +206,9 @@ def _start(client, headers, source_id, **override):
     detail, _ = _state(client, headers, source_id)
     body = {
         "expected_editor_revision": detail["source"]["editor_revision"],
-        "expected_extraction_config_revision": (detail["extraction_config"] or {}).get("revision"),
-        "until": "voiced",
         **override,
     }
     return client.post(f"/sources/{source_id}/start", json=body, headers=headers)
-
-
-def test_review_vietsub_run_ends_at_translation_without_creating_voice_jobs(
-    client, project_headers, make_downloaded, app_db
-):
-    src = make_downloaded()
-    saved = _put(client, project_headers, src.id, render_spec=_spec(subtitle_box=BOX))
-    assert saved.status_code == 200
-    # A reference voice is unnecessary until the user chooses to continue to TTS.
-    started = _start(client, project_headers, src.id, until="translated")
-    assert started.status_code == 202, started.text
-    jobs = [get_job(app_db.connection(), job_id) for job_id in started.json()["job_ids"]]
-    assert jobs[-1].kind == JobKind.translate
-    assert jobs[-1].next_job_id is None
-    assert all(job.kind not in (JobKind.tts, JobKind.preview_render) for job in jobs)
-    # Completing translation cannot release any downstream voice work.
-    for job in jobs:
-        with app_db.transaction() as tx:
-            start_attempt(tx, job.id)
-            transition_job(tx, job.id, JobState.completed, attempt_state=JobAttemptState.completed)
-    assert all(job.kind not in (JobKind.tts, JobKind.preview_render) for job in list_jobs(app_db.connection(), source_video_id=src.id))
-    detail, _ = _state(client, project_headers, src.id)
-    assert detail["review"]["state"] == "needs_attention"
-    assert detail["review"]["reasons"] == ["VIETSUB_REVIEW_REQUIRED"]
 
 
 def test_download_icon_starts_only_its_source_and_is_idempotent(client, project_headers, make_source_video, app_db):
@@ -279,108 +225,12 @@ def test_download_icon_starts_only_its_source_and_is_idempotent(client, project_
     assert set(again.json()["job_ids"]) == set(first.json()["job_ids"])
 
 
-@pytest.mark.parametrize("start_from,expected", [("translate", ["translate", "tts", "preview_render"]), ("tts", ["tts", "preview_render"])])
-@pytest.mark.parametrize("paused_reason", [None, "DEPENDENCIES_STALE", "TTS_OVERFLOW", "PROVIDER_OUTCOME_UNKNOWN"])
-def test_step_start_reuses_extraction_and_queues_following_steps(client, project_headers, make_downloaded, make_artifact, app_db, start_from, expected, paused_reason):
-    from frameflow.db.repositories.extractions import insert_extraction
-    from frameflow.db.repositories.sources import set_active_extraction
-    from frameflow.domain.extraction import Extraction
-
-    src = make_downloaded()
-    saved = _put(client, project_headers, src.id, render_spec=_spec(subtitle_box=BOX))
-    assert saved.status_code == 200
-    artifact = make_artifact(kind="extraction", rel_path=f"extractions/{new_id()}.json", content=b"{}", source_video_id=src.id)
-    with app_db.transaction() as tx:
-        ext = Extraction(id=new_id(), source_video_id=src.id, mode="ocr", config_revision=1, status="complete", result_artifact_id=artifact.id, created_at=tx.now_iso)
-        insert_extraction(tx, ext)
-        set_active_extraction(tx, src.id, ext.id)
-    revision = get_source_video(app_db.connection(), src.id).editor_revision
-    ref = client.post(f"/sources/{src.id}/voice-reference", data={"expected_editor_revision": str(revision), "transcript": TRANSCRIPT}, files={"file": ("ref.wav", wav_bytes(4.0), "audio/wav")}, headers=project_headers)
-    assert ref.status_code == 200, ref.text
-    paused = None
-    if paused_reason:
-        from frameflow.jobs.service import create_job, enqueue_job
-
-        with app_db.transaction() as tx:
-            tail = create_job(tx, kind=JobKind.preview_render, project_id=src.project_id, source_video_id=src.id, input_snapshot_hash="a" * 64)
-            paused = create_job(tx, kind=JobKind.tts, project_id=src.project_id, source_video_id=src.id, input_snapshot_hash="b" * 64, next_job_id=tail.id)
-            enqueue_job(tx, paused.id)
-            start_attempt(tx, paused.id)
-            transition_job(tx, paused.id, JobState.waiting_review, attempt_state=JobAttemptState.completed, error_code=paused_reason)
-    started = _start(client, project_headers, src.id, start_from=start_from, until="preview_rendered")
-    if paused and (start_from != "translate" or paused_reason == "PROVIDER_OUTCOME_UNKNOWN"):
-        assert started.status_code == 200, started.text
-        assert started.json()["started"] is False
-        assert get_job(app_db.connection(), paused.id).state == "waiting_review"
-        return
-    assert started.status_code == 202, started.text
-    if paused:
-        assert get_job(app_db.connection(), paused.id).state == "cancelled"
-    jobs = [get_job(app_db.connection(), job_id) for job_id in started.json()["job_ids"]]
-    assert [job.kind for job in jobs] == expected
-    assert jobs[0].state == JobState.queued
-    assert all(job.state == JobState.created for job in jobs[1:])
-    assert get_source_video(app_db.connection(), src.id).active_extraction_id == ext.id
-
-
-def test_start_requires_setup_freezes_extract_input_and_is_idempotent(
+def test_failed_download_chain_does_not_block_a_new_start(
     client, project_headers, make_downloaded, app_db
 ):
     src = make_downloaded()
-    incomplete = _start(client, project_headers, src.id)
-    assert incomplete.status_code == 409
-    assert incomplete.json()["code"] == "DEPENDENCIES_STALE"
-    assert (
-        _put(client, project_headers, src.id, render_spec=_spec(subtitle_box=BOX)).status_code
-        == 200
-    )
-    stale = _start(client, project_headers, src.id, expected_editor_revision=0)
-    assert stale.status_code == 409
-
-    missing_reference = _start(client, project_headers, src.id)
-    assert missing_reference.status_code == 409
-    assert "reference clip" in missing_reference.json()["message"]
-    assert not list_jobs(app_db.connection(), source_video_id=src.id)
-    rev = get_source_video(app_db.connection(), src.id).editor_revision
-    reference = client.post(
-        f"/sources/{src.id}/voice-reference",
-        data={"expected_editor_revision": str(rev), "transcript": TRANSCRIPT},
-        files={"file": ("ref.wav", wav_bytes(4.0), "audio/wav")}, headers=project_headers,
-    )
-    assert reference.status_code == 200, reference.text
-
     first = _start(client, project_headers, src.id)
     assert first.status_code == 202, first.text
-    assert first.json()["started"] is True
-    jobs = {get_job(app_db.connection(), j).kind: j for j in first.json()["job_ids"]}
-    assert set(jobs) == {"proxy", "extract", "translate", "tts"}
-    frozen = get_job_input(app_db.connection(), jobs["extract"])["resolved_input"]
-    assert frozen["config_revision"] == 1 and frozen["region"] == BOX
-    head = get_job_input(app_db.connection(), first.json()["job_ids"][0])
-    assert "source_start_chain_key" in head
-
-    again = _start(client, project_headers, src.id)
-    assert again.status_code == 200
-    assert again.json()["started"] is False
-    assert set(again.json()["job_ids"]) == set(first.json()["job_ids"])
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "processing"
-
-
-def test_failed_chain_tail_does_not_block_a_new_start(
-    client, project_headers, make_downloaded, app_db
-):
-    src = make_downloaded()
-    assert (
-        _put(client, project_headers, src.id, render_spec=_spec(subtitle_box=BOX)).status_code
-        == 200
-    )
-    rev = get_source_video(app_db.connection(), src.id).editor_revision
-    assert client.post(
-        f"/sources/{src.id}/voice-reference",
-        data={"expected_editor_revision": str(rev), "transcript": TRANSCRIPT},
-        files={"file": ("ref.wav", wav_bytes(4.0), "audio/wav")}, headers=project_headers,
-    ).status_code == 200
-    first = _start(client, project_headers, src.id)
     head = first.json()["job_ids"][0]
     with app_db.transaction() as tx:
         start_attempt(tx, head)
@@ -397,38 +247,22 @@ def test_failed_chain_tail_does_not_block_a_new_start(
     assert set(retry.json()["job_ids"]).isdisjoint(first.json()["job_ids"])
 
 
-def test_start_ready_starts_only_ready_sources(
-    client, project_headers, make_downloaded, make_batch, app_db
+def test_start_ready_starts_only_downloaded_sources(
+    client, project_headers, make_downloaded, make_source_video, make_batch, app_db
 ):
     batch = make_batch(input_count=2)
     ready = make_downloaded(batch_id=batch.id)
-    unset = make_downloaded(batch_id=batch.id)
-    before = client.get(f"/batches/{batch.id}", headers=project_headers).json()["batch"]["revision"]
-    assert (
-        _put(client, project_headers, ready.id, render_spec=_spec(subtitle_box=BOX)).status_code
-        == 200
-    )
-    detail = client.get(f"/sources/{ready.id}", headers=project_headers).json()
-    reference = client.post(
-        f"/sources/{ready.id}/voice-reference",
-        data={"expected_editor_revision": str(detail["source"]["editor_revision"]), "transcript": TRANSCRIPT},
-        files={"file": ("ref.wav", wav_bytes(4.0), "audio/wav")}, headers=project_headers,
-    )
-    assert reference.status_code == 200, reference.text
+    queued = make_source_video(batch_id=batch.id)
     view = client.get(f"/batches/{batch.id}", headers=project_headers).json()
     assert {s["source"]["id"]: s["setup_status"] for s in view["sources"]} == {
         ready.id: "ready_to_start",
-        unset.id: "needs_setup",
+        queued.id: "downloading",
     }
-    # A setup save bumps the batch revision so an open batch view adopts the new status.
-    assert view["batch"]["revision"] > before
-    r = client.post(
-        f"/batches/{batch.id}/start-ready", json={"until": "voiced"}, headers=project_headers
-    )
+    r = client.post(f"/batches/{batch.id}/start-ready", headers=project_headers)
     assert r.status_code == 200, r.text
     results = r.json()["results"]
     assert [(x["source_id"], x["started"]) for x in results] == [(ready.id, True)]
-    assert list_jobs(app_db.connection(), source_video_id=unset.id) == []
+    assert list_jobs(app_db.connection(), source_video_id=queued.id) == []
 
 
 def test_source_voice_reference_upload_and_clear(client, project_headers, make_downloaded, app_db):
@@ -509,22 +343,6 @@ def test_advanced_extraction_edit_bumps_the_batch_revision(
     assert r.status_code == 200, r.text
     view = client.get(url, headers=project_headers).json()
     assert view["batch"]["revision"] > before
-
-
-def test_ai_auto_video_is_ready_to_start_without_setup(
-    client, project_headers, make_downloaded, app_db
-):
-    """AI auto picks every parameter itself: a downloaded video is ready, not "needs setup"."""
-    from frameflow.db.repositories.workflow import set_source_workflow
-
-    src = make_downloaded()
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
-    with app_db.transaction() as tx:
-        set_source_workflow(tx, src.id, mode="ai_auto", note=None)
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "ready_to_start"
-    with app_db.transaction() as tx:
-        set_source_workflow(tx, src.id, mode="ai_review", note=None)
-    assert _state(client, project_headers, src.id)[0]["setup_status"] == "needs_setup"
 
 
 @pytest.mark.parametrize("kind", ["download", "proxy"])

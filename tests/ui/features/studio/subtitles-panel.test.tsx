@@ -41,7 +41,7 @@ const editorState = (o: Partial<EditorState> = {}) =>
   fixtureEditorState({ source_id: "s1", project_id: "p1", editor_revision: 4, active_extraction_id: null, ...o });
 /** The source detail studioApi serves, for a handler that changes it. */
 const detailWith = (o: DeepPartial<SourceDetail>) =>
-  fx.sourceDetail(merge<DeepPartial<SourceDetail>>({ source: { id: "s1" }, setup_status: "needs_setup", extraction_config: null }, o));
+  fx.sourceDetail(merge<DeepPartial<SourceDetail>>({ source: { id: "s1" }, setup_status: "ready_to_start", extraction_config: null }, o));
 
 /** The studio's engine with the subtitle box (the OCR area) drawn at `box` and the extraction models installed. */
 function panelApi(detail: DeepPartial<SourceDetail>, o: { box?: NormRect | null; editor?: Partial<EditorState>; preview?: "none" | "playable" } = {}): MockApi {

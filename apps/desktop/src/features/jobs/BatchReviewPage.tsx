@@ -21,7 +21,6 @@ import { attentionLabel } from "./states";
 import { useBatch, useSync, useSyncStatus } from "./sync-context";
 import { BatchSources } from "@/features/sources/BatchSources";
 import { phaseLabel, phaseTone } from "./status-tones";
-import { PipelineStartDialog, type PipelineUntil } from "@/features/sources/PipelineStartDialog";
 import { DeleteWorkspaceButton } from "@/features/projects/DeleteWorkspaceButton";
 import { paths } from "@/app/paths";
 
@@ -75,7 +74,6 @@ function BatchReviewContent() {
   const entry = useBatch(batchId);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [busy, setBusy] = useState(false);
-  const [startDialog, setStartDialog] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [startError, setStartError] = useState<ApiError | null>(() => (routeState.startError ? fromEnvelope(routeState.startError) : null));
@@ -85,19 +83,17 @@ function BatchReviewContent() {
   // Counts, not text, so a locale switch re-translates the notice.
   const [startNotice, setStartNotice] = useState<{ started: number; failed: number } | null>(null);
 
-  async function startAllReady(until: PipelineUntil) {
+  async function startAllReady() {
     if (inFlight.current || startableCount === 0) return;
     inFlight.current = true; setBusy(true); setError(null); setStartNotice(null);
     try {
-      const response = await startReady(api, project.id, batchId, { until });
-      setStartDialog(false);
+      const response = await startReady(api, project.id, batchId);
       const started = response.results.filter((r) => r.started).length;
       const failed = response.results.filter((r) => r.error_code).length;
       setStartNotice({ started, failed });
       await engine.refetchBatch(batchId).catch(() => undefined);
     } catch (e) {
-      // Close the dialog so the error banner under it is visible.
-      setStartDialog(false); setError(toApiError(e));
+      setError(toApiError(e));
     }
     finally { inFlight.current = false; setBusy(false); }
   }
@@ -133,7 +129,6 @@ function BatchReviewContent() {
     ? t.plural("batch.review.startedWithFailures", startNotice.started, { count: startNotice.started, failed: number.format(startNotice.failed) })
     : t.plural("batch.review.started", startNotice.started, { count: startNotice.started }));
   return <div className="flex flex-col gap-6">
-    {startDialog && <PipelineStartDialog pending={busy} onClose={() => setStartDialog(false)} onStart={(until) => void startAllReady(until)} />}
       <PageHeader
         title={batchName}
         detail={view && <div className="flex flex-wrap items-center gap-2 pt-0.5 text-sm">
@@ -141,7 +136,7 @@ function BatchReviewContent() {
           {view.batch.applied_preset?.name ? <span>{t("batch.review.preset", { name: view.batch.applied_preset.name })}</span> : null}
         </div>}
         actions={<>
-          <Button type="button" variant={startableCount > 0 ? "default" : "outline"} disabled={startableCount === 0 || busy} onClick={() => setStartDialog(true)}>
+          <Button type="button" variant={startableCount > 0 ? "default" : "outline"} disabled={startableCount === 0 || busy} onClick={() => void startAllReady()}>
             <Icons.start aria-hidden="true" />{t("batch.review.startAll", { count: number.format(startableCount) })}
           </Button>
           <Button type="button" variant={readyCount > 0 ? "default" : "outline"} disabled={readyCount === 0 || busy} onClick={() => void renderAll()}>

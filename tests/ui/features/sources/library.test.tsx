@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { renderWithApi } from "../../support/render-with-api";
-import { apiError, createMockApi } from "../../support/mock-api";
+import { createMockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -96,51 +96,8 @@ describe("project batch library", () => {
 });
 
 describe("source card", () => {
-  it("opens voice review without retrying or starting any job", async () => {
-    const api = createMockApi();
-    const summary = fx.sourceSummary({ active_extraction_status: "complete", review: { state: "needs_attention", reasons: ["VOICE_REVIEW_REQUIRED"], job_id: "tts1", job_kind: "tts", job_state: "waiting_review" } });
-    const { user } = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, api);
-    await user.click(screen.getByRole("button", { name: "Review Voice" }));
-    expect(screen.getByTestId("current-path")).toHaveTextContent("/projects/p1/sources/s1/editor");
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  });
-  it.each([
-    ["Download", "setup"], ["Subtitles", "extraction"], ["Translation", "editor"], ["Voice", "editor"], ["Render", "editor"],
-  ])("opens the detail screen for completed %s without starting jobs", async (label, route) => {
-    const api = createMockApi();
-    const summary = fx.sourceSummary({ active_extraction_status: "complete", review: { state: "ready", job_kind: "render", job_state: "completed" }, latest_render: { job_id: "render1", state: "completed", revision: 1, snapshot_id: null } });
-    const { user } = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, api);
-    await user.click(screen.getByRole("button", { name: `Open ${label}` }));
-    expect(screen.getByTestId("current-path")).toHaveTextContent(`/projects/p1/sources/s1/${route}`);
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  });
-  it("confirms regeneration and creates a new extraction rather than retrying voice", async () => {
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { source_hash: "h" }, extraction_config: { revision: 2 } }))
-      .on("POST", "/sources/s1/extract", { job_id: "extract2", extraction_id: "e2" });
-    const { user } = renderWithApi(<><SourceCard projectId="p1" summary={fx.sourceSummary({ active_extraction_status: "complete" })} /><CurrentPath /></>, api);
-    await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
-    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Regenerate subtitles" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toEqual([expect.objectContaining({ path: "/sources/s1/extract", body: { config_revision: 2, source_hash: "h" } })]);
-    await waitFor(() => expect(screen.getByTestId("current-path")).toHaveTextContent("/extraction"));
-  });
-  it("headlines a regenerate precondition with its own message, not the engine failure copy", async () => {
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { source_hash: null }, extraction_config: { revision: 2 } }));
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ active_extraction_status: "complete" })} />, api);
-    await user.click(screen.getByRole("button", { name: "Regenerate subtitles" }));
-    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Regenerate subtitles" }));
-    await waitFor(() => expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" })).toBeEnabled());
-    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.querySelector("p")).toHaveTextContent(translateIn("en", "batch.card.needsSaveFirst"));
-    expect(alert).not.toHaveTextContent(translateIn("en", "errors.INTERNAL_ERROR"));
-    expect(alert.querySelector('[data-slot="engine-detail"]')).toBeNull();
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-  });
-  it("opens pending subtitle approval from its compact Review icon and blocks downstream processing", async () => {
+
+  it("opens pending subtitle approval from its compact Review icon", async () => {
     const summary = fx.sourceSummary({ active_extraction_status: "complete", pending_extraction_id: "e2", review: { state: "needs_attention", reasons: ["EXTRACTION_REPLACEMENT_PENDING"], job_kind: "extract", job_state: "waiting_review" } });
     const { user } = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, createMockApi());
     const reviewButton = screen.getByRole("button", { name: "Review new subtitles" });
@@ -148,90 +105,13 @@ describe("source card", () => {
     expect(within(screen.getByRole("article")).queryByRole("alert")).toBeNull();
     await user.click(reviewButton);
     expect(screen.getByTestId("current-path")).toHaveTextContent("/projects/p1/sources/s1/extraction");
-    expect(screen.getByRole("button", { name: /^(Start|Retry) Translation$/ })).toBeDisabled();
   });
-  it("starts a fresh translation chain for stale inputs, without retrying the old voice job", async () => {
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { editor_revision: 8 }, extraction_config: { revision: 2 } }))
-      .on("POST", "/sources/s1/start", { started: true, job_ids: ["tr2", "tts2"] });
-    const summary = fx.sourceSummary({ review: { state: "needs_attention", reasons: ["DEPENDENCIES_STALE"], job_kind: "tts", job_state: "waiting_review" } });
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
-    const restartButton = screen.getByRole("button", { name: "Restart Translation and Voice" });
-    expect(restartButton.closest('[data-slot="card-status"]')).not.toBeNull();
-    await user.hover(restartButton);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(/Click to restart Translation and Voice/);
-    expect(within(screen.getByRole("article")).queryByRole("alert")).toBeNull();
-    await user.click(restartButton);
-    await user.click(screen.getByRole("radio", { name: /Continue automatically/ }));
-    await user.click(screen.getByRole("button", { name: "Start processing" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toEqual([expect.objectContaining({ path: "/sources/s1/start", body: { expected_editor_revision: 8, expected_extraction_config_revision: 2, start_from: "translate", until: "preview_rendered" } })]);
-    expect(screen.getByRole("button", { name: "Restart Translation and Voice" })).toBeVisible();
-  });
-  it("starts the next missing step from its icon and disables later steps", async () => {
-    const summary = fx.sourceSummary({ setup_status: "ready_to_start", source: { source_status: "downloaded" }, review: { state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null } });
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ source: { editor_revision: 4 }, extraction_config: { revision: 2 } }))
-      .on("POST", "/sources/s1/start", { started: true, job_ids: ["extract1", "translate1", "voice1"] });
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
-    expect(screen.getByRole("button", { name: "Open Download" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /^(Start|Retry) Translation$/ })).toBeDisabled();
-    await user.dblClick(screen.getByRole("button", { name: "Start Subtitles" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await user.click(screen.getByRole("radio", { name: /Continue automatically/ }));
-    await user.click(screen.getByRole("button", { name: "Start processing" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toEqual([expect.objectContaining({ path: "/sources/s1/start", body: { expected_editor_revision: 4, expected_extraction_config_revision: 2, until: "preview_rendered", start_from: "extract" } })]);
-  });
-  it("locks stage buttons while processing and confirms cancellation from the progress bar", async () => {
-    const job = fx.job({ id: "extract1", kind: "extract", state: "running", step: "Reading on-screen text" });
-    const api = createMockApi().on("POST", "/jobs/extract1/cancel", fx.jobView({ id: "extract1", state: "cancelled", revision: 2 }));
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "processing", job_id: job.id, job_kind: "extract", job_state: "running" } })} />, api);
-    expect(screen.getByRole("button", { name: "Open Download" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Start Subtitles" })).toBeDisabled();
-    expect(screen.getByText("Reading on-screen text", { exact: false })).toBeVisible();
-    expect(screen.queryByText("Subtitle extraction")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Cancel processing" }));
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel processing" }));
-    expect(api.calls.filter((c) => c.method === "POST")[0].path).toBe("/jobs/extract1/cancel");
-  });
-  it.each([
-    ["the next stage", "Start Subtitles", fx.sourceSummary({ setup_status: "ready_to_start", source: { source_status: "downloaded" }, review: { state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null } })],
-    ["a stale-input restart", "Restart Translation and Voice", fx.sourceSummary({ review: { state: "needs_attention", reasons: ["DEPENDENCIES_STALE"], job_kind: "tts", job_state: "waiting_review" } })],
-  ])("keeps the start dialog pending while starting %s and closes it on failure so the error is visible", async (_name, button, summary) => {
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: { revision: 2 } }));
-    const pending = api.defer("POST", "/sources/s1/start");
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} />, api);
-    await user.click(screen.getByRole("button", { name: button }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start processing" }));
-    await waitFor(() => expect(api.calls.some((c) => c.method === "POST")).toBe(true));
-    expect(screen.getByRole("dialog")).toBeVisible();
-    pending.reject(apiError({ status: 409, code: "INVALID_STATE_TRANSITION", message: "Source changed while starting" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Source changed while starting");
-  });
-  it("can stop at translated Vietsub and then open the Editor for review", async () => {
-    const api = createMockApi().on("GET", "/sources/s1", fx.sourceDetail({ extraction_config: { revision: 2 } }))
-      .on("POST", "/sources/s1/start", { started: true, job_ids: ["translate1"] });
-    const summary = fx.sourceSummary({ setup_status: "review", active_extraction_status: "complete", review: { job_kind: "extract", job_state: "completed", state: "ready" } });
-    const view = renderWithApi(<><SourceCard projectId="p1" summary={summary} /><CurrentPath /></>, api);
-    await view.user.click(screen.getByRole("button", { name: "Start Translation" }));
-    expect(screen.getByRole("radio", { name: /Review Vietsub before voice/ })).toBeChecked();
-    expect(api.calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    await view.user.click(screen.getByRole("button", { name: "Start processing" }));
-    expect(api.calls.find((c) => c.method === "POST")?.body).toMatchObject({ until: "translated", start_from: "translate" });
-    expect(api.calls.some((c) => c.path.endsWith("/voice"))).toBe(false);
-  });
-  it("retries only the failed voice step from its icon", async () => {
-    const job = fx.job({ kind: "tts", state: "failed", error_code: "TTS_LOCAL_OOM" });
-    const api = createMockApi().on("POST", "/jobs/j1/retry", fx.jobView({ kind: "tts", state: "queued", revision: 2 }));
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ current_job: job, review: { state: "failed", job_id: job.id, job_kind: "tts", job_state: "failed" } })} />, api);
-    await user.click(screen.getByRole("button", { name: "Retry Voice" }));
-    expect(api.calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(["/jobs/j1/retry"]);
-    expect(screen.getByRole("button", { name: "Start Voice" })).toBeDisabled();
-  });
-  it.each(["manual", "ai_auto", "ai_review"] as const)("%s can retry a failed download from its status line and blocks duplicate clicks", async (mode) => {
+
+  it("can retry a failed download from its status line and blocks duplicate clicks", async () => {
     const job = fx.job({ kind: "download", state: "failed", error_code: "SOURCE_AUTH_REQUIRED" });
     const api = createMockApi();
     const pending = api.defer("POST", "/jobs/j1/retry");
-    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ effective_workflow_mode: mode, setup_status: "failed", source: { source_status: "failed" }, current_job: job, review: { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: job.id, job_kind: "download", job_state: "failed" } })} />, api);
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "failed", source: { source_status: "failed" }, current_job: job, review: { state: "failed", reasons: ["SOURCE_AUTH_REQUIRED"], job_id: job.id, job_kind: "download", job_state: "failed" } })} />, api);
     expect(screen.getByRole("button", { name: /Download.*[Ff]ailed/ })).toBeVisible();
     const retry = screen.getByRole("button", { name: "Retry Download" });
     expect(retry.closest('[data-slot="card-status"]')).not.toBeNull();
@@ -347,13 +227,5 @@ describe("source card", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/12 \/ 45 chunks · 27%/);
     expect(screen.getByText("Creating voice")).toBeVisible();
   });
-  it("identifies the failed stage and hides unstarted downstream progress", () => {
-    renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ setup_status: "failed", review: { state: "failed", reasons: ["TTS_LOCAL_FAILED"], job_id: "j1", job_kind: "tts", job_state: "failed" }, current_job: fx.job({ id: "proxy1", kind: "preview_render", state: "created" }) })} />, createMockApi());
-    expect(screen.getByText("Voice failed")).toBeVisible();
-    // The issue list lives in the problem button's name and tooltip (Radix renders tooltips only while open).
-    expect(screen.getByRole("button", { name: /^Problem: .*Open this video's Logs for details/ })).toBeVisible();
-    expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(screen.getByRole("button", { name: "Retry Voice" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Retry failed step" })).toBeNull();
-  });
+
 });

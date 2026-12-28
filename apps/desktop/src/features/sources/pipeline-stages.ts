@@ -22,17 +22,17 @@ const KIND_STAGE: Record<string, StageKey> = {
 /** The stage a job of this kind belongs to. */
 export const stageOfKind = (kind: string | null | undefined): StageKey | null => (kind ? KIND_STAGE[kind] ?? null : null);
 const ORDER: StageKey[] = STAGES.map((s) => s.key);
-/** In the AI modes the last stage is the preview the AI stops at; final render is the user's decision. */
+/** The last stage is the preview the AI stops at; final render is the user's decision. */
 const stageLabel = (key: StageKey, ai: boolean): string =>
   ai && key === "render" ? translate("batch.stages.preview") : translate(`batch.stages.${key}`);
 const AI_ACTIVE = ["queued", "running", "waiting_job"];
 
-/** True for an AI-mode video that has an AI run in flight (`queued|running|waiting_job`). */
+/** True for a video that has an AI run in flight (`queued|running|waiting_job`). */
 export const aiRunActive = (summary: SourceSummaryModel): boolean =>
-  summary.effective_workflow_mode !== "manual" && !!summary.ai_run && AI_ACTIVE.includes(summary.ai_run.state);
+  !!summary.ai_run && AI_ACTIVE.includes(summary.ai_run.state);
 /** AI checks remain part of Preview even when the run pauses or stops. */
 const followsAiRun = (summary: SourceSummaryModel): boolean =>
-  summary.effective_workflow_mode !== "manual" && !!summary.ai_run;
+  !!summary.ai_run;
 
 export const STAGE_TONE: Record<StageState, Tone> = {
   pending: "neutral", running: "info", done: "ok", review: "warn", failed: "danger", skipped: "neutral",

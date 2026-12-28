@@ -13,6 +13,13 @@ from localization.fakes import canonical_wav
 pytest_plugins = ("tests.engine.ai.test_runs", "tests.engine.localization.conftest")
 
 
+@pytest.fixture(autouse=True)
+def _voice_reference_is_saved(request, monkeypatch):
+    """The audio flows below assume the video has its reference voice; the gate has its own test."""
+    if request.node.name != "test_synthesis_requires_a_library_voice":
+        monkeypatch.setattr(media_bridge, "_ai_auto_voice_refusal", lambda *a, **k: None)
+
+
 def _speech(cues, text):
     return [
         {
@@ -491,14 +498,14 @@ def _library_voice(app_db, app_data_dir, seconds=5.0):
     return voice_id
 
 
-def test_ai_auto_synthesis_requires_a_library_voice(
+def test_synthesis_requires_a_library_voice(
     run_context, localized_source, configured_providers, app_db, app_data_dir
 ):
-    """I3: in ai_auto, TTS never runs with the preset provider; it needs a library F5 voice."""
+    """I3: TTS never runs with the preset provider; it needs a library F5 voice."""
     ctx, create = run_context
     source, cues = localized_source([(0, 400, "长句")], duration_ms=3000)
     assert source.localization_settings.voice.provider != "f5"
-    create(source, mode="ai_auto")
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="plan")
     content.save_speech_plan(ctx, run, _speech(cues, ["một hai ba"]), "plan-1")
 

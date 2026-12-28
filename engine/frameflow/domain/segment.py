@@ -44,6 +44,9 @@ class Segment(DomainModel):
     review_status: ReviewStatusField = ReviewStatus.untouched
     content_hash: Sha256Hex
     voice_enabled: bool = True
+    # Null identifies the main dialogue region; additional confirmed caption
+    # regions use a stable track id (for example ``track_2``).
+    region_id: str | None = None
     updated_at: UtcTimestamp
     deleted_at: UtcTimestamp | None = None
     # Sticky manual-edit provenance (R30): review-status changes never clear it.
@@ -68,14 +71,15 @@ class SegmentResultUpdate(DomainModel):
 
 def validate_active_segments(segments: Sequence[Segment], duration_ms: int | None) -> None:
     errors = {}
-    previous = None
+    previous_by_region: dict[str | None, Segment] = {}
     for i, s in enumerate(segments):
         if s.deleted_at is not None:
             continue
+        previous = previous_by_region.get(s.region_id)
         if previous and s.start_ms < previous.end_ms:
             errors[f"segments[{i}].start_ms"] = ["Segments overlap"]
         if duration_ms is not None and s.end_ms > duration_ms:
             errors[f"segments[{i}].end_ms"] = ["Exceeds source duration"]
-        previous = s
+        previous_by_region[s.region_id] = s
     if errors:
         raise ValidationFailed("Invalid segments", field_errors=errors)

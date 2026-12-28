@@ -259,6 +259,10 @@ export function SubtitleTimeline({
                   }} />)}
               </div>
               <div role="gridcell" className="flex min-w-0 items-center gap-1">
+                {s.region_id && <Badge variant="info" className="min-w-0 shrink px-1.5">
+                  <span className="truncate">{t(state.history?.present.render_spec.subtitle_regions.find((r) => r.id === s.region_id)?.kind === "dialogue"
+                    ? "studio.regions.captionRegionDialogue" : "studio.regions.captionRegionLabel")}</span>
+                </Badge>}
                 {markers.map((m) => <Badge variant={MARKER_COLOR[m] ?? "neutral"} key={m} title={marker(m)} className="min-w-0 shrink px-1.5"><span className="truncate">{marker(m)}</span></Badge>)}
               </div>
               </div>

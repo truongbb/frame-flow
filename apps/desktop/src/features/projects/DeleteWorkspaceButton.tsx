@@ -34,11 +34,12 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
       if (kind === "project" && useProjectStore.getState().current?.id === id) {
         useProjectStore.getState().clear();
       }
-    } catch (e) { setError(toApiError(e)); }
+    } catch (e) { const err = toApiError(e); setError(err); notify(err.message, "error"); }
     finally { inFlight.current = false; setPending(false); }
   }
   const label = t(`projects.delete.${kind}.label`, { name });
   const openConfirm = () => { setError(null); setOpen(true); };
+  const continueInBackground = () => setOpen(false);
   return <>
     {iconOnly
       ? <IconButton icon={Icons.delete} label={label} variant="destructive" size="sm" onClick={openConfirm} />
@@ -52,6 +53,9 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
       onConfirm={() => void remove()}
       onCancel={() => setOpen(false)}
     >
+      {pending && <Button type="button" variant="outline" className="mt-2" onClick={continueInBackground}>
+        {t("projects.delete.continueInBackground")}
+      </Button>}
       <p className="text-sm text-muted">{t(`projects.delete.${kind}.note`)}</p>
       <ErrorBanner error={error} />
     </ConfirmDialog>

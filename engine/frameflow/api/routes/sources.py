@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from pydantic import Field
 
+from frameflow.api.deletion import delete_from_context
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.routes.jobs import view as job_view
@@ -42,9 +43,20 @@ from frameflow.media.extraction.service import (
 )
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.separation.service import enqueue_separation
+from frameflow.services.deletion import DeletionResult
 from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
 
 router = APIRouter(tags=["sources"])
+
+
+@router.delete("/sources/{source_id}", response_model=DeletionResult, responses=ERROR_RESPONSES)
+def delete_source(
+    source_id: str, project: ProjectDep, ctx: ContextDep,
+    delete_files: Annotated[bool, Query()],
+) -> object:
+    if not delete_files:
+        raise ValidationFailed("Confirm deletion of the video and its generated files")
+    return delete_from_context(ctx, project.id, source_id=source_id)
 
 
 @router.get("/projects/{project_id}/sources", response_model=SourcePage, responses=ERROR_RESPONSES)

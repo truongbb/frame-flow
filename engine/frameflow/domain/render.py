@@ -34,11 +34,17 @@ class SubtitleStyle(DomainModel):
     font_artifact_id: UUIDStr | None = None
     font_family: str = "Noto Sans"
     font_size_px: Annotated[int, Field(ge=8, le=200)] = 48
+    # CSS-style weight: 100 thin ... 400 regular ... 700 bold ... 900 black, in steps of 100.
+    font_weight: Annotated[int, Field(ge=100, le=900, multiple_of=100)] = 400
     primary_color: Color = "#FFFFFFFF"
     background_rgba: Color | None = None
     # A second colour turns the background into a gradient from ``background_rgba`` to it.
     background_end_rgba: Color | None = None
     background_direction: Literal["horizontal", "vertical"] = "horizontal"
+    # Corners of the background box: "rounded" uses ``background_radius_px`` (output-video
+    # pixels, like ``font_size_px``), "pill" rounds by half the box's height.
+    background_shape: Literal["square", "rounded", "pill"] = "square"
+    background_radius_px: Annotated[int, Field(ge=0, le=200)] = 12
     outline_color: Color = "#000000FF"
     outline_px: Annotated[float, Field(ge=0)] = 3.0
     shadow_px: Annotated[float, Field(ge=0)] = 0.0
@@ -157,6 +163,16 @@ class OutputSettings(DomainModel):
     quality_preset: Literal["fast", "balanced", "quality"] = "balanced"
 
 
+class SubtitleRegion(DomainModel):
+    id: str
+    kind: Literal["dialogue", "label"]
+    rect: NormalizedRect
+    mask_id: UUIDStr | None = None
+    style: SubtitleStyle | None = None
+    enabled: bool = True
+    voice: bool = False
+
+
 class RenderSpecValue(DomainModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
     subtitle_box: NormalizedRect | None = None
@@ -164,11 +180,63 @@ class RenderSpecValue(DomainModel):
     # "main": the Vietnamese lines and the cover stay in the subtitle box, where captions sit most
     # of the time; captions elsewhere are left visible. "follow": both move with each caption.
     subtitle_cover: Literal["main", "follow"] = "main"
+    # Confirmed additional caption regions. The main dialogue region remains
+    # represented by subtitle_box and a null Segment.region_id.
+    subtitle_regions: list[SubtitleRegion] = Field(default_factory=list)
     masks: list[Mask] = Field(default_factory=list)
     watermarks: list[Watermark] = Field(default_factory=list)
     transform: Transform = Field(default_factory=Transform)
     audio: AudioMix = Field(default_factory=AudioMix)
     output: OutputSettings = Field(default_factory=OutputSettings)
+    # What the user set by hand, kept when an AI run edits the render setup. Maintained only by
+    # the user's own saves (``carry_user_ownership``); an AI write can never add to or clear it.
+    # ``user_style_fields`` names the ``SubtitleStyle`` fields the user changed.
+    user_style_fields: list[str] = Field(default_factory=list)
+    # The subtitle box was drawn or moved by the user, so the AI keeps it.
+    subtitle_box_user_set: bool = False
+
+    @model_validator(mode="after")
+    def valid_regions_and_user_style_fields(self) -> Self:
+        ids = [region.id for region in self.subtitle_regions]
+        if len(ids) != len(set(ids)) or any(not region.id.strip() for region in self.subtitle_regions):
+            raise ValueError("Subtitle region ids must be unique and non-empty")
+        if any(region.id == "main" for region in self.subtitle_regions):
+            raise ValueError("The main subtitle region uses a null region_id")
+        unknown = set(self.user_style_fields) - set(SubtitleStyle.model_fields)
+        if unknown:
+            raise ValueError(f"Unknown subtitle style fields: {sorted(unknown)}")
+        return self
+
+
+def carry_user_ownership(
+    stored: RenderSpecValue | None, incoming: RenderSpecValue
+) -> RenderSpecValue:
+    """The spec to save for a user's edit: ownership markers of the stored spec plus this edit.
+
+    The incoming markers are ignored (the client cannot clear or forge them). Every style field
+    that differs from the stored value (the defaults for a first save) becomes user-owned, and a
+    subtitle box that differs from the stored one is user-owned; removing the box releases it.
+    """
+    baseline = stored if stored is not None else RenderSpecValue()
+    changed = {
+        name
+        for name in SubtitleStyle.model_fields
+        if getattr(incoming.subtitle_style, name) != getattr(baseline.subtitle_style, name)
+    }
+    owned = [
+        name
+        for name in SubtitleStyle.model_fields
+        if name in changed or name in baseline.user_style_fields
+    ]
+    if incoming.subtitle_box is None:
+        box_user_set = False
+    else:
+        box_user_set = (
+            baseline.subtitle_box_user_set or incoming.subtitle_box != baseline.subtitle_box
+        )
+    return incoming.model_copy(
+        update={"user_style_fields": owned, "subtitle_box_user_set": box_user_set}
+    )
 
 
 def trim_window(transform: Transform, duration_ms: int) -> tuple[int, int]:
@@ -259,6 +327,7 @@ class SnapshotSegment(DomainModel):
     translated_text: str | None
     voice_enabled: bool
     content_hash: Sha256Hex
+    region_id: str | None = None
 
 
 class PinnedArtifact(DomainModel):

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useT, type MessageKey } from "@/i18n";
 import type { SubtitleStyle } from "@/lib/api/types";
+import { ensureSubtitleSampleFaces, SUBTITLE_SAMPLE_FAMILY } from "@/features/editor/preview/bundled-fonts";
 import { WatermarkContent } from "@/features/editor/preview/WatermarkContent";
 import type { NormRect } from "@/lib/geometry";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
 import { cn } from "@/lib/utils";
 import {
-  boxesFromSpec, newId, SAMPLE_LINE, SUBTITLE_BOX_ID, type SetupBoxKind,
+  boxesFromSpec, newId, REGION_BOX_PREFIX, SAMPLE_LINE, SUBTITLE_BOX_ID, type SetupBoxKind,
 } from "@/features/sources/video-setup-model";
 import type { DrawTarget } from "./studio-store";
 import { selectBox, writeBoxes } from "./setup-boxes";
@@ -25,16 +26,29 @@ const NEW_SUBTITLE_ID = "subtitle-box-new";
 const STATUS_LINE_PX = 24;
 const rgbOf = (c: string | null | undefined, fallback = "#000000") => (c ? `#${c.slice(1, 7)}` : fallback).toLowerCase();
 
+/** Corner radius of the sample's background in `cqh` of its box: the style's px in output pixels, like the font size. */
+function boxRadius(style: SubtitleStyle, boxPx: number): string | undefined {
+  if (style.background_shape === "pill") return "9999px";
+  if (style.background_shape === "rounded") return `${(style.background_radius_px / boxPx) * 100}cqh`;
+  return undefined;
+}
+
 /** Approximates the Vietnamese line inside the box (the engine's ASS placement is exact; this is the drawing aid). */
 export function SubtitleSample({ style, rect, frameHeight }: { style: SubtitleStyle; rect: NormRect; frameHeight: number }) {
   const boxPx = Math.max(rect.height * frameHeight, 1);
+  useEffect(ensureSubtitleSampleFaces, []);
   return <div aria-hidden="true" className="pointer-events-none absolute inset-0 container-size flex items-end justify-center overflow-hidden pb-1">
-    <span className="max-w-full px-1 text-center leading-tight font-semibold whitespace-normal" style={{
+    <span className="max-w-full px-1 text-center leading-tight whitespace-normal" style={{
+      fontFamily: `"${SUBTITLE_SAMPLE_FAMILY}", "Noto Sans", sans-serif`,
+      fontWeight: style.font_weight ?? 400,
       fontSize: `${(style.font_size_px / boxPx) * 100}cqh`,
       color: rgbOf(style.primary_color, "#ffffff"),
       background: !style.background_rgba ? "transparent" : style.background_end_rgba
         ? `linear-gradient(${style.background_direction === "vertical" ? "to bottom" : "to right"}, ${style.background_rgba}, ${style.background_end_rgba})`
         : style.background_rgba,
+      borderRadius: style.background_rgba ? boxRadius(style, boxPx) : undefined,
+      // The engine pads the box by a fifth of the font size.
+      padding: style.background_rgba ? "0.1em 0.2em" : undefined,
       WebkitTextStroke: style.outline_px ? `${Math.min(style.outline_px, 4) / 2}px ${rgbOf(style.outline_color)}` : undefined,
     }}>{SAMPLE_LINE}</span>
   </div>;
@@ -102,7 +116,10 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
           maxRects={100} onChange={(rects) => updateBoxes(rects, frame.height)}
           createId={() => (kind === "subtitle" ? (boxes.some((b) => b.kind === "subtitle") ? NEW_SUBTITLE_ID : SUBTITLE_BOX_ID) : newId())}
           renderRect={(r) => {
-            if (r.id === SUBTITLE_BOX_ID) return <SubtitleSample style={spec.subtitle_style} rect={r.rect} frameHeight={frame.height} />;
+            if (r.id === SUBTITLE_BOX_ID || r.id.startsWith(REGION_BOX_PREFIX)) {
+              const regional = spec.subtitle_regions.find((region) => `${REGION_BOX_PREFIX}${region.id}` === r.id);
+              return <SubtitleSample style={regional?.style ?? spec.subtitle_style} rect={r.rect} frameHeight={frame.height} />;
+            }
             const watermark = spec.watermarks?.find((w) => w.id === r.id);
             return watermark ? <WatermarkContent projectId={projectId} watermark={{ ...watermark, rect: r.rect }}
               outputHeight={spec.transform.target_height ?? frame.height} subtitleStyle={spec.subtitle_style} /> : null;

@@ -3,7 +3,7 @@ import type { components } from "@/lib/api/schema";
 import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
   StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
-  StartReadyRequest, StartReadyResponse, VoiceReferenceResponse, BatchPage,
+  StartReadyResponse, VoiceReferenceResponse, BatchPage,
   SourceLogs, SourceWorkflowPut, SourceWorkflowView,
 } from "@/lib/api/types";
 import type { ExtractionFormValue } from "./extraction-form";
@@ -32,6 +32,9 @@ export function getSource(api: ApiLike, projectId: string, sourceId: string): Pr
 }
 export function getSourceLogs(api: ApiLike, projectId: string, sourceId: string): Promise<SourceLogs> {
   return api.get<SourceLogs>(`/sources/${enc(sourceId)}/logs`, { projectId });
+}
+export function deleteSource(api: ApiLike, projectId: string, sourceId: string): Promise<{ deleted: boolean; cleanup_pending: boolean }> {
+  return api.delete<{ deleted: boolean; cleanup_pending: boolean }>(`/sources/${enc(sourceId)}?delete_files=true`, { projectId });
 }
 
 /** POST /projects/{projectId}/batches with the project header. `voice_override` is only valid with `preset_id`: absent =
@@ -65,7 +68,7 @@ export function saveSetup(api: ApiLike, projectId: string, sourceId: string, bod
 export function startSource(api: ApiLike, projectId: string, sourceId: string, body: SourceStartRequest): Promise<SourceStartResponse> {
   return api.post<SourceStartResponse>(`/sources/${enc(sourceId)}/start`, body, { projectId });
 }
-/** null mode follows the Settings default; the note is what the AI reads before it starts. */
+/** The note is what the AI reads before it starts. */
 export function putSourceWorkflow(api: ApiLike, projectId: string, sourceId: string, body: SourceWorkflowPut): Promise<SourceWorkflowView> {
   return api.put<SourceWorkflowView>(`/sources/${enc(sourceId)}/workflow`, body, { projectId });
 }
@@ -75,8 +78,8 @@ export function putSourceVoiceEngine(api: ApiLike, projectId: string, sourceId: 
   const body: components["schemas"]["SourceVoiceEnginePut"] = { voice_engine: engine };
   return api.put<components["schemas"]["SourceVoiceEngineView"]>(`/sources/${enc(sourceId)}/voice-engine`, body, { projectId });
 }
-export function startReady(api: ApiLike, projectId: string, batchId: string, body: StartReadyRequest = { until: "preview_rendered" }): Promise<StartReadyResponse> {
-  return api.post<StartReadyResponse>(`/batches/${enc(batchId)}/start-ready`, body, { projectId });
+export function startReady(api: ApiLike, projectId: string, batchId: string, ): Promise<StartReadyResponse> {
+  return api.post<StartReadyResponse>(`/batches/${enc(batchId)}/start-ready`, undefined, { projectId });
 }
 export function uploadSourceVoiceReference(api: ApiLike, projectId: string, sourceId: string, expectedEditorRevision: number, file: File, transcript: string): Promise<VoiceReferenceResponse> {
   const form = new FormData();

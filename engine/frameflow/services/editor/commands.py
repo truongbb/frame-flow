@@ -53,6 +53,7 @@ class _Work:
     translation_status: TranslationStatus
     review_status: ReviewStatus
     source_confidence: float | None = None
+    region_id: str | None = None
 
     def order(self) -> tuple[int, int, int]:
         return (self.start_ms, self.end_ms, self.seq)
@@ -63,7 +64,10 @@ def _status_for(translated_text: str | None) -> TranslationStatus:
 
 
 class _Engine:
-    def __init__(self, active: Sequence[Segment]) -> None:
+    def __init__(self, active: Sequence[Segment], *, user_authored: bool = True) -> None:
+        # A user's content edit marks the cue "edited". An AI's does not: that status (with
+        # ``user_edited_at``) is what tells later AI runs and extractions which cues are the user's.
+        self.edit_status = ReviewStatus.edited if user_authored else ReviewStatus.untouched
         self.work: dict[str, _Work] = {}
         self.seq = 0
         for s in active:
@@ -80,6 +84,7 @@ class _Engine:
                     translation_status=TranslationStatus(s.translation_status),
                     review_status=ReviewStatus(s.review_status),
                     source_confidence=s.source_confidence,
+                    region_id=s.region_id,
                 )
             )
         self.durable_ids = {s.id for s in active}
@@ -122,6 +127,7 @@ class _Engine:
         source_text: str,
         translated_text: str | None,
         voice_enabled: bool,
+        region_id: str | None = None,
     ) -> None:
         self._add(
             _Work(
@@ -134,7 +140,8 @@ class _Engine:
                 translated_text=translated_text,
                 voice_enabled=voice_enabled,
                 translation_status=_status_for(translated_text),
-                review_status=ReviewStatus.edited,
+                review_status=self.edit_status,
+                region_id=region_id,
             )
         )
 
@@ -190,7 +197,7 @@ class _Engine:
             ):
                 w.translation_status = TranslationStatus.complete
         elif edited:
-            w.review_status = ReviewStatus.edited
+            w.review_status = self.edit_status
 
     def split(self, i: int, c: SplitCommand) -> None:
         w = self.lookup(i, c.id, "id")
@@ -211,6 +218,7 @@ class _Engine:
                 source_text=part.source_text,
                 translated_text=part.translated_text,
                 voice_enabled=w.voice_enabled,
+                region_id=w.region_id,
             )
 
     def merge(self, i: int, c: MergeCommand) -> None:
@@ -238,6 +246,7 @@ class _Engine:
             source_text=c.source_text,
             translated_text=c.translated_text,
             voice_enabled=any(p.voice_enabled for p in found),
+            region_id=found[0].region_id if all(p.region_id == found[0].region_id for p in found) else None,
         )
 
     def delete(self, i: int, c: DeleteCommand) -> None:
@@ -266,7 +275,7 @@ def apply_segment_commands(
     mark_user_edits: bool = True,
 ) -> CommandResult:
     """Apply commands in order; collect every error into one ValidationFailed."""
-    eng = _Engine(active)
+    eng = _Engine(active, user_authored=mark_user_edits)
     for i, cmd in enumerate(commands):
         if isinstance(cmd, CreateCommand):
             eng.create(i, cmd)
@@ -323,6 +332,7 @@ def apply_segment_commands(
                 "source_text": w.source_text,
                 "translated_text": w.translated_text,
                 "source_confidence": w.source_confidence,
+                "region_id": w.region_id,
                 "translation_status": w.translation_status,
                 "review_status": w.review_status,
                 "content_hash": segment_content_hash(

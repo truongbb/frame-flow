@@ -358,6 +358,8 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
     observe = getattr(env.ocr, "observe_raw", None)
     samples: list[OcrSample] = []
     positions: list[tuple[int, NormalizedRect]] = []
+    band_observations: list[tuple[int, list[object]]] = []
+    recognize_all = getattr(env.ocr, "recognize_all_subtitles", None)
     for i, (n, path) in enumerate(frames):
         env.cancel.raise_if_cancelled()
         raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
@@ -366,7 +368,15 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
         if observe is not None:
             observe(raw)
         image = preprocess_frame(raw)
-        result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
+        select_band = getattr(env.ocr, "select_subtitle_band", None)
+        if callable(recognize_all) and callable(select_band):
+            bands = list(recognize_all(image, region))
+            band_observations.append((sample_time_ms(n, fps), bands))
+            result = select_band(bands, region)
+        else:
+            result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
+            if callable(recognize_all):
+                band_observations.append((sample_time_ms(n, fps), list(recognize_all(image, region))))
         samples.append(classify_ocr_result(sample_time_ms(n, fps), result))
         bounds = getattr(env.ocr, "last_subtitle_bounds", None)
         if isinstance(bounds, NormalizedRect) and samples[-1].kind == "text":
@@ -379,8 +389,24 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
         duration_ms=duration,
         min_duration_ms=500,
     )
+    caption_tracks: list[dict[str, object]] = []
+    if band_observations:
+        from frameflow.media.extraction.caption_tracks import CaptionBand, track_bands
+        typed_observations = [
+            (t, [band for band in bands if isinstance(band, CaptionBand)])
+            for t, bands in band_observations
+        ]
+        caption_tracks, _ = track_bands(
+            typed_observations,
+            fps=fps,
+            duration_ms=duration,
+            merge_gap_ms=env.input.ocr_merge_gap_ms,
+        )
     if not cues:
-        return ModeOutcome("no_content", (), warnings=("no_text_found",), models=(env.ocr.used,))
+        return ModeOutcome(
+            "no_content", (), warnings=("no_text_found",), models=(env.ocr.used,),
+            caption_tracks=tuple(caption_tracks),
+        )
     keyframes = []
     for cue in cues:
         rects = [r for t, r in positions if cue.start_ms <= t < cue.end_ms]
@@ -423,4 +449,5 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
         models=(env.ocr.used,),
         subtitle_bounds=subtitle_bounds,
         subtitle_keyframes=tuple(keyframes),
+        caption_tracks=tuple(caption_tracks),
     )

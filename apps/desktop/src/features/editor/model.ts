@@ -30,6 +30,7 @@ export interface DraftSegment {
   source_text: string;
   translated_text: string | null;
   voice_enabled: boolean;
+  region_id: string | null;
   translation_status: TranslationStatus;
   review_status: ReviewStatus;
   committed: EditorSegment | null; // base row when the id is durable
@@ -102,6 +103,10 @@ export function completeRenderSpec(spec: Partial<RenderSpecValue>): DraftRenderS
     subtitle_box: spec.subtitle_box ?? null,
     subtitle_box_mask_id: spec.subtitle_box_mask_id ?? null,
     subtitle_cover: spec.subtitle_cover ?? "main",
+    // Owned by the engine: loaded, kept and sent back as is.
+    user_style_fields: spec.user_style_fields ?? [],
+    subtitle_box_user_set: spec.subtitle_box_user_set ?? false,
+    subtitle_regions: spec.subtitle_regions ?? [],
     masks: spec.masks ?? [],
     watermarks: spec.watermarks ?? [],
     // Field by field: a draft kept from an older version of the app lacks the newer settings.
@@ -124,6 +129,7 @@ function fromCommitted(s: EditorSegment): DraftSegment {
     source_text: s.source_text,
     translated_text: s.translated_text,
     voice_enabled: s.voice_enabled,
+    region_id: s.region_id ?? null,
     translation_status: s.translation_status,
     review_status: s.review_status,
     committed: s,
@@ -279,6 +285,7 @@ function newSegment(
     source_text: part.source_text,
     translated_text: part.translated_text,
     voice_enabled,
+    region_id: null,
     translation_status: statusFor(part.translated_text),
     review_status: "edited",
     committed: null,
@@ -548,8 +555,18 @@ export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segment
     k.end_ms = Math.max(k.end_ms, s.end_ms);
   }
   // Back on the fixed box, the captions of the last save no longer count.
-  return spec.masks.map((m) => (m.captions?.length
-    ? { ...m, captions: m.id === spec.subtitle_box_mask_id ? timed : [] } : m));
+  return spec.masks.flatMap((m) => {
+    const region = spec.subtitle_regions.find((r) => r.mask_id === m.id);
+    if (region) {
+      if (!region.enabled) return [];
+      const regional = segments
+        .filter((s) => s.region_id === region.id && s.translated_text?.trim())
+        .map((s) => ({ start_ms: Math.max(0, s.start_ms - CAPTION_SLACK_MS), end_ms: s.end_ms + CAPTION_SLACK_MS, rect: region.rect }));
+      return [{ ...m, keyframes: regional.length ? regional : m.keyframes }];
+    }
+    return [m.captions?.length
+      ? { ...m, captions: m.id === spec.subtitle_box_mask_id ? timed : [] } : m];
+  });
 }
 /** Put a detected subtitle region on the box and its linked blur (timed by the captions). */
 export function applySubtitleRegion(

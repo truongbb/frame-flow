@@ -17,7 +17,10 @@ from frameflow.media.render.fonts import (
     BUNDLED_FONTS,
     DEFAULT_FONT_FAMILY,
     BundledFont,
+    bundled_face,
+    bundled_faces,
     bundled_font_path,
+    verify_bundled_face,
     verify_bundled_font,
 )
 from frameflow.media.render.geometry import RenderGeometry, resolve_render_geometry
@@ -40,6 +43,8 @@ __all__ = [
     "RenderGeometry",
     "SnapshotSegment",
     "ass_color",
+    "bundled_face",
+    "bundled_faces",
     "bundled_font_path",
     "default_encoder_candidates",
     "encoder_args",
@@ -52,5 +57,6 @@ __all__ = [
     "serialize_srt",
     "serialize_vtt",
     "to_output_ms",
+    "verify_bundled_face",
     "verify_bundled_font",
 ]

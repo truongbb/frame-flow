@@ -262,7 +262,10 @@ class ExtractHandler:
                 for c in outcome.unmatched_ocr
             ],
             warnings=warnings,
-            confidence_summary=confidence_summary(kept),
+            confidence_summary={
+                **confidence_summary(kept),
+                "caption_tracks": list(outcome.caption_tracks),
+            },
         )
         return doc, warnings
 
@@ -361,6 +364,7 @@ class ExtractHandler:
                     warnings=outcome.warnings,
                     models=outcome.models,
                     asr_input=outcome.asr_input,
+                    caption_tracks=outcome.caption_tracks,
                 )
         doc, warnings = self._document(inp, semantic_hash, outcome, segments)
         if outcome.status == "complete":
@@ -461,13 +465,16 @@ class ExtractHandler:
                 "subtitle_bounds": outcome.subtitle_bounds.model_dump()
                 if outcome.subtitle_bounds
                 else None,
+                "caption_tracks": list(outcome.caption_tracks),
                 PROMOTION_KEY: _outcome_json(result),
             },
             warnings=warnings,
             model_name=primary.model_id if primary else None,
             model_version=primary.version if primary else None,
         )
-        if result.state == "completed" and outcome.status == "complete":
+        # When OCR found several candidate regions, wait for AI frame confirmation before
+        # creating any automatic cover. This prevents a poster/sign candidate from being blurred.
+        if result.state == "completed" and outcome.status == "complete" and not outcome.caption_tracks:
             expand_subtitle_cover(
                 tx, source.id, outcome.subtitle_bounds, outcome.subtitle_keyframes
             )

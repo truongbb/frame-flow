@@ -2,7 +2,7 @@ import type { StoreApi } from "zustand";
 import type { EditableRect } from "@/lib/ui/RegionEditor";
 import type { DraftRenderSpec } from "@/features/editor/model";
 import {
-  applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, SUBTITLE_BOX_ID, type SetupBox,
+  applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, REGION_BOX_PREFIX, SUBTITLE_BOX_ID, type SetupBox,
 } from "@/features/sources/video-setup-model";
 import type { EditorStoreState } from "@/features/editor/store";
 import type { StudioState } from "./studio-store";
@@ -12,6 +12,7 @@ export interface BoxStores { studio: StoreApi<StudioState>; editor: StoreApi<Edi
 
 /** The canvas layer of a box: the same id, except the subtitle box, whose layer is its cover mask. */
 function layerOf(spec: DraftRenderSpec, boxId: string | null): string | null {
+  if (boxId?.startsWith(REGION_BOX_PREFIX)) return spec.subtitle_regions.find((r) => `${REGION_BOX_PREFIX}${r.id}` === boxId)?.mask_id ?? null;
   return boxId === SUBTITLE_BOX_ID ? spec.subtitle_box_mask_id ?? null : boxId;
 }
 
@@ -27,8 +28,10 @@ export function selectBox({ studio, editor }: BoxStores, boxId: string | null): 
 
 /** Selects a canvas layer (a mask or watermark id) everywhere; the subtitle cover selects the subtitle box. */
 export function selectLayer(stores: BoxStores, layerId: string | null): void {
-  const cover = stores.studio.getState().spec().subtitle_box_mask_id ?? null;
-  selectBox(stores, layerId !== null && layerId === cover ? SUBTITLE_BOX_ID : layerId);
+  const spec = stores.studio.getState().spec();
+  const region = spec.subtitle_regions.find((r) => r.mask_id === layerId);
+  const cover = spec.subtitle_box_mask_id ?? null;
+  selectBox(stores, region ? `${REGION_BOX_PREFIX}${region.id}` : layerId !== null && layerId === cover ? SUBTITLE_BOX_ID : layerId);
 }
 
 /**
@@ -49,7 +52,7 @@ export function writeBoxes(stores: BoxStores, rects: EditableRect[], frameHeight
     .filter((r) => !(drewSubtitle && known.get(r.id) === "subtitle"))
     .map((r) => {
       const k = known.get(r.id) ?? kind;
-      return { ...r, kind: k, id: k === "subtitle" ? SUBTITLE_BOX_ID : r.id };
+      return { ...r, kind: k, id: k === "subtitle" && !r.id.startsWith(REGION_BOX_PREFIX) ? SUBTITLE_BOX_ID : r.id };
     });
   st.editSpec((s) => {
     const nextSpec = applyBoxes(s, next);

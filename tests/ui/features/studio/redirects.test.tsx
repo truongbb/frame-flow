@@ -33,8 +33,8 @@ const CARD_LANDS: Record<string, string> = {
 };
 it("old card links still land in the studio", async () => {
   const summary = fx.sourceSummary({
-    effective_workflow_mode: "ai_auto", workflow_mode: "ai_auto", active_extraction_status: "complete", workflow_status: "awaiting_approval",
-    ai_run: { id: "r1", mode: "ai_auto", state: "completed", step: "tool", detail: "", turn_count: 1, max_turns: 40 },
+    active_extraction_status: "complete", workflow_status: "awaiting_approval",
+    ai_run: { id: "r1", state: "completed", step: "tool", detail: "", turn_count: 1, max_turns: 40 },
   });
   const card = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
   const hrefs = [...new Set(Array.from(card.container.querySelectorAll("a[href]"), (a) => a.getAttribute("href")!))]

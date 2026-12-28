@@ -37,7 +37,7 @@ export function AudioPanel() {
   return <div className="flex flex-col gap-3">
     <Mix />
     <Voice detail={detail} />
-    <Reference detail={detail} />
+    <Reference />
     <VoiceTrack detail={detail} />
   </div>;
 }
@@ -76,14 +76,13 @@ function Voice({ detail }: { detail: SourceDetail }) {
   const id = useId();
   const { api, studio } = useStudioContext();
   const settings = useLocalization();
-  const engineEdit = useStudio((s) => s.engineEdit);
   const blocked = useActionsBlocked();
   const providers = useResource(() => getProviderSettings(api).then((r) => r.providers).catch(() => null), [api]);
   const engines = useResource(() => getVoiceEngines(api).then((r) => r.engines).catch(() => null), [api]);
   const workflow = useResource(() => getWorkflowSettings(api).catch(() => null), [api]);
 
   const voice = settings?.voice;
-  const engine = engineEdit === undefined ? detail.voice_engine : engineEdit;
+  const engine = detail.voice_engine;
   // Without an override the video follows Settings; while a saved override exists Settings' own engine is only known
   // from /settings/workflow.
   const settingsEngine = workflow.data?.voice_engine ?? (detail.voice_engine === null ? detail.effective_voice_engine : null);
@@ -94,7 +93,6 @@ function Voice({ detail }: { detail: SourceDetail }) {
     if (current) studio.getState().editLocalization({ ...current, voice: { ...current.voice, ...patch } });
   };
   return <Section icon={Icons.voice} title={t("studio.audio.voice")}>
-    {detail.effective_workflow_mode === "ai_review" && <p className="text-sm text-muted">{t("studio.audio.aiChecks")}</p>}
     {isCloneVoice(settings)
       ? <VoiceEngineField value={engine} settingsEngine={settingsEngine} applied={engine ?? settingsEngine ?? detail.effective_voice_engine}
           engines={engines.data ?? null} busy={blocked} onChange={(e) => void studio.getState().setEngine(e)} />
@@ -114,7 +112,7 @@ function Voice({ detail }: { detail: SourceDetail }) {
   </Section>;
 }
 
-function Reference({ detail }: { detail: SourceDetail }) {
+function Reference() {
   const t = useT();
   const { api, projectId, studio } = useStudioContext();
   const settings = useLocalization();
@@ -159,7 +157,6 @@ function Reference({ detail }: { detail: SourceDetail }) {
     const failed = await action;
     if (failed) fail(failed);
   };
-  const autoSave = detail.effective_workflow_mode === "ai_auto";
   return <Section icon={Icons.voice} title={t("studio.audio.reference")}>
     <ErrorBanner error={voices.error} onRetry={() => void voices.reload()} />
     <ReferenceVoice projectId={projectId} voice={saved ?? null} cloneVoice={isCloneVoice(settings)}
@@ -178,7 +175,7 @@ function Reference({ detail }: { detail: SourceDetail }) {
       saveToLibrary={saveToLibrary} onSaveToLibrary={(v) => studio.getState().setSaveToLibrary(v)}
       canRemove={!blocked && !dirty && !conflict && !picking} removeHint={dirty ? t("studio.audio.removeSaveFirst") : null}
       onRemove={() => void write(studio.getState().clearReference())}
-      onSaveNow={autoSave ? () => void write(studio.getState().saveReferenceNow()) : undefined} canSaveNow={!blocked && !conflict && !picking}
+      onSaveNow={() => void write(studio.getState().saveReferenceNow())} canSaveNow={!blocked && !conflict && !picking}
       error={error} />
   </Section>;
 }

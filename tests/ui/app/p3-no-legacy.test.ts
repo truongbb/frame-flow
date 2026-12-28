@@ -14,7 +14,6 @@ const P3_FILES = [
   "features/sources/SourceCard.tsx",
   "features/sources/BatchIntakePage.tsx",
   "features/sources/BatchSources.tsx",
-  "features/sources/PipelineStartDialog.tsx",
   "lib/ui/ErrorBanner.tsx",
   "lib/ui/Pagination.tsx",
   "lib/ui/WorkspaceIllustration.tsx",

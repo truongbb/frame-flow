@@ -27,6 +27,7 @@ from frameflow.db.repositories.artifacts import (
     mark_artifacts_stale,
 )
 from frameflow.db.repositories.jobs import check_attempt_fence
+from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.artifact import Artifact, VoiceArtifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.hashing import sha256_bytes, sha256_file, sha256_json
@@ -46,6 +47,7 @@ from frameflow.logging.redaction import redact
 from frameflow.media.compute import choose_accelerator
 from frameflow.media.probe import MediaProbe, probe_media
 from frameflow.media.render.encoder import EncoderChoice, missing_render_filters
+from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY, bundled_face
 from frameflow.media.render.manifest import build_output_manifest
 from frameflow.media.render.plan import (
     RenderInputs,
@@ -289,6 +291,7 @@ def _materialize(
     font_names: dict[str, str] = {}
     images = {w.image_artifact_id for w in spec.watermarks if w.image_artifact_id}
     bundled: str | None = None
+    regular_file = bundled_face(DEFAULT_FONT_FAMILY).file_name
     for asset in body.assets:
         ctx.cancel.raise_if_cancelled()
         p = pinned[asset.artifact_id]
@@ -297,7 +300,10 @@ def _materialize(
         name = f"fonts/{asset.artifact_id}.{_ext(p.artifact.path, 'ttf')}"
         _place(p.path, wd / name)
         font_names[asset.artifact_id] = name
-        if p.artifact.producer_step == BUNDLED_FONT_STEP:
+        # The regular face stands in wherever one file is wanted (watermark text).
+        if p.artifact.producer_step == BUNDLED_FONT_STEP and (
+            bundled is None or p.artifact.path.endswith(regular_file)
+        ):
             bundled = name
     style_font = spec.subtitle_style.font_artifact_id
     font_file = font_names.get(style_font) if style_font else None
@@ -345,7 +351,12 @@ def _materialize(
     )
     (wd / "subtitles").mkdir(exist_ok=True)
     (wd / "subtitles" / "vi.ass").write_text(
-        place_subtitles(body.segments, spec, final),
+        place_subtitles(
+            body.segments,
+            spec,
+            final,
+            font_path=wd / font_names[style_font] if style_font in font_names else None,
+        ),
         encoding="utf-8",
     )
     ctx.cancel.raise_if_cancelled()
@@ -548,6 +559,15 @@ def run_render(
     wd = ctx.work_dir
     files: dict[str, Path] = {"video.mp4": wd / OUTPUT_NAME}
     if purpose == "final":
+        source = get_source_video(ctx.db.connection(), snapshot.source_video_id)
+        if source is not None and source.thumbnail_path:
+            try:
+                thumbnail = resolve_existing_project_file(ctx.project_root, source.thumbnail_path)
+            except FrameFlowError:
+                thumbnail = None
+            if thumbnail is not None and thumbnail.is_file():
+                shutil.copyfile(thumbnail, wd / "thumbnail.jpg")
+                files["thumbnail.jpg"] = wd / "thumbnail.jpg"
         speed = snapshot.body.render_spec.transform.speed
         segments = snapshot.body.segments
         window = (plan.trim_start_ms, plan.trim_end_ms) if plan.trim_end_ms is not None else None
@@ -588,6 +608,7 @@ def run_render(
         "vi.srt": ArtifactKind.subtitle,
         "vi.vtt": ArtifactKind.subtitle,
         "manifest.json": ArtifactKind.manifest,
+        "thumbnail.jpg": ArtifactKind.thumbnail,
     }
     registered: dict[str, Artifact] = {}
     with ctx.db.transaction() as tx:

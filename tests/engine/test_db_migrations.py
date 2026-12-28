@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -210,7 +211,7 @@ def test_0019_moves_referenced_voice_keeping_id(tmp_path):
             "Lời thoại mẫu",
         ),
     )
-    assert migrate(db) == SCHEMA_VERSION == 20
+    assert migrate(db) == SCHEMA_VERSION >= 20
     row = conn.execute("SELECT * FROM voices").fetchall()
     assert len(row) == 1
     v = row[0]
@@ -335,4 +336,66 @@ def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
     conn.execute(artifact, ("m1", None, "music", "assets/m.m4a", T0))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(source, ("bad", "vimeo", T0, T0))
+    db.close()
+
+
+def test_0021_rewrites_manual_and_ai_review_to_ai_auto(tmp_path):
+    db = Database(tmp_path / "v20.db")
+    assert migrate(db, target=20) == 20
+    conn = db.connection()
+    conn.execute("INSERT INTO projects VALUES('p1','P','/p1',?,?,1)", (T0, T0))
+    source = (
+        "INSERT INTO source_videos(id,project_id,platform,source_ref,source_status,"
+        "editor_revision,created_at,updated_at,workflow_mode,workflow_note) "
+        "VALUES(?,'p1','bilibili','x','downloaded',1,?,?,?,?)"
+    )
+    for sid, mode in (("s1", "manual"), ("s2", "ai_review"), ("s3", "ai_auto"), ("s4", None)):
+        conn.execute(source, (sid, T0, T0, mode, f"note {sid}"))
+    run = (
+        "INSERT INTO ai_runs(id,project_id,source_id,connection_id,connection_revision,"
+        "connection_snapshot,expected_editor_revision,state,step,max_turns,max_repairs,"
+        "created_at,updated_at,mode) "
+        "VALUES(?,'p1',?,'c',1,'{}',1,'completed','done',1,1,?,?,?)"
+    )
+    for rid, sid, mode in (
+        ("r1", "s1", "manual_tab"),
+        ("r2", "s2", "ai_review"),
+        ("r3", "s3", "ai_auto"),
+    ):
+        conn.execute(run, (rid, sid, T0, T0, mode))
+    conn.execute(
+        "INSERT INTO workflow_settings VALUES(1,?,?)",
+        ('{"default_mode":"ai_review","ai_connection_id":"c1","max_turns":12}', T0),
+    )
+    conn.commit()
+
+    assert migrate(db) == SCHEMA_VERSION
+    modes = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT id, workflow_mode, workflow_note FROM source_videos")}
+    assert modes == {
+        "s1": ("ai_auto", "note s1"),
+        "s2": ("ai_auto", "note s2"),
+        "s3": ("ai_auto", "note s3"),
+        "s4": (None, "note s4"),
+    }
+    assert [r[0] for r in conn.execute("SELECT mode FROM ai_runs ORDER BY id")] == ["ai_auto"] * 3
+    stored = conn.execute("SELECT value_json FROM workflow_settings").fetchone()[0]
+    assert json.loads(stored) == {"ai_connection_id": "c1", "max_turns": 12}
+
+    from frameflow.db.repositories.workflow import get_workflow_settings
+
+    settings = get_workflow_settings(conn)
+    assert (settings.ai_connection_id, settings.max_turns) == ("c1", 12)
+    db.close()
+
+
+def test_workflow_settings_written_before_0021_still_load(tmp_path):
+    db = Database(tmp_path / "v21.db")
+    migrate(db)
+    conn = db.connection()
+    conn.execute(
+        "INSERT INTO workflow_settings VALUES(1,?,?)", ('{"default_mode":"manual","max_turns":9}', T0)
+    )
+    from frameflow.db.repositories.workflow import get_workflow_settings
+
+    assert get_workflow_settings(conn).max_turns == 9
     db.close()

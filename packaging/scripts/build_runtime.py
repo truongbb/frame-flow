@@ -213,6 +213,11 @@ def verify_wheel_resources(wheel: Path, repo_root: Path) -> None:
         "frameflow/media/render/fonts/NotoSans-Regular.ttf",
         "frameflow/media/render/fonts/OFL.txt",
     }
+    # Every weight of the subtitle font in the tree: libass picks the face a style's weight needs.
+    expected |= {
+        p.relative_to(repo_root / "engine").as_posix()
+        for p in (package / "media/render/fonts").glob("*.ttf")
+    }
     with zipfile.ZipFile(wheel) as archive:
         missing = expected - set(archive.namelist())
         if missing:

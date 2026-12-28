@@ -214,6 +214,9 @@ class YtDlpAdapter:
                 self.format_selector,
                 "--merge-output-format",
                 "mp4/mkv",
+                "--write-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
                 "--ffmpeg-location",
                 str(ffmpeg),
                 "-o",
@@ -245,6 +248,8 @@ class YtDlpAdapter:
             or ext not in ALLOWED_DOWNLOAD_EXTENSIONS
         ):
             raise bad
+        thumbnail = dest_dir / "original.jpg"
         return DownloadedSource(
-            path=resolved, ext=ext, sha256=_sha256(resolved), size_bytes=resolved.stat().st_size
+            path=resolved, ext=ext, sha256=_sha256(resolved), size_bytes=resolved.stat().st_size,
+            thumbnail_path=thumbnail if thumbnail.is_file() else None,
         )

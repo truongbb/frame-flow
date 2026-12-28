@@ -21,6 +21,7 @@ from frameflow.media.render import resolve_render_geometry
 from frameflow.services.editor.preview import (
     build_preview_ass,
     build_preview_manifest,
+    custom_font_path,
     to_preview_geometry,
 )
 from frameflow.services.editor.save import save_editor_draft
@@ -84,7 +85,9 @@ def preview_ass(
             g,
             subtitle_box=body.subtitle_box,
             captions=body.captions,
+            subtitle_regions=body.subtitle_regions,
             mirror=body.transform.mirror,
+            font_path=custom_font_path(ctx.db.connection(), project, body.subtitle_style),
         ),
         geometry=to_preview_geometry(g),
     )

@@ -1,6 +1,6 @@
 import json
 
-"""AI setup tools (ai_auto/ai_review): extraction, separation, voice library and layout."""
+"""AI setup tools: extraction, separation, voice library and layout."""
 
 import wave
 from pathlib import Path
@@ -56,31 +56,24 @@ NEW = {
     "list_voice_references",
     "select_voice_reference",
     "set_subtitle_layout",
+    "set_caption_regions",
 }
 EMPTY_LIBRARY = [{"type": "voice_library_empty", "detail": "Add a 3–15 s voice to the voice library"}]
 
 
-def _names(mode=None):
-    defs = tools.tool_definitions() if mode is None else tools.tool_definitions(mode)
-    return {d["name"] for d in defs}
+def _names():
+    return {d["name"] for d in tools.tool_definitions()}
 
 
-def test_tool_sets_per_mode(run_context, source_with_active_set):
-    assert _names() == _names("manual_tab") == BASE | {"render_final"}
-    assert _names("ai_review") == BASE | {"run_separation", "set_subtitle_layout"}
-    assert _names("ai_auto") == BASE | NEW
+def test_tool_set(run_context, source_with_active_set):
+    assert _names() == BASE | NEW
+    assert "render_final" not in _names()  # the user exports the final video
     ctx, create = run_context
     create(source_with_active_set[0])
     run = runs.claim(ctx.db)
-    for mode, name in (
-        ("ai_review", "render_final"),
-        ("ai_auto", "render_final"),
-        ("ai_review", "run_extraction"),
-        ("ai_review", "select_voice_reference"),
-        ("manual_tab", "run_separation"),
-    ):
-        result = tools.dispatch_tool(ctx, dict(run, mode=mode, command_id="c"), name, {})
-        assert result["issues"][0]["type"] == "unknown_tool", (mode, name)
+    for name in ("render_final", "set_workflow_mode"):
+        result = tools.dispatch_tool(ctx, dict(run, command_id="c"), name, {})
+        assert result["issues"][0]["type"] == "unknown_tool", name
 
 
 def _wav(path: Path, seconds: float, rate: int = 24000) -> Path:
@@ -127,7 +120,7 @@ def _stored_revision(ctx, run):
 
 
 def _auto_run(ctx, create, source, command_id="cmd-1"):
-    create(source, mode="ai_auto")
+    create(source)
     run = runs.claim(ctx.db)
     return dict(run, command_id=command_id)
 
@@ -280,7 +273,7 @@ def test_layout_tool_updates_render_spec(run_context, source_with_active_set):
                 updated_at=tx.now_iso,
             ),
         )
-    create(source, mode="ai_review")
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="layout")
     box = {"x": 0.05, "y": 0.8, "width": 0.9, "height": 0.15}
     cover = {"x": 0.1, "y": 0.05, "width": 0.8, "height": 0.1}
@@ -310,8 +303,7 @@ def test_layout_tool_updates_render_spec(run_context, source_with_active_set):
     assert cover in rects.values() and len(rects) == 2
 
 
-@pytest.mark.parametrize("mode", ["ai_review", "ai_auto"])
-def test_layout_tool_keeps_user_logo_masks(run_context, source_with_active_set, mode):
+def test_layout_tool_keeps_user_logo_masks(run_context, source_with_active_set):
     """C1: set_subtitle_layout never deletes user/preset masks; it only replaces the linked one."""
     ctx, create = run_context
     source = source_with_active_set[0]
@@ -339,7 +331,7 @@ def test_layout_tool_keeps_user_logo_masks(run_context, source_with_active_set, 
                 updated_at=tx.now_iso,
             ),
         )
-    create(source, mode=mode)
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="layout")
     box = {"x": 0.05, "y": 0.8, "width": 0.9, "height": 0.15}
     cover = {"x": 0.1, "y": 0.05, "width": 0.8, "height": 0.1}
@@ -472,7 +464,7 @@ def _finish_separation(ctx, job_id, source_id):
 
 @pytest.mark.requires_ffmpeg
 def test_ai_auto_separation_sets_music_mode_for_the_mix(run_context, downloaded_source):
-    """I4: in ai_auto a ready separation is used by the mix (audio.music_mode)."""
+    """I4: a ready separation is used by the mix (audio.music_mode)."""
     ctx, create = run_context
     run = _auto_run(ctx, create, downloaded_source)
     first = tools.dispatch_tool(
@@ -497,23 +489,6 @@ def test_ai_auto_separation_sets_music_mode_for_the_mix(run_context, downloaded_
 
 
 @pytest.mark.requires_ffmpeg
-def test_ai_review_separation_keeps_the_user_audio_setup(run_context, downloaded_source):
-    """I4: AI review cannot set music_mode; separation leaves the user's audio untouched."""
-    ctx, create = run_context
-    run_def = next(d for d in tools.tool_definitions("ai_review") if d["name"] == "run_separation")
-    assert "music_mode" not in run_def["parameters"]["properties"]
-    create(downloaded_source, mode="ai_review")
-    run = dict(runs.claim(ctx.db), command_id="sep")
-    refused = tools.dispatch_tool(ctx, run, "run_separation", {"music_mode": "background_only"})
-    assert refused["issues"][0]["type"] == "invalid_arguments"
-    first = tools.dispatch_tool(ctx, run, "run_separation", {})
-    _finish_separation(ctx, first["job_id"], downloaded_source.id)
-    done = tools.dispatch_tool(ctx, run, "run_separation", {})
-    assert done["status"] == "ok" and "music_mode" not in done
-    assert get_render_spec(ctx.db.connection(), downloaded_source.id) is None
-
-
-@pytest.mark.requires_ffmpeg
 def test_coordinator_resumes_extraction_and_adopts_its_revision(
     run_context, downloaded_active, extract_setup, app_data_dir, project
 ):
@@ -524,7 +499,7 @@ def test_coordinator_resumes_extraction_and_adopts_its_revision(
     ctx, create = run_context
     ctx.model_registry = extract_setup.registry
     source, _ = downloaded_active
-    view = create(source, mode="ai_auto")
+    view = create(source)
     turns = []
 
     def generate(_ctx, _conn, messages, _tools, expected_revision):
@@ -686,7 +661,7 @@ def test_ai_masks_replace_the_previous_ai_masks_instead_of_piling_up(
     source = source_with_active_set[0]
     logo = {"x": 0.85, "y": 0.02, "width": 0.12, "height": 0.08}
     linked_id = _spec_with_tracked_cover(ctx, source, logo=logo)
-    create(source, mode="ai_auto")
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="layout-1")
     first = {
         "rect": {"x": 0.02, "y": 0.02, "width": 0.1, "height": 0.05},
@@ -724,7 +699,7 @@ def test_ai_cannot_band_over_tracked_captions(run_context, source_with_active_se
     ctx, create = run_context
     source = source_with_active_set[0]
     _spec_with_tracked_cover(ctx, source)
-    create(source, mode="ai_auto")
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="layout-1")
     band = {
         "rect": {"x": 0.05, "y": 0.78, "width": 0.9, "height": 0.1},
@@ -770,7 +745,7 @@ def test_layout_keeps_the_detected_caption_region_over_the_ai_box(
                 source.active_extraction_id,
             ),
         )
-    create(source, mode="ai_auto")
+    create(source)
     run = dict(runs.claim(ctx.db), command_id="layout-1")
     ai_box = {"x": 0.05, "y": 0.68, "width": 0.9, "height": 0.18}
     result = tools.dispatch_tool(

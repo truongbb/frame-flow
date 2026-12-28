@@ -824,7 +824,7 @@ def test_create_accepts_fifty_repairs(run_context, source_with_active_set):
 def test_start_mode_run_is_idempotent_and_requires_connection(
     app_db, run_context, source_with_active_set, project
 ):
-    from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
+    from frameflow.domain.workflow import WorkflowSettings
     from frameflow.errors import AIConfigMissing
 
     ctx, _ = run_context
@@ -832,34 +832,29 @@ def test_start_mode_run_is_idempotent_and_requires_connection(
     settings = WorkflowSettings(ai_connection_id="connection", max_turns=33, max_repairs=7)
     with app_db.transaction() as tx:
         with pytest.raises(AIConfigMissing):
-            runs.start_mode_run(
-                tx, source=source, mode=WorkflowMode.ai_auto, settings=WorkflowSettings(), note=None
+            runs.start_workflow_run(
+                tx, source=source, settings=WorkflowSettings(), note=None
             )
         with pytest.raises(AIConfigMissing):
-            runs.start_mode_run(
+            runs.start_workflow_run(
                 tx,
                 source=source,
-                mode=WorkflowMode.ai_auto,
                 settings=WorkflowSettings(ai_connection_id="gone"),
                 note=None,
             )
-        run_id = runs.start_mode_run(
-            tx, source=source, mode=WorkflowMode.ai_auto, settings=settings, note="giữ nhạc nền"
+        run_id = runs.start_workflow_run(
+            tx, source=source, settings=settings, note="giữ nhạc nền"
         )
         assert run_id
         assert (
-            runs.start_mode_run(
-                tx, source=source, mode=WorkflowMode.ai_review, settings=settings, note=None
+            runs.start_workflow_run(
+                tx, source=source, settings=settings, note=None
             )
             is None
         )
     view = runs.get_run(ctx, project.id, run_id)
-    assert (view.mode, view.max_turns, view.max_repairs, view.state) == (
-        "ai_auto",
-        33,
-        7,
-        "queued",
-    )
+    assert (view.max_turns, view.max_repairs, view.state) == (33, 7, "queued")
+    assert app_db.connection().execute("SELECT mode FROM ai_runs").fetchone()[0] == "ai_auto"
     row = app_db.connection().execute("SELECT * FROM ai_runs WHERE id=?", (run_id,)).fetchone()
     assert row["goal"] == "giữ nhạc nền"
     assert row["expected_editor_revision"] == source.editor_revision
@@ -869,21 +864,20 @@ def test_start_mode_run_is_idempotent_and_requires_connection(
 def test_start_mode_run_with_active_run_returns_none_even_without_connection(
     app_db, run_context, source_with_active_set
 ):
-    from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
+    from frameflow.domain.workflow import WorkflowSettings
 
     source, _ = source_with_active_set
     with app_db.transaction() as tx:
-        assert runs.start_mode_run(
+        assert runs.start_workflow_run(
             tx,
             source=source,
-            mode=WorkflowMode.ai_auto,
             settings=WorkflowSettings(ai_connection_id="connection"),
             note=None,
         )
         for settings in (WorkflowSettings(), WorkflowSettings(ai_connection_id="gone")):
             assert (
-                runs.start_mode_run(
-                    tx, source=source, mode=WorkflowMode.ai_auto, settings=settings, note=None
+                runs.start_workflow_run(
+                    tx, source=source, settings=settings, note=None
                 )
                 is None
             )
@@ -903,7 +897,7 @@ def test_continue_starts_new_run_with_issues_in_goal(
     ctx, create = run_context
     source, _ = source_with_active_set
     _put_ai_settings(app_db)
-    first = create(source, mode="ai_review", goal="goal cũ")
+    first = create(source, goal="goal cũ")
     app_db.connection().execute(
         "UPDATE ai_runs SET state='waiting_review', step='review_required', issues=? WHERE id=?",
         (json.dumps([{"type": "audio_review", "detail": "câu 3 bị vội"}]), first.id),
@@ -911,7 +905,7 @@ def test_continue_starts_new_run_with_issues_in_goal(
     app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (first.id,))
     started = runs.continue_run(ctx, project.id, source.id, "nghe lại câu 3")
     assert started.id != first.id
-    assert (started.mode, started.state) == ("ai_review", "queued")
+    assert started.state == "queued"
     goal = (
         app_db.connection()
         .execute("SELECT goal FROM ai_runs WHERE id=?", (started.id,))
@@ -926,12 +920,12 @@ def test_continue_keeps_approval_note_issues_and_recap_with_a_long_video_note(
     app_db, run_context, source_with_active_set, project
 ):
     """N1: only the video note is trimmed; the newest instructions always reach the model."""
-    from frameflow.db.repositories.workflow import set_source_workflow
+    from frameflow.db.repositories.workflow import set_source_workflow_note
 
     ctx, create = run_context
     source, _ = source_with_active_set
     _put_ai_settings(app_db)
-    first = create(source, mode="ai_review", goal="goal cũ")
+    first = create(source, goal="goal cũ")
     app_db.connection().execute(
         "UPDATE ai_runs SET state='failed', step='review_required', issues=? WHERE id=?",
         (json.dumps([{"type": "audio_review", "detail": "câu 3 bị vội"}]), first.id),
@@ -940,7 +934,7 @@ def test_continue_keeps_approval_note_issues_and_recap_with_a_long_video_note(
     video_note = ("giữ tên riêng " * 300)[: 3000 - len(" allow_user_edits")] + " allow_user_edits"
     assert len(video_note) == 3000
     with app_db.transaction() as tx:
-        set_source_workflow(tx, source.id, mode="ai_review", note=video_note)
+        set_source_workflow_note(tx, source.id, note=video_note)
     started = runs.continue_run(ctx, project.id, source.id, "nghe lại câu 3")
     row = (
         app_db.connection()
@@ -963,7 +957,7 @@ def test_continue_refused_while_active(app_db, run_context, source_with_active_s
     ctx, create = run_context
     source, _ = source_with_active_set
     _put_ai_settings(app_db)
-    create(source, mode="ai_auto")
+    create(source)
     with pytest.raises(InvalidStateTransition):
         runs.continue_run(ctx, project.id, source.id, None)
 
@@ -983,7 +977,7 @@ def test_run_summary_lists_latest_review_per_scope(
 ):
     ctx, create = run_context
     source, _ = source_with_active_set
-    run = create(source, mode="ai_review")
+    run = create(source)
     for scope, status in (("source", "fail"), ("source", "pass"), ("preview", "fail")):
         app_db.connection().execute(
             "INSERT INTO ai_quality_reports VALUES(?,?,?,?,?,?,?,?)",
@@ -1013,7 +1007,7 @@ def test_run_summary_counts_distinct_cues_translated_and_voice(
 
     ctx, create = run_context
     source, seg = source_with_active_set
-    run = create(source, mode="ai_review")
+    run = create(source)
     conn = app_db.connection()
     for n, (before, after) in enumerate(
         (([{"id": seg.id}], [{"id": seg.id}]), ([{"id": seg.id}], [{"id": "other"}]))
@@ -1063,14 +1057,17 @@ def test_run_summary_counts_distinct_cues_translated_and_voice(
     assert runs.run_summary(ctx, project.id, run.id).voice_chosen == "giong-nu.wav"
 
 
-def test_continue_uses_latest_ai_run_not_manual_tab(
-    app_db, run_context, source_with_active_set, project
-):
+def test_continue_starts_from_the_latest_run(app_db, run_context, source_with_active_set, project):
     ctx, create = run_context
     source, _ = source_with_active_set
     _put_ai_settings(app_db)
-    ai = create(source, mode="ai_auto")
-    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (ai.id,))
-    manual = create(source)
-    app_db.connection().execute("UPDATE ai_runs SET state='completed' WHERE id=?", (manual.id,))
-    assert runs.continue_run(ctx, project.id, source.id, None).mode == "ai_auto"
+    older = create(source)
+    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (older.id,))
+    latest = create(source)
+    app_db.connection().execute(
+        "UPDATE ai_runs SET state='completed', step='completed' WHERE id=?", (latest.id,)
+    )
+    started = runs.continue_run(ctx, project.id, source.id, None)
+    assert started.id not in (older.id, latest.id) and started.state == "queued"
+    goal = app_db.connection().execute("SELECT goal FROM ai_runs WHERE id=?", (started.id,)).fetchone()[0]
+    assert "completed" in goal  # the recap describes the latest run, not the older failed one

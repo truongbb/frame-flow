@@ -369,8 +369,11 @@ def test_ai_fills_a_missing_translation_but_keeps_the_locked_source(
         cue.start_ms,
         cue.end_ms,
     )
-    # The owner has not seen this translation, so the cue no longer counts as approved.
-    assert after.review_status == "edited"
+    # The owner has not seen this translation, so the cue no longer counts as approved. It is
+    # not "edited" either: that status (and user_edited_at) only ever comes from the user.
+    assert after.review_status == "untouched"
+    if lock == "approved":
+        assert after.user_edited_at is None
 
     # The source stays locked afterwards, while the AI can still improve its own translation.
     for n, blocked in enumerate(
@@ -497,7 +500,7 @@ def test_allow_user_edits_ignores_ai_written_goal_text(
 
 def test_allow_user_edits_from_video_note_on_continue(run_context, source_with_active_set, project):
     """T3/I9: the video's own AI note is user-authored, so it opts in and joins the goal."""
-    from frameflow.db.repositories.workflow import set_source_workflow
+    from frameflow.db.repositories.workflow import set_source_workflow_note
 
     ctx, create = run_context
     src, cue = source_with_active_set
@@ -507,10 +510,9 @@ def test_allow_user_edits_from_video_note_on_continue(run_context, source_with_a
     runs.cancel_run(ctx, project.id, first.id)
     src = _user_edit(ctx, project, src, cue.id, "User wrote this")
     with ctx.db.transaction() as tx:
-        tx.conn.execute("UPDATE ai_runs SET mode='ai_review' WHERE id=?", (first.id,))
         put_workflow_settings(tx, WorkflowSettings(ai_connection_id="connection"))
-        set_source_workflow(
-            tx, src.id, mode="ai_review", note="giữ tên riêng tiếng Trung; allow_user_edits"
+        set_source_workflow_note(
+            tx, src.id, note="giữ tên riêng tiếng Trung; allow_user_edits"
         )
     continued = runs.continue_run(ctx, project.id, src.id, "nghe lại câu 1")
     goal = _goal(ctx, continued.id)

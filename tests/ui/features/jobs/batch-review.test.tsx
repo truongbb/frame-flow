@@ -68,14 +68,6 @@ describe("batch review", () => {
     expect(screen.getByRole("button", { name: "Render all ready (1)" })).toBeEnabled();
     expect(api.calls.some((c) => c.path === "/jobs/j1" && c.projectId === "p1")).toBe(true);
   });
-  it("opens the acknowledgement dialog for an outcome-unknown row", async () => {
-    const api = baseApi();
-    const { user } = renderApp({ route: ROUTE, api });
-    const attention = await screen.findByRole("article", { name: "s1" });
-    await user.click(within(attention).getByRole("button", { name: /^Retry / }));
-    expect(screen.getByRole("dialog", { name: "Retry may charge again" })).toBeVisible();
-    expect(api.calls.some((c) => c.path.includes("/retry"))).toBe(false);
-  });
   it("renders all ready sources and reports stale dependencies per source", async () => {
     const view = mixed();
     view.sources[4] = item("s5", { state: "ready", job_id: "j5", job_kind: "preview_render", job_state: "completed", job_revision: 2 });
@@ -147,37 +139,6 @@ describe("batch review", () => {
     const results = await screen.findByRole("region", { name: "Import results" });
     expect(within(results).getByText("Row 2: That link or file is not a valid video source.")).toBeVisible();
     expect(within(results).getByText("douyin sources are disabled")).toBeVisible();
-  });
-  it.each([
-    { name: "one result", response: started("s1"), notice: "Started 1 video." },
-    { name: "two results", response: started("s1", "s2"), notice: "Started 2 videos." },
-    {
-      name: "one started, one failed",
-      response: { batch_id: "b1", results: [...started("s1").results, { source_id: "s2", started: false, job_ids: [], error_code: "SETUP_INCOMPLETE", ai_run_id: null }] },
-      notice: "Started 1 video; 1 could not start (open Set up).",
-    },
-  ])("reports started counts with plural forms ($name)", async ({ response, notice }) => {
-    const api = baseApi(readyToStart()).on("POST", "/batches/b1/start-ready", response);
-    const { user } = renderApp({ route: ROUTE, api });
-    await user.click(await screen.findByRole("button", { name: "Start all ready (2)" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
-    await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
-    await waitFor(() => expect(api.calls).toContainEqual(expect.objectContaining({ method: "POST", path: "/batches/b1/start-ready", body: { until: "translated" } })));
-    // findByText matches the element's whole text, so this is exact: no "1 videos", and the failure clause only in the third case.
-    expect(await screen.findByText(notice)).toHaveAttribute("role", "status");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-  it("keeps the start dialog pending while starting and closes it on failure so the error is visible", async () => {
-    const api = baseApi(readyToStart());
-    const pending = api.defer("POST", "/batches/b1/start-ready");
-    const { user } = renderApp({ route: ROUTE, api });
-    await user.click(await screen.findByRole("button", { name: "Start all ready (2)" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose how to run" });
-    await user.click(within(dialog).getByRole("button", { name: "Start processing" }));
-    expect(screen.getByRole("dialog", { name: "Choose how to run" })).toBeVisible();
-    pending.reject(apiError({ status: 409, code: "INVALID_STATE_TRANSITION", message: "Batch changed while starting" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Batch changed while starting");
   });
   it("shows batch review in Vietnamese", async () => {
     renderApp({ route: ROUTE, api: baseApi(), locale: "vi" });

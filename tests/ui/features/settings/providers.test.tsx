@@ -10,8 +10,7 @@ import { rowsFromResponse, toProviderSettingsPut, validateProviderRows } from "@
 import type { ProviderSettingsPut } from "@/lib/api/types";
 import { LanguageSwitch } from "@/components/app/LanguageSwitch";
 import { SettingsPage } from "@/features/settings/SettingsPage";
-import { WORKFLOW_MODES } from "@/features/settings/workflow-modes";
-import { setActiveLocale, translateIn } from "@/i18n";
+import { translateIn } from "@/i18n";
 import { alertDialogNode, card, holdClosingAlertDialogs, resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
@@ -272,17 +271,6 @@ it("shows provider validation messages in the active language", async () => {
   expect(within(group).getByText(translateIn("vi", "settings.providers.validation.number"))).toBeVisible();
   expect(price).toHaveAccessibleDescription(translateIn("vi", "settings.providers.validation.number"));
   expect(within(group).queryByText("Enter a number")).toBeNull();
-});
-
-it("reads the workflow mode copy in the active language", () => {
-  setActiveLocale("en");
-  try {
-    expect(WORKFLOW_MODES[0].help).toBe("Code runs OCR → translation → voice. You review it yourself.");
-    setActiveLocale("vi");
-    expect(WORKFLOW_MODES[0].help).toBe("Code chạy OCR → dịch → voice. Bạn tự duyệt.");
-  } finally {
-    setActiveLocale("en");
-  }
 });
 
 it("keeps the remove-provider copy while the confirmation closes", async () => {

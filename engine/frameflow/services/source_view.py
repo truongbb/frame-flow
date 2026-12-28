@@ -13,7 +13,6 @@ from typing import Literal, get_args
 from frameflow.db.repositories.artifacts import get_artifact_by_path
 from frameflow.db.repositories.extractions import (
     get_extraction,
-    get_extraction_config,
     get_pending_extraction,
 )
 from frameflow.db.repositories.job_inputs import get_job_input
@@ -28,7 +27,6 @@ from frameflow.domain.enums import ArtifactStatus, ExtractionStatus, JobKind, Jo
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.voice_engine import VoiceEngine
-from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import ValidationFailed
 from frameflow.services.ai_voice import final_voice_ready
 
@@ -36,9 +34,7 @@ ReviewState = Literal["pending", "processing", "ready", "needs_attention", "fail
 WorkflowStatus = Literal[
     "none", "ai_running", "awaiting_approval", "ai_needs_you", "ai_config_missing"
 ]
-SetupStatus = Literal[
-    "downloading", "needs_setup", "ready_to_start", "processing", "review", "done", "failed"
-]
+SetupStatus = Literal["downloading", "ready_to_start", "processing", "review", "done", "failed"]
 # How far a video got, least to most advanced (the order the batch roll-up compares by).
 # ``completed`` only ever means a finished final render.
 SourcePhase = Literal[
@@ -164,7 +160,6 @@ class LatestRender:
 @dataclass(frozen=True)
 class AIRunSummary:
     id: str
-    mode: str
     state: str
     step: str
     turn_count: int
@@ -189,8 +184,6 @@ class SourceSummary:
     current_job: Job | None
     latest_render: LatestRender | None
     setup_status: SetupStatus
-    workflow_mode: WorkflowMode | None
-    effective_workflow_mode: WorkflowMode
     workflow_note: str | None
     ai_run: AIRunSummary | None
     workflow_status: WorkflowStatus
@@ -267,7 +260,6 @@ def compute_setup_status(
     source: SourceVideo,
     jobs: list[Job],
     review: SourceReview,
-    effective_mode: str | None = None,
 ) -> SetupStatus:
     """Where the per-video setup flow stands (plan B §4.4b)."""
     if source.source_status == "failed":
@@ -288,20 +280,12 @@ def compute_setup_status(
     if review.job_state == JobState.completed and review.job_kind not in (None, *_DOWNLOAD_KINDS):
         # The latest chain went past download/proxy: its results wait for review.
         return "done" if review.job_kind == JobKind.render else "review"
-    config = get_extraction_config(conn, source.id)
-    if (
-        config is None
-        or source.localization_settings is None
-        or (config.mode in ("ocr", "hybrid") and config.region is None)
-    ):
-        # AI auto chooses every parameter itself, so it starts without setup.
-        return "ready_to_start" if effective_mode == "ai_auto" else "needs_setup"
+    # The AI chooses every parameter itself, so a downloaded video starts without setup.
     return "ready_to_start"
 
 
 _AI_RUNNING = ("queued", "running", "waiting_job")
 _AI_NEEDS_YOU = ("waiting_review", "waiting_auth", "waiting_quota")
-_AI_MODES = ("ai_review", "ai_auto")
 _RUN_STEP_LABELS = {
     "request": "Asking the AI",
     "request_inflight": "Asking the AI",
@@ -351,7 +335,7 @@ def _pending_counts(issues: str) -> dict[str, int]:
 
 def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
     row = conn.execute(
-        "SELECT id, mode, state, step, turn_count, max_turns, job_id, error_detail, issues FROM ai_runs "
+        "SELECT id, state, step, turn_count, max_turns, job_id, error_detail, issues FROM ai_runs "
         "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (source_id,),
     ).fetchone()
@@ -359,7 +343,6 @@ def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> 
         return None
     return AIRunSummary(
         row["id"],
-        row["mode"],
         row["state"],
         row["step"],
         row["turn_count"],
@@ -391,15 +374,10 @@ def compute_workflow_status(
     jobs: list[Job],
     run: AIRunSummary | None,
     blocked: str | None,
-    effective_mode: str | None = None,
 ) -> WorkflowStatus:
-    # "Cần cấu hình AI" only describes an AI-mode video with no active run; a manual video
-    # never shows it, and a running AI run is the truer status.
-    if (
-        blocked == "ai_config_missing"
-        and effective_mode in _AI_MODES
-        and (run is None or run.state not in _AI_RUNNING)
-    ):
+    # "AI config missing" only describes a video with no active run; a running AI run is the
+    # truer status.
+    if blocked == "ai_config_missing" and (run is None or run.state not in _AI_RUNNING):
         return "ai_config_missing"
     if run is None:
         return "none"
@@ -407,11 +385,7 @@ def compute_workflow_status(
         return "ai_running"
     if run.state in _AI_NEEDS_YOU:
         return "ai_needs_you"
-    if (
-        run.state == "completed"
-        and run.mode in _AI_MODES
-        and not _has_current_final_render(conn, source, jobs)
-    ):
+    if run.state == "completed" and not _has_current_final_render(conn, source, jobs):
         return "awaiting_approval"
     return "none"
 
@@ -496,14 +470,13 @@ def source_phase(conn: sqlite3.Connection, source: SourceVideo) -> SourcePhase:
     """The phase alone, for lists that do not need the whole summary."""
     jobs = list_jobs(conn, source_video_id=source.id)
     run = latest_ai_run(conn, source.id, jobs)
-    mode, _, blocked = get_source_workflow_state(conn, source.id)
-    effective = mode or get_workflow_settings(conn).default_mode
+    _, blocked = get_source_workflow_state(conn, source.id)
     return compute_source_phase(
         source,
         jobs,
         compute_source_review(conn, source),
         run,
-        compute_workflow_status(conn, source, jobs, run, blocked, effective),
+        compute_workflow_status(conn, source, jobs, run, blocked),
     )
 
 
@@ -543,12 +516,11 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
     )
     pending_extraction = get_pending_extraction(conn, source.id)
     review = compute_source_review(conn, source)
-    workflow_mode, workflow_note, blocked = get_source_workflow_state(conn, source.id)
+    workflow_note, blocked = get_source_workflow_state(conn, source.id)
     settings = get_workflow_settings(conn)
-    effective = workflow_mode or settings.default_mode
     voice_engine = get_source_voice_engine(conn, source.id)
     ai_run = latest_ai_run(conn, source.id, jobs)
-    workflow_status = compute_workflow_status(conn, source, jobs, ai_run, blocked, effective)
+    workflow_status = compute_workflow_status(conn, source, jobs, ai_run, blocked)
     return SourceSummary(
         source=source,
         review=review,
@@ -560,9 +532,7 @@ def build_source_summary(conn: sqlite3.Connection, source: SourceVideo) -> Sourc
         pending_extraction_id=pending_extraction.id if pending_extraction else None,
         current_job=current_job(jobs),
         latest_render=latest_render(conn, jobs),
-        setup_status=compute_setup_status(conn, source, jobs, review, effective),
-        workflow_mode=workflow_mode,
-        effective_workflow_mode=effective,
+        setup_status=compute_setup_status(conn, source, jobs, review),
         workflow_note=workflow_note,
         ai_run=ai_run,
         workflow_status=workflow_status,

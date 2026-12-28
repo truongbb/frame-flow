@@ -56,3 +56,7 @@ class ModeOutcome:
     unmatched_ocr: tuple[Cue, ...] = ()
     subtitle_bounds: NormalizedRect | None = None
     subtitle_keyframes: tuple[MaskKeyframe, ...] = ()
+    # OCR proposals for additional caption regions.  These are deliberately
+    # separate from subtitle_keyframes: they require AI confirmation before a
+    # region or cover mask is created.
+    caption_tracks: tuple[dict[str, object], ...] = ()

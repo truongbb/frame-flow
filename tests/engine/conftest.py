@@ -850,12 +850,12 @@ def bundled_test_font(tmp_path, monkeypatch):
     font_dir = tmp_path / "bundled-fonts"
     font_dir.mkdir()
     family = fonts_module.DEFAULT_FONT_FAMILY
-    file_name = fonts_module.BUNDLED_FONTS[family].file_name
+    file_name = fonts_module.bundled_face(family).file_name
     shutil.copyfile(found, font_dir / file_name)
     (font_dir / fonts_module.LICENSE_FILE_NAME).write_text("test licence", encoding="utf-8")
     entry = fonts_module.BundledFont(family, file_name, _sha256_file(font_dir / file_name))
     monkeypatch.setattr(fonts_module, "FONTS_DIR", font_dir)
-    monkeypatch.setattr(fonts_module, "BUNDLED_FONTS", {family: entry})
+    monkeypatch.setattr(fonts_module, "BUNDLED_FONTS", (entry,))
     return entry
 
 

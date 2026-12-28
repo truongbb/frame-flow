@@ -1,9 +1,9 @@
-"""Workflow-mode Start helpers and the chain → AI run hand-off (spec §5.2, §5.6).
+"""The chain → AI run hand-off.
 
-An AI-mode Start builds only the code part of the pipeline (ai_review: up to translate;
-ai_auto: download/proxy) and marks the chain's last job with ``{"handoff": {"mode": ...}}``.
-When that job completes, ``on_job_completed`` queues the AI run in the same transaction, so a
-chain hands off at most once and an active run is never duplicated.
+A Start that still has download/proxy work to do marks the chain's last job with
+``{"handoff": {"mode": "ai_auto"}}``. When that job completes, ``on_job_completed`` queues the
+AI run in the same transaction, so a chain hands off at most once and an active run is never
+duplicated.
 """
 
 from __future__ import annotations
@@ -14,34 +14,26 @@ from frameflow.db.connection import Transaction
 from frameflow.db.repositories.job_inputs import HANDOFF_KEY, get_job_input, merge_job_input
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.workflow import (
-    get_source_workflow,
+    get_source_workflow_note,
     get_workflow_settings,
     set_workflow_blocked,
 )
 from frameflow.domain.job import Job
 from frameflow.domain.source import SourceVideo
-from frameflow.domain.workflow import WorkflowMode
 from frameflow.errors import AIConfigMissing
 
 BLOCKED_AI_CONFIG = "ai_config_missing"
-AI_MODES = (WorkflowMode.ai_review, WorkflowMode.ai_auto)
 
 
-def mark_handoff(tx: Transaction, job_id: str, mode: WorkflowMode) -> None:
+def mark_handoff(tx: Transaction, job_id: str) -> None:
     """Merge the hand-off marker into the job's input without touching its other keys."""
-    merge_job_input(tx, job_id, {HANDOFF_KEY: {"mode": WorkflowMode(mode).value}})
+    merge_job_input(tx, job_id, {HANDOFF_KEY: {"mode": "ai_auto"}})
 
 
-def handoff_mode(conn: sqlite3.Connection, job_id: str) -> WorkflowMode | None:
+def has_handoff(conn: sqlite3.Connection, job_id: str) -> bool:
+    """A marker written by an older version (any mode) still hands off to the AI."""
     value = get_job_input(conn, job_id)
-    marker = value.get(HANDOFF_KEY) if value else None
-    if not isinstance(marker, dict):
-        return None
-    try:
-        mode = WorkflowMode(marker.get("mode", ""))
-    except ValueError:
-        return None
-    return mode if mode in AI_MODES else None
+    return value is not None and isinstance(value.get(HANDOFF_KEY), dict)
 
 
 def active_run_id(conn: sqlite3.Connection, source_id: str) -> str | None:
@@ -60,13 +52,13 @@ def has_ai_run(conn: sqlite3.Connection, source_id: str) -> bool:
     )
 
 
-def start_run_now(tx: Transaction, source: SourceVideo, mode: WorkflowMode) -> str | None:
-    """Queue the mode's AI run; None when one is already active. Raises AIConfigMissing."""
-    from frameflow.ai.runs import start_mode_run
+def start_run_now(tx: Transaction, source: SourceVideo) -> str | None:
+    """Queue the AI run; None when one is already active. Raises AIConfigMissing."""
+    from frameflow.ai.runs import start_workflow_run
 
-    _, note = get_source_workflow(tx.conn, source.id)
-    run_id = start_mode_run(
-        tx, source=source, mode=mode, settings=get_workflow_settings(tx.conn), note=note
+    note = get_source_workflow_note(tx.conn, source.id)
+    run_id = start_workflow_run(
+        tx, source=source, settings=get_workflow_settings(tx.conn), note=note
     )
     if run_id is not None:
         set_workflow_blocked(tx, source.id, None)
@@ -81,13 +73,12 @@ def on_job_completed(tx: Transaction, job: Job) -> None:
     """
     if job.source_video_id is None:
         return
-    mode = handoff_mode(tx.conn, job.id)
-    if mode is None:
+    if not has_handoff(tx.conn, job.id):
         return
     source = get_source_video(tx.conn, job.source_video_id)
     if source is None:
         return
     try:
-        start_run_now(tx, source, mode)
+        start_run_now(tx, source)
     except AIConfigMissing:
         set_workflow_blocked(tx, source.id, BLOCKED_AI_CONFIG)

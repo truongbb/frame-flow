@@ -13,7 +13,6 @@ AIRunState = Literal[
     "failed",
     "cancelled",
 ]
-AIRunMode = Literal["manual_tab", "ai_review", "ai_auto"]
 
 
 class AIRunCreate(BaseModel):
@@ -24,7 +23,6 @@ class AIRunCreate(BaseModel):
     max_turns: int = Field(default=20, ge=1, le=200, strict=True)
     max_repairs: int = Field(default=3, ge=0, le=50, strict=True)
     goal: str | None = Field(default=None, max_length=3000)
-    mode: AIRunMode = "manual_tab"
 
 
 class AIRunResume(BaseModel):
@@ -41,7 +39,6 @@ class AIRunView(BaseModel):
     id: str
     source_id: str
     connection_id: str
-    mode: AIRunMode
     state: AIRunState
     step: str
     turn_count: int

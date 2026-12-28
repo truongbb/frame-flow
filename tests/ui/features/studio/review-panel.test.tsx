@@ -11,10 +11,10 @@ import { renderStudio, studioApi } from "./support";
 const resetStores = () => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); useSyncStore.getState().reset(); };
 beforeEach(resetStores);
 
-const run = (state: string) => ({ id: "run-1", mode: "ai_auto", state, step: "tool", detail: "", turn_count: 3, max_turns: 40 }) as SourceDetail["ai_run"];
-const video = (status: SourceDetail["workflow_status"], state: string | null, mode: "ai_auto" | "manual" = "ai_auto") => studioApi({
+const run = (state: string) => ({ id: "run-1", state, step: "tool", detail: "", turn_count: 3, max_turns: 40 }) as SourceDetail["ai_run"];
+const video = (status: SourceDetail["workflow_status"], state: string | null) => studioApi({
   setupStatus: "review", preview: "playable",
-  detail: { workflow_mode: mode, effective_workflow_mode: mode, workflow_status: status, ai_run: state ? run(state) : null } as DeepPartial<SourceDetail>,
+  detail: { workflow_status: status, ai_run: state ? run(state) : null } as DeepPartial<SourceDetail>,
 });
 const rail = async () => within(await screen.findByRole("toolbar", { name: "Studio panels" }));
 const blinks = (el: HTMLElement) => el.className.includes("motion-safe:animate-pulse");
@@ -52,21 +52,6 @@ describe("Review video in the rail", () => {
     expect(await screen.findByText("The final video is rendered.")).toBeVisible();
   });
 
-  it.each([["none", null, "ai_auto"], ["ai_needs_you", "waiting_review", "ai_auto"], ["none", "completed", "manual"]] as const)(
-    "is not there for %s / %s / %s", async (status, state, mode) => {
-      const { location } = renderStudio({ api: video(status, state, mode), panel: "audio" });
-      expect((await rail()).queryByRole("button", { name: "Review video" })).toBeNull();
-      fireEvent.keyDown(document.body, { key: "7" });
-      expect(location()).toBe("/projects/p1/sources/s1?panel=audio");
-    });
-});
-
-it("is not there when the only AI run came from the old manual AI tab", async () => {
-  const api = studioApi({ setupStatus: "review", preview: "playable", detail: {
-    workflow_mode: "ai_auto", effective_workflow_mode: "ai_auto", workflow_status: "none", ai_run: { ...run("completed"), mode: "manual_tab" },
-  } as DeepPartial<SourceDetail> });
-  renderStudio({ api, panel: "audio" });
-  expect((await rail()).queryByRole("button", { name: "Review video" })).toBeNull();
 });
 
 describe("the Review video screen", () => {

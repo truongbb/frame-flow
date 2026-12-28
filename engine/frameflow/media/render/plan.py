@@ -39,7 +39,7 @@ from frameflow.media.render.geometry import (
     rect_to_pixels,
     resolve_render_geometry,
 )
-from frameflow.media.render.subtitles import to_output_ms
+from frameflow.media.render.subtitles import expanded_subtitle_rect, to_output_ms
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 SAMPLE_RATE = 48_000
@@ -269,20 +269,56 @@ def build_render_plan(
     steps: list[VideoStep] = [
         OrientationStep(display_w=display_w, display_h=display_h, rotation=probe.video.rotation)
     ]
+    geometry = resolve_render_geometry(display_w, display_h, transform, preview=False)
+    region_by_mask = {r.mask_id: r for r in spec.subtitle_regions if r.mask_id}
     for mask in spec.masks:
         if not mask.enabled:
             continue
-        windows = _caption_windows(mask.keyframes, body.segments, probe.duration_ms)
+        region = region_by_mask.get(mask.id)
+        if region is not None and not region.enabled:
+            continue
+        region_segments = [s for s in body.segments if getattr(s, "region_id", None) == (region.id if region else None)] if region else []
+        if region is not None:
+            windows = _merged([(s.start_ms, min(s.end_ms, probe.duration_ms)) for s in region_segments])
+        else:
+            windows = _caption_windows(mask.keyframes, body.segments, probe.duration_ms)
         areas: list[tuple[NormalizedRect, int | None, int | None]]
-        if mask.id == spec.subtitle_box_mask_id:
+        if region is not None:
+            areas = []
+            for start, end in windows:
+                rect = region.rect
+                for s in region_segments:
+                    if s.translated_text and s.end_ms > start and s.start_ms < end:
+                        rect = expanded_subtitle_rect(rect, s.translated_text, region.style or spec.subtitle_style, geometry)
+                areas.append((rect, start, end))
+            if not areas:
+                continue
+        elif mask.id == spec.subtitle_box_mask_id:
             # The one subtitle region: its own rect, on while a caption or line is shown there.
             areas = [(mask.rect, start, end) for start, end in _merged(windows)]
             if captions := followed_captions(spec):
                 times = _caption_windows(captions, body.segments, probe.duration_ms)
-                areas = [
-                    (_caption_margin(k.rect), start, end)
-                    for k, (start, end) in zip(captions, times, strict=True)
-                ]
+                areas = []
+                for k, (start, end) in zip(captions, times, strict=True):
+                    rect = _line_rect(k.rect)
+                    for s in body.segments:
+                        if s.translated_text and min(s.end_ms, k.end_ms) > max(s.start_ms, k.start_ms):
+                            rect = expanded_subtitle_rect(rect, s.translated_text, spec.subtitle_style, geometry)
+                    areas.append((_caption_margin(rect), start, end))
+            else:
+                # The translated cue is rendered in the fixed box.  Expand the blur to the
+                # measured line width when its Vietnamese text is wider than the OCR box.
+                expanded: list[tuple[NormalizedRect, int | None, int | None]] = []
+                for area, area_start, area_end in areas:
+                    texts = [
+                        s.translated_text for s in body.segments
+                        if s.translated_text and (area_start is None or area_end is None or (s.end_ms > area_start and s.start_ms < area_end))
+                    ]
+                    rect = area
+                    for text in texts:
+                        rect = expanded_subtitle_rect(rect, text, spec.subtitle_style, geometry)
+                    expanded.append((rect, area_start, area_end))
+                areas = expanded
         else:
             areas = [
                 (_caption_margin(k.rect), start, end)
@@ -290,7 +326,13 @@ def build_render_plan(
             ]
         if not areas:
             areas = [(mask.rect, None, None)]
-        for area, start, end in areas:
+            if mask.id == spec.subtitle_box_mask_id and not followed_captions(spec):
+                for i, (area, area_start, area_end) in enumerate(areas):
+                    rect = area
+                    for text in (s.translated_text for s in body.segments if s.translated_text):
+                        rect = expanded_subtitle_rect(rect, text, spec.subtitle_style, geometry)
+                    areas[i] = (rect, area_start, area_end)
+        for area, area_start, area_end in areas:
             px = rect_to_pixels(area, display_w, display_h)
             if px is None:
                 continue
@@ -300,11 +342,10 @@ def build_render_plan(
                     "blur" if str(mask.mode) == "blur" else "solid",
                     float(mask.blur_radius or 1) if str(mask.mode) == "blur" else None,
                     mask.fill_rgba,
-                    start,
-                    end,
+                    area_start,
+                    area_end,
                 )
             )
-    geometry = resolve_render_geometry(display_w, display_h, transform, preview=False)
     crop = PixelRect(geometry.crop_x, geometry.crop_y, geometry.crop_width, geometry.crop_height)
     if crop != PixelRect(0, 0, display_w, display_h):
         steps.append(CropStep(crop))
@@ -316,15 +357,15 @@ def build_render_plan(
     for wm in spec.watermarks:
         if not wm.enabled:
             continue
-        rect = output_rect_to_pixels(wm.rect, geometry.output_width, geometry.output_height)
+        watermark_rect = output_rect_to_pixels(wm.rect, geometry.output_width, geometry.output_height)
         if str(wm.kind) == "image":
             index = add_input(["-loop", "1", "-i", inputs.watermark_images[wm.id]])
-            steps.append(WatermarkImageStep(index, rect, wm.opacity))
+            steps.append(WatermarkImageStep(index, watermark_rect, wm.opacity))
         else:
             steps.append(
                 WatermarkTextStep(
                     inputs.watermark_text_files[wm.id],
-                    (inputs.watermark_font_files or {}).get(wm.id, inputs.font_file), rect, wm.opacity,
+                    (inputs.watermark_font_files or {}).get(wm.id, inputs.font_file), watermark_rect, wm.opacity,
                     wm.font_color or "#FFFFFFFF", wm.outline_color or "#000000FF",
                     wm.outline_px if wm.outline_px is not None else 2.0,
                     wm.font_size_px,
@@ -423,6 +464,14 @@ def _caption_margin(rect: NormalizedRect) -> NormalizedRect:
     right = min(1.0, rect.x + rect.width + pad_x)
     bottom = min(1.0, rect.y + rect.height + pad_y)
     return NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+
+
+def _line_rect(rect: NormalizedRect) -> NormalizedRect:
+    """Horizontal room reserved for a Vietnamese line replacing an OCR caption."""
+    centre = rect.x + rect.width / 2
+    half = max(rect.width / 2, min(0.45, centre, 1 - centre))
+    left, right = max(0.0, centre - half), min(1.0, centre + half)
+    return NormalizedRect(x=left, y=rect.y, width=right - left, height=rect.height)
 
 
 def _even_aligned(r: PixelRect, frame_w: int, frame_h: int) -> PixelRect:

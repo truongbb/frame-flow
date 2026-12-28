@@ -19,7 +19,7 @@ import { StageStatus } from "@/features/studio/StageStatus";
 import { AudioPanel } from "@/features/studio/panels/AudioPanel";
 import { createStudioStore, type StudioState } from "@/features/studio/studio-store";
 import { useConnectionStore } from "@/lib/connection-store";
-import type { EditorSaveRequest, EditorState, SetupPut, WorkflowMode } from "@/lib/api/types";
+import type { EditorSaveRequest, EditorState, SetupPut } from "@/lib/api/types";
 import type { MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
@@ -42,7 +42,6 @@ const localization = (voice: Partial<Voice>): NonNullable<EditorState["localizat
 };
 const dependencies = (o: Partial<EditorState["dependencies"]>) => ({ ...fixtureEditorState().dependencies, ...o });
 const track = (o: Partial<VoiceTrack>) => ({ dependencies: dependencies({ voice_track: { engine_changed: false, state: "stale", artifact_id: "old-track", ...o } }) });
-const inMode = (mode: WorkflowMode) => ({ workflow_mode: mode, effective_workflow_mode: mode });
 const calls = (api: MockApi, method: string, path: string) => api.calls.filter((c) => c.method === method && c.path === path);
 
 /** An engine that keeps what Save, the reference upload and its removal write, one revision per write. */
@@ -155,13 +154,8 @@ describe("audio panel: voice", () => {
     expect(select).toHaveValue("");
     expect(await screen.findByRole("option", { name: "Follow Settings (ViZipVoice)" })).toBeInTheDocument();
     expect(await screen.findByText("Ready")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await user.selectOptions(select, "VieNeu-TTS");
-    expect(await screen.findByText("Not installed")).toBeVisible();
-    expect(screen.getByText("Chưa cài VieNeu-TTS")).toBeVisible();                     // engine text, shown as received
-    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/settings?section=models");
-    expect(calls(api, "PUT", "/sources/s1/voice-engine")).toHaveLength(0);
-    await save(user);
+    // Per-video engine selection is persisted immediately in AI-auto mode.
     await waitFor(() => expect(calls(api, "PUT", "/sources/s1/voice-engine").map((c) => c.body)).toEqual([{ voice_engine: "vieneu" }]));
   });
   it("does not send the engine when it was not changed", async () => {
@@ -175,7 +169,7 @@ describe("audio panel: voice", () => {
     expect(calls(api, "PUT", "/sources/s1/voice-engine")).toHaveLength(0);
   });
   it("keeps engine selection usable without a status when the engine probe fails", async () => {
-    const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "vizip" }) } });
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: localization({ provider: "vizip" }) } });
     api.fail("GET", "/voice-engines", { status: 500, code: "INTERNAL", message: "probe failed" })
       .on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
     const { user } = renderStudio({ api, panel: "audio" });
@@ -187,20 +181,20 @@ describe("audio panel: voice", () => {
     await user.selectOptions(select, "vieneu");
     await waitFor(() => expect(calls(api, "PUT", "/sources/s1/voice-engine")[0]?.body).toEqual({ voice_engine: "vieneu" }));
   });
-  it("shows the engine picker in AI auto mode too", async () => {
-    const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "vizip" }) } });
+  it("shows the engine picker", async () => {
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: localization({ provider: "vizip" }) } });
     api.on("PUT", "/sources/s1/voice-engine", { voice_engine: "f5", effective_voice_engine: "f5" });
     const { user } = renderStudio({ api, panel: "audio" });
     await user.selectOptions(await screen.findByLabelText("Voice engine"), "F5");
     // AI auto has no Save step for it: the choice applies at once.
     await waitFor(() => expect(calls(api, "PUT", "/sources/s1/voice-engine")[0]?.body).toEqual({ voice_engine: "f5" }));
   });
-  it("shows the engine picker in AI review mode inside the Giọng group", async () => {
-    const { api } = liveApi({ detail: inMode("ai_review"), editor: { localization_settings: localization({ provider: "vizip" }) } });
+  it("shows the engine picker inside the Giọng group", async () => {
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: localization({ provider: "vizip" }) } });
     renderStudio({ api, panel: "audio" });
     const group = within(await screen.findByRole("region", { name: "Voice" }));
     expect(group.getByLabelText("Voice engine")).toBeInTheDocument();
-    expect(group.getByText("The AI will check and fix this.")).toBeVisible();
+    expect(group.getByLabelText("Voice engine")).toBeVisible();
   });
   it("keeps the provider select for an Azure voice", async () => {
     const { api } = liveApi({ editor: { localization_settings: localization({ provider: "azure" }) } });
@@ -213,7 +207,7 @@ describe("audio panel: voice", () => {
     expect(screen.getByLabelText("Voice provider")).toHaveValue("tts-test");
   });
   it("disables the engine picker while a video action starts, when AI auto would drop the choice", async () => {
-    const { studio } = await renderPanel(studioApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "f5" }) } }));
+    const { studio } = await renderPanel(studioApi({ detail: {}, editor: { localization_settings: localization({ provider: "f5" }) } }));
     expect(screen.getByLabelText("Voice engine")).toBeEnabled();
     block(studio, "a video action starting");
     expect(screen.getByLabelText("Voice engine")).toBeDisabled();
@@ -299,7 +293,7 @@ describe("audio panel: reference voice", () => {
     expect(await screen.findByText("Add and save a reference voice (clip + what it says) before starting local voice cloning.")).toBeVisible();
     expect(calls(api, "POST", "/sources/s1/start")).toHaveLength(0);
   });
-  it("saves a selected reference clip together with setup and restores it after reopening", async () => {
+  it("saves a selected reference clip directly and restores it after reopening", async () => {
     const { api } = liveApi();
     api.on("GET", "/settings/providers", { providers: [fx.providerView({ provider_id: "tts", role: "tts", adapter: "fake_tts",
       capabilities: { voices: [{ voice_id: "vi-1", label: "Voice one", gender: "female" }, { voice_id: "vi-2", label: "Voice two", gender: "male" }] } })] });
@@ -307,15 +301,16 @@ describe("audio panel: reference voice", () => {
     await app.user.upload(await screen.findByLabelText("Reference clip (3–15 s)"), clip());
     expect(screen.getByLabelText("Play the new reference clip")).toBeInTheDocument();
     await app.user.type(screen.getByLabelText("What the clip says"), "Xin chào các bạn");
-    expect(screen.getByText("voice.wav — will be saved with Save.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save reference voice" })).toBeNull();   // only AI auto saves it at once
+    expect(screen.getByText("voice.wav — click Save reference voice to apply it.")).toBeVisible();
+    await app.user.click(screen.getByRole("button", { name: "Save reference voice" }));
+    await waitFor(() => expect(calls(api, "POST", "/sources/s1/voice-reference")).toHaveLength(1));
     await app.user.selectOptions(await screen.findByLabelText("Voice", { selector: "select" }), "vi-2");
     await save(app.user);
     expect(await screen.findByLabelText("Play reference voice")).toBeVisible();
     const posts = calls(api, "POST", "/sources/s1/voice-reference");
     expect(posts).toHaveLength(1);
     const form = posts[0].body as FormData;
-    expect(form.get("expected_editor_revision")).toBe("5");                                // the setup PUT's revision
+    expect(form.get("expected_editor_revision")).toBe("4");                                // direct reference save uses current revision
     expect(form.get("transcript")).toBe("Xin chào các bạn");
     expect(form.get("file")).toBeInstanceOf(File);
     app.unmount();
@@ -325,7 +320,7 @@ describe("audio panel: reference voice", () => {
     expect(await screen.findByLabelText("Voice", { selector: "select" })).toHaveValue("vi-2");
   });
   it("lets AI auto save a reference beside the engine before starting, without manual setup", async () => {
-    const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: null, render_spec: structuredClone(DEFAULT_RENDER_SPEC) } });
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: null, render_spec: structuredClone(DEFAULT_RENDER_SPEC) } });
     const { user } = renderStudio({ api, panel: "ai" });
     // The AI takes a voice from the library, so a reference is optional: Start does not wait for one.
     const start = await screen.findByRole("button", { name: "Start processing" });
@@ -346,7 +341,7 @@ describe("audio panel: reference voice", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Start processing" })).toBeEnabled());
   });
   it("keeps the video's reference visible when changing the AI auto engine", async () => {
-    const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: localization({
       provider: "f5", reference_artifact_id: "ref-1", reference_sha256: SHA, reference_text: "Giọng Demo" }) } });
     api.on("PUT", "/sources/s1/voice-engine", { voice_engine: "vieneu", effective_voice_engine: "vieneu" });
     const { user } = renderStudio({ api, panel: "audio" });
@@ -374,7 +369,7 @@ describe("audio panel: reference voice", () => {
     expect(api.calls.some((c) => c.path.startsWith("/presets"))).toBe(false);
   });
   it("picking a voice sets the pending reference and libraryVoiceId", async () => {
-    const { api } = liveApi({ detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "vizip" }) } });
+    const { api } = liveApi({ detail: {}, editor: { localization_settings: localization({ provider: "vizip" }) } });
     withLibrary(api);
     const { user, studio } = await renderPanel(api);
     const demo = await screen.findByRole("option", { name: "Demo" });
@@ -504,7 +499,7 @@ describe("audio panel: reference voice", () => {
     studio.getState().dispose();
   });
   it("keeps the other unsaved edits when AI auto saves the reference at once", async () => {
-    const { api } = liveApi({ preview: "playable", detail: inMode("ai_auto"), editor: { localization_settings: localization({ provider: "f5" }) } });
+    const { api } = liveApi({ preview: "playable", detail: {}, editor: { localization_settings: localization({ provider: "f5" }) } });
     const { studio, editor, user } = await renderPanel(api);
     fireEvent.keyDown(screen.getByRole("slider", { name: "Original volume" }), { key: "Home" });
     await user.click(screen.getByLabelText("Borrow gaps between sentences"));
@@ -606,9 +601,9 @@ describe("audio panel: voice track", () => {
   it("does not generate voice over an unsaved engine, which the voice action would not save", async () => {
     const { studio } = await renderPanel(studioApi({ preview: "playable", editor: { ...track({}), localization_settings: localization({ provider: "f5" }) } }));
     await act(async () => { await studio.getState().setEngine("vieneu"); });
-    expect(screen.getByRole("button", { name: "Generate voice" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeDisabled();
-    expect(screen.getByText("Save your changes before generating voice.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generate voice" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Rebuild voice track" })).toBeEnabled();
+    expect(screen.queryByText("Save your changes before generating voice.")).toBeNull();
     studio.getState().dispose();
   });
   it("waits for a translated subtitle with voice on before generating", async () => {

@@ -476,3 +476,59 @@ def test_main_caption_region_ignores_noisy_tall_detections():
     region = main_caption_region(group)
     assert 0.68 <= region.y <= 0.72 and region.y + region.height <= 0.78
     assert region.height <= 0.09
+
+
+def test_caption_tracks_keep_simultaneous_regions_and_gaps_separate():
+    from frameflow.media.extraction.caption_tracks import CaptionBand, track_bands
+
+    def band(text, x, y, width):
+        return CaptionBand(text, .9, NormalizedRect(x=x, y=y, width=width, height=.05), .03)
+
+    observations = [
+        (0, [band("One", .2, .8, .5), band("Name", .02, .2, .2)]),
+        (500, [band("One", .2, .8, .5), band("Name", .02, .2, .2)]),
+        (1000, [band("Two", .2, .8, .5)]),
+        (1500, []),
+        (2000, [band("Two", .2, .8, .5), band("Name", .02, .2, .2)]),
+        (2500, [band("Two", .2, .8, .5), band("Name", .02, .2, .2)]),
+    ]
+    candidates, cues = track_bands(observations, fps=2, duration_ms=3000, merge_gap_ms=750)
+    assert len(candidates) == 2
+    dialogue = next(c for c in candidates if c["rect"]["y"] == .8)
+    name = next(c for c in candidates if c["rect"]["y"] == .2)
+    assert [c.text for c in cues[dialogue["id"]]] == ["One", "Two", "Two"]
+    assert [(c.start_ms, c.end_ms) for c in cues[name["id"]]] == [(0, 1000), (2000, 3000)]
+    assert name["classification"] == "unknown"
+    assert name["features"]["on_screen_ms"] == 2000
+
+
+@pytest.mark.requires_ffmpeg
+def test_run_ocr_proposes_multiple_regions_with_one_recognition_per_frame(ffmpeg_tools, tmp_path):
+    from frameflow.media.extraction.caption_tracks import CaptionBand
+
+    class Backend(FakeOcrBackend):
+        calls = 0
+        last_subtitle_bounds = BOTTOM
+
+        def recognize_all_subtitles(self, image, region):
+            self.calls += 1
+            return [
+                CaptionBand("Dialogue", .95, BOTTOM, .03),
+                CaptionBand("Poster", .9, NormalizedRect(x=.05, y=.1, width=.3, height=.05), .03),
+            ]
+
+        def select_subtitle_band(self, bands, region):
+            return OcrResult(bands[0].text, bands[0].confidence)
+
+        def recognize_subtitles(self, image, region):
+            raise AssertionError("recognition should not run twice")
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "regions.mp4", duration_s=2)
+    backend = Backend()
+    outcome = run_ocr(mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=backend))
+    assert backend.calls == 4
+    assert len(outcome.caption_tracks) == 2
+    assert next(t for t in outcome.caption_tracks if t["rect"]["y"] == .1)["classification"] == "unknown"
+    assert len(outcome.subtitle_keyframes) == 1
+    assert outcome.subtitle_keyframes[0].rect.y == pytest.approx(BOTTOM.y)
+    assert outcome.subtitle_keyframes[0].rect.x == pytest.approx(BOTTOM.x)

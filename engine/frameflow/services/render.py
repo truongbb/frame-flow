@@ -92,7 +92,8 @@ def get_render_job_input(conn: sqlite3.Connection, job_id: str) -> RenderJobInpu
 
 @dataclass(frozen=True)
 class PreparedRenderInputs:
-    bundled_font: Artifact
+    # Every weight of the bundled family: libass picks the face a subtitle's weight needs.
+    bundled_fonts: tuple[Artifact, ...]
 
 
 def _bundled_font_key(family: str, sha256: str) -> str:
@@ -119,17 +120,17 @@ def _usable_bundled_font(
 
 
 def ensure_bundled_font_artifact(
-    db: Database, project: Project, family: str = DEFAULT_FONT_FAMILY
+    db: Database, project: Project, family: str = DEFAULT_FONT_FAMILY, weight: int = 400
 ) -> Artifact:
-    """Copy the bundled font into the project once and register it (outside any transaction).
+    """Copy one bundled face into the project once and register it (outside any transaction).
 
     ArtifactMissing when the bundled font is not shipped or does not match its pinned hash.
     """
     try:
-        source = bundled_fonts.verify_bundled_font(family)
+        font = bundled_fonts.bundled_face(family, weight)
+        source = bundled_fonts.verify_bundled_face(font)
     except (KeyError, FileNotFoundError, ValueError) as exc:
         raise ArtifactMissing("The bundled subtitle font is missing or damaged") from exc
-    font = bundled_fonts.BUNDLED_FONTS[family]
     key = _bundled_font_key(family, font.sha256)
     existing = _usable_bundled_font(db.connection(), project, key)
     if existing is not None:
@@ -167,9 +168,19 @@ def ensure_bundled_font_artifact(
         )
 
 
+def ensure_bundled_font_artifacts(
+    db: Database, project: Project, family: str = DEFAULT_FONT_FAMILY
+) -> tuple[Artifact, ...]:
+    """Every weight of the bundled family, copied into the project and registered."""
+    faces = bundled_fonts.bundled_faces(family)
+    if not faces:
+        raise ArtifactMissing("The bundled subtitle font is missing or damaged")
+    return tuple(ensure_bundled_font_artifact(db, project, family, f.weight) for f in faces)
+
+
 def prepare_render_inputs(db: Database, project: Project) -> PreparedRenderInputs:
     """File work that must happen before the snapshot transaction."""
-    return PreparedRenderInputs(bundled_font=ensure_bundled_font_artifact(db, project))
+    return PreparedRenderInputs(bundled_fonts=ensure_bundled_font_artifacts(db, project))
 
 
 def _ready_in_project(
@@ -237,6 +248,7 @@ def build_snapshot_body(
     source = get_source_video_for_project(conn, source_id, project.id)
     if source is None:
         raise NotFound("Source not found")
+    spec = get_render_spec(conn, source.id)
     if source.editor_revision != expected_editor_revision:
         raise RevisionConflict(
             current_revision=source.editor_revision,
@@ -262,7 +274,11 @@ def build_snapshot_body(
         segments = list_active_segments(conn, extraction.id)
         for sid in _invalid_segment_ids(segments, source.duration_ms):
             stale(sid)
-    voice_enabled = [s for s in segments if s.voice_enabled]
+    regions = {r.id: r for r in spec.value.subtitle_regions} if spec is not None else {}
+    voice_enabled = [
+        s for s in segments
+        if s.voice_enabled and (s.region_id is None or (regions.get(s.region_id) and regions[s.region_id].enabled and regions[s.region_id].voice))
+    ]
     if (
         ai_voice is None
         and voice_artifact_ids is None
@@ -289,8 +305,12 @@ def build_snapshot_body(
             stale(seg.id)
 
     report = check_voice_dependencies(conn, source.id)
+    active_voice_ids = {s.id for s in voice_enabled}
     for sid in (
-        [] if ai_voice is not None else [*report.missing_segment_ids, *report.overflow_segment_ids]
+        [] if ai_voice is not None else [
+            sid for sid in (*report.missing_segment_ids, *report.overflow_segment_ids)
+            if sid in active_voice_ids
+        ]
     ):
         stale(sid)
     pinned_voices: list[PinnedArtifact] = []
@@ -316,6 +336,8 @@ def build_snapshot_body(
         else:
             voice_track = _pin(saved_track)
         for seg_id, voice in report.voice_artifacts.items():
+            if seg_id not in active_voice_ids:
+                continue
             voice_artifact = _ready_in_project(conn, voice.artifact_id, project.id)
             if voice_artifact is None:
                 stale(seg_id)
@@ -327,7 +349,6 @@ def build_snapshot_body(
         for vid in sorted(requested ^ current_ids):
             stale(vid)
 
-    spec = get_render_spec(conn, source.id)
     assets: list[PinnedArtifact] = []
     separation: list[PinnedArtifact] = []
     if spec is None:
@@ -367,11 +388,12 @@ def build_snapshot_body(
                 separation.append(_pin(background))
                 if mode == "background_plus_vocals" and vocals is not None:
                     separation.append(_pin(vocals))
-    font = _ready_in_project(conn, prepared.bundled_font.id, project.id)
-    if font is None:
-        stale(prepared.bundled_font.id)
-    elif all(p.artifact_id != font.id for p in assets):
-        assets.append(_pin(font))
+    for bundled in prepared.bundled_fonts:
+        font = _ready_in_project(conn, bundled.id, project.id)
+        if font is None:
+            stale(bundled.id)
+        elif all(p.artifact_id != font.id for p in assets):
+            assets.append(_pin(font))
 
     if affected:
         raise DependenciesStale(
@@ -395,6 +417,7 @@ def build_snapshot_body(
                 translated_text=s.translated_text,
                 voice_enabled=s.voice_enabled,
                 content_hash=s.content_hash,
+                region_id=s.region_id,
             )
             for s in segments
         ],

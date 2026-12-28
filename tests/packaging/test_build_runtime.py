@@ -12,6 +12,7 @@ from build_runtime import (
     prune_python,
     runtime_manifest,
     split_source_build_requirements,
+    verify_wheel_resources,
 )
 
 
@@ -284,3 +285,26 @@ def test_windows_bytecode_stays_within_the_path_limit(tmp_path: Path):
     cached = [p.relative_to(tmp_path).as_posix() for p in root.rglob("*.pyc")]
     assert [Path(p).name.split(".")[0] for p in cached] == ["short"]
     assert all(len(p) <= module.WINDOWS_MAX_REL_PATH for p in cached)
+
+
+def test_wheel_must_carry_every_bundled_font_weight(tmp_path: Path):
+    """A subtitle weight whose face is missing from the wheel would silently fall back to another."""
+    import zipfile
+
+    repo = Path(__file__).resolve().parents[2]
+    fonts = sorted((repo / "engine/frameflow/media/render/fonts").glob("*.ttf"))
+    assert len(fonts) == 9
+    names = [f"frameflow/media/render/fonts/{f.name}" for f in fonts] + ["frameflow/media/render/fonts/OFL.txt"]
+    names += [f"frameflow/db/migrations/{m.name}" for m in (repo / "engine/frameflow/db/migrations").glob("*.sql")]
+    wheel = tmp_path / "ok.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x")
+    verify_wheel_resources(wheel, repo)
+    short = tmp_path / "short.whl"
+    with zipfile.ZipFile(short, "w") as archive:
+        for name in names:
+            if "Black" not in name:
+                archive.writestr(name, b"x")
+    with pytest.raises(ValueError, match="NotoSans-Black.ttf"):
+        verify_wheel_resources(short, repo)

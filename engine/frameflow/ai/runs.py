@@ -20,13 +20,13 @@ from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.sources import get_source_video_for_project
 from frameflow.db.repositories.workflow import (
     effective_voice_engine,
-    get_source_workflow,
+    get_source_workflow_note,
     set_workflow_blocked,
 )
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
 from frameflow.domain.voice_engine import VoiceEngine
-from frameflow.domain.workflow import WorkflowMode, WorkflowSettings
+from frameflow.domain.workflow import WorkflowSettings
 from frameflow.errors import (
     AIConfigMissing,
     AttemptFenceRejected,
@@ -122,7 +122,6 @@ def _insert_run(
     *,
     source: SourceVideo,
     connection: AIConnectionView,
-    mode: str,
     max_turns: int,
     max_repairs: int,
     goal: str | None,
@@ -136,7 +135,7 @@ def _insert_run(
             id, project_id, source_id, connection_id, connection_revision,
             connection_snapshot, expected_editor_revision, state, step,
             max_turns, max_repairs, goal, checkpoint, created_at, updated_at, mode, voice_engine
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'initialize', ?, ?, ?, ?, ?, ?, 'ai_auto', ?)""",
         (
             run_id,
             source.project_id,
@@ -157,7 +156,6 @@ def _insert_run(
             ),
             tx.now_iso,
             tx.now_iso,
-            mode,
             effective_voice_engine(tx.conn, source.id).value,
         ),
     )
@@ -181,7 +179,6 @@ def create_run(ctx: AppContext, project_id: str, source_id: str, body: AIRunCrea
             tx,
             source=source,
             connection=connection,
-            mode=body.mode,
             max_turns=body.max_turns,
             max_repairs=body.max_repairs,
             goal=body.goal,
@@ -190,24 +187,21 @@ def create_run(ctx: AppContext, project_id: str, source_id: str, body: AIRunCrea
     return get_run(ctx, project_id, run_id)
 
 
-def start_mode_run(
+def start_workflow_run(
     tx: Transaction,
     *,
     source: SourceVideo,
-    mode: WorkflowMode,
     settings: WorkflowSettings,
     note: str | None,
     allow_user_edits: bool | None = None,
 ) -> str | None:
-    """Queue an AI run for a workflow mode; None when the source already has an active run.
+    """Queue an AI run; None when the source already has an active run.
 
     ``note`` is the user's AI note unless the caller composed it; then the caller passes
     ``allow_user_edits`` computed from the user-authored parts only.
     """
     from frameflow.ai.connections import get_connection_in
 
-    if mode not in (WorkflowMode.ai_review, WorkflowMode.ai_auto):
-        raise ValueError(f"Workflow mode {mode!r} does not start an AI run")
     # An active run makes a repeated start a no-op, even if the connection was removed since.
     if _active_run(tx.conn, source.id):
         return None
@@ -221,7 +215,6 @@ def start_mode_run(
         tx,
         source=source,
         connection=connection,
-        mode=WorkflowMode(mode).value,
         max_turns=settings.max_turns,
         max_repairs=settings.max_repairs,
         goal=note or None,
@@ -278,8 +271,8 @@ def run_summary(ctx: AppContext, project_id: str, run_id: str) -> AIRunSummary:
 
 
 def latest_ai_run(rows: list[AIRunView]) -> AIRunView | None:
-    """The newest run in an AI workflow mode (rows are newest first)."""
-    return next((r for r in rows if r.mode != "manual_tab"), None)
+    """The newest run (rows are newest first)."""
+    return rows[0] if rows else None
 
 
 def _continue_note(
@@ -326,7 +319,7 @@ def _continue_note(
 
 
 def continue_run(ctx: AppContext, project_id: str, source_id: str, note: str | None) -> AIRunView:
-    """Start a new run in the last run's AI mode, carrying the note, open issues and summary."""
+    """Start a new run carrying the note, open issues and summary."""
     from frameflow.db.repositories.workflow import get_workflow_settings
 
     with ctx.db.transaction() as tx:
@@ -336,13 +329,11 @@ def continue_run(ctx: AppContext, project_id: str, source_id: str, note: str | N
         last = latest_ai_run(list_runs(ctx, project_id, source_id))
         if last is None:
             raise InvalidStateTransition("There is no previous AI run to continue")
-        mode = WorkflowMode(last.mode)
-        _, workflow_note = get_source_workflow(tx.conn, source.id)
+        workflow_note = get_source_workflow_note(tx.conn, source.id)
         goal, user_texts = _continue_note(ctx, project_id, last, note, workflow_note)
-        run_id = start_mode_run(
+        run_id = start_workflow_run(
             tx,
             source=source,
-            mode=mode,
             settings=get_workflow_settings(tx.conn),
             note=goal,
             # Only user-authored text the model actually receives can opt in.

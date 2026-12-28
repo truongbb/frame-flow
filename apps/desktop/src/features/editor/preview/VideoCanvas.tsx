@@ -332,6 +332,8 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       positionMs,
       watermarks: draft.render_spec.watermarks,
       subtitleStyle: draft.render_spec.subtitle_style,
+      segments: draft.segments,
+      subtitleMaskId: draft.render_spec.subtitle_box_mask_id,
       selectedId: props.selectedOverlayId,
       onSelect: props.onSelectOverlay,
       onMaskChange: props.onMaskChange,

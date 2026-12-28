@@ -77,7 +77,6 @@ export interface AIRun {
   id: string;
   source_id: string;
   connection_id: string;
-  mode: "manual_tab" | "ai_review" | "ai_auto";
   state: AIRunState;
   step: string;
   turn_count: number;
@@ -155,7 +154,7 @@ export function getAIRunSummary(api: ApiLike, projectId: string, runId: string) 
   return api.get<AIRunSummary>(`${runPath(runId)}/summary`, { projectId });
 }
 
-/** Starts a new run in the last run's AI mode; the engine adds open issues and a short recap to the note. */
+/** Starts a new run; the engine adds open issues and a short recap to the note. */
 export function continueAIRun(api: ApiLike, projectId: string, sourceId: string, note: string | null) {
   return api.post<AIRun>(`${sourceRunsPath(sourceId)}/continue`, { note }, { projectId });
 }

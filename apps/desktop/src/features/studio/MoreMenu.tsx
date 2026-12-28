@@ -13,8 +13,7 @@ export function MoreMenu() {
   const t = useT();
   const reasonId = useId();
   const { studio } = useStudioContext();
-  /** A dialog opens only after the menu has closed: until then the menu holds the focus, and would take it back. The
-   *  dialog then opens from the ⋯ button, so closing it returns the focus there. */
+  /** The action runs only after the menu has closed: until then the menu holds the focus, and would take it back. */
   const afterClose = useRef<(() => void) | null>(null);
   const openOutput = useOpenOutput();
   const timelineVisible = useStudio((s) => s.ui.timelineVisible);
@@ -23,7 +22,7 @@ export function MoreMenu() {
   const startIsPrimary = usePrimaryAction().action.kind === "start";
   const startReason = startIsPrimary ? t("studio.menu.usePrimaryStart") : start.reasons.map((r) => t(r)).join(" ");
 
-  return <>
+  return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild><IconButton icon={Icons.more} label="studio.topbar.more" /></DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={() => { const run = afterClose.current; afterClose.current = null; run?.(); }}>
@@ -41,6 +40,5 @@ export function MoreMenu() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-    {start.dialog}
-  </>;
+  );
 }

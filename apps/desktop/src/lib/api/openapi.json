@@ -651,16 +651,6 @@
             "minimum": 1.0,
             "title": "Max Turns",
             "type": "integer"
-          },
-          "mode": {
-            "default": "manual_tab",
-            "enum": [
-              "manual_tab",
-              "ai_review",
-              "ai_auto"
-            ],
-            "title": "Mode",
-            "type": "string"
           }
         },
         "required": [
@@ -819,15 +809,6 @@
             "title": "Max Turns",
             "type": "integer"
           },
-          "mode": {
-            "enum": [
-              "manual_tab",
-              "ai_review",
-              "ai_auto"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
           "repair_count": {
             "title": "Repair Count",
             "type": "integer"
@@ -886,7 +867,6 @@
           "id",
           "source_id",
           "connection_id",
-          "mode",
           "state",
           "step",
           "turn_count",
@@ -1775,7 +1755,6 @@
           "setup_status": {
             "enum": [
               "downloading",
-              "needs_setup",
               "ready_to_start",
               "processing",
               "review",
@@ -2534,6 +2513,17 @@
             "title": "Ordinal",
             "type": "integer"
           },
+          "region_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Id"
+          },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatus"
           },
@@ -2814,6 +2804,7 @@
           "ENCODER_UNAVAILABLE",
           "WORKER_LOCKED",
           "PROJECT_BUSY",
+          "RECAP_DISABLED",
           "LOCAL_PROVIDER_UNAVAILABLE",
           "LOCAL_MODEL_MISSING",
           "TTS_LOCAL_OOM",
@@ -5186,6 +5177,13 @@
               }
             ]
           },
+          "subtitle_regions": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleRegion"
+            },
+            "title": "Subtitle Regions",
+            "type": "array"
+          },
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"
           },
@@ -5230,6 +5228,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "region_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Id"
           },
           "source_text": {
             "maxLength": 2000,
@@ -6130,6 +6139,11 @@
             ],
             "title": "Subtitle Box Mask Id"
           },
+          "subtitle_box_user_set": {
+            "default": false,
+            "title": "Subtitle Box User Set",
+            "type": "boolean"
+          },
           "subtitle_cover": {
             "default": "main",
             "enum": [
@@ -6139,11 +6153,25 @@
             "title": "Subtitle Cover",
             "type": "string"
           },
+          "subtitle_regions": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleRegion"
+            },
+            "title": "Subtitle Regions",
+            "type": "array"
+          },
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"
           },
           "transform": {
             "$ref": "#/components/schemas/Transform"
+          },
+          "user_style_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Style Fields",
+            "type": "array"
           },
           "watermarks": {
             "items": {
@@ -6558,10 +6586,6 @@
             "title": "Max Turns",
             "type": "integer"
           },
-          "mode": {
-            "title": "Mode",
-            "type": "string"
-          },
           "pending": {
             "additionalProperties": {
               "type": "integer"
@@ -6584,7 +6608,6 @@
         },
         "required": [
           "id",
-          "mode",
           "state",
           "step",
           "turn_count",
@@ -6732,9 +6755,6 @@
           "effective_voice_engine": {
             "$ref": "#/components/schemas/VoiceEngine"
           },
-          "effective_workflow_mode": {
-            "$ref": "#/components/schemas/WorkflowMode"
-          },
           "extraction_config": {
             "anyOf": [
               {
@@ -6846,7 +6866,6 @@
           "setup_status": {
             "enum": [
               "downloading",
-              "needs_setup",
               "ready_to_start",
               "processing",
               "review",
@@ -6891,16 +6910,6 @@
               }
             ]
           },
-          "workflow_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WorkflowMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "workflow_note": {
             "anyOf": [
               {
@@ -6935,8 +6944,6 @@
           "pending_extraction_id",
           "current_job",
           "latest_render",
-          "workflow_mode",
-          "effective_workflow_mode",
           "workflow_note",
           "ai_run",
           "workflow_status",
@@ -7129,26 +7136,10 @@
             "title": "Expected Editor Revision",
             "type": "integer"
           },
-          "expected_extraction_config_revision": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Extraction Config Revision"
-          },
           "start_from": {
             "anyOf": [
               {
-                "enum": [
-                  "download",
-                  "extract",
-                  "translate",
-                  "tts"
-                ],
+                "const": "download",
                 "type": "string"
               },
               {
@@ -7156,16 +7147,6 @@
               }
             ],
             "title": "Start From"
-          },
-          "until": {
-            "default": "preview_rendered",
-            "enum": [
-              "translated",
-              "voiced",
-              "preview_rendered"
-            ],
-            "title": "Until",
-            "type": "string"
           }
         },
         "required": [
@@ -7253,9 +7234,6 @@
           "effective_voice_engine": {
             "$ref": "#/components/schemas/VoiceEngine"
           },
-          "effective_workflow_mode": {
-            "$ref": "#/components/schemas/WorkflowMode"
-          },
           "latest_render": {
             "anyOf": [
               {
@@ -7340,7 +7318,6 @@
           "setup_status": {
             "enum": [
               "downloading",
-              "needs_setup",
               "ready_to_start",
               "processing",
               "review",
@@ -7385,16 +7362,6 @@
               }
             ]
           },
-          "workflow_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WorkflowMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "workflow_note": {
             "anyOf": [
               {
@@ -7429,8 +7396,6 @@
           "pending_extraction_id",
           "current_job",
           "latest_render",
-          "workflow_mode",
-          "effective_workflow_mode",
           "workflow_note",
           "ai_run",
           "workflow_status",
@@ -7739,16 +7704,6 @@
       "SourceWorkflowPut": {
         "additionalProperties": false,
         "properties": {
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WorkflowMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "note": {
             "anyOf": [
               {
@@ -7763,7 +7718,6 @@
           }
         },
         "required": [
-          "mode",
           "note"
         ],
         "title": "SourceWorkflowPut",
@@ -7772,19 +7726,6 @@
       "SourceWorkflowView": {
         "additionalProperties": false,
         "properties": {
-          "effective_mode": {
-            "$ref": "#/components/schemas/WorkflowMode"
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WorkflowMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "note": {
             "anyOf": [
               {
@@ -7798,8 +7739,6 @@
           }
         },
         "required": [
-          "mode",
-          "effective_mode",
           "note"
         ],
         "title": "SourceWorkflowView",
@@ -7928,23 +7867,6 @@
         "title": "StartReadyItem",
         "type": "object"
       },
-      "StartReadyRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "until": {
-            "default": "preview_rendered",
-            "enum": [
-              "translated",
-              "voiced",
-              "preview_rendered"
-            ],
-            "title": "Until",
-            "type": "string"
-          }
-        },
-        "title": "StartReadyRequest",
-        "type": "object"
-      },
       "StartReadyResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7987,6 +7909,64 @@
           "job_ids"
         ],
         "title": "StartedSourceView",
+        "type": "object"
+      },
+      "SubtitleRegion": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dialogue",
+              "label"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mask_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Id"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          },
+          "style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SubtitleStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "voice": {
+            "default": false,
+            "title": "Voice",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "rect"
+        ],
+        "title": "SubtitleRegion",
         "type": "object"
       },
       "SubtitleRegionResponse": {
@@ -8042,6 +8022,13 @@
             ],
             "title": "Background End Rgba"
           },
+          "background_radius_px": {
+            "default": 12,
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Background Radius Px",
+            "type": "integer"
+          },
           "background_rgba": {
             "anyOf": [
               {
@@ -8053,6 +8040,16 @@
               }
             ],
             "title": "Background Rgba"
+          },
+          "background_shape": {
+            "default": "square",
+            "enum": [
+              "square",
+              "rounded",
+              "pill"
+            ],
+            "title": "Background Shape",
+            "type": "string"
           },
           "font_artifact_id": {
             "anyOf": [
@@ -8075,6 +8072,14 @@
             "maximum": 200.0,
             "minimum": 8.0,
             "title": "Font Size Px",
+            "type": "integer"
+          },
+          "font_weight": {
+            "default": 400,
+            "maximum": 900.0,
+            "minimum": 100.0,
+            "multipleOf": 100.0,
+            "title": "Font Weight",
             "type": "integer"
           },
           "margin_left_px": {
@@ -8921,15 +8926,6 @@
         "title": "WatermarkKind",
         "type": "string"
       },
-      "WorkflowMode": {
-        "enum": [
-          "manual",
-          "ai_review",
-          "ai_auto"
-        ],
-        "title": "WorkflowMode",
-        "type": "string"
-      },
       "WorkflowSettings": {
         "additionalProperties": false,
         "properties": {
@@ -8943,10 +8939,6 @@
               }
             ],
             "title": "Ai Connection Id"
-          },
-          "default_mode": {
-            "$ref": "#/components/schemas/WorkflowMode",
-            "default": "manual"
           },
           "max_repairs": {
             "default": 5,
@@ -10489,23 +10481,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/StartReadyRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "content": {
@@ -15827,6 +15802,131 @@
       }
     },
     "/sources/{source_id}": {
+      "delete": {
+        "operationId": "delete_source_sources__source_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delete_files",
+            "required": true,
+            "schema": {
+              "title": "Delete Files",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Delete Source",
+        "tags": [
+          "sources"
+        ]
+      },
       "get": {
         "operationId": "source_detail_sources__source_id__get",
         "parameters": [

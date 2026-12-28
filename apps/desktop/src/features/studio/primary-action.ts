@@ -3,12 +3,11 @@
 import type { EditorStoreState } from "@/features/editor/store";
 import { ACTIVE_JOB_STATES } from "@/features/jobs/states";
 import { canStartFrom } from "@/features/sources/video-setup-model";
-import type { JobKind, JobState, SetupStatus, SourceDetail, WorkflowMode } from "@/lib/api/types";
+import type { JobKind, JobState, SetupStatus, SourceDetail } from "@/lib/api/types";
 
 export interface PrimaryActionInput {
   setupStatus: SetupStatus;
   workflowStatus: SourceDetail["workflow_status"];
-  workflowMode: WorkflowMode;                               // effective_workflow_mode
   reviewReasons: string[];                                  // review.reasons
   /** review.job_id/job_state when state ∈ failed|cancelled|waiting_review, whatever setup_status is.
    *  errorCode = "PROVIDER_OUTCOME_UNKNOWN" when review.reasons has it, else current_job?.error_code ?? null. */
@@ -17,7 +16,6 @@ export interface PrimaryActionInput {
   activeJob: { id: string; kind: JobKind; state: JobState; cancellable: boolean } | null;
   pendingExtraction: boolean;
   dirty: boolean; conflict: boolean;
-  translationsPresent: boolean;                             // some segment voice_enabled && translated_text?.trim()
   voiceReady: boolean;                                      // preview.dependencies.voice_track.state === "current"
 }
 
@@ -27,10 +25,10 @@ export type PrimaryAction =
   | { kind: "cancel"; jobId: string; jobKind: JobKind; cancellable: boolean }
   | { kind: "reviewSubtitles" }
   | { kind: "retry"; jobId: string; jobState: JobState; errorCode: string | null }
-  | { kind: "reviewAI" } | { kind: "start"; mode: WorkflowMode }
-  | { kind: "generateVoice" } | { kind: "export" } | { kind: "openOutput" } | { kind: "none" };
+  | { kind: "reviewAI" } | { kind: "start" }
+  | { kind: "export" } | { kind: "openOutput" } | { kind: "none" };
 
-export type StartBlocker = "aiRunning" | "aiPaused" | "referenceMissing" | "referencePending" | "setupIncomplete" | "notStartable";
+export type StartBlocker = "aiRunning" | "aiPaused" | "referencePending" | "notStartable";
 
 const CANCEL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["extract", "translate", "tts", "render", "preview_render"]);
 const RETRYABLE_STATES: ReadonlySet<JobState> = new Set<JobState>(["failed", "cancelled", "waiting_review"]);
@@ -63,21 +61,17 @@ export function primaryAction(i: PrimaryActionInput): PrimaryAction {
   if (i.retryJob && retryIsPrimary(i))
     return { kind: "retry", jobId: i.retryJob.id, jobState: i.retryJob.state, errorCode: i.retryJob.errorCode };
   // 6. AI run awaiting approval.
-  if (i.workflowMode !== "manual" && i.workflowStatus === "awaiting_approval") return { kind: "reviewAI" };
-  // 7. Start the pipeline. A paused run is continued or cancelled, never started over.
-  const aiPaused = i.workflowMode !== "manual" && i.workflowStatus === "ai_needs_you";
-  if (!aiPaused && (i.setupStatus === "ready_to_start" || i.setupStatus === "needs_setup") && canStartFrom(i.setupStatus, i.workflowMode === "ai_auto"))
-    return { kind: "start", mode: i.workflowMode };
-  // 8. Translations exist but the voice is not current.
-  if (i.setupStatus === "review" && i.translationsPresent && !i.voiceReady) return { kind: "generateVoice" };
-  // 9. Voice is current: export the full video.
+  if (i.workflowStatus === "awaiting_approval") return { kind: "reviewAI" };
+  // 7. Run the AI. A paused run is continued or cancelled, never started over.
+  const aiPaused = i.workflowStatus === "ai_needs_you";
+  if (!aiPaused && i.setupStatus === "ready_to_start") return { kind: "start" };
+  // 8. Voice is current: export the full video.
   if (i.setupStatus === "review" && i.voiceReady) return { kind: "export" };
-  // 10. Done.
+  // 9. Done.
   if (i.setupStatus === "done") return { kind: "openOutput" };
-  // 11. An AI mode with nothing else to do (subtitles without a translation, a run that ended early): the AI can take
-  //     over. A running or paused run has its own controls.
-  if (i.workflowMode !== "manual" && i.workflowStatus !== "ai_running" && i.workflowStatus !== "ai_needs_you"
-    && canStartFrom(i.setupStatus, i.workflowMode === "ai_auto")) return { kind: "start", mode: i.workflowMode };
+  // 10. Nothing else to do (subtitles without a translation, a run that ended early, edits after a run): the AI can run
+  //     again. A running or paused run has its own controls.
+  if (i.workflowStatus !== "ai_running" && i.workflowStatus !== "ai_needs_you" && canStartFrom(i.setupStatus)) return { kind: "start" };
   return { kind: "none" };
 }
 
@@ -89,17 +83,12 @@ export function secondaryRetry(i: PrimaryActionInput): { jobId: string; jobState
   return { jobId: r.id, jobState: r.state, errorCode: r.errorCode };
 }
 
-export function startBlockers(i: { setupStatus: SetupStatus; workflowMode: WorkflowMode; aiRunning: boolean;
-  aiPaused?: boolean; referenceMissing: boolean; referencePending: boolean; setupErrorCount: number }): StartBlocker[] {
-  const aiAuto = i.workflowMode === "ai_auto";
+export function startBlockers(i: { setupStatus: SetupStatus; aiRunning: boolean; aiPaused?: boolean; referencePending: boolean }): StartBlocker[] {
   const out: StartBlocker[] = [];
   if (i.aiRunning) out.push("aiRunning");
-  if (i.aiPaused && i.workflowMode !== "manual") out.push("aiPaused");
-  // AI auto picks a voice from the library itself, and pauses to ask when there is none.
-  if (!aiAuto && i.referenceMissing) out.push("referenceMissing");
+  if (i.aiPaused) out.push("aiPaused");
   if (i.referencePending) out.push("referencePending");
-  if (!aiAuto && i.setupErrorCount > 0) out.push("setupIncomplete");
-  if (!canStartFrom(i.setupStatus, aiAuto)) out.push("notStartable");
+  if (!canStartFrom(i.setupStatus)) out.push("notStartable");
   return out;
 }
 
@@ -122,18 +111,15 @@ function retryJobOf(detail: SourceDetail): PrimaryActionInput["retryJob"] {
 
 export function buildPrimaryActionInput(detail: SourceDetail, editor: EditorStoreState | null,
   flags: { dirty: boolean; conflict: boolean }): PrimaryActionInput {
-  const segments = editor?.history?.present.segments ?? [];
   return {
     setupStatus: detail.setup_status,
     workflowStatus: detail.workflow_status,
-    workflowMode: detail.effective_workflow_mode,
     reviewReasons: detail.review.reasons,
     retryJob: retryJobOf(detail),
     activeJob: activeJobOf(detail),
     pendingExtraction: detail.pending_extraction != null,
     dirty: flags.dirty,
     conflict: flags.conflict,
-    translationsPresent: segments.some((s) => s.voice_enabled && !!s.translated_text?.trim()),
     voiceReady: editor?.derivedResources?.preview.dependencies.voice_track.state === "current",
   };
 }

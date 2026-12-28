@@ -168,6 +168,7 @@ def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcom
                 models=models,
                 asr_input=label,
                 candidates=(),
+                caption_tracks=ocr_outcome.caption_tracks,
             )
         warnings.append("ocr_text_without_speech")
     sample_ms = max(HYBRID_SAMPLE_MS, round(1000 / env.input.sample_fps))
@@ -186,4 +187,5 @@ def run_hybrid(env: ModeEnv, *, load_warnings: Sequence[str] = ()) -> ModeOutcom
         unmatched_ocr=match.unmatched_ocr,
         subtitle_bounds=ocr_outcome.subtitle_bounds,
         subtitle_keyframes=ocr_outcome.subtitle_keyframes,
+        caption_tracks=ocr_outcome.caption_tracks,
     )

@@ -49,6 +49,7 @@ class DownloadedSource:
     ext: str
     sha256: str
     size_bytes: int
+    thumbnail_path: Path | None = None
 
 
 class SourceAdapter(Protocol):

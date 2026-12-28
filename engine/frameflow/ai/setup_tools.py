@@ -8,6 +8,7 @@ run when the job ends.
 from __future__ import annotations
 
 import json
+import sqlite3
 import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -83,10 +84,50 @@ def _region(value: dict[str, Any] | None) -> NormalizedRect | None:
     return rect
 
 
+_REGION_TOLERANCE = 0.003
+
+
+def _same_rect(a: NormalizedRect, b: NormalizedRect) -> bool:
+    return all(
+        abs(getattr(a, f) - getattr(b, f)) <= _REGION_TOLERANCE
+        for f in ("x", "y", "width", "height")
+    )
+
+
+def subtitle_region_changed(conn: sqlite3.Connection, source: Any, spec: Any) -> bool:
+    """The user drew or moved the subtitle box after the active subtitles were read from the video.
+
+    Only a box the user owns counts, and only against an OCR/hybrid extraction (the ones that
+    read a region). Then those subtitles describe another region and must be extracted again.
+    """
+    from frameflow.db.repositories.extractions import get_extraction
+
+    if spec is None or not spec.subtitle_box_user_set or spec.subtitle_box is None:
+        return False
+    extraction = get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
+    if extraction is None or extraction.mode not in _OCR_MODES or extraction.region is None:
+        return False
+    return not _same_rect(extraction.region, spec.subtitle_box)
+
+
+def extraction_attempted(conn: sqlite3.Connection, run_id: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM ai_media_operations WHERE run_id=? AND tool='run_extraction' LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        is not None
+    )
+
+
 def run_extraction(
     ctx: AppContext, run: dict[str, Any], *, mode: str, region: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Save the extraction config and queue ``extract``; on re-entry report the outcome."""
+    """Save the extraction config and queue ``extract``; on re-entry report the outcome.
+
+    A subtitle box the user drew or moved is always the OCR search region: ``region`` and the
+    saved extraction region yield to it.
+    """
     row = _operation_row(ctx, run, "run_extraction")
     if row is not None:
         return _extraction_outcome(ctx, run, row)
@@ -99,8 +140,10 @@ def run_extraction(
     conn = ctx.db.connection()
     old = get_extraction_config(conn, source.id)
     rect = _region(region)
+    spec = get_render_spec(conn, source.id)
+    if mode in _OCR_MODES and spec is not None and spec.value.subtitle_box_user_set:
+        rect = spec.value.subtitle_box or rect
     if rect is None and mode in _OCR_MODES:
-        spec = get_render_spec(conn, source.id)
         rect = (old.region if old else None) or (spec.value.subtitle_box if spec else None)
         if rect is None:
             raise ValidationFailed("OCR needs a subtitle region; pass region")
@@ -233,8 +276,8 @@ def run_separation(
 ) -> dict[str, Any]:
     """Queue ``separate`` (music/background vs vocals) for the run's source.
 
-    In AI auto, once the stems are ready, the mix uses them: ``audio.music_mode`` becomes
-    ``music_mode`` (default ``background_only``). AI review never changes the audio setup.
+    Once the stems are ready, the mix uses them: ``audio.music_mode`` becomes ``music_mode``
+    (default ``background_only``).
     """
     from frameflow.media.extraction.service import require_downloaded
     from frameflow.media.separation.service import enqueue_separation
@@ -253,7 +296,7 @@ def run_separation(
         current = get_source_video_for_project(ctx.db.connection(), source.id, project.id)
         ids = current.separation_artifact_ids if current else None
         result = {**result, "separation": ids.model_dump(mode="json") if ids else None}
-        if run.get("mode") == "ai_auto" and ids is not None:
+        if ids is not None:
             result["music_mode"] = _use_separation_in_mix(
                 ctx, run, source.id, music_mode or "background_only"
             )

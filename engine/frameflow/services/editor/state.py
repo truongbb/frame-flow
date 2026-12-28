@@ -252,6 +252,7 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
                 translation_status=s.translation_status,
                 review_status=s.review_status,
                 voice_enabled=s.voice_enabled,
+                region_id=s.region_id,
                 content_hash=s.content_hash,
                 voice=vs,
             )

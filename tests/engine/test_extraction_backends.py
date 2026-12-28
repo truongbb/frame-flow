@@ -364,3 +364,22 @@ def test_whisper_failure_on_the_cpu_is_not_retried(whisper, monkeypatch, tmp_pat
     with pytest.raises(RuntimeError, match="bad model"):
         _transcribe(backend, _silence(tmp_path))
     assert whisper.devices == []
+
+
+def test_all_subtitle_bands_include_simultaneous_caption_and_side_label():
+    from frameflow.domain.types import NormalizedRect
+
+    backend = object.__new__(RapidOcrBackend)
+    boxes = [
+        _ocr_box(40, 300, 160, 20, "Name card", .9),
+        _ocr_box(250, 300, 500, 20, "Dialogue here", .95),
+        _ocr_box(20, 50, 150, 20, "Poster", .85),
+        _ocr_box(20, 100, 100, 20, "low", .3),
+    ]
+    backend._engine = lambda image: (boxes, None)
+    bands = backend.recognize_all_subtitles(
+        np.zeros((500, 800), dtype=np.uint8),
+        NormalizedRect(x=0.0, y=.7, width=1.0, height=.3),
+    )
+    assert {b.text for b in bands} == {"Name card", "Dialogue here", "Poster"}
+    assert all(b.rect.width > 0 and b.glyph_height > 0 for b in bands)
