@@ -134,7 +134,7 @@ def delete_recap_project(
         if conn.execute("SELECT 1 FROM recap_projects WHERE id=? AND project_id=?", (recap_id, project_id)).fetchone() is None:
             raise NotFound("Recap project not found")
         active = [r[0] for r in conn.execute(
-            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND status IN ('queued','running')", (recap_id,)
+            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND (status IN ('queued','running') OR EXISTS (SELECT 1 FROM recap_job_attempts a WHERE a.job_id=recap_jobs.id AND a.status='running'))", (recap_id,)
         )]
         if current_job_id() in active or active:
             raise ProjectBusy("Cancel running and queued recap jobs before deleting this recap project")
@@ -181,7 +181,7 @@ def delete_recap_item(
         ).fetchone() is None:
             raise NotFound("Recap item not found")
         active = [r[0] for r in conn.execute(
-            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND item_id=? AND status IN ('queued','running')",
+            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND item_id=? AND (status IN ('queued','running') OR EXISTS (SELECT 1 FROM recap_job_attempts a WHERE a.job_id=recap_jobs.id AND a.status='running'))",
             (recap_id, item_id),
         )]
         if active or current_job_id() in active:
@@ -259,7 +259,7 @@ def delete_workspace(
             "SELECT id FROM recap_projects WHERE project_id=?", (project_id,)
         )] if not batch_id else []
         recap_job_ids = [r[0] for r in conn.execute(
-            "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) AND status IN ('queued','running')",
+            "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) AND (status IN ('queued','running') OR EXISTS (SELECT 1 FROM recap_job_attempts a WHERE a.job_id=recap_jobs.id AND a.status='running'))",
             (json.dumps(recap_ids),),
         )] if recap_ids else []
         if recap_job_ids or current_job_id() in recap_job_ids:
