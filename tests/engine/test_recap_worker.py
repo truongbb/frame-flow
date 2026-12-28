@@ -345,15 +345,11 @@ def test_disabled_enqueue_rejected(ctx, project, rid):
             tx, project.id, rid, None, "assemble", "hash", enabled=ctx.settings.ai_recap_studio
         )
     job = enqueue(ctx, project, rid)
-    worker = RecapWorker(
-        ctx.db, app=ctx, handlers={job.stage: lambda _: RecapHandlerOutcome("completed")}
-    )
-    assert worker.run_once()
-    assert read_job(ctx, job).status == "completed"
-    pending = enqueue(ctx, project, rid)
-    cancel_recap_job(ctx, rid, pending.id)
+    assert not RecapWorker(ctx.db, app=ctx).run_once()
+    assert read_job(ctx, job).status == "queued"
+    cancel_recap_job(ctx, rid, job.id)
     with pytest.raises(InvalidStateTransition):
-        retry_recap_job(ctx, rid, pending.id)
+        retry_recap_job(ctx, rid, job.id)
 
 
 def test_local_import_does_not_hold_database_writer(ctx, local_import, monkeypatch):
@@ -410,6 +406,41 @@ def test_runtime_exclusive_recovery(ctx, project, rid):
     finally:
         stop_recap_worker_hook(second)
         stop_recap_worker_hook(ctx)
+
+
+def test_disabled_runtime_retires_interrupted_attempt_without_claiming_queued_work(
+    ctx, api_client, make_project,
+):
+    # Create after classic job-worker recovery so it has no queued retention job.
+    project = make_project()
+    project_headers = {"X-FrameFlow-Project": project.id}
+    rid = create_recap(ctx, project)
+    running = enqueue(ctx, project, rid)
+    queued = enqueue(ctx, project, rid, stage="import")
+    with ctx.db.transaction() as tx:
+        tx.conn.execute("UPDATE recap_jobs SET status='running' WHERE id=?", (running.id,))
+        tx.conn.execute(
+            "INSERT INTO recap_job_attempts(id,job_id,attempt_number,status,started_at) "
+            "VALUES (?,?,1,'running',?)", (new_id(), running.id, tx.now_iso),
+        )
+    ctx.settings = replace(ctx.settings, ai_recap_studio=False, run_job_worker=True)
+    start_recap_worker_hook(ctx)
+    assert ctx.recap_worker is None and ctx.recap_worker_thread is None
+    assert read_job(ctx, running).status == "needs_review"
+    assert attempts(ctx, running)[0].status == "failed"
+    assert attempts(ctx, running)[0].error_code == "interrupted"
+    assert read_job(ctx, queued).status == "queued"
+    assert not attempts(ctx, queued)
+
+    project_url = f"/projects/{project.id}"
+    recap_url = f"{project_url}/recap/{rid}"
+    assert api_client.delete(recap_url, headers=project_headers).status_code == 409
+    assert api_client.delete(project_url + "?delete_files=true").json()["code"] == "PROJECT_BUSY"
+    cancel = api_client.post(f"{recap_url}/jobs/{queued.id}/cancel", headers=project_headers)
+    assert cancel.status_code == 200 and cancel.json()["status"] == "cancelled"
+    assert api_client.post(f"{recap_url}/jobs/{queued.id}/retry", headers=project_headers).status_code == 409
+    delete = api_client.delete(project_url + "?delete_files=true")
+    assert delete.status_code == 200, delete.text
 
 
 def test_resume_route_checks_recap_and_revision(ctx, project, project_headers, api_client, rid, local_import, monkeypatch):

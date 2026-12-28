@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
+from frameflow.config import recap_enabled
 from frameflow.db.connection import Database
 from frameflow.db.repositories.recap import claim_next_recap_job, record_recap_attempt
 from frameflow.domain.enums import RecapJobAttemptStatus
@@ -52,7 +53,7 @@ class RecapWorker:
     stopping: threading.Event = field(default_factory=threading.Event, init=False)
 
     def run_once(self) -> bool:
-        if self.stopping.is_set():
+        if self.stopping.is_set() or (self.app and not recap_enabled(self.app.settings)):
             return False
         if not self.lock.acquire(False):
             return False

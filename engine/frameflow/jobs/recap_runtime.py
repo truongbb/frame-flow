@@ -9,8 +9,9 @@ from frameflow.jobs.recap_worker import RecapWorker
 def start_recap_worker_hook(ctx):
     if ctx.recap_worker or not ctx.settings.run_job_worker:
         return
-    if not recap_enabled(ctx.settings) and not ctx.db.connection().execute(
-        "SELECT 1 FROM recap_jobs WHERE status IN ('queued','running') "
+    enabled = recap_enabled(ctx.settings)
+    if not enabled and not ctx.db.connection().execute(
+        "SELECT 1 FROM recap_jobs WHERE status='running' "
         "UNION ALL SELECT 1 FROM recap_job_attempts WHERE status='running' LIMIT 1"
     ).fetchone():
         return
@@ -47,6 +48,11 @@ def start_recap_worker_hook(ctx):
             )
             tx.conn.execute("""UPDATE recap_jobs SET status=CASE WHEN stage IN ('import','clip_render','assemble')
                 THEN 'paused' ELSE 'needs_review' END WHERE status='running'""")
+        if not enabled:
+            # A disabled rollout only retires interrupted attempts. Queued jobs stay
+            # queued for a later explicit re-enable and are never provider-executed.
+            lease.release()
+            return
         thread = threading.Thread(target=loop, name="frameflow-recap-worker", daemon=True)
         ctx.recap_worker = worker
         ctx.recap_worker_thread = thread
