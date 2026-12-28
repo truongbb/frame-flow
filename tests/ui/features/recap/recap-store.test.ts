@@ -43,3 +43,21 @@ it("keeps only the newest job per item when reopening", async () => {
   await store.getState().load(api);
   expect(store.getState().itemState.i1?.job?.id).toBe("new");
 });
+
+
+it("keeps hydrated narration while exposing the newest running job", async () => {
+  const api = createMockApi()
+    .on("GET", "/projects/p1/recap/r1", { id: "r1", project_id: "p1", name: "Recap", language: "vi", status: "draft", revision: 1 })
+    .on("GET", "/projects/p1/recap/r1/items", [{ id: "i1", recap_project_id: "r1", ordinal: 1, status: "narrated", revision: 1 }])
+    .on("GET", "/projects/p1/recap/r1/timeline", null)
+    .on("GET", "/projects/p1/recap/r1/jobs", [{ id: "new", item_id: "i1", stage: "narration", status: "running", project_id: "p1", recap_project_id: "r1", input_revision: 1 }])
+    .on("GET", "/projects/p1/recap/r1/items/i1/script", { id: "s1", recap_item_id: "i1", version: 1, language: "vi", style: "recap", text: "Xin chào", scene_segments: [], status: "approved" })
+    .on("GET", "/projects/p1/recap/r1/items/i1/mix", { original_volume: 1, narration_volume: 1, original_muted: false, ducking: true })
+    .on("GET", "/projects/p1/recap/r1/items/i1/narration", { id: "n1", recap_item_id: "i1", script_id: "s1", voice_id: "v1", status: "ready" });
+  const store = createRecapStore("p1", "r1");
+  await store.getState().load(api);
+  expect(store.getState().scripts.i1?.id).toBe("s1");
+  expect(store.getState().itemState.i1?.narration?.id).toBe("n1");
+  expect(store.getState().itemState.i1?.job?.id).toBe("new");
+  expect(store.getState().itemState.i1?.progress).toBe(50);
+});

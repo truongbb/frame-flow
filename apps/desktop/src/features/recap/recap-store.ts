@@ -61,10 +61,15 @@ export function createRecapStore(projectId: string, recapId: string): RecapStore
         }));
         const seen = new Set<string>();
         const latestJobs = jobs.filter((job) => { const key = job.item_id ?? "__project__"; if (seen.has(key)) return false; seen.add(key); return true; });
-        set((state) => { const itemState = { ...state.itemState }; const scripts = { ...state.scripts }; const mix = { ...state.mix }; for (const value of hydrated) { if (value.script) scripts[value.item.id] = value.script; if (value.mix) mix[value.item.id] = value.mix; if (value.narration) itemState[value.item.id] = { ...(itemState[value.item.id] ?? { progress: 100, error: null, job: null }), narration: value.narration }; } for (const job of latestJobs) if (job.item_id) itemState[job.item_id] = {
-          ...(itemState[job.item_id] ?? { progress: 5, error: null }),
-          job,
-        }; return { project, items, scripts, mix, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
+        set((state) => { const itemState = { ...state.itemState }; const scripts = { ...state.scripts }; const mix = { ...state.mix }; for (const value of hydrated) { if (value.script) scripts[value.item.id] = value.script; if (value.mix) mix[value.item.id] = value.mix; if (value.narration) itemState[value.item.id] = { ...(itemState[value.item.id] ?? { progress: 100, error: null, job: null }), narration: value.narration }; } for (const job of latestJobs) if (job.item_id) {
+          const terminal = ["completed", "failed", "cancelled", "paused", "needs_review"].includes(String(job.status));
+          itemState[job.item_id] = {
+            ...(itemState[job.item_id] ?? { progress: 5, error: null }),
+            job,
+            progress: job.status === "completed" ? 100 : terminal ? (itemState[job.item_id]?.progress ?? 5) : job.status === "running" ? 50 : 5,
+            error: job.status === "failed" ? { message: job.error_message ?? job.error_code ?? "recap.common.jobFailed" } : null,
+          };
+        } return { project, items, scripts, mix, itemState, timelineVersion: timeline?.version ?? state.timelineVersion, finalArtifactId: timeline?.output_artifact_id ?? state.finalArtifactId, loading: false, selectedItemId: state.selectedItemId && items.some((item) => item.id === state.selectedItemId) ? state.selectedItemId : items[0]?.id ?? null }; });
         for (const job of latestJobs) get().watchJob(api, job.item_id ?? "__project__", job);
       } catch (error) { set({ loading: false, error: toApiError(error) }); }
     },
