@@ -13,6 +13,7 @@ from frameflow.domain.recap import RecapArtifact
 from frameflow.domain.types import new_id
 from frameflow.media.recap_ingest import normalize_recap_input
 from frameflow.media.sources.base import SourceInput, parse_source_input
+from frameflow.media.sources.local import parse_local_path
 from frameflow.media.sources.services import adapter_for, get_source_services
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.security.paths import resolve_project_path
@@ -68,6 +69,13 @@ def handle_import(ctx: Any) -> RecapHandlerOutcome:
         raise ValueError("Invalid import checkpoint")
     if "path" in payload:
         source = resolve_project_path(root, payload["path"])
+    elif "external_path" in payload:
+        # A native-selected video is read in place. Generated media is published
+        # separately through this job's contained recap manifest.
+        original = Path(payload["external_path"])
+        source = require(parse_local_path(str(original)).local_path)
+        if source != original:
+            raise ValueError("The selected file path changed")
     else:
         services = get_source_services(ctx.app)
         ref = parse_source_input(

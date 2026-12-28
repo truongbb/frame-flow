@@ -180,15 +180,20 @@ def mix(
 @router.get(_ITEM + "/script", response_model=RecapScriptResponse)
 def current_script(
     project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
-) -> RecapScript:
+) -> RecapScriptResponse:
     _require_item(ctx, project_id, project, recap_id, item_id)
-    row = ctx.db.connection().execute(
-        "SELECT * FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1", (item_id,)
-    ).fetchone()
+    row = (
+        ctx.db.connection()
+        .execute(
+            "SELECT * FROM recap_scripts WHERE recap_item_id=? ORDER BY version DESC LIMIT 1",
+            (item_id,),
+        )
+        .fetchone()
+    )
     script = decode(RecapScript, row)
     if script is None:
         raise NotFound("Script not found")
-    return script
+    return script_response(script)
 
 
 @router.get(_ITEM + "/mix", response_model=MixSpec)
