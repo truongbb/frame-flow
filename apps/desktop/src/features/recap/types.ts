@@ -104,4 +104,5 @@ export interface RecapItemState {
   progress: number;
   error: RecapError | null;
   job: RecapJob | null;
+  narration?: RecapNarration;
 }

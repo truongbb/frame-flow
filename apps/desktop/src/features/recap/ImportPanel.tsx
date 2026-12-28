@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useApi } from "@/lib/api/context";
 import type { NativeBridge } from "@/app/providers";
 import { Button } from "@/components/ui/button";
@@ -46,8 +46,12 @@ export function ImportPanel({ store, native }: { store: RecapStore; native?: Nat
       <label htmlFor="recap-import-input" className="text-sm font-medium text-text-strong">{t("recap.import.sources")}</label>
       <Input id="recap-import-input" value={input} onChange={(event) => setInput(event.target.value)} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
       <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
-      <input ref={fileInput} type="file" accept="video/*,.mp4,.mkv,.mov,.webm" className="hidden" aria-label={t("recap.import.file")} onChange={(event) => { const file = event.target.files?.[0]; if (file) { setFilePath((file as File & { path?: string }).path ?? file.name); setInput(file.name); } }} />
-      <Button type="button" variant="outline" onClick={() => { if (native) { void native.pickVideoFiles().then((files) => { const first = files[0]; if (first) { setFilePath(first); setInput(first); } }).catch((cause) => store.getState().setError(cause)); } else fileInput.current?.click(); }} disabled={busy}>{t("recap.import.chooseFile")}</Button>
+      {native && <Button type="button" variant="outline" onClick={() => {
+        void native.pickVideoFiles().then((files) => {
+          const first = files[0];
+          if (first) { setFilePath(first); setInput(first); }
+        }).catch((cause) => store.getState().setError(cause));
+      }} disabled={busy}>{t("recap.import.chooseFile")}</Button>}
       <Button onClick={() => void importItems()} disabled={busy || (!input.trim() && !filePath) || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
     </div>
     {importErrors.map((failure, index) => <p role="alert" key={`import-error-${index}`} className="text-sm text-danger">{failure.error_message ?? failure.error_code ?? t("recap.import.failed")}</p>)}{error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
