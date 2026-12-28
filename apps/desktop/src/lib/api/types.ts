@@ -140,11 +140,11 @@ export type MusicMode = S["MusicMode"];
 
 // AI Recap Studio contract types generated from the sidecar OpenAPI document.
 export type RecapProject = S["RecapProject"];
-export type RecapJob = S["RecapJob"];
+export type RecapJob = S["RecapJobResponse"];
 export type RecapNarration = S["RecapNarration"];
 export type RecapTimeline = S["RecapTimeline"];
 export type RecapVoice = S["RecapVoice"];
-export type RecapJobStatus = S["RecapJobStatus"];
+export type RecapJobStatus = RecapJob["status"];
 export type RecapNarrationStatus = S["RecapNarrationStatus"];
 
 // AI Recap Studio response aliases are generated from the backend OpenAPI contract.

@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.routes.recap import _recap
 from frameflow.domain.recap import RecapJob
+from frameflow.api.schemas.recap import RecapJobResponse
 from frameflow.errors import NotFound
 from frameflow.services.recap.jobs import (
     cancel_recap_job,
@@ -23,7 +24,7 @@ def scope(project_id, project, ctx, recap_id):
 @router.get("/jobs/{job_id}")
 def status(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
-) -> RecapJob:
+) -> RecapJobResponse:
     scope(project_id, project, ctx, recap_id)
     return get_job(ctx.db.connection(), recap_id, job_id)
 
@@ -31,7 +32,7 @@ def status(
 @router.post("/jobs/{job_id}/cancel")
 def cancel(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
-) -> RecapJob:
+) -> RecapJobResponse:
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id)
 
@@ -39,7 +40,7 @@ def cancel(
 @router.post("/jobs/{job_id}/pause")
 def pause(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
-) -> RecapJob:
+) -> RecapJobResponse:
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id, pause=True)
 
@@ -47,7 +48,7 @@ def pause(
 @router.post("/jobs/{job_id}/retry")
 def retry(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
-) -> RecapJob:
+) -> RecapJobResponse:
     scope(project_id, project, ctx, recap_id)
     return retry_recap_job(ctx, recap_id, job_id)
 
@@ -55,6 +56,6 @@ def retry(
 @router.post("/items/{item_id}/resume")
 def resume(
     project_id: str, recap_id: str, item_id: str, project: ProjectDep, ctx: ContextDep
-) -> RecapJob:
+) -> RecapJobResponse:
     scope(project_id, project, ctx, recap_id)
     return resume_recap_item(ctx, item_id, recap_id, project_id=project.id)

@@ -3840,29 +3840,6 @@ export interface components {
             /** Status */
             status: string;
         };
-        /** RecapJob */
-        RecapJob: {
-            /** Checkpoint Artifact Id */
-            checkpoint_artifact_id?: string | null;
-            /** Created At */
-            created_at: string;
-            /** Id */
-            id: string;
-            /** Input Hash */
-            input_hash?: string | null;
-            /** Input Revision */
-            input_revision: number;
-            /** Item Id */
-            item_id?: string | null;
-            /** Project Id */
-            project_id: string;
-            /** Recap Project Id */
-            recap_project_id: string;
-            /** Stage */
-            stage: string;
-            /** @default queued */
-            status: components["schemas"]["RecapJobStatus"];
-        };
         /** RecapJobResponse */
         RecapJobResponse: {
             /** Checkpoint Artifact Id */
@@ -3892,11 +3869,6 @@ export interface components {
             /** Status */
             status: string;
         };
-        /**
-         * RecapJobStatus
-         * @enum {string}
-         */
-        RecapJobStatus: "paused" | "needs_review" | "queued" | "running" | "completed" | "failed" | "cancelled";
         /** RecapNarration */
         RecapNarration: {
             /** Audio Artifact Id */
@@ -8819,7 +8791,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9034,7 +9006,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9069,7 +9041,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9104,7 +9076,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9139,7 +9111,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecapJob"];
+                    "application/json": components["schemas"]["RecapJobResponse"];
                 };
             };
             /** @description Validation Error */

@@ -6271,83 +6271,6 @@
         "title": "RecapItemResponse",
         "type": "object"
       },
-      "RecapJob": {
-        "additionalProperties": false,
-        "properties": {
-          "checkpoint_artifact_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Checkpoint Artifact Id"
-          },
-          "created_at": {
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "input_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input Hash"
-          },
-          "input_revision": {
-            "title": "Input Revision",
-            "type": "integer"
-          },
-          "item_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Item Id"
-          },
-          "project_id": {
-            "title": "Project Id",
-            "type": "string"
-          },
-          "recap_project_id": {
-            "title": "Recap Project Id",
-            "type": "string"
-          },
-          "stage": {
-            "title": "Stage",
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/RecapJobStatus",
-            "default": "queued"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "recap_project_id",
-          "stage",
-          "input_revision",
-          "created_at"
-        ],
-        "title": "RecapJob",
-        "type": "object"
-      },
       "RecapJobResponse": {
         "additionalProperties": false,
         "properties": {
@@ -6457,19 +6380,6 @@
         ],
         "title": "RecapJobResponse",
         "type": "object"
-      },
-      "RecapJobStatus": {
-        "enum": [
-          "paused",
-          "needs_review",
-          "queued",
-          "running",
-          "completed",
-          "failed",
-          "cancelled"
-        ],
-        "title": "RecapJobStatus",
-        "type": "string"
       },
       "RecapNarration": {
         "additionalProperties": false,
@@ -15517,7 +15427,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -15988,7 +15898,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -16064,7 +15974,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -16140,7 +16050,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
@@ -16216,7 +16126,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecapJob"
+                  "$ref": "#/components/schemas/RecapJobResponse"
                 }
               }
             },
