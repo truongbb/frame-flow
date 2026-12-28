@@ -56,6 +56,9 @@ from frameflow.services.recap.render import queue_clip, verified_file
 
 
 def require_recap_mutation(request: Request, ctx: ContextDep) -> None:
+    # Cancellation is rollback control and remains available after rollout disable.
+    if request.method == "POST" and request.url.path.endswith(("/cancel", "/pause")):
+        return
     if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
         require_enabled(ctx)
 
