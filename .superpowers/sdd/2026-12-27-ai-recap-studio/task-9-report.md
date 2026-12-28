@@ -6,7 +6,7 @@ Implemented recap deletion and rollout hardening.
 - Project deletion cascades recap rows and manifests while preserving classic source artifact pinning.
 - Running recap jobs and running attempts block recap, item, and project deletion. Project-level assembly jobs block item deletion.
 - Cleanup recovers abandoned RecapWorker temporary directories only while holding the recap worker lease.
-- Feature-off mode rejects new recap processing, while cancel/pause, deletion and recovery of already queued work remain available. Existing queued work can run after disabling the flag.
+- Feature-off mode rejects new recap processing and leaves queued jobs untouched. Cancel/pause remains available for existing jobs, and interrupted running jobs are retired during disabled startup so workspace deletion can proceed.
 
 Focused verification
 
