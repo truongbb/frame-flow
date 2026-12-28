@@ -1,3 +1,7 @@
+from typing import Any
+
+from pydantic import Field
+
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.enums import RecapJobStatus
 
@@ -9,7 +13,7 @@ class RecapProjectResponse(ApiModel):
     language: str
     status: RecapJobStatus
     revision: int
-    settings: dict = {}
+    settings: dict[str, Any] = Field(default_factory=dict)
 
 
 class RecapItemResponse(ApiModel):
@@ -34,7 +38,7 @@ class RecapScriptResponse(ApiModel):
     language: str
     style: str
     text: str
-    scene_segments: list | dict = []
+    scene_segments: list[Any] | dict[str, Any] = Field(default_factory=list)
     model_id: str | None = None
     prompt_hash: str | None = None
     status: str
@@ -62,6 +66,7 @@ class RecapTranscriptCue(ApiModel):
     end_ms: int = 0
     text: str
     confidence: float | None = None
+    flags: list[str] = Field(default_factory=list)
 
 
 class RecapSceneResponse(ApiModel):
