@@ -12,6 +12,9 @@ export function createRecap(api: ApiLike, projectId: string, body: CreateRecapIn
 export function listRecaps(api: ApiLike, projectId: string): Promise<RecapProject[]> {
   return api.get<RecapProject[]>(`/projects/${enc(projectId)}/recap`, { projectId });
 }
+export function deleteRecap(api: ApiLike, projectId: string, recapId: string): Promise<void> {
+  return api.delete<void>(recapPath(projectId, recapId), { projectId });
+}
 export function getRecap(api: ApiLike, projectId: string, recapId: string): Promise<RecapProject> {
   return api.get<RecapProject>(recapPath(projectId, recapId), { projectId });
 }

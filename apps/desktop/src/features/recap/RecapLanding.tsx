@@ -1,21 +1,117 @@
-import { useEffect, useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useParams } from "react-router";
-import { useApi } from "@/lib/api/context";
-import { useT } from "@/i18n";
+import { paths } from "@/app/paths";
 import { LoadingState } from "@/components/app/LoadingState";
-import { createRecap, listRecaps } from "./api";
+import { NativeSelect } from "@/components/app/NativeSelect";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { listAIConnections } from "@/features/ai/ai-api";
+import { getWorkflowSettings } from "@/features/settings/api";
+import { useT } from "@/i18n";
+import { useApi, useGeneration } from "@/lib/api/context";
+import { toApiError, useResource } from "@/lib/use-resource";
+import { createRecap, deleteRecap, listRecaps } from "./api";
 import type { RecapProject } from "./types";
-import { listAIConnections, type AIConnection } from "@/features/ai/ai-api";
 
 export function RecapLanding() {
-  const { projectId = "" } = useParams(); const api = useApi(); const t = useT();
-  const [projects, setProjects] = useState<RecapProject[] | null>(null); const [connections, setConnections] = useState<AIConnection[]>([]); const [connectionId, setConnectionId] = useState<string | undefined>(); const [enabled, setEnabled] = useState<boolean | null>(null); const [error, setError] = useState<Error | null>(null); const [creating, setCreating] = useState(false); const [attempt, setAttempt] = useState(0);
-  useEffect(() => { let alive = true; void api.get<{ ai_recap_studio?: boolean }>("/capabilities").then((value) => { if (alive) setEnabled(value.ai_recap_studio !== false); }).catch((cause) => { if (alive) setError(cause instanceof Error ? cause : new Error(String(cause))); }); return () => { alive = false; }; }, [api, attempt]);
-  useEffect(() => { if (enabled !== true) return; let alive = true; void listAIConnections(api).then((value) => { if (alive) { setConnections(value.connections); setConnectionId(value.connections[0]?.id); } }).catch(() => undefined); void listRecaps(api, projectId).then((value) => { if (alive) { setProjects(value); setError(null); } }).catch((cause) => { if (alive) setError(cause instanceof Error ? cause : new Error(String(cause))); }); return () => { alive = false; }; }, [api, projectId, enabled]);
-  const create = async () => { setCreating(true); try { const project = await createRecap(api, projectId, { rights_acknowledged: false, ai_connection_id: connectionId }); setProjects((current) => [project, ...(current ?? [])]); } catch (cause) { setError(cause instanceof Error ? cause : new Error(String(cause))); } finally { setCreating(false); } };
-  if (enabled === false) return <Navigate replace to={`/projects/${encodeURIComponent(projectId)}`} />;
-  if (error) return <div role="alert" className="flex flex-col gap-3 text-danger"><p>{error.message}</p><Button variant="outline" onClick={() => { setError(null); setProjects(null); setAttempt((value) => value + 1); }}>{t("recap.common.retry")}</Button></div>;
-  if (enabled !== true || projects === null) return <LoadingState label={t("recap.common.loading")} />;
-  return <section className="flex flex-col gap-4" aria-labelledby="recap-landing-title"><div className="flex items-center justify-between gap-3"><div><h1 id="recap-landing-title" className="text-2xl font-semibold text-text-strong">{t("recap.title")}</h1><p className="text-sm text-muted">{t("recap.subtitle")}</p></div>{connections.length > 0 && <select aria-label={t("recap.connection")} className="h-9 rounded-md border border-border bg-surface px-2 text-sm" value={connectionId ?? ""} onChange={(event) => setConnectionId(event.target.value || undefined)}>{connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.label}</option>)}</select>}<Button onClick={() => void create()} disabled={creating || !connectionId}>{creating ? t("recap.common.working") : t("recap.create")}</Button></div>{projects.length === 0 ? <p className="text-sm text-muted">{t("recap.empty")}</p> : <ul className="m-0 flex list-none flex-col gap-2 p-0">{projects.map((recap) => <li key={recap.id}><Link className="block rounded-md border border-border bg-surface p-4 hover:border-accent" to={`/projects/${encodeURIComponent(projectId)}/recap/${encodeURIComponent(recap.id)}`}><strong>{recap.name}</strong><span className="ml-3 text-sm text-muted">{recap.status}</span></Link></li>)}</ul>}</section>;
+  const { projectId = "" } = useParams();
+  return <RecapProjects key={projectId} projectId={projectId} />;
+}
+
+function RecapProjects({ projectId }: { projectId: string }) {
+  const api = useApi();
+  const generation = useGeneration();
+  const t = useT();
+  const collection = useResource(async () => {
+    const capabilities = await api.get<{ ai_recap_studio?: boolean }>("/capabilities");
+    if (!capabilities.ai_recap_studio) return null;
+    return listRecaps(api, projectId);
+  }, [api, generation, projectId]);
+  const enabled = Array.isArray(collection.data);
+  const choices = useResource(async () => {
+    if (!enabled) return undefined;
+    const [{ connections }, workflow] = await Promise.all([
+      listAIConnections(api),
+      getWorkflowSettings(api).catch(() => undefined),
+    ]);
+    return { connections, defaultId: workflow?.ai_connection_id };
+  }, [api, generation, enabled]);
+  const [name, setName] = useState("");
+  const [connection, setConnection] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<RecapProject | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const connections = choices.data?.connections ?? [];
+  const connectionId = connections.find(({ id }) => id === connection)?.id
+    ?? connections.find(({ id }) => id === choices.data?.defaultId)?.id
+    ?? connections[0]?.id;
+
+  const runAction = async (action: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setActionError("");
+    try { await action(); }
+    catch (error) { setActionError(toApiError(error).message); }
+    finally { inFlight.current = false; setBusy(false); }
+  };
+  const create = (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || !connectionId) return;
+    void runAction(async () => {
+      const recap = await createRecap(api, projectId, {
+        name: name.trim(), ai_connection_id: connectionId, rights_acknowledged: false,
+      });
+      collection.setData((current) => [recap, ...(current ?? [])]);
+      setName("");
+    });
+  };
+  const remove = (recap: RecapProject) => void runAction(async () => {
+    await deleteRecap(api, projectId, recap.id);
+    collection.setData((current) => current?.filter(({ id }) => id !== recap.id) ?? []);
+    setConfirmDelete(null);
+  });
+
+  if (collection.data === null) return <Navigate replace to={paths.project(projectId)} />;
+  if (collection.error) return <div role="alert" className="flex flex-col gap-3 text-danger">
+    <p>{collection.error.message}</p>
+    <Button variant="outline" onClick={() => void collection.reload()}>{t("recap.common.retry")}</Button>
+  </div>;
+  if (!collection.data) return <LoadingState label={t("recap.common.loading")} />;
+  return <section className="flex flex-col gap-4" aria-labelledby="recap-landing-title">
+    <div>
+      <h1 id="recap-landing-title" className="text-2xl font-semibold text-text-strong">{t("recap.title")}</h1>
+      <p className="text-sm text-muted">{t("recap.subtitle")}</p>
+    </div>
+    <form onSubmit={create} className="flex flex-wrap items-end gap-3">
+      <label className="flex flex-col gap-1 text-sm">
+        {t("recap.name")}
+        <Input required value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+      </label>
+      <label className="flex flex-col gap-1 text-sm">
+        {t("recap.connection")}
+        <NativeSelect value={connectionId ?? ""} onChange={(event) => setConnection(event.target.value)} disabled={busy || !connectionId}>
+          {connections.length === 0 && <option value="">{t("recap.connectionRequired")}</option>}
+          {connections.map(({ id, label, model }) => <option key={id} value={id}>{label} · {model}</option>)}
+        </NativeSelect>
+      </label>
+      <Button type="submit" disabled={busy || !name.trim() || !connectionId}>{t("recap.create")}</Button>
+    </form>
+    {choices.error && <div role="alert" className="flex items-center gap-2 text-sm text-danger">
+      <p>{choices.error.message}</p><Button variant="outline" onClick={() => void choices.reload()}>{t("recap.common.retry")}</Button>
+    </div>}
+    {actionError && <p role="alert" className="text-sm text-danger">{actionError}</p>}
+    {confirmDelete && <div role="group" aria-label={t("recap.confirmDelete", { name: confirmDelete.name })} className="flex flex-wrap items-center gap-2">
+      <p>{t("recap.confirmDelete", { name: confirmDelete.name })}</p>
+      <Button type="button" variant="destructive" onClick={() => remove(confirmDelete)} disabled={busy}>{t("recap.common.remove")}</Button>
+      <Button type="button" variant="outline" onClick={() => setConfirmDelete(null)} disabled={busy}>{t("recap.common.cancel")}</Button>
+    </div>}
+    {collection.data.length === 0 ? <p className="text-sm text-muted">{t("recap.empty")}</p> : <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      {collection.data.map((recap) => <li key={recap.id} className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface p-4">
+        <Link className="font-medium text-accent-strong hover:underline" to={paths.recap(projectId, recap.id)}>{recap.name}</Link>
+        <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDelete(recap)} disabled={busy} aria-label={t("recap.deleteNamed", { name: recap.name })}>{t("recap.common.remove")}</Button>
+      </li>)}
+    </ul>}
+  </section>;
 }

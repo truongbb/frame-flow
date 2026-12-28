@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +11,7 @@ from frameflow.db.repositories.recap import (
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.recap import RecapItem
 from frameflow.domain.types import new_id
-from frameflow.errors import PathOutsideProject, ValidationFailed
+from frameflow.errors import ValidationFailed
 from frameflow.media.sources.services import SourceServices, adapter_for
 
 if TYPE_CHECKING:
@@ -22,12 +23,19 @@ def import_local_video(
     project: Project, recap_id: str, path: str, tx: Transaction, tools: Any = None
 ) -> RecapItem:
     source = Path(path).expanduser().resolve()
-    root = Path(project.root_path).resolve()
-    if not source.is_relative_to(root):
-        raise PathOutsideProject("Path escapes project")
+    root = Path(project.root_path).resolve(strict=True)
     if not source.is_file():
         raise FileNotFoundError()
-    payload = {"path": source.relative_to(root).as_posix(), "rights_acknowledged": True}
+    if source.is_relative_to(root):
+        rel = source.relative_to(root).as_posix()
+    else:
+        # Native file selection may point outside the workspace. Copy it into the
+        # recap namespace before queueing, then workers only read contained paths.
+        destination = root / "recap" / recap_id / "imports" / f"{new_id()}{source.suffix.lower()}"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        rel = destination.relative_to(root).as_posix()
+    payload = {"path": rel, "rights_acknowledged": True}
     return _queue(project, recap_id, tx, payload, "local")
 
 
