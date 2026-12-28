@@ -3,50 +3,65 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
 
+from frameflow.api.deletion import delete_recap_from_context, delete_recap_item_from_context
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.schemas.common import ApiModel
-from frameflow.api.schemas.recap import RecapItemResponse, RecapJobResponse, RecapScriptResponse, RecapTranscriptCue, RecapSceneResponse
+from frameflow.api.schemas.recap import (
+    RecapItemResponse,
+    RecapJobResponse,
+    RecapSceneResponse,
+    RecapScriptResponse,
+    RecapTranscriptCue,
+)
 from frameflow.db.repositories.recap import (
- create_recap_project,
- get_recap_project_for_project,
- list_recap_items,
+    create_recap_project,
+    get_recap_project_for_project,
+    list_recap_items,
 )
 from frameflow.db.rows import decode
 from frameflow.domain.recap import (
- RecapArtifact,
- RecapJob,
- RecapNarration,
- RecapProject,
- RecapTimeline,
+    RecapArtifact,
+    RecapJob,
+    RecapNarration,
+    RecapProject,
+    RecapTimeline,
 )
 from frameflow.domain.time import format_utc
 from frameflow.domain.types import new_id
 from frameflow.errors import (
- FrameFlowError,
- NotFound,
- PathOutsideProject,
- SourceReferenceInvalid,
- ValidationFailed,
+    FrameFlowError,
+    NotFound,
+    PathOutsideProject,
+    SourceReferenceInvalid,
+    ValidationFailed,
 )
 from frameflow.media.sources.services import get_source_services
 from frameflow.services.recap.assembly import latest_timeline, queue_assembly, save_timeline
 from frameflow.services.recap.audio_mix import MixOptions, MixSpec, save_mix
 from frameflow.services.recap.ingest import import_local_video, import_video_url
+from frameflow.services.recap.jobs import require_enabled
 from frameflow.services.recap.narration import (
- NarrationRequest,
- RecapVoice,
- current_narration,
- list_recap_voices,
- preview_narration,
- synthesize_narration,
+    NarrationRequest,
+    RecapVoice,
+    current_narration,
+    list_recap_voices,
+    preview_narration,
+    synthesize_narration,
 )
 from frameflow.services.recap.render import queue_clip, verified_file
 
-router=APIRouter(tags=['recap'])
+
+def require_recap_mutation(request: Request, ctx: ContextDep) -> None:
+    if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+        require_enabled(ctx)
+
+
+router = APIRouter(tags=["recap"], dependencies=[Depends(require_recap_mutation)])
+
 class CreateRecap(ApiModel):
  name: str = 'AI Recap'
  language: str = 'vi'
@@ -149,8 +164,6 @@ def items(project_id:str,project:ProjectDep,ctx:ContextDep,recap_id:str):
 @router.post('/projects/{project_id}/recap/{recap_id}/items/import', response_model=list[RecapItemResponse | dict])
 def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str, body:ImportRequest):
  if project_id!=project.id: raise NotFound('Project not found')
- from frameflow.services.recap.jobs import require_enabled
- require_enabled(ctx)
  r=_recap(ctx,project,recap_id)
  if not body.rights_acknowledged and not r.settings.get('rights_acknowledged'): raise ValidationFailed('Rights acknowledgement is required')
  vals=([('path',body.path)] if body.path else [])+([('url',body.url)] if body.url else [])+([('url',u.strip()) for u in (body.urls or '').splitlines() if u.strip()])
@@ -176,47 +189,31 @@ def import_items(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:st
    raise HTTPException(status_code=422,detail="No valid import inputs")
  return out
 
-def _remove_children(tx, recap_id, item_id=None):
-    args=(recap_id,item_id,item_id)
-    scope="recap_project_id=? AND (? IS NULL OR item_id=?)"
-    tx.conn.execute(f"DELETE FROM recap_job_attempts WHERE job_id IN (SELECT id FROM recap_jobs WHERE {scope})",args)
-    for table in ("recap_jobs","recap_artifacts"):
-        tx.conn.execute(f"DELETE FROM {table} WHERE {scope}",args)
-    for table in ("recap_renders","recap_narrations","recap_scripts","recap_understanding"):
-        tx.conn.execute(f"DELETE FROM {table} WHERE recap_item_id IN (SELECT id FROM recap_items WHERE recap_project_id=? AND (? IS NULL OR id=?))",args)
-    if item_id:
-        tx.conn.execute("UPDATE recap_projects SET settings_json=json_remove(settings_json,?),revision=revision+1 WHERE id=?",(f"$.import_inputs.{item_id}",recap_id))
-    else:
-        tx.conn.execute("DELETE FROM recap_timelines WHERE recap_project_id=?",(recap_id,))
-        tx.conn.execute("DELETE FROM recap_items WHERE recap_project_id=?",(recap_id,))
-
 @router.delete('/projects/{project_id}/recap/{recap_id}', status_code=204)
-def delete_recap(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str):
-    if project_id != project.id: raise NotFound('Project not found')
-    _recap(ctx, project, recap_id)
-    with ctx.db.transaction() as tx:
-        _remove_children(tx,recap_id)
-        tx.conn.execute('DELETE FROM recap_projects WHERE project_id=? AND id=?',(project.id,recap_id))
+def delete_recap(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str) -> None:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    delete_recap_from_context(ctx, project.id, recap_id)
+
 
 @router.delete('/projects/{project_id}/recap/{recap_id}/items/{item_id}', status_code=204)
-def delete_item(project_id:str, project:ProjectDep, ctx:ContextDep, recap_id:str, item_id:str):
-    if project_id != project.id: raise NotFound('Project not found')
-    _recap(ctx, project, recap_id)
-    with ctx.db.transaction() as tx:
-        _remove_children(tx,recap_id,item_id)
-        row=tx.conn.execute('DELETE FROM recap_items WHERE id=? AND recap_project_id=? RETURNING id',(item_id,recap_id)).fetchone()
-        if row is None: raise NotFound('Recap item not found')
+def delete_item(
+    project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str
+) -> None:
+    if project_id != project.id:
+        raise NotFound("Project not found")
+    delete_recap_item_from_context(ctx, project.id, recap_id, item_id)
+
 
 @router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/understand', status_code=202, response_model=RecapJobResponse)
 def understand(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str):
     from frameflow.domain.hashing import sha256_json
-    from frameflow.services.recap.jobs import enqueue_recap_stage, require_enabled
+    from frameflow.services.recap.jobs import enqueue_recap_stage
     from frameflow.services.recap.understanding import source_row
 
     if project_id != project.id:
         raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
-    require_enabled(ctx)
     with ctx.db.transaction() as tx:
         source = source_row(tx.conn, project.id, recap_id, item_id)
         return enqueue_recap_stage(
@@ -259,8 +256,6 @@ def scenes(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str,
 
 @router.post('/projects/{project_id}/recap/{recap_id}/items/{item_id}/scripts', response_model=RecapScriptResponse)
 def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, item_id: str, body: dict):
-    from frameflow.services.recap.jobs import require_enabled
-    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     if ctx.db.connection().execute('SELECT 1 FROM recap_items WHERE id=? AND recap_project_id=?',(item_id,recap_id)).fetchone() is None: raise NotFound('Recap item not found')
@@ -269,8 +264,6 @@ def create_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_i
 
 @router.post('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}/regenerate', response_model=RecapScriptResponse)
 def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
-    from frameflow.services.recap.jobs import require_enabled
-    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     if ctx.db.connection().execute(
@@ -282,8 +275,6 @@ def regenerate_script_route(project_id: str, project: ProjectDep, ctx: ContextDe
 
 @router.put('/projects/{project_id}/recap/{recap_id}/scripts/{script_id}', response_model=RecapScriptResponse)
 def edit_script(project_id: str, project: ProjectDep, ctx: ContextDep, recap_id: str, script_id: str, body: dict):
-    from frameflow.services.recap.jobs import require_enabled
-    require_enabled(ctx)
     if project_id != project.id: raise NotFound('Project not found')
     _recap(ctx, project, recap_id)
     from frameflow.db.repositories.recap import get_recap_script

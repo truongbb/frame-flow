@@ -2,12 +2,12 @@ from fastapi import APIRouter
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.routes.recap import _recap
-from frameflow.domain.recap import RecapJob
 from frameflow.api.schemas.recap import RecapJobResponse
 from frameflow.errors import NotFound
 from frameflow.services.recap.jobs import (
     cancel_recap_job,
     get_job,
+    require_enabled,
     resume_recap_item,
     retry_recap_job,
 )
@@ -33,6 +33,7 @@ def status(
 def cancel(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
+    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id)
 
@@ -41,6 +42,7 @@ def cancel(
 def pause(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
+    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return cancel_recap_job(ctx, recap_id, job_id, pause=True)
 
@@ -49,6 +51,7 @@ def pause(
 def retry(
     project_id: str, recap_id: str, job_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
+    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return retry_recap_job(ctx, recap_id, job_id)
 
@@ -57,5 +60,6 @@ def retry(
 def resume(
     project_id: str, recap_id: str, item_id: str, project: ProjectDep, ctx: ContextDep
 ) -> RecapJobResponse:
+    require_enabled(ctx)
     scope(project_id, project, ctx, recap_id)
     return resume_recap_item(ctx, item_id, recap_id, project_id=project.id)

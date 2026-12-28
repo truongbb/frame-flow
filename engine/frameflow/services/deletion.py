@@ -158,6 +158,61 @@ def delete_recap_project(
     return DeletionResult(True, removed, pending)
 
 
+def delete_recap_item(
+    db: Database,
+    project_id: str,
+    recap_id: str,
+    item_id: str,
+    *,
+    current_job_id: Callable[[], str | None] = lambda: None,
+) -> DeletionResult:
+    """Delete one recap item and its manifest-owned files."""
+    cleanup_id = new_id()
+    with db.transaction() as tx:
+        conn = tx.conn
+        project = get_project(conn, project_id)
+        if project is None:
+            raise NotFound("Project not found")
+        if not Path(project.root_path).is_dir():
+            raise ProjectRootInvalid("The project folder is unavailable. Reconnect it before deleting its files")
+        if conn.execute(
+            "SELECT 1 FROM recap_items i JOIN recap_projects p ON p.id=i.recap_project_id "
+            "WHERE i.id=? AND i.recap_project_id=? AND p.project_id=?", (item_id, recap_id, project_id)
+        ).fetchone() is None:
+            raise NotFound("Recap item not found")
+        active = [r[0] for r in conn.execute(
+            "SELECT id FROM recap_jobs WHERE recap_project_id=? AND item_id=? AND status IN ('queued','running')",
+            (recap_id, item_id),
+        )]
+        if active or current_job_id() in active:
+            raise ProjectBusy("Cancel running and queued recap jobs before deleting this recap item")
+        paths = []
+        for row in _recap_rows(conn, project_id, recap_id):
+            if row["item_id"] != item_id:
+                continue
+            rel = row["rel_path"]
+            if not isinstance(rel, str) or not rel.startswith(f"recap/{recap_id}/items/{item_id}/"):
+                raise PathOutsideProject("Refusing to remove an uncontained recap artifact")
+            paths.append(rel)
+        root = Path(project.root_path).resolve(strict=True)
+        entries = []
+        for rel in sorted(set(paths)):
+            for path in _files(root, rel):
+                stat = path.lstat()
+                entries.append({"path": path.relative_to(root).as_posix(), "identity": [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]})
+        if entries:
+            conn.execute("INSERT INTO pending_file_deletions VALUES(?,?,?,?)", (cleanup_id, str(root), json.dumps(entries), tx.now_iso))
+        conn.execute("DELETE FROM recap_job_attempts WHERE job_id IN (SELECT id FROM recap_jobs WHERE recap_project_id=? AND item_id=?)", (recap_id, item_id))
+        conn.execute("DELETE FROM recap_jobs WHERE recap_project_id=? AND item_id=?", (recap_id, item_id))
+        for table in ("recap_renders", "recap_narrations", "recap_scripts", "recap_understanding"):
+            conn.execute(f"DELETE FROM {table} WHERE recap_item_id=?", (item_id,))
+        conn.execute("DELETE FROM recap_artifacts WHERE recap_project_id=? AND item_id=?", (recap_id, item_id))
+        conn.execute("DELETE FROM recap_items WHERE id=? AND recap_project_id=?", (item_id, recap_id))
+        conn.execute("UPDATE recap_projects SET revision=revision+1,updated_at=? WHERE id=?", (tx.now_iso, recap_id))
+    removed, pending = _cleanup_pending(db, cleanup_id)
+    return DeletionResult(True, removed, pending)
+
+
 def delete_workspace(
     db: Database,
     project_id: str,

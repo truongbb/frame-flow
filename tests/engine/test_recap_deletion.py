@@ -34,3 +34,23 @@ def test_recap_delete_blocks_running_job(app_db, project):
     with pytest.raises(ProjectBusy):
         delete_recap_project(app_db, project.id, rid)
     assert path.exists()
+
+
+def test_project_delete_cascades_recap_manifest(api_client, project, project_headers, app_context):
+    from dataclasses import replace
+    app_context.settings = replace(app_context.settings, ai_recap_studio=True)
+    response = api_client.post(f"/projects/{project.id}/recap", headers=project_headers, json={"name": "R"})
+    assert response.status_code == 201, response.text
+    rid = response.json()["id"]
+    path = Path(project.root_path) / f"recap/{rid}/unregistered.tmp"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"keep")
+    result = api_client.delete(f"/projects/{project.id}?delete_files=true", headers=project_headers)
+    assert result.status_code == 200, result.text
+    assert not app_context.db.connection().execute("SELECT 1 FROM recap_projects WHERE id=?", (rid,)).fetchone()
+    assert path.exists()
+
+def test_disabled_recap_mutation_has_stable_error(api_client, project, project_headers, app_context):
+    response = api_client.post(f"/projects/{project.id}/recap", headers=project_headers, json={"name": "R"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "INVALID_STATE_TRANSITION"
