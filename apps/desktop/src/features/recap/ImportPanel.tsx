@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "@/lib/api/context";
 import type { NativeBridge } from "@/app/providers";
 import { Button } from "@/components/ui/button";
@@ -9,16 +9,21 @@ import { useT } from "@/i18n";
 import { importRecapItems, deleteRecapItem, understandRecapItem, cancelRecapJob, retryRecapJob } from "./api";
 import type { RecapItem, RecapImportFailure } from "./types";
 import type { RecapStore } from "./recap-store";
+import { isDesktop } from "@/lib/sidecar";
 
 export function ImportPanel({ store, native }: { store: RecapStore; native?: NativeBridge }) {
   const t = useT(); const api = useApi();
-  const [input, setInput] = useState(""); const [filePath, setFilePath] = useState(""); const [rights, setRights] = useState(false); const [busy, setBusy] = useState(false);
+  const [input, setInput] = useState(""); const [filePaths, setFilePaths] = useState<string[]>([]); const [rights, setRights] = useState(false); const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const { projectId, recapId, items, itemState, setItemState, updateItem, appendItems, selectItem, selectedItemId, error, importErrors } = store();
   const importItems = async () => {
     setBusy(true); store.getState().clearError();
     try {
       const values = input.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
-      const result = await importRecapItems(api, projectId, recapId, filePath ? { path: filePath, rights_acknowledged: rights } : { urls: values.join("\n"), rights_acknowledged: rights });
+      const results = filePaths.length
+        ? await Promise.all(filePaths.map((path) => importRecapItems(api, projectId, recapId, { path, rights_acknowledged: rights })))
+        : [await importRecapItems(api, projectId, recapId, { urls: values.join("\n"), rights_acknowledged: rights })];
+      const result = results.flat();
       const imported = result.filter((item): item is RecapItem => "id" in item);
       const failures = result.filter((item): item is RecapImportFailure => !("id" in item));
       appendItems(imported);
@@ -27,7 +32,7 @@ export function ImportPanel({ store, native }: { store: RecapStore; native?: Nat
       }
       if (imported.length) selectItem(imported[0].id);
       await store.getState().load(api);
-      setInput(""); setFilePath("");
+      setInput(""); setFilePaths([]); if (fileInput.current) fileInput.current.value = "";
     } catch (error) { store.getState().setError(error); } finally { setBusy(false); }
   };
   const runUnderstanding = async (item: RecapItem) => {
@@ -44,15 +49,20 @@ export function ImportPanel({ store, native }: { store: RecapStore; native?: Nat
     <div><h2 id="recap-import-title" className="text-lg font-semibold text-text-strong">{t("recap.import.title")}</h2><p className="text-sm text-muted">{t("recap.import.help")}</p></div>
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
       <label htmlFor="recap-import-input" className="text-sm font-medium text-text-strong">{t("recap.import.sources")}</label>
-      <Input id="recap-import-input" value={input} onChange={(event) => { setInput(event.target.value); setFilePath(""); }} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
+      <Input id="recap-import-input" value={input} onChange={(event) => { setInput(event.target.value); setFilePaths([]); if (fileInput.current) fileInput.current.value = ""; }} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
       <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
-      {native && <Button type="button" variant="outline" onClick={() => {
+      <input ref={fileInput} id="recap-import-file" type="file" multiple accept="video/*,.mp4,.mkv,.mov,.webm" className="hidden" aria-label={t("recap.import.file")} onChange={(event) => {
+        const files = Array.from(event.target.files ?? []);
+        const paths = files.map((file) => (file as File & { path?: string }).path ?? file.name);
+        if (paths.length) { setFilePaths(paths); setInput(files.map((file) => file.name).join("\n")); }
+      }} />
+      <Button type="button" variant="outline" onClick={() => {
+        if (!native || !isDesktop()) { fileInput.current?.click(); return; }
         void native.pickVideoFiles().then((files) => {
-          const first = files[0];
-          if (first) { setFilePath(first); setInput(first); }
+          if (files.length) { setFilePaths(files); setInput(files.join("\n")); }
         }).catch((cause) => store.getState().setError(cause));
-      }} disabled={busy}>{t("recap.import.chooseFile")}</Button>}
-      <Button onClick={() => void importItems()} disabled={busy || (!input.trim() && !filePath) || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
+      }} disabled={busy}>{t("recap.import.chooseFile")}</Button>
+      <Button onClick={() => void importItems()} disabled={busy || (!input.trim() && !filePaths.length) || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
     </div>
     {importErrors.map((failure, index) => <p role="alert" key={`import-error-${index}`} className="text-sm text-danger">{failure.error_message ?? failure.error_code ?? t("recap.import.failed")}</p>)}{error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
     <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("recap.import.items")}>

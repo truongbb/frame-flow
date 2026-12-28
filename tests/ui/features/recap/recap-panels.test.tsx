@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n";
 import { createRecapStore } from "@/features/recap/recap-store";
 import { ImportPanel } from "@/features/recap/ImportPanel";
@@ -9,6 +9,18 @@ import { createMockApi } from "../../support/mock-api";
 import { renderWithApi } from "../../support/render-with-api";
 
 describe("recap panels", () => {
+  it("uses the web file input and imports every selected file", async () => {
+    const api = createMockApi().on("POST", "/projects/p1/recap/r1/items/import", (body) => [{ id: `item-${(body as { path: string }).path}`, recap_project_id: "r1", ordinal: 1, status: "queued", revision: 1 }]);
+    const store = createRecapStore("p1", "r1");
+    store.setState({ load: vi.fn().mockResolvedValue(undefined) });
+    const { user } = renderWithApi(<ImportPanel store={store} />, api);
+    await user.click(screen.getByRole("checkbox"));
+    await user.upload(screen.getByLabelText("Video file"), [new File(["a"], "a.mp4", { type: "video/mp4" }), new File(["b"], "b.mp4", { type: "video/mp4" })]);
+    await user.click(screen.getByRole("button", { name: "Add videos" }));
+    await waitFor(() => expect(api.calls.filter((call) => call.method === "POST")).toHaveLength(2));
+    expect(api.calls.filter((call) => call.method === "POST").map((call) => (call.body as { path: string }).path)).toEqual(["a.mp4", "b.mp4"]);
+  });
+
   it("shows independent import rows and keeps narration behind script approval", () => {
     const store = createRecapStore("p1", "r1");
     store.setState({ items: [
