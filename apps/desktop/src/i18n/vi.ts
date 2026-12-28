@@ -1254,6 +1254,7 @@ export const vi = {
   recap: {
     title: "AI Recap Studio",
     create: "Tạo recap",
+    connection: "Kết nối AI",
     empty: "Chưa có project recap.",
     subtitle: "Tạo video recap tiếng Việt có lời kể từ danh sách video.",
     badge: "Recap",

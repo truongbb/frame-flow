@@ -1253,6 +1253,7 @@ export const en = {
   recap: {
     title: "AI Recap Studio",
     create: "Create recap",
+    connection: "AI connection",
     empty: "No recap projects yet.",
     subtitle: "Turn a list of videos into a narrated Vietnamese recap.",
     badge: "Recap",
