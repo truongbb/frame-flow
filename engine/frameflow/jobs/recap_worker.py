@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from frameflow.config import recap_enabled
 from frameflow.db.connection import Database
@@ -33,18 +34,33 @@ class RecapContext:
     work_dir: Path
 
     @property
-    def checkpoint_artifact_id(self):
+    def checkpoint_artifact_id(self) -> str | None:
         return self.job.checkpoint_artifact_id
 
-    def run_subprocess(self, argv, **kwargs):
-        return run_cancellable_subprocess(argv, cancel=self.cancel, cwd=self.work_dir, **kwargs)
+    def run_subprocess(
+        self,
+        argv: list[str],
+        *,
+        timeout_s: float | None = None,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess[bytes]:
+        return run_cancellable_subprocess(
+            argv,
+            cancel=self.cancel,
+            cwd=cwd or self.work_dir,
+            timeout_s=timeout_s,
+            env=env,
+            **kwargs,
+        )
 
 
 @dataclass
 class RecapWorker:
     db: Database
     clock: object | None = None
-    handlers: dict[str, Callable] = field(default_factory=default_handlers)
+    handlers: dict[str, Callable[[RecapContext], Any]] = field(default_factory=default_handlers)
     publisher: object | None = None
     app: AppContext | None = None
     work_dir: Path | None = None
@@ -85,7 +101,7 @@ class RecapWorker:
         finally:
             self.lock.release()
 
-    def _execute(self, job, attempt, token):
+    def _execute(self, job: RecapJob, attempt: RecapJobAttempt, token: CancelToken) -> None:
         try:
             conn = self.db.connection()
             current = conn.execute("SELECT status FROM recap_jobs WHERE id=?", (job.id,)).fetchone()
@@ -114,7 +130,13 @@ class RecapWorker:
             result = RecapHandlerOutcome("failed", error_code=type(exc).__name__)
         self._finish(job, attempt, token, result)
 
-    def _finish(self, job, attempt, token, result):
+    def _finish(
+        self,
+        job: RecapJob,
+        attempt: RecapJobAttempt,
+        token: CancelToken,
+        result: RecapHandlerOutcome,
+    ) -> None:
         with self.db.transaction() as tx:
             current = tx.conn.execute(
                 "SELECT status FROM recap_jobs WHERE id=?", (job.id,)
@@ -165,18 +187,18 @@ class RecapWorker:
             )
 
     @staticmethod
-    def _revision_matches(conn, job):
+    def _revision_matches(conn: Any, job: RecapJob) -> bool:
         current = revision(conn, job.recap_project_id, job.item_id)
         # Enqueueing an assemble job bumps its project revision. The captured
         # input revision remains the revision observed at enqueue time.
         return current == job.input_revision + int(job.item_id is None)
 
-    def cancel(self, jid):
+    def cancel(self, jid: str) -> None:
         token = self.cancel_tokens.get(jid)
         if token:
             token.cancel()
 
-    def stop(self):
+    def stop(self) -> None:
         self.stopping.set()
         for token in tuple(self.cancel_tokens.values()):
             token.cancel()

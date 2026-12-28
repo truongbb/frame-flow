@@ -1,4 +1,5 @@
 import threading
+from typing import Any
 
 from frameflow.config import recap_enabled
 from frameflow.errors import DatabaseBusy, WorkerLocked
@@ -6,14 +7,19 @@ from frameflow.jobs.lock import WorkerLock
 from frameflow.jobs.recap_worker import RecapWorker
 
 
-def start_recap_worker_hook(ctx):
+def start_recap_worker_hook(ctx: Any) -> None:
     if ctx.recap_worker or not ctx.settings.run_job_worker:
         return
     enabled = recap_enabled(ctx.settings)
-    if not enabled and not ctx.db.connection().execute(
-        "SELECT 1 FROM recap_jobs WHERE status='running' "
-        "UNION ALL SELECT 1 FROM recap_job_attempts WHERE status='running' LIMIT 1"
-    ).fetchone():
+    if (
+        not enabled
+        and not ctx.db.connection()
+        .execute(
+            "SELECT 1 FROM recap_jobs WHERE status='running' "
+            "UNION ALL SELECT 1 FROM recap_job_attempts WHERE status='running' LIMIT 1"
+        )
+        .fetchone()
+    ):
         return
     root = ctx.settings.app_data_dir / "recap"
     lease = WorkerLock(root)
@@ -23,7 +29,7 @@ def start_recap_worker_hook(ctx):
         return
     worker = RecapWorker(ctx.db, ctx.clock, publisher=ctx.publisher, app=ctx, work_dir=root / "tmp")
 
-    def loop():
+    def loop() -> None:
         try:
             while not worker.stopping.is_set():
                 try:
@@ -64,7 +70,7 @@ def start_recap_worker_hook(ctx):
         raise
 
 
-def stop_recap_worker_hook(ctx):
+def stop_recap_worker_hook(ctx: Any) -> None:
     if ctx.recap_worker:
         ctx.recap_worker.stop()
     if ctx.recap_worker_thread:
