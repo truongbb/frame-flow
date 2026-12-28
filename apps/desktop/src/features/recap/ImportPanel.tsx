@@ -44,19 +44,14 @@ export function ImportPanel({ store, native }: { store: RecapStore; native?: Nat
     <div><h2 id="recap-import-title" className="text-lg font-semibold text-text-strong">{t("recap.import.title")}</h2><p className="text-sm text-muted">{t("recap.import.help")}</p></div>
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
       <label htmlFor="recap-import-input" className="text-sm font-medium text-text-strong">{t("recap.import.sources")}</label>
-      <Input id="recap-import-input" value={input} onChange={(event) => setInput(event.target.value)} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
+      <Input id="recap-import-input" value={input} onChange={(event) => { setInput(event.target.value); setFilePath(""); }} placeholder={t("recap.import.placeholder")} aria-label={t("recap.import.sources")} />
       <label className="flex items-center gap-2 text-sm text-muted"><Checkbox checked={rights} onCheckedChange={(value) => setRights(value === true)} />{t("recap.import.rights")}</label>
-      <input id="recap-import-file" type="file" accept="video/*,.mp4,.mkv,.mov,.webm" className="hidden" aria-label={t("recap.import.file")} onChange={(event) => {
-        const file = event.target.files?.[0];
-        if (file) { setFilePath((file as File & { path?: string }).path ?? file.name); setInput(file.name); }
-      }} />
-      <Button type="button" variant="outline" onClick={() => {
-        if (!native) { document.getElementById("recap-import-file")?.click(); return; }
+      {native && <Button type="button" variant="outline" onClick={() => {
         void native.pickVideoFiles().then((files) => {
           const first = files[0];
           if (first) { setFilePath(first); setInput(first); }
         }).catch((cause) => store.getState().setError(cause));
-      }} disabled={busy}>{t("recap.import.chooseFile")}</Button>
+      }} disabled={busy}>{t("recap.import.chooseFile")}</Button>}
       <Button onClick={() => void importItems()} disabled={busy || (!input.trim() && !filePath) || !rights}>{busy ? t("recap.common.working") : t("recap.import.add")}</Button>
     </div>
     {importErrors.map((failure, index) => <p role="alert" key={`import-error-${index}`} className="text-sm text-danger">{failure.error_message ?? failure.error_code ?? t("recap.import.failed")}</p>)}{error && <p role="alert" className="text-sm text-danger">{error.message}</p>}
