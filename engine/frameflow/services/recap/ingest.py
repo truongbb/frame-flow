@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +31,35 @@ def import_local_video(
     if source.is_relative_to(root):
         payload["path"] = source.relative_to(root).as_posix()
     else:
-        payload["external_path"] = str(source)
+        # Snapshot external selections while the request still owns the source.
+        # Workers must never reopen a user path after it has been queued.
+        item_id = new_id()
+        rel = Path("recap") / recap_id / "imports" / f"{item_id}{source.suffix.lower()}"
+        destination = (root / rel).resolve()
+        if not destination.is_relative_to(root):
+            raise ValueError("Invalid import destination")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.{new_id()}.tmp")
+        digest = hashlib.sha256()
+        try:
+            with source.open("rb") as inp, temporary.open("xb") as out:
+                while block := inp.read(8 * 1024 * 1024):
+                    out.write(block)
+                    digest.update(block)
+                out.flush()
+                os.fsync(out.fileno())
+            temporary.replace(destination)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        tx.on_rollback(lambda: destination.unlink(missing_ok=True))
+        payload.update(path=rel.as_posix(), sha256=digest.hexdigest(), size_bytes=destination.stat().st_size)
+        return _queue(project, recap_id, tx, payload, "local", item_id=item_id)
     return _queue(project, recap_id, tx, payload, "local")
 
 
 def _queue(
-    project: Project, recap_id: str, tx: Transaction, payload: dict[str, Any], kind: str
+    project: Project, recap_id: str, tx: Transaction, payload: dict[str, Any], kind: str, *, item_id: str | None = None
 ) -> RecapItem:
     row = tx.conn.execute(
         "SELECT settings_json FROM recap_projects WHERE project_id=? AND id=?",
@@ -49,7 +74,7 @@ def _queue(
         tx,
         project.id,
         RecapItem(
-            id=new_id(),
+            id=item_id or new_id(),
             recap_project_id=recap_id,
             ordinal=ordinal,
             source_kind=kind,

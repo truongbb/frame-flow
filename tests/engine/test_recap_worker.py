@@ -102,6 +102,22 @@ def local_import(ctx, project, rid, monkeypatch):
     return get_job(ctx.db.connection(), rid, job_id)
 
 
+def test_external_local_import_is_snapshotted_inside_project(ctx, project, rid, tmp_path):
+    source = tmp_path / "outside.mp4"
+    source.write_bytes(b"stable media")
+    with ctx.db.transaction() as tx:
+        item = import_local_video(project, rid, str(source), tx)
+        payload = json.loads(tx.conn.execute(
+            "SELECT json_extract(settings_json, ?) FROM recap_projects WHERE id=?",
+            (f"$.import_inputs.{item.id}", rid),
+        ).fetchone()[0])
+    copied = Path(project.root_path) / payload["path"]
+    assert payload["path"].startswith(f"recap/{rid}/imports/")
+    assert copied.is_file() and payload["size_bytes"] == copied.stat().st_size
+    source.unlink()
+    assert copied.read_bytes() == b"stable media"
+
+
 def fake_media(argv, *, cancel, cwd, timeout_s):
     cancel.raise_if_cancelled()
     if argv[0] == "ffprobe":

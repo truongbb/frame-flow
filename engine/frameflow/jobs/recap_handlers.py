@@ -69,13 +69,6 @@ def handle_import(ctx: Any) -> RecapHandlerOutcome:
         raise ValueError("Invalid import checkpoint")
     if "path" in payload:
         source = resolve_project_path(root, payload["path"])
-    elif "external_path" in payload:
-        # A native-selected video is read in place. Generated media is published
-        # separately through this job's contained recap manifest.
-        original = Path(payload["external_path"])
-        source = require(parse_local_path(str(original)).local_path)
-        if source != original:
-            raise ValueError("The selected file path changed")
     else:
         services = get_source_services(ctx.app)
         ref = parse_source_input(
@@ -91,6 +84,12 @@ def handle_import(ctx: Any) -> RecapHandlerOutcome:
         ):
             raise ValueError("Source adapter changed")
         source = adapter.download(ref, ctx, ctx.work_dir).path
+    if "path" in payload and payload.get("path", "").startswith(f"recap/{job.recap_project_id}/imports/"):
+        if not source.is_file() or source.stat().st_size != payload.get("size_bytes"):
+            raise ValueError("Invalid imported source")
+        with source.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != payload.get("sha256"):
+                raise ValueError("Imported source changed")
     normalized = normalize_recap_input(
         source, ctx.work_dir, resolve_ffmpeg_tools(ctx.app.settings), runner=ctx.run_subprocess
     )
