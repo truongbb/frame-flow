@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
-import { apiError, createMockApi, type MockApi } from "../../support/mock-api";
+import { createMockApi, type MockApi } from "../../support/mock-api";
 import { createFakeEvents } from "../../support/fake-events";
 import { createFakeSidecar } from "../../support/fake-sidecar";
 import { fx } from "../../support/fixtures";
@@ -25,11 +25,6 @@ function mixed(): BatchView {
 }
 const baseApi = (view: BatchView = mixed()): MockApi => createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", "/batches/b1", view)
   .on("GET", "/projects/p1/sources?offset=0&limit=24&batch_id=b1", { items: view.sources.map((item) => fx.sourceSummary({ source: item.source, review: item.review, setup_status: item.setup_status })), total: view.sources.length, next_cursor: null });
-const readyToStart = (): BatchView => fx.batchView({ batch: { revision: 1, status: "needs_review" }, sources: [
-  fx.batchItem({ source: { id: "s1", title: "s1" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
-  fx.batchItem({ source: { id: "s2", title: "s2" }, review: fx.review({ state: "pending", job_id: null, job_kind: null, job_state: null, job_revision: null }), setup_status: "ready_to_start" }),
-] });
-const started = (...ids: string[]) => ({ batch_id: "b1", results: ids.map((id) => ({ source_id: id, started: true, job_ids: [`j-${id}`], error_code: null, ai_run_id: null })) });
 describe("batch review", () => {
   it("keeps the batch visible and disables actions while the engine restarts", async () => {
     const sidecar = createFakeSidecar({ state: "ready", port: 5000 });

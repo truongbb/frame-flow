@@ -578,6 +578,7 @@ export const vi = {
         cleanupPending: "Đã xóa khỏi thư viện. Một số tệp chưa gỡ bỏ được; FrameFlow sẽ thử dọn lại ở lần khởi động sau.",
         continueInBackground: "Tiếp tục xóa ở chế độ nền",
       },
+      continueInBackground: "Tiếp tục xóa ở chế độ nền",
     },
     route: {
       notFound: "Không tìm thấy dự án",

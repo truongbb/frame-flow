@@ -577,6 +577,7 @@ export const en = {
         cleanupPending: "Deleted from the library. Some files could not be removed; FrameFlow will retry cleanup on next launch.",
         continueInBackground: "Continue deletion in background",
       },
+      continueInBackground: "Continue deletion in background",
     },
     route: {
       notFound: "Project not found",
