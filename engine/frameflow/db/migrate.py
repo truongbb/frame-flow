@@ -24,6 +24,23 @@ def migrate(db: Database, target: int | None = None) -> int:
             conn.execute("PRAGMA foreign_keys=OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
+            # The local recap preview used version 21 before main acquired its
+            # AI-auto migration. Its recap tables survive the idempotent v23
+            # migration, but it still needs main's workflow normalization.
+            if v == 23 and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recap_projects'"
+            ).fetchone():
+                conn.execute(
+                    "UPDATE source_videos SET workflow_mode='ai_auto' "
+                    "WHERE workflow_mode IN ('manual', 'ai_review')"
+                )
+                conn.execute(
+                    "UPDATE workflow_settings SET value_json=json_remove(value_json, '$.default_mode') "
+                    "WHERE json_extract(value_json, '$.default_mode') IS NOT NULL"
+                )
+                conn.execute(
+                    "UPDATE ai_runs SET mode='ai_auto' WHERE mode IN ('manual_tab', 'ai_review')"
+                )
             statement = ""
             for line in sql.splitlines(keepends=True):
                 statement += line

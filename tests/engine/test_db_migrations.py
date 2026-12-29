@@ -438,3 +438,23 @@ def test_0023_creates_recap_objects(tmp_path):
     tables = {r[0] for r in db.connection().execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"recap_projects", "recap_items", "recap_jobs", "recap_artifacts"} <= tables
     db.close()
+
+
+def test_preview_recap_v21_upgrades_without_losing_data(tmp_path):
+    from frameflow.db.migrate import _sql
+
+    db = Database(tmp_path / "preview.db")
+    migrate(db, target=20)
+    conn = db.connection()
+    conn.executescript(_sql(23))
+    conn.execute("PRAGMA user_version=21")
+    conn.execute("INSERT INTO projects VALUES('p','Preview','/preview',?,?,1)", (T0, T0))
+    conn.execute("INSERT INTO recap_projects VALUES('r','p','Recap','vi','draft','{}',1,?,?)", (T0, T0))
+    conn.execute("INSERT INTO workflow_settings VALUES(1,?,?)", ('{"default_mode":"manual","max_turns":9}', T0))
+    assert migrate(db) == SCHEMA_VERSION
+    assert conn.execute("SELECT name FROM recap_projects WHERE id='r'").fetchone()[0] == "Recap"
+    assert "default_mode" not in json.loads(conn.execute("SELECT value_json FROM workflow_settings").fetchone()[0])
+    assert "region_id" in {row[1] for row in conn.execute("PRAGMA table_info(segments)")}
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert migrate(db) == SCHEMA_VERSION
+    db.close()
