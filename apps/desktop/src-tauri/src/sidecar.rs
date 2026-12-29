@@ -142,6 +142,10 @@ impl SidecarConfig {
             .unwrap_or_else(|| default_models_dir(&paths.app_local_data_dir));
         let mut environment = m.env.into_iter().collect::<Vec<_>>();
         environment.extend([
+            // AI Recap Studio ships in the desktop build. Keep the environment
+            // override here so the runtime manifest contract stays unchanged;
+            // local sidecar/test launches can still opt in explicitly.
+            (String::from("FRAMEFLOW_AI_RECAP_STUDIO"), String::from("1")),
             (
                 String::from("FRAMEFLOW_FFMPEG_DIR"),
                 ffmpeg.to_string_lossy().into_owned(),
