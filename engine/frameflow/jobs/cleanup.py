@@ -290,7 +290,12 @@ def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     with ctx.db.transaction() as tx:
         plan = plan_cleanup(tx, project, now=now, scanned_scratch=scanned_scratch)
         tx.after_commit(lambda: _delete(project, plan.files))
-    cleanup_recap_scratch(ctx.app_data_dir)
+    # Older lightweight handler fixtures do not carry the optional app-data
+    # root. The regular worker always provides it; skip this auxiliary sweep
+    # when a caller only exercises project cleanup.
+    app_data_dir = getattr(ctx, "app_data_dir", None)
+    if app_data_dir is not None:
+        cleanup_recap_scratch(app_data_dir)
     return HandlerOutcome("completed")
 
 
