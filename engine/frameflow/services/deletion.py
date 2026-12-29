@@ -319,14 +319,14 @@ def delete_workspace(
         # Recap jobs use a separate queue and therefore need an independent busy check.
         recap_ids = [r[0] for r in conn.execute(
             "SELECT id FROM recap_projects WHERE project_id=?", (project_id,)
-        )] if not batch_id else []
+        )] if not batch_id and not source_id else []
         recap_job_ids = [r[0] for r in conn.execute(
             "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) AND (status IN ('queued','running') OR EXISTS (SELECT 1 FROM recap_job_attempts a WHERE a.job_id=recap_jobs.id AND a.status='running'))",
             (json.dumps(recap_ids),),
         )] if recap_ids else []
         if recap_job_ids or current_job_id() in recap_job_ids:
             raise ProjectBusy("Cancel running and queued recap jobs before deleting this project")
-        recap_files = _recap_files(conn, project_id) if not batch_id else set()
+        recap_files = _recap_files(conn, project_id) if not batch_id and not source_id else set()
         job_json = json.dumps(jobs)
         if (
             current_job_id() in jobs
@@ -481,7 +481,7 @@ def delete_workspace(
                     (cleanup_id, str(root), json.dumps(entries), tx.now_iso),
                 )
         remove("artifacts", "id", list(deleting))
-        if not batch_id:
+        if not batch_id and not source_id:
             for rid in recap_ids:
                 _delete_recap_rows(conn, project_id, rid)
         if not batch_id and not source_id:
