@@ -312,8 +312,8 @@ def delete_workspace(
             r[0]
             for r in conn.execute(
                 "SELECT id FROM jobs WHERE project_id=?"
-                + (" AND source_video_id IN (SELECT value FROM json_each(?))" if batch_id else ""),
-                (project_id, json.dumps(sources)) if batch_id else (project_id,),
+                + (" AND source_video_id IN (SELECT value FROM json_each(?))" if batch_id or source_id else ""),
+                (project_id, json.dumps(sources)) if batch_id or source_id else (project_id,),
             )
         ]
         # Recap jobs use a separate queue and therefore need an independent busy check.
