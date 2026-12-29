@@ -54,10 +54,10 @@ jobs:
             runner: windows-2025
             target: x86_64-pc-windows-msvc
           - os: macos-arm64
-            # macos-14 has the same Apple Silicon target but a larger hosted
-            # capacity pool than macos-15, which can leave releases queued
-            # indefinitely during runner capacity pressure.
-            runner: macos-14
+            # Use the supported Intel macOS pool and cross-build the universal
+            # Apple Silicon target. macos-14 currently maps to an unsupported
+            # arm64 configuration in this repository's hosted runner pool.
+            runner: macos-15-intel
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
