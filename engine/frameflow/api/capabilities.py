@@ -13,7 +13,7 @@ import psutil
 from frameflow.api.schemas.common import ApiModel
 
 logger = logging.getLogger(__name__)
-from frameflow.config import SidecarSettings
+from frameflow.config import SidecarSettings, recap_enabled
 from frameflow.diagnostics import DiagnosticIssue
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.runtime import FfmpegIntegrity, verify_ffmpeg_integrity
@@ -58,6 +58,7 @@ class CapabilitiesResponse(ApiModel):
     models_dir: str
     free_disk_bytes: int
     issues: list[DiagnosticIssue]
+    ai_recap_studio: bool = False
 
 
 def _output(argv: list[str]) -> str | None:
@@ -104,6 +105,7 @@ def probe_capabilities(
         models_dir=str(settings.models_path) if settings else "",
         free_disk_bytes=0,
         issues=[],
+        ai_recap_studio=recap_enabled(settings) if settings else False,
     ), version.splitlines()[0] if version else None
 
 

@@ -27,6 +27,8 @@ class VideoStreamInfo:
     height: int
     rotation: int  # 0, 90, 180 or 270
     frame_rate: float | None
+    # Stream duration is optional because some containers omit it.
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,7 @@ def parse_ffprobe_json(data: Mapping[str, object]) -> MediaProbe:
                 height=height,
                 rotation=_rotation(s),
                 frame_rate=_frame_rate(s.get("avg_frame_rate")),
+                duration_ms=_seconds_ms(s.get("duration")),
             )
             video_start_ms = _seconds_ms(s.get("start_time")) or 0
         elif kind == "audio":

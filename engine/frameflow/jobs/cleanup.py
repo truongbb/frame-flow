@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -23,8 +25,9 @@ from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
 from frameflow.domain.project import Project
 from frameflow.domain.time import format_utc
-from frameflow.errors import FrameFlowError, NotFound
+from frameflow.errors import FrameFlowError, NotFound, WorkerLocked
 from frameflow.jobs.handlers import HandlerOutcome, JobContext
+from frameflow.jobs.lock import WorkerLock
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.security.paths import normalize_rel_path, resolve_project_path
 from frameflow.services.render import get_render_job_input
@@ -249,6 +252,32 @@ def _delete(project: Project, files: list[str]) -> None:
             log.warning("Cleanup could not delete a planned file")
 
 
+def cleanup_recap_scratch(app_data_dir: Path) -> None:
+    """Remove abandoned TemporaryDirectory trees while the recap lease is free."""
+    recap_root = app_data_dir / "recap"
+    scratch = recap_root / "tmp"
+    if recap_root.is_symlink() or scratch.is_symlink() or not scratch.is_dir():
+        return
+    lease = WorkerLock(recap_root)
+    try:
+        lease.acquire()
+    except WorkerLocked:
+        return
+    try:
+        for directory in scratch.iterdir():
+            if (
+                re.fullmatch(r"recap-[A-Za-z0-9_-]{6,64}", directory.name)
+                and directory.is_dir()
+                and not directory.is_symlink()
+            ):
+                try:
+                    shutil.rmtree(directory)
+                except OSError:
+                    log.warning("Cleanup could not remove an abandoned recap scratch directory")
+    finally:
+        lease.release()
+
+
 def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     project = get_project(ctx.db.connection(), ctx.job.project_id or "")
     if project is None:
@@ -261,6 +290,7 @@ def cleanup_handler(ctx: JobContext) -> HandlerOutcome:
     with ctx.db.transaction() as tx:
         plan = plan_cleanup(tx, project, now=now, scanned_scratch=scanned_scratch)
         tx.after_commit(lambda: _delete(project, plan.files))
+    cleanup_recap_scratch(ctx.app_data_dir)
     return HandlerOutcome("completed")
 
 

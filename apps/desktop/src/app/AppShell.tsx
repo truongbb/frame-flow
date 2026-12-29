@@ -14,6 +14,8 @@ import { UpdateSection } from "@/features/settings/UpdateSection";
 import { useAppUpdate } from "@/lib/updates";
 import { useT, type MessageKey, type T } from "@/i18n";
 import { useConnectionStore } from "@/lib/connection-store";
+import { useResource } from "@/lib/use-resource";
+import { paths } from "./paths";
 import type { SidecarState } from "@/lib/sidecar";
 import { ToastViewport } from "@/lib/ui/notifications";
 import { BreadcrumbSlot, NavigationSlot } from "@/lib/ui/navigation-slot";
@@ -105,6 +107,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     try { localStorage.setItem("frameflow.sidebar", next); } catch { /* The layout still changes for this session. */ }
   };
   const hasApi = useConnectionStore((s) => s.api !== null);
+  const api = useConnectionStore((s) => s.api);
+  const recapCapability = useResource(() => api ? api.get<{ ai_recap_studio?: boolean }>("/capabilities") : Promise.resolve(null), [api]);
   const ready = sidecar.state === "ready" && hasApi;
   const starting = sidecar.state === "starting" || (sidecar.state === "ready" && !hasApi);
   const expanded = sidebar === "expanded";
@@ -115,7 +119,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const projectPath = projectMatch ? `/projects/${projectMatch[1]}` : null;
   const inBatch = pathname.includes("/batches/");
   const inSource = pathname.includes("/sources/");
-  const nested = inBatch || inSource;
+  const inRecap = pathname.includes("/recap");
+  const nested = inBatch || inSource || inRecap;
   // The studio index route shows its own crumbs (portalled by the studio), so the shell adds no area crumb there.
   const studioIndex = /^\/projects\/[^/]+\/sources\/[^/]+\/?$/.test(pathname);
   const area: MessageKey | null = studioIndex ? null : inBatch ? "shell.batch" : inSource ? "shell.video" : null;
@@ -185,6 +190,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         <Link key={view} to={`/?view=${view}`} className={SUBMENU_LINK}
                           aria-current={pathname === "/" && search === `?view=${view}` ? "page" : undefined}>{t(key)}</Link>
                       ))}
+                      {recapCapability.data?.ai_recap_studio && projectMatch && <Link to={paths.recap(decodeURIComponent(projectMatch[1]))} className={SUBMENU_LINK} aria-current={pathname.includes("/recap") ? "page" : undefined}>{t("recap.title")}</Link>}
                     </div>
                   )}
                 </div>

@@ -85,7 +85,9 @@ def asr_input_label(env: ModeEnv) -> str:
     return "vocals" if env.input.asr_input_kind == "vocals" else "source"
 
 
-def transcribe(env: ModeEnv, wav: Path) -> tuple[list[Cue], list[str]]:
+def transcribe(
+    env: ModeEnv, wav: Path, *, language: str | None = LANGUAGE
+) -> tuple[list[Cue], list[str]]:
     if env.asr is None:
         raise RuntimeError("ASR mode needs an ASR backend")
     # Named before the first segment, which can take minutes on a slow computer.
@@ -93,7 +95,7 @@ def transcribe(env: ModeEnv, wav: Path) -> tuple[list[Cue], list[str]]:
     device = env.asr.used.device
     raw = env.asr.transcribe(
         wav,
-        language=LANGUAGE,
+        language=language,
         cancel=env.cancel,
         progress=lambda f: env.progress(f, "Recognising speech"),
     )

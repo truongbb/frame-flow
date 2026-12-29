@@ -321,11 +321,13 @@ def test_0020_keeps_rows_and_opens_new_platforms_and_music(tmp_path):
     conn.execute(source, ("s1", "bilibili", T0, T0))
     conn.execute(artifact, ("a1", "s1", "source", "sources/a.mp4", T0))
     conn.commit()
-    before = {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("source_videos", "artifacts")}
+    before = {
+        t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("source_videos", "artifacts")
+    }
     indexes = "SELECT name FROM sqlite_master WHERE type='index' ORDER BY name"
     names = [r[0] for r in conn.execute(indexes)]
 
-    assert migrate(db) == SCHEMA_VERSION
+    assert migrate(db, target=20) == 20
     for table, rows in before.items():
         assert [dict(r) for r in conn.execute(f"SELECT * FROM {table}")] == [dict(r) for r in rows]
     assert [r[0] for r in conn.execute(indexes)] == names
@@ -398,4 +400,41 @@ def test_workflow_settings_written_before_0021_still_load(tmp_path):
     from frameflow.db.repositories.workflow import get_workflow_settings
 
     assert get_workflow_settings(conn).max_turns == 9
+    db.close()
+
+
+def test_0023_creates_all_recap_objects(tmp_path):
+    db = Database(tmp_path / "v21.db")
+    assert migrate(db) == SCHEMA_VERSION
+    conn = db.connection()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {
+        "recap_projects",
+        "recap_items",
+        "recap_understanding",
+        "recap_scripts",
+        "recap_narrations",
+        "recap_renders",
+        "recap_timelines",
+        "recap_artifacts",
+        "recap_jobs",
+        "recap_job_attempts",
+    } <= tables
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert {
+        "recap_projects_project_name",
+        "recap_items_project_ordinal",
+        "recap_jobs_queue",
+    } <= indexes
+    triggers = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    assert "recap_script_version_immutable" in triggers
+
+
+
+def test_0023_creates_recap_objects(tmp_path):
+    db = Database(tmp_path / "v22.db")
+    assert migrate(db, target=22) == 22
+    assert migrate(db, target=23) == 23
+    tables = {r[0] for r in db.connection().execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"recap_projects", "recap_items", "recap_jobs", "recap_artifacts"} <= tables
     db.close()

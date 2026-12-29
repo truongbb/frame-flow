@@ -12,6 +12,7 @@ from . import (
     media,
     presets,
     projects,
+    recap,
     render,
     settings,
     setup,
@@ -19,7 +20,7 @@ from . import (
     system,
     tools,
     voices,
-    workflow,
+    workflow, recap_jobs,
 )
 
 ROUTERS = [
@@ -28,6 +29,7 @@ ROUTERS = [
     system.router,
     events.router,
     projects.router,
+    recap.router,
     presets.router,
     batches.router,
     jobs.router,
@@ -41,7 +43,7 @@ ROUTERS = [
     setup.router,
     tools.router,
     voices.router,
-    workflow.router,
+    workflow.router, recap_jobs.router,
 ]
 
 

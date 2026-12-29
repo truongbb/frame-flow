@@ -67,7 +67,7 @@ class AsrBackend(Protocol):
         self,
         wav_16k_mono: Path,
         *,
-        language: str,
+        language: str | None,
         cancel: CancelToken,
         progress: Callable[[float], None],
     ) -> list[AsrCue]: ...

@@ -23,6 +23,7 @@ export const health = {
   ytdlp_version: "2026.01.01",
 } satisfies HealthResponse;
 export const capabilities = {
+  ai_recap_studio: false,
   platform: "darwin",
   architecture: "arm64",
   cpu_count: 4,

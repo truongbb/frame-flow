@@ -73,7 +73,7 @@ class FasterWhisperBackend:
         self,
         wav_16k_mono: Path,
         *,
-        language: str,
+        language: str | None,
         cancel: CancelToken,
         progress: Callable[[float], None],
     ) -> list[AsrCue]:
@@ -99,7 +99,7 @@ class FasterWhisperBackend:
         self,
         audio: np.ndarray,
         *,
-        language: str,
+        language: str | None,
         cancel: CancelToken,
         progress: Callable[[float], None],
     ) -> list[AsrCue]:

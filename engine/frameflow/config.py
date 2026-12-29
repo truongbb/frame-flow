@@ -24,6 +24,7 @@ class SidecarSettings:
     # <resources>/runtime/isolated in the packaged app: hashed locks of engines that run in
     # their own package folder (VieNeu-TTS). None in development.
     isolated_runtime_dir: Path | None = None
+    ai_recap_studio: bool = False
 
     def __post_init__(self) -> None:
         if not self.app_data_dir.is_absolute() or len(self.api_token) < 32:
@@ -92,6 +93,8 @@ class SidecarSettings:
             # installed app with every job queued and none running.
             run_job_worker=os.environ.get("FRAMEFLOW_JOB_WORKER", "1") != "0",
             isolated_runtime_dir=Path(isolated) if isolated else None,
+            ai_recap_studio=os.environ.get("FRAMEFLOW_AI_RECAP_STUDIO", "").strip().lower()
+            in {"1", "true", "yes", "on"},
         )
 
 
@@ -111,3 +114,7 @@ def _parse_platforms(value: str) -> frozenset[Platform]:
             raise ConfigInvalid("Local file import cannot be disabled")
         result.add(platform)
     return frozenset(result)
+
+
+def recap_enabled(settings: SidecarSettings) -> bool:
+    return settings.ai_recap_studio

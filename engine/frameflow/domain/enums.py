@@ -254,3 +254,63 @@ class PresetAssetKind(StrEnum):
 
 
 PresetAssetKindField = Annotated[PresetAssetKind, Field(strict=False)]
+
+
+class RecapProjectStatus(StrEnum):
+    draft = "draft"
+    active = "active"
+    archived = "archived"
+
+
+class RecapItemStatus(StrEnum):
+    queued = "queued"
+    understanding = "understanding"
+    understood = "understood"
+    needs_review = "needs_review"
+    scripted = "scripted"
+    narrated = "narrated"
+    rendered = "rendered"
+    failed = "failed"
+
+
+class RecapScriptStatus(StrEnum):
+    needs_review = 'needs_review'
+    draft = "draft"
+    approved = "approved"
+    stale = "stale"
+
+
+class RecapNarrationStatus(StrEnum):
+    pending = "pending"
+    ready = "ready"
+    stale = "stale"
+    failed = "failed"
+
+
+class RecapRenderStatus(StrEnum):
+    pending = "pending"
+    ready = "ready"
+    stale = "stale"
+    failed = "failed"
+
+
+class RecapJobStatus(StrEnum):
+    paused = "paused"
+    needs_review = "needs_review"
+    queued = "queued"
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class RecapArtifactStatus(StrEnum):
+    ready = "ready"
+    stale = "stale"
+
+
+class RecapJobAttemptStatus(StrEnum):
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+    cancelled = "cancelled"

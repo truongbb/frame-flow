@@ -35,3 +35,5 @@ class AppContext:
     worker_retry_thread: Thread | None = None
     # AI coordinator has its own lease/thread and never occupies the media worker.
     ai_coordinator: object | None = None
+    recap_worker: object | None = None
+    recap_worker_thread: Thread | None = None
