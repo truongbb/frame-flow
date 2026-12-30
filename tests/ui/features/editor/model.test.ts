@@ -536,8 +536,8 @@ describe("library copies of a draft watermark", () => {
   });
   it("swaps in the new artifact ids and keeps the watermark's id and edits", () => {
     const d = draftWith([{ ...FROM_LIB, opacity: 0.4 } as Watermark]);
-    const next = swapWatermarkArtifacts(d, "w1", { image_artifact_id: "img-2", font_artifact_id: "font-2" });
+    const next = swapWatermarkArtifacts(d, FROM_LIB, { image_artifact_id: "img-2", font_artifact_id: "font-2" });
     expect(next.render_spec.watermarks[0]).toMatchObject({ id: "w1", opacity: 0.4, image_artifact_id: "img-2", font_artifact_id: "font-2", library_id: "lib-1" });
-    expect(swapWatermarkArtifacts(d, "nope", { image_artifact_id: "img-2" })).toBe(d);
+    expect(swapWatermarkArtifacts(d, { ...FROM_LIB, id: "nope" }, { image_artifact_id: "img-2" })).toBe(d);
   });
 });

@@ -21,8 +21,10 @@ import { CAPTION_SAMPLE_STEP_MS, captionWindows } from "./preview/cover";
 
 export const EDITOR_DRAFT_SCHEMA_VERSION = 1 as const;
 export type SegmentCommand = NonNullable<EditorSaveRequest["commands"]>[number];
-/** RenderSpecValue with every section present (the server always returns full sections). */
-export type DraftRenderSpec = Required<RenderSpecValue>;
+export type LibrarySubtitleFont = { library_id: string; artifact_id: string };
+
+/** RenderSpecValue with every section present and draft-only provenance for a copied subtitle font. */
+export type DraftRenderSpec = Required<RenderSpecValue> & { library_subtitle_font?: LibrarySubtitleFont };
 
 export interface DraftSegment {
   id: string; // durable UUID or "draft:<n>"
@@ -66,10 +68,14 @@ export function stripWatermarkUi(w: Watermark): Watermark {
   delete rest.library_id;
   return rest;
 }
-/** The spec as the engine knows it: no UI-only field on any watermark. The same object when there is none. */
-export function stripSpecUi<S extends { watermarks?: readonly Watermark[] | null }>(spec: S): S {
-  if (!spec.watermarks?.some((w) => "library_id" in w)) return spec;
-  return { ...spec, watermarks: spec.watermarks.map(stripWatermarkUi) };
+/** The spec as the engine knows it. The same object when there are no draft-only fields. */
+export function stripSpecUi<S extends { watermarks?: readonly Watermark[] | null; library_subtitle_font?: LibrarySubtitleFont }>(spec: S): S {
+  const hasLibraryMarks = spec.watermarks?.some((w) => "library_id" in w);
+  if (!hasLibraryMarks && !("library_subtitle_font" in spec)) return spec;
+  const rest = { ...spec };
+  delete rest.library_subtitle_font;
+  if (hasLibraryMarks) rest.watermarks = spec.watermarks!.map(stripWatermarkUi);
+  return rest;
 }
 
 /** A draft operation the server would reject; `field` is the server's field name (e.g. `at_ms`, `ids`). */
@@ -116,7 +122,7 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => deepEqual(ra[k], rb[k]));
 }
 
-export function completeRenderSpec(spec: Partial<RenderSpecValue>): DraftRenderSpec {
+export function completeRenderSpec(spec: Partial<DraftRenderSpec>): DraftRenderSpec {
   return {
     subtitle_style:
       spec.subtitle_style ??
@@ -135,6 +141,7 @@ export function completeRenderSpec(spec: Partial<RenderSpecValue>): DraftRenderS
     transform: { ...DEFAULT_RENDER_SPEC.transform, ...spec.transform },
     audio: { ...DEFAULT_RENDER_SPEC.audio, ...spec.audio },
     output: spec.output ?? structuredClone(DEFAULT_RENDER_SPEC.output),
+    ...(spec.library_subtitle_font ? { library_subtitle_font: spec.library_subtitle_font } : {}),
   };
 }
 
@@ -674,18 +681,37 @@ export function missingLibraryCopies(spec: DraftRenderSpec, have: ReadonlySet<st
     (w) => libraryIdOf(w) !== null && ((w.image_artifact_id && !have.has(w.image_artifact_id)) || (w.font_artifact_id && !have.has(w.font_artifact_id))),
   );
 }
-/** Points one watermark at new artifacts, keeping its own id and every other edit. The same draft when it has no such watermark. */
+/** Restore only the missing artifacts that the watermark still points at. */
 export function swapWatermarkArtifacts(
   d: EditorDraft,
-  id: string,
+  expected: Watermark,
   artifacts: Pick<Watermark, "image_artifact_id" | "font_artifact_id">,
 ): EditorDraft {
-  if (!d.render_spec.watermarks.some((w) => w.id === id)) return d;
+  return withSpec(d, "watermarks", d.render_spec.watermarks.map((w) => {
+    if (w.id !== expected.id || libraryIdOf(w) !== libraryIdOf(expected)) return w;
+    const image = w.image_artifact_id === expected.image_artifact_id ? artifacts.image_artifact_id ?? w.image_artifact_id : w.image_artifact_id;
+    const font = w.font_artifact_id === expected.font_artifact_id ? artifacts.font_artifact_id ?? w.font_artifact_id : w.font_artifact_id;
+    return image === w.image_artifact_id && font === w.font_artifact_id ? w : { ...w, image_artifact_id: image, font_artifact_id: font };
+  }));
+}
+
+export function missingLibrarySubtitleFont(spec: DraftRenderSpec, have: ReadonlySet<string>): LibrarySubtitleFont | undefined {
+  const font = spec.library_subtitle_font;
+  return font && font.artifact_id === spec.subtitle_style.font_artifact_id && !have.has(font.artifact_id) ? font : undefined;
+}
+
+/** A user-selected replacement wins over a library copy that arrives later. */
+export function swapSubtitleFontArtifact(d: EditorDraft, expected: LibrarySubtitleFont, fontId: string): EditorDraft {
+  const spec = d.render_spec;
+  if (spec.subtitle_style.font_artifact_id !== expected.artifact_id
+    || spec.library_subtitle_font?.library_id !== expected.library_id
+    || spec.library_subtitle_font.artifact_id !== expected.artifact_id) return d;
   return {
     ...d,
     render_spec: {
-      ...d.render_spec,
-      watermarks: d.render_spec.watermarks.map((w) => (w.id === id ? { ...w, ...artifacts } : w)),
+      ...spec,
+      subtitle_style: { ...spec.subtitle_style, font_artifact_id: fontId },
+      library_subtitle_font: { ...expected, artifact_id: fontId },
     },
   };
 }
@@ -1090,9 +1116,14 @@ export function migrateDraft(raw: unknown): EditorDraft | null {
   const draft = raw as unknown as EditorDraft;
   // A draft stored before the set existed has none.
   const applied = Array.isArray(raw.library_style_fields) && raw.library_style_fields.every((f) => typeof f === "string");
+  const renderSpec = completeRenderSpec(draft.render_spec);
+  const font = renderSpec.library_subtitle_font;
+  if (!font || !str(font.library_id) || !str(font.artifact_id) || font.artifact_id !== renderSpec.subtitle_style.font_artifact_id) {
+    delete renderSpec.library_subtitle_font;
+  }
   return {
     ...draft,
-    render_spec: completeRenderSpec(draft.render_spec),
+    render_spec: renderSpec,
     library_style_fields: applied ? (raw.library_style_fields as string[]) : [],
   };
 }

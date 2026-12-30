@@ -26,7 +26,7 @@ import {
   formFromConfig, needsAsr, needsOcr, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
 } from "@/features/sources/extraction-form";
 import {
-  completeRenderSpec, deepEqual, isDirty, libraryIdOf, missingLibraryCopies, pruneLibraryStyleFields, setLocalization, specDirty, stripWatermarkUi,
+  completeRenderSpec, deepEqual, isDirty, libraryIdOf, missingLibraryCopies, missingLibrarySubtitleFont, pruneLibraryStyleFields, setLocalization, specDirty, stripWatermarkUi,
   withLibraryId, withServerReference, type DraftRenderSpec,
 } from "@/features/editor/model";
 import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
@@ -91,7 +91,7 @@ export interface StudioState {
   applyPresetValue(p: Preset, voice?: PendingReferenceInput | null, materialized?: MaterializePresetResponse | null): boolean;
   /** Asks the engine to copy the preset's watermarks and style into the project (writes no spec). Refused while the studio cannot be
    *  edited, so no copy is made for an apply that would be turned down. */
-  materializePreset(presetId: string): Promise<MaterializePresetResponse>;
+  materializePreset(presetId: string, expectedRevision?: number): Promise<MaterializePresetResponse>;
   /** Adds a copy of a library watermark (its files copied into the project, a new id) to the draft that owns the spec. */
   addLibraryWatermark(libraryId: string): Promise<void>;
   /** Merges a library style into the draft: not the fields the user edited (unless `overwriteAll`), never the box or the position
@@ -101,8 +101,7 @@ export interface StudioState {
   saveWatermarkToLibrary(watermarkId: string, name: string): Promise<void>;
   /** Saves the draft's subtitle style (and its font) into the subtitle style library under `name`. */
   saveStyleToLibrary(name: string): Promise<void>;
-  /** Copies again, from the library, each draft watermark whose copy in the project is gone (the editor draft restored from a
-   *  backup). One whose library item is gone stays as it is: Save then says what to add again. Resolves to how many were copied. */
+  /** Restore missing library watermarks and subtitle fonts in a recovered editor draft. */
   restoreLibraryCopies(): Promise<number>;
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
@@ -581,10 +580,22 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       for (const w of missingLibraryCopies(draft.render_spec, have)) {
         try {
           const fresh = await libraryApi.addLibraryWatermark(api, p, s, libraryIdOf(w)!);
-          for (const id of [fresh.image_artifact_id, fresh.font_artifact_id]) if (id) restored.add(id);
-          ed().swapWatermarkArtifacts(w.id, { image_artifact_id: fresh.image_artifact_id ?? null, font_artifact_id: fresh.font_artifact_id ?? null });
-          copied++;
+          const image = w.image_artifact_id && !have.has(w.image_artifact_id) ? fresh.image_artifact_id : undefined;
+          const font = w.font_artifact_id && !have.has(w.font_artifact_id) ? fresh.font_artifact_id : undefined;
+          for (const id of [image, font]) if (id) restored.add(id);
+          if (ed().swapWatermarkArtifacts(w, { image_artifact_id: image, font_artifact_id: font })) copied++;
         } catch { /* The library item is gone (or cannot be read): the draft stays, and Save names what to add again. */ }
+      }
+      const subtitleFont = missingLibrarySubtitleFont(draft.render_spec, have);
+      if (subtitleFont) {
+        try {
+          const fresh = await libraryApi.applyLibraryStyle(api, p, s, subtitleFont.library_id, false);
+          const fontId = fresh.style.font_artifact_id;
+          if (fontId && fresh.applied_fields.includes("font_artifact_id")) {
+            restored.add(fontId);
+            if (ed().swapSubtitleFontArtifact(subtitleFont, fontId)) copied++;
+          }
+        } catch { /* The style or its font cannot be read. Save can still identify the missing font. */ }
       }
       return copied;
     }
@@ -664,8 +675,19 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         // The same moments the editor store refuses an edit, or an edit would race a write: applying half of a preset is worse than none.
         if (!form || editBlocked()) return false;
         const spec = st.spec();
+        const resolved = materialized && {
+          ...materialized,
+          watermarks: fitToFrame(materialized.watermarks).map((w, index) => {
+            const libraryId = preset.watermark_slots?.[index]?.library_id;
+            return libraryId ? withLibraryId(w, libraryId) : w;
+          }),
+        };
         const next = applyPreset({ render_spec: spec, localization_settings: st.localization(), extraction_mode: form.mode, library_style_fields: appliedFields() }, preset, undefined,
-          materialized && { ...materialized, watermarks: fitToFrame(materialized.watermarks) });
+          resolved);
+        const styleLibraryId = materialized?.subtitle_style_font_library_id;
+        const fontId = next.render_spec.subtitle_style.font_artifact_id;
+        if (styleLibraryId && fontId) next.render_spec.library_subtitle_font = { library_id: styleLibraryId, artifact_id: fontId };
+        else if (!materialized && spec.library_subtitle_font) next.render_spec.library_subtitle_font = spec.library_subtitle_font;
         // A value that is already the video's is not an edit: a preset the video already matches changes nothing but the record.
         if (!deepEqual(next.render_spec, spec) || !deepEqual(next.library_style_fields ?? [], appliedFields())) {
           writeSpec(() => ({ spec: next.render_spec, applied: next.library_style_fields ?? [] }));
@@ -679,9 +701,9 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         set({ appliedPresetPending: { preset_id: preset.id, preset_revision: preset.revision } });
         return true;
       },
-      async materializePreset(presetId) {
+      async materializePreset(presetId, expectedRevision) {
         if (editBlocked()) throw busyError();
-        return libraryApi.materializePreset(api, p, s, presetId);
+        return libraryApi.materializePreset(api, p, s, presetId, expectedRevision);
       },
       async addLibraryWatermark(libraryId) {
         if (editBlocked()) throw busyError();
@@ -702,10 +724,12 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         const taken = fields.filter((f) => !owned.includes(f));
         const kept = fields.filter((f) => owned.includes(f) && !deepEqual(incoming[f], current[f])).length;
         const style = { ...before.subtitle_style, ...Object.fromEntries(taken.map((f) => [f, incoming[f]])) } as SubtitleStyle;
+        const libraryFont = taken.includes("font_artifact_id") && style.font_artifact_id
+          ? { library_id: libraryId, artifact_id: style.font_artifact_id } : undefined;
         // Fields the user owned and now gives up are released too, even where the value is the same.
         const released = releasedStyleFields(before.subtitle_style, style, overwriteAll ? before.user_style_fields ?? [] : [], taken);
         writeSpec((spec, applied) => ({
-          spec: { ...spec, subtitle_style: style, ...(overwriteAll ? { user_style_fields: [] } : {}) },
+          spec: { ...spec, subtitle_style: style, ...(libraryFont ? { library_subtitle_font: libraryFont } : {}), ...(overwriteAll ? { user_style_fields: [] } : {}) },
           applied: [...new Set([...applied, ...released])],
         }));
         return { kept };

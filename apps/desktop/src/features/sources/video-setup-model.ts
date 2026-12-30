@@ -244,7 +244,9 @@ export function applyPreset(
     subtitle_box: presetBox ?? cur.subtitle_box,
     subtitle_box_mask_id: linked?.id ?? null,
     masks: linked ? [...logos, linked] : logos,
-    watermarks: presetMarks.length ? presetMarks : cur.watermarks,
+    // A materialized preset is authoritative, including an intentionally empty list. Falling
+    // back to the video's marks here would violate the preset's replacement semantics.
+    watermarks: materialized ? presetMarks : (presetMarks.length ? presetMarks : cur.watermarks),
     // The trim and the added music belong to this video, never to a preset.
     transform: { ...p.transform, trim_start_ms: cur.transform.trim_start_ms, trim_end_ms: cur.transform.trim_end_ms },
     audio: {

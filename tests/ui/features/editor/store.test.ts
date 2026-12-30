@@ -346,7 +346,7 @@ describe("applied style fields and library copies in the editor draft", () => {
     store.getState().apply((d) => ({ ...d, render_spec: { ...d.render_spec, watermarks: [MARK] } }));
     store.getState().apply((d) => ({ ...d, render_spec: { ...d.render_spec, watermarks: [{ ...MARK, opacity: 0.5 }] } }));
     store.getState().undo();
-    store.getState().swapWatermarkArtifacts("w1", { image_artifact_id: "new-img", font_artifact_id: null });
+    store.getState().swapWatermarkArtifacts(MARK, { image_artifact_id: "new-img" });
     const h = store.getState().history!;
     expect(h.present.render_spec.watermarks[0]).toMatchObject({ image_artifact_id: "new-img", opacity: 1 });
     expect(h.future[0]!.render_spec.watermarks[0]).toMatchObject({ image_artifact_id: "new-img", opacity: 0.5 });

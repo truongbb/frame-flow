@@ -137,9 +137,9 @@ describe("applying a preset through materialize-preset", () => {
     expect(next.render_spec.watermarks).toEqual([expect.objectContaining({ id: "m1", image_artifact_id: "proj-img", placement: PLACEMENT })]);
     expect(next.render_spec.subtitle_style).toMatchObject({ font_size_px: 72, font_artifact_id: "proj-font" });
   });
-  it("keeps the video's watermarks when the preset has none", () => {
+  it("replaces the video's watermarks when the preset has none", () => {
     const next = applyPreset(setupDraft([MARK]), preset(), undefined, materialized({ watermarks: [] }));
-    expect(next.render_spec.watermarks).toEqual([MARK]);
+    expect(next.render_spec.watermarks).toEqual([]);
   });
   it("the fields the preset changed are applied fields, not the user's; a preset that changes nothing sets none", () => {
     const next = applyPreset(setupDraft(), preset(), undefined, materialized());

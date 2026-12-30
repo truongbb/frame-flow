@@ -1,15 +1,17 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { ApiError } from "@/lib/api/errors";
-import type { EditorState, PreviewManifest, JobEvent } from "@/lib/api/types";
+import type { EditorState, PreviewManifest, JobEvent, Watermark } from "@/lib/api/types";
 import {
   completeRenderSpec,
   deepEqual,
   draftFromState,
   isDirty,
   rebaseDraft,
+  swapSubtitleFontArtifact,
   swapWatermarkArtifacts,
   validateDraft,
   type EditorDraft,
+  type LibrarySubtitleFont,
   type RebaseKeep,
 } from "./model";
 import { translate } from "@/i18n";
@@ -68,9 +70,9 @@ export interface EditorStoreState {
   resolveLayoutConflict(choice: "keep_mine" | "take_server"): void;
   /** Move the draft and its undo history onto a newer server revision of the same active extraction. */
   rebaseOnto(server: EditorState, keep: RebaseKeep): "rebased" | "conflict";
-  /** Points a draft watermark at new artifacts (a library copy made again) in every step of the history: no undo step, so undo
-   *  cannot bring back an artifact that is gone. */
-  swapWatermarkArtifacts(id: string, artifacts: Parameters<typeof swapWatermarkArtifacts>[2]): void;
+  /** Repair history entries that still refer to the missing artifact, without adding an undo step. */
+  swapWatermarkArtifacts(expected: Watermark, artifacts: Parameters<typeof swapWatermarkArtifacts>[2]): boolean;
+  swapSubtitleFontArtifact(expected: LibrarySubtitleFont, fontId: string): boolean;
   /** Flag a revision conflict and stash the current draft so it survives a reload. */
   markConflict(currentRevision: number): void;
   /** Drop the draft for good: clear both stashes and restart from the loaded server state. */
@@ -81,6 +83,7 @@ export interface EditorStoreState {
   select(sel: Partial<EditorStoreState["selection"]>): void;
   dispose(): void;
 }
+
 export function createEditorStore({
   persistence: p,
   sourceId,
@@ -107,6 +110,17 @@ export function createEditorStore({
     const schedule = () => {
       if (stashTimer) clearTimeout(stashTimer);
       stashTimer = setTimeout(stash, stashDelayMs);
+    };
+    const repairHistory = (repair: (draft: EditorDraft) => EditorDraft): boolean => {
+      const h = get().history;
+      if (!h) return false;
+      const past = h.past.map(repair);
+      const present = repair(h.present);
+      const future = h.future.map(repair);
+      if (present === h.present && past.every((d, i) => d === h.past[i]) && future.every((d, i) => d === h.future[i])) return false;
+      set({ history: { ...h, past, present, future } });
+      schedule();
+      return true;
     };
     const refresh = async () => {
       // A terminal job snapshot can arrive before the initial editor load.
@@ -359,12 +373,11 @@ export function createEditorStore({
         schedule();
         return "rebased";
       },
-      swapWatermarkArtifacts(id, artifacts) {
-        const h = get().history;
-        if (!h) return;
-        const swap = (d: EditorDraft) => swapWatermarkArtifacts(d, id, artifacts);
-        set({ history: { ...h, past: h.past.map(swap), present: swap(h.present), future: h.future.map(swap) } });
-        schedule();
+      swapWatermarkArtifacts(expected, artifacts) {
+        return repairHistory((d) => swapWatermarkArtifacts(d, expected, artifacts));
+      },
+      swapSubtitleFontArtifact(expected, fontId) {
+        return repairHistory((d) => swapSubtitleFontArtifact(d, expected, fontId));
       },
       markConflict(currentRevision) {
         set({ conflict: { currentRevision } });

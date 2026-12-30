@@ -1027,7 +1027,7 @@ describe("studio store: watermark and subtitle style library", () => {
       const { api, studio, editor, preset } = await presetSetup();
       api.on("POST", "/sources/s1/materialize-preset", materialized());
       await applyLibraryPreset(api, studio, preset, T0);
-      expect(api.calls.find((c) => c.path === "/sources/s1/materialize-preset")).toMatchObject({ projectId: "p1", body: { preset_id: "pr1" } });
+      expect(api.calls.find((c) => c.path === "/sources/s1/materialize-preset")).toMatchObject({ projectId: "p1", body: { preset_id: "pr1", expected_revision: 3 } });
       const spec = studio.getState().spec();
       expect(spec.watermarks).toEqual([expect.objectContaining({ id: "m1", image_artifact_id: "proj-img" })]);
       expect(spec.subtitle_style).toMatchObject({ font_size_px: 77, font_artifact_id: "proj-font" });
@@ -1099,6 +1099,73 @@ describe("studio store: watermark and subtitle style library", () => {
         .on("POST", "/sources/s1/library/watermarks", { ...MARK, id: "other", image_artifact_id: "img-new" });
       const { editor } = await loadStudio(api, { storage: stored(state, [fromLibrary]) });
       await waitFor(() => expect(editor.getState().history!.present.render_spec.watermarks[0]!.image_artifact_id).toBe("img-new"));
+    });
+    it("leaves a replacement watermark artifact alone when recovery finishes in its undo history", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1", assets: [] });
+      const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+      const recovering = api.defer("POST", "/sources/s1/library/watermarks");
+      const { editor, studio } = await loadStudio(api, { storage: stored(state, [fromLibrary]) });
+      studio.getState().editSpec((s) => ({ ...s, watermarks: [{ ...s.watermarks[0]!, image_artifact_id: "user-img" }] }));
+      recovering.resolve({ ...MARK, id: "other", image_artifact_id: "img-new" });
+      await studio.getState().restoreLibraryCopies();
+      const image = () => studio.getState().spec().watermarks[0]!.image_artifact_id;
+      expect(image()).toBe("user-img");
+      editor.getState().undo();
+      expect(image()).toBe("img-new");
+      editor.getState().redo();
+      expect(image()).toBe("user-img");
+      editor.getState().dispose();
+    });
+
+    it.each(["directly", "through a preset"])("restores only the missing font from a library style taken %s", async (origin) => {
+      const storage = memoryStorage();
+      const { api, editor, studio, state } = await setup({ storage });
+      if (origin === "directly") {
+        api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+        await studio.getState().applyLibraryStyle("ls1", { overwriteAll: false });
+      } else {
+        const preset = fx.preset({ id: "pr1", revision: 3, subtitle_style_id: "ls1" });
+        api.on("POST", "/sources/s1/materialize-preset", {
+          watermarks: [], subtitle_style: libStyle().style, subtitle_style_font_library_id: "ls1",
+        });
+        await applyLibraryPreset(api, studio, preset, T0);
+      }
+      studio.getState().editSpec((s) => ({ ...s, subtitle_style: { ...s.subtitle_style, font_size_px: 67 } }));
+      editor.getState().dispose();
+
+      const reopenedApi = baseApi({ editor: state, preview: fixturePreview(state) })
+        .on("POST", "/sources/s1/library/subtitle-style", libStyle({ font_artifact_id: "fresh-font", primary_color: "#00FFFFFF" }));
+      const reopened = await loadStudio(reopenedApi, { storage });
+      await reopened.studio.getState().restoreLibraryCopies();
+      const spec = reopened.studio.getState().spec();
+      expect(spec.subtitle_style).toMatchObject({ font_artifact_id: "fresh-font", font_size_px: 67, primary_color: "#FF0000FF" });
+      expect(spec.library_subtitle_font).toEqual({ library_id: "ls1", artifact_id: "fresh-font" });
+      expect(reopenedApi.calls.filter((c) => c.path === "/sources/s1/library/subtitle-style")).toEqual([
+        expect.objectContaining({ body: { library_id: "ls1", overwrite_all: false } }),
+      ]);
+      reopened.editor.getState().dispose();
+    });
+
+    it("keeps a newly imported subtitle font when async recovery finishes", async () => {
+      const storage = memoryStorage();
+      const first = await setup({ storage });
+      first.api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      await first.studio.getState().applyLibraryStyle("ls1", { overwriteAll: false });
+      first.editor.getState().dispose();
+
+      const api = baseApi({ editor: first.state, preview: fixturePlayablePreview(first.state) });
+      const recovering = api.defer("POST", "/sources/s1/library/subtitle-style");
+      const { editor, studio } = await loadStudio(api, { storage });
+      studio.getState().editSpec((s) => ({ ...s, subtitle_style: { ...s.subtitle_style, font_artifact_id: "user-font" } }));
+      recovering.resolve(libStyle({ font_artifact_id: "fresh-font" }));
+      await studio.getState().restoreLibraryCopies();
+      const font = () => studio.getState().spec().subtitle_style.font_artifact_id;
+      expect(font()).toBe("user-font");
+      editor.getState().undo();
+      expect(font()).toBe("fresh-font");
+      editor.getState().redo();
+      expect(font()).toBe("user-font");
+      editor.getState().dispose();
     });
   });
 });
