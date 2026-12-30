@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from threading import Event
 
@@ -6,6 +7,7 @@ from frameflow.db.repositories.artifacts import list_artifacts
 from frameflow.db.repositories.sources import get_source_video, update_source_video
 from frameflow.jobs.handlers import CancelToken
 from frameflow.media.sources import thumbnail_repair
+from frameflow.services import project_folder
 from PIL import Image
 
 
@@ -164,6 +166,56 @@ def test_a_move_that_starts_during_the_repair_wins(app_context, app_db, old_thum
     with pytest.raises(thumbnail_repair.ProjectFolderUnavailable):
         thumbnail_repair.repair_thumbnail(app_context, source, CancelToken())
     assert get_source_video(app_db.connection(), source.id).thumbnail_path == source.thumbnail_path
+
+
+
+
+@pytest.mark.requires_ffmpeg
+def test_move_waits_until_repair_closes_the_source(
+    app_context, app_db, project_root, old_thumbnail_source, tmp_path, monkeypatch,
+):
+    source = old_thumbnail_source()
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    opened, moving, closed = Event(), Event(), Event()
+    same_device = project_folder._same_device
+    rename = project_folder.os.rename
+
+    def move_started(*args):
+        moving.set()
+        return same_device(*args)
+
+    def rename_after_close(source_path, target_path):
+        if source_path == project_root:
+            assert closed.is_set()
+        return rename(source_path, target_path)
+
+    def probe(argv, *, cancel, **kwargs):
+        try:
+            with (project_root / source.source_path).open("rb"):
+                opened.set()
+                assert moving.wait(3)
+                cancel.raise_if_cancelled()
+                pytest.fail("The repair must stop for the move")
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(project_folder, "_same_device", move_started)
+    monkeypatch.setattr(project_folder.os, "rename", rename_after_close)
+    monkeypatch.setattr(thumbnail_repair, "run_cancellable_subprocess", probe)
+    with ThreadPoolExecutor() as pool:
+        repair = pool.submit(thumbnail_repair.repair_thumbnail, app_context, source, CancelToken())
+        assert opened.wait(3)
+        result = project_folder.move_project_folder(
+            app_db, project_id=source.project_id, destination=destination,
+            app_data_dir=app_context.settings.app_data_dir,
+        )
+        with pytest.raises(thumbnail_repair.ProjectFolderUnavailable):
+            repair.result(timeout=3)
+    root = destination / project_root.name
+    assert result.project.root_path == str(root)
+    assert (root / source.source_path).is_file()
+    assert (root / source.thumbnail_path).is_file()
 
 
 def test_a_request_after_shutdown_starts_no_new_thread(app_context, make_source_video, monkeypatch):

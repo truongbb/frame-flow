@@ -216,6 +216,17 @@ describe("video preview composition", () => {
     expect(video.muted).toBe(false);
     expect(screen.getByText("Original sound")).toBeVisible();
   });
+  it("hides the original sound badge when the player is muted or its gain is zero", async () => {
+    const p = separated(null);
+    const { rerender } = render(bridge(<VideoCanvas {...p} />));
+    expect(screen.getByText("Original sound")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    expect(screen.queryByText("Original sound")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Unmute" }));
+    p.draft.render_spec.audio = { ...p.draft.render_spec.audio, original_volume: 0 };
+    rerender(bridge(<VideoCanvas {...p} />));
+    expect(screen.queryByText("Original sound")).toBeNull();
+  });
   const lineless = "[Script Info]\nPlayResX: 1920\n[Events]\nFormat: Layer, Start, End, Style, Text\n";
   it("puts no subtitle canvas over a video that has no lines yet", async () => {
     const { container, rerender } = render(bridge(<VideoCanvas {...props({ ass: lineless })} />));

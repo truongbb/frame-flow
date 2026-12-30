@@ -133,6 +133,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     const stemMode = !renderedArtifactId && !originalView && musicMode !== "original" && separated &&
       (musicMode !== "background_only" || !!manifest.voice_track.artifact_id);
     const originalStandsIn = !renderedArtifactId && !originalView && musicMode !== "original" && !stemMode;
+    const originalSoundAudible = originalStandsIn && !muted && draft.render_spec.audio.original_volume > 0;
     const bgMedia = useMediaUrl(
       projectId,
       stemMode ? (manifest.separation?.background_artifact_id ?? null) : null,
@@ -474,7 +475,7 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         {!renderedArtifactId && !manifest.voice_track.artifact_id && (
           <Badge variant="neutral" title={t("studio.stage.voiceUnavailableHint")}>{t("studio.stage.voiceUnavailable")}</Badge>
         )}
-        {originalStandsIn && (
+        {originalSoundAudible && (
           <Badge variant="neutral" title={t("studio.stage.originalSoundHint")}>{t("studio.stage.originalSound")}</Badge>
         )}
         {!renderedArtifactId && manifest.voice_track.state === "stale" && (

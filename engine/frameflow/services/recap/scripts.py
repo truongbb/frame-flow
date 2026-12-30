@@ -302,7 +302,7 @@ def _generate(
     outputs = []
     for attempt in range(2):
         turn = generate_turn(
-            ctx, connection_id, messages, [], expected_revision=connection.revision
+            ctx, connection_id, messages, [], expected_revision=connection.revision, timeout_s=300
         )
         raw = turn.assistant_message.get("content")
         if turn.tool_calls or not isinstance(raw, str):

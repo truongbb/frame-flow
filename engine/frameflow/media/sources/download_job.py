@@ -73,7 +73,11 @@ def _thumbnail_meets_quality(
     if not source_width or not source_height:
         return False
     scale = min(1.0, THUMBNAIL_PROFILE["max_side"] / max(source_width, source_height))
-    return width >= int(source_width * scale) and height >= int(source_height * scale)
+    return (
+        width >= int(source_width * scale)
+        and height >= int(source_height * scale)
+        and _readable_image(path)
+    )
 
 
 def _other_duplicate(
@@ -179,12 +183,10 @@ def _thumbnail_argv(
 
 
 def _readable_image(path: Path) -> bool:
-    from PIL import Image
-
     try:
         with Image.open(path) as image:
-            image.verify()
-    except (OSError, ValueError, SyntaxError):
+            image.load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         return False
     return True
 
@@ -371,6 +373,7 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
         raise
     except AttemptFenceRejected:
         # Superseded attempt: it must not write anything, including the failure.
+        _drop_partial_download(ctx)
         for p in placed:
             p.unlink(missing_ok=True)
         raise

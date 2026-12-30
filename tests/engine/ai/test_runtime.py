@@ -87,7 +87,79 @@ def test_malformed_success_response_is_tagged_as_received_for_safe_recovery(app_
     with pytest.raises(FrameFlowError) as exc:
         generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(provider))
     assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
-    assert exc.value.details == {"response_received": True, "auto_retry": True}
+    assert exc.value.details == {
+        "response_received": True,
+        "auto_retry": True,
+        "usage": {"input_tokens": 5, "output_tokens": 1, "total_tokens": 6},
+    }
+
+
+@pytest.mark.parametrize(
+    ("protocol", "payload"),
+    [
+        (
+            "openai_chat_completions",
+            {
+                "choices": [{"finish_reason": "length", "message": {"content": "cut off"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+            },
+        ),
+        (
+            "gemini_native",
+            {
+                "candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "cut off"}]}}],
+                "usageMetadata": {
+                    "promptTokenCount": 3,
+                    "candidatesTokenCount": 4,
+                    "totalTokenCount": 7,
+                },
+            },
+        ),
+    ],
+)
+def test_truncated_success_response_keeps_usage_for_recovery(app_context, protocol, payload):
+    view = _connect(app_context, protocol)
+
+    def provider(_request):
+        return httpx.Response(200, json=payload)
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context,
+            view.id,
+            MESSAGES,
+            TOOLS,
+            transport=httpx.MockTransport(provider),
+        )
+    assert exc.value.details == {
+        "response_received": True,
+        "auto_retry": True,
+        "usage": {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7},
+    }
+
+
+def test_anthropic_max_tokens_rejects_partial_tools(app_context):
+    view = _connect(app_context, "anthropic_messages")
+    payload = {
+        "stop_reason": "max_tokens",
+        "content": [{"type": "tool_use", "id": "call-1", "name": "inspect", "input": {}}],
+        "usage": {"input_tokens": 3, "output_tokens": 4},
+    }
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context,
+            view.id,
+            [{"role": "user", "content": "Inspect"}],
+            TOOLS,
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload)),
+        )
+    assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert exc.value.details == {
+        "response_received": True,
+        "auto_retry": True,
+        "usage": {"input_tokens": 3, "output_tokens": 4},
+    }
 
 
 def test_gemini_preserves_parts_signatures_and_parallel_tool_results(app_context):

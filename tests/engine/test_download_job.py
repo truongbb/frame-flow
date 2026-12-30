@@ -93,6 +93,10 @@ def test_thumbnail_quality_gate_rejects_small_cover_without_upscaling(tmp_path):
     Image.new("RGB", (320, 240), "green").save(low_resolution_video)
     assert _thumbnail_meets_quality(low_resolution_video, source_width=320, source_height=240)
 
+    truncated = tmp_path / "truncated.jpg"
+    truncated.write_bytes(adequate.read_bytes()[:1024])
+    assert not _thumbnail_meets_quality(truncated, source_width=1920, source_height=1080)
+
 
 @pytest.mark.requires_ffmpeg
 def test_local_download_registers_source_and_thumbnail_and_updates_facts(
@@ -370,6 +374,7 @@ def test_late_result_after_cancel_registers_nothing(
         dest = real(*args, **kwargs)
         calls["n"] += 1
         if calls["n"] == 2:
+            (ctx.work_dir / "download" / "leftover.part").write_bytes(b"leftover")
             with app_db.transaction() as tx:
                 cancel_job(tx, ctx.job.id)
         return dest
@@ -381,6 +386,7 @@ def test_late_result_after_cancel_registers_nothing(
     assert list_artifacts(conn, src.project_id, source_video_id=src.id) == []
     gen = project_root / "sources" / src.id / "generations" / ctx.attempt.id
     assert not (gen / "original.mp4").exists() and not (gen / "thumbnail.jpg").exists()
+    assert not (ctx.work_dir / "download").exists()
 
 
 @pytest.mark.requires_ffmpeg

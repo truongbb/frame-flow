@@ -67,7 +67,7 @@ def plan_invalidations(
             and sid in old_ids
             and sid not in result.source_text_changed
             # Translated in this same save, so already against the neighbours' new text.
-            and sid not in result.translated_text_changed
+            and sid not in result.translated_text_touched
             and seg.translation_status == TranslationStatus.complete
         ):
             status[sid] = TranslationStatus.context_stale

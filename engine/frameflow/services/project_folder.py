@@ -13,6 +13,8 @@ import os
 import shutil
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +40,27 @@ MARKER = ".frameflow-project.json"
 
 _moving: set[str] = set()
 _moving_lock = threading.Lock()
+_repairing_thumbnails: set[str] = set()
+_folder_activity = threading.Condition(_moving_lock)
+
+
+class ProjectFolderUnavailable(Exception):
+    """Background work can try again when the folder is available."""
+
+
+@contextmanager
+def thumbnail_repair_access(project_id: str) -> Iterator[None]:
+    """A move can start, but must wait for the thumbnail repair to close its files."""
+    with _folder_activity:
+        if project_id in _moving or project_id in _repairing_thumbnails:
+            raise ProjectFolderUnavailable(project_id)
+        _repairing_thumbnails.add(project_id)
+    try:
+        yield
+    finally:
+        with _folder_activity:
+            _repairing_thumbnails.remove(project_id)
+            _folder_activity.notify_all()
 
 
 def root_available(project: Project) -> bool:
@@ -308,6 +331,9 @@ def move_project_folder(
             if conn.execute("SELECT 1 FROM projects WHERE root_path=?", (str(target),)).fetchone():
                 raise DuplicateProjectRoot("Project folder already registered")
         same_disk = _same_device(source, dest)
+        with _folder_activity:
+            if not _folder_activity.wait_for(lambda: project_id not in _repairing_thumbnails, timeout=5):
+                raise ProjectBusy("Thumbnail repair is closing this project's files. Try the move again")
         if not same_disk:
             # Pending clean-ups identify files by device and inode, which a copy changes:
             # finish them first, or they could never complete in the new folder.

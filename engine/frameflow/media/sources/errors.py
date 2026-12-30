@@ -88,17 +88,24 @@ _NETWORK = (
     "more expected",
     "the downloaded file is empty",
     "did not get any data blocks",
+    "response ended prematurely",
     # Windows socket errors: aborted, reset, timed out, refused, network/host unreachable.
     "winerror 10053",
     "winerror 10054",
     "winerror 10060",
     "winerror 10061",
     "winerror 10051",
+    "winerror 10052",
     "winerror 10065",
     "http error 408",
 )
 # Server-side failures (5xx, including the CDN's 52x) are temporary; the rest mean "never".
 _SERVER_ERROR = re.compile(r"http error 5(?!01|05)\d\d\b")
+_CURL_TRANSIENT = re.compile(r"curl(?:\s+error)?\s*:?\s*\(?\s*(?:18|35|52|92)\b")
+_CERTIFICATE_FAILURES = (
+    "certificate_verify_failed", "certificate verify failed", "certificate verification failed",
+    "unable to get local issuer certificate", "self-signed certificate", "certificate has expired",
+)
 
 
 @dataclass(frozen=True)
@@ -144,7 +151,16 @@ def classify_ytdlp_failure(stderr: str, *, had_cookies: bool) -> SourceFailure:
             "Source cookies. Update yt-dlp in Settings → Download tool and retry if access is still denied.",
             detail,
         )
-    if any(p in text for p in _NETWORK) or _SERVER_ERROR.search(text):
+    # Certificate failures are configuration/trust problems, even when wrapped in
+    # ``urlopen error``. Repeating them cannot repair trust and must never disable TLS checks.
+    if any(p in text for p in _CERTIFICATE_FAILURES):
+        code = ErrorCode.SOURCE_EXTRACTOR_FAILED
+        return SourceFailure(
+            code, "Could not verify the video host's TLS certificate",
+            "Check the system clock and certificate trust, or update yt-dlp. TLS verification stays enabled.",
+            detail,
+        )
+    if any(p in text for p in _NETWORK) or _SERVER_ERROR.search(text) or _CURL_TRANSIENT.search(text):
         code = ErrorCode.SOURCE_NETWORK_ERROR
         return SourceFailure(
             code, _MESSAGES[code], "Check the internet connection and retry.", detail

@@ -634,9 +634,10 @@ export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segment
       }).sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
       // Lines on the same place that touch are one cover, as in the export.
       const keyframes: typeof covers = [];
+      const touchMs = (region.style ?? spec.subtitle_style).background_rgba != null ? 0 : WINDOW_TOUCH_MS;
       for (const k of covers) {
         const last = keyframes[keyframes.length - 1];
-        const joined = last && k.start_ms <= last.end_ms + WINDOW_TOUCH_MS && k.glyph_height === last.glyph_height
+        const joined = last && k.start_ms <= last.end_ms + touchMs && k.glyph_height === last.glyph_height
           && (["x", "y", "width", "height"] as const).every((f) => k.rect[f] === last.rect[f]);
         if (joined) last.end_ms = Math.max(last.end_ms, k.end_ms);
         else keyframes.push(k);

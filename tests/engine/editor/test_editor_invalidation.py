@@ -42,6 +42,20 @@ def test_neighbors_translated_in_the_same_save_are_not_context_stale(seven):
     assert p.stale_voice_segment_ids == {t["C"], t["D"], t["E"]}
 
 
+def test_explicitly_resubmitted_translation_keeps_context_and_voice(seven):
+    t = by_text(seven)
+    r = run(
+        seven,
+        [
+            {"op": "patch", "id": t["D"], "source_text": "D2"},
+            {"op": "patch", "id": t["C"], "translated_text": seven[2].translated_text},
+        ],
+    )
+    p = plan_invalidations(seven, r, old_settings=None, new_settings=None)
+    assert ctx_stale(p) == {t["B"], t["E"], t["F"]}
+    assert p.stale_voice_segment_ids == {t["D"]}
+
+
 def test_delete_marks_context_stale_in_both_orderings(seven):
     t = by_text(seven)
     r = run(seven, [{"op": "delete", "id": t["D"]}])

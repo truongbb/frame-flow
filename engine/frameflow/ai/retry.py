@@ -59,11 +59,8 @@ REPLAY_SAFE_TOOLS = frozenset(
         "synthesize_utterances",
         "render_preview",
         # same value again
-        "record_review",
         "update_render_spec",
-        "set_subtitle_layout",
         "select_voice_reference",
-        "set_caption_regions",
     }
 )
 

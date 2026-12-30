@@ -1,14 +1,17 @@
 """Real database/media bridges; fake inference to avoid keys and model downloads."""
 
+from contextlib import contextmanager
+
 import pytest
 from frameflow.ai import content, media_bridge, runs, tools
 from frameflow.ai.quality import analyze_wav
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.domain.preset import FittingOptions
-from frameflow.errors import ValidationFailed
+from frameflow.errors import AttemptFenceRejected, ValidationFailed
 from frameflow.jobs.recovery import recover_on_startup
-from frameflow.jobs.service import start_attempt
+from frameflow.jobs.service import cancel_job
+from frameflow.media.localization import wav
 from jobs_fakes import FakeJobContext
 from localization.fakes import canonical_wav
 
@@ -51,6 +54,7 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     localization_runtime,
     fake_tts,
     finish_like_worker,
+    monkeypatch,
 ):
     ctx, create = run_context
     source, cues = localized_source(
@@ -78,14 +82,27 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     first = media_bridge.synthesize(ctx, run)
     assert first["status"] == "waiting_job"
     assert media_bridge.synthesize(ctx, run)["job_id"] == first["job_id"]
-    # The app restarts while the voice job runs: the job is queued again, the run keeps waiting.
-    with ctx.db.transaction() as tx:
-        start_attempt(tx, first["job_id"])
+    # The app stops just after the first candidate is saved, before the second starts.
+    job_ctx = FakeJobContext.start(ctx.db, first["job_id"], app_data_dir=ctx.settings.app_data_dir)
+    payload = get_job_input(ctx.db.connection(), job_ctx.job.id)
+
+    def after_candidate(_fraction, _message):
+        raise RuntimeError("interrupted after the first candidate")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job_ctx, "progress", after_candidate)
+        with pytest.raises(RuntimeError, match="interrupted after the first candidate"):
+            media_bridge.handle_ai_tts(ctx, job_ctx, payload)
+
+    saved = media_bridge.candidate_views(ctx, run)
+    assert len(saved) == 1
     assert recover_on_startup(ctx.db).requeued_job_ids == [first["job_id"]]
     assert media_bridge.synthesize(ctx, run) == first
     _complete_media(ctx, run, first, finish_like_worker)
     result = media_bridge.synthesize(ctx, run)
     assert result["status"] == "ok"
+    assert len(result["candidates"]) == 2
+    assert result["candidates"][0] == saved[0]
     assert {r["status"] for r in result["candidates"]} == {"ready", "needs_repair"}
     assert len(fake_tts.calls) == 2
     assert fake_tts.calls[0].request.text == "một hai ba bốn năm"
@@ -104,6 +121,67 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     gate = tools.check_completion(ctx, run)
     assert gate["status"] == "incomplete"
     assert any(i["type"] == "audio_review_required" for i in gate["issues"])
+
+
+def test_voice_track_fence_is_inside_final_write_transaction(
+    run_context,
+    localized_source,
+    configured_providers,
+    localization_runtime,
+    fake_tts,
+    monkeypatch,
+):
+    """A cancellation cannot land between the last fence and voice-track publication."""
+    ctx, create = run_context
+    source, cues = localized_source(
+        [(0, 700, "短句")], duration_ms=2000, fitting=FittingOptions(max_speed=1.0)
+    )
+    create(source)
+    run = runs.claim(ctx.db)
+    applied = content.apply_segment_changes(
+        ctx, run, [{"op": "patch", "id": cues[0].id, "translated_text": "short"}],
+        "Translate", [], "translate",
+    )
+    run["expected_editor_revision"] = applied["applied_revision"]
+    content.save_speech_plan(ctx, run, _speech(cues, ["short"]), "plan-1")
+    run["command_id"] = "synth-fence"
+    operation = media_bridge.synthesize(ctx, run)
+    assert operation["status"] == "waiting_job"
+
+    job_id = operation["job_id"]
+    job_ctx = FakeJobContext.start(ctx.db, job_id, app_data_dir=ctx.settings.app_data_dir)
+    payload = get_job_input(ctx.db.connection(), job_id)
+    assembled = False
+    original_assemble = wav.assemble_voice_track
+    original_transaction = ctx.db.transaction
+
+    def assemble(*args, **kwargs):
+        nonlocal assembled
+        original_assemble(*args, **kwargs)
+        assembled = True
+
+    @contextmanager
+    def cancel_before_publish(*args, **kwargs):
+        if assembled:
+            with original_transaction() as tx:
+                cancel_job(tx, job_id)
+        with original_transaction(*args, **kwargs) as tx:
+            yield tx
+
+    monkeypatch.setattr(wav, "assemble_voice_track", assemble)
+    monkeypatch.setattr(ctx.db, "transaction", cancel_before_publish)
+    with pytest.raises(AttemptFenceRejected):
+        media_bridge.handle_ai_tts(ctx, job_ctx, payload)
+
+    assert assembled
+    conn = ctx.db.connection()
+    assert conn.execute(
+        "SELECT artifact_id FROM ai_voice_tracks WHERE run_id=?", (run["id"],)
+    ).fetchone() is None
+    assert conn.execute(
+        "SELECT 1 FROM artifacts WHERE producer_step='ai_voice_track' AND source_video_id=?",
+        (source.id,),
+    ).fetchone() is None
 
 
 @pytest.mark.parametrize(

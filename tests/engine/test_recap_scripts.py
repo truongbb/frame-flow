@@ -47,7 +47,8 @@ def test_versions(api_client, project, project_headers, app_context,monkeypatch)
     monkeypatch.setattr(scripts,"get_connection",lambda *_:SimpleNamespace(model="model",revision=4))
     replies=iter([[S],[dict(S,text="a"*50),T],[S,T]])
     calls=[]
-    def generate(ctx,cid,messages,tools,expected_revision):
+    def generate(ctx,cid,messages,tools,expected_revision,timeout_s):
+        assert timeout_s == 300
         assert cid=="ai" and not tools and expected_revision==4 and "証拠" in str(messages)
         calls.append(messages)
         return AITurn({"content":json.dumps({"segments":next(replies)})},[],{})

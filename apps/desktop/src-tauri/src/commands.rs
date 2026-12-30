@@ -3,7 +3,7 @@ use crate::{
     sidecar::{AppPaths, SidecarConfig},
 };
 use crate::{
-    media_scope::{grant_file, validate_reveal_target},
+    media_scope::{grant_file, validate_reveal_target, ScopeError},
     sidecar::{SidecarConnection, SidecarManager, SidecarState},
 };
 use serde::{Deserialize, Serialize};
@@ -49,48 +49,117 @@ pub struct MediaGrant {
 pub async fn request_media_url(
     app: tauri::AppHandle,
     manager: State<'_, SidecarManager>,
+    control: State<'_, DesktopControl>,
     project_id: String,
     artifact_id: String,
 ) -> Result<MediaGrant, String> {
-    let connection = manager.connection().ok_or("sidecar is not ready")?;
+    let result = request_media_grant(&app, &manager, project_id, artifact_id).await;
+    if let Err(error) = &result {
+        record_media_failure(&control.paths.app_data_dir, error).await;
+    }
+    result.map_err(|error| error.to_string())
+}
+
+// Error messages in this type are safe to write to disk. Keep paths, IDs, tokens,
+// and raw HTTP/OS errors out of these variants.
+#[derive(Debug, thiserror::Error)]
+enum MediaRequestFailure {
+    #[error("{0}")]
+    Step(&'static str),
+    #[error("engine media request returned HTTP {0}")]
+    EngineStatus(u16),
+}
+
+static MEDIA_LOG_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
+const MEDIA_LOG_LIMIT: u64 = 64 * 1024;
+
+async fn record_media_failure(app_data: &Path, error: &MediaRequestFailure) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tokio::{fs, io::AsyncWriteExt};
+
+    let _guard = MEDIA_LOG_LOCK.lock().await;
+    let dir = app_data.join("logs");
+    if fs::create_dir_all(&dir).await.is_err() {
+        return;
+    }
+    let path = dir.join("desktop-media.log");
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let line = format!("unix_s={seconds} request_media_url: {error}\n");
+    let size = fs::metadata(&path)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    let rotate = size + line.len() as u64 > MEDIA_LOG_LIMIT;
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!rotate)
+        .truncate(rotate)
+        .open(path)
+        .await
+    {
+        let _ = file.write_all(line.as_bytes()).await;
+        let _ = file.flush().await;
+    }
+}
+
+async fn request_media_grant(
+    app: &tauri::AppHandle,
+    manager: &SidecarManager,
+    project_id: String,
+    artifact_id: String,
+) -> Result<MediaGrant, MediaRequestFailure> {
+    use MediaRequestFailure::{EngineStatus, Step};
+    let connection = manager.connection().ok_or(Step("sidecar is not ready"))?;
     let response = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|_| "could not initialize media request")?
+        .map_err(|_| Step("could not initialize media request"))?
         .post(format!("{}/media-access", connection.base_url))
         .bearer_auth(connection.token)
         .header("X-FrameFlow-Project", project_id)
         .json(&serde_json::json!({"artifact_id":artifact_id}))
         .send()
         .await
-        .map_err(|_| "engine media request failed")?;
+        .map_err(|_| Step("engine media request failed"))?;
     if !response.status().is_success() {
-        return Err(format!(
-            "engine media request returned {}",
-            response.status()
-        ));
+        return Err(EngineStatus(response.status().as_u16()));
     }
     let media: MediaAccessResponse = response
         .json()
         .await
-        .map_err(|_| "invalid media access response")?;
+        .map_err(|_| Step("invalid media access response"))?;
     if media.artifact_id != artifact_id || media.transport != "asset" {
-        return Err("unexpected media access grant".into());
+        return Err(Step("unexpected media access grant"));
     }
-    let file = media.file_path.ok_or("media file is missing")?;
-    let root = media.project_root.ok_or("media project root is missing")?;
+    let file = media
+        .file_path
+        .ok_or(Step("media file missing from engine response"))?;
+    let root = media
+        .project_root
+        .ok_or(Step("project root missing from engine response"))?;
     let path = grant_file(
         &app.asset_protocol_scope(),
         Path::new(&root),
         Path::new(&file),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|error| {
+        Step(match error {
+            ScopeError::Missing => "native media file or project root is missing",
+            ScopeError::OutsideRoot => "native media path is outside the project root",
+            ScopeError::NotAFile => "native media path is not a file",
+            ScopeError::Grant(_) => "native asset scope could not grant the file",
+        })
+    })?;
     Ok(MediaGrant {
         artifact_id: media.artifact_id,
         file_path: path
             .to_str()
-            .ok_or("media path is not valid Unicode")?
+            .ok_or(Step("media path is not valid Unicode"))?
             .into(),
         sha256: media.sha256,
     })
@@ -213,4 +282,39 @@ pub async fn reveal_in_folder(
         tauri_plugin_opener::reveal_item_in_dir(&target)
     };
     opened.map_err(|_| "could not open the folder".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn media_failure_log_appends_safe_diagnostics_and_caps_growth() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs/desktop-media.log");
+        record_media_failure(dir.path(), &MediaRequestFailure::EngineStatus(404)).await;
+        record_media_failure(
+            dir.path(),
+            &MediaRequestFailure::Step("native media path is not a file"),
+        )
+        .await;
+        let lines = std::fs::read_to_string(&path).unwrap();
+        let mut lines = lines.lines();
+        assert!(lines
+            .next()
+            .unwrap()
+            .ends_with("request_media_url: engine media request returned HTTP 404"));
+        assert!(lines
+            .next()
+            .unwrap()
+            .ends_with("request_media_url: native media path is not a file"));
+        assert!(lines.next().is_none());
+        std::fs::write(&path, vec![b'x'; MEDIA_LOG_LIMIT as usize]).unwrap();
+        record_media_failure(dir.path(), &MediaRequestFailure::EngineStatus(409)).await;
+        let lines = std::fs::read_to_string(path).unwrap();
+        assert_eq!(lines.lines().count(), 1);
+        assert!(lines
+            .trim_end()
+            .ends_with("request_media_url: engine media request returned HTTP 409"));
+    }
 }

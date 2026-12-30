@@ -95,6 +95,26 @@ mod tests {
         assert!(!scope.is_allowed(dir.path()));
     }
     #[test]
+    fn grants_unicode_project_path_after_relocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("project");
+        std::fs::create_dir(&original).unwrap();
+        std::fs::write(original.join("thumbnail 01.jpg"), b"image").unwrap();
+        let destination = dir.path().join("ổ khác");
+        std::fs::create_dir(&destination).unwrap();
+        let root = destination.join("Lữ Khách Đồng Quê");
+        std::fs::rename(&original, &root).unwrap();
+        let image = root.join("thumbnail 01.jpg");
+        let app = tauri::test::mock_app();
+        let scope = app.asset_protocol_scope();
+        let granted = grant_file(&scope, &root, &image).unwrap();
+        assert!(granted.ends_with(Path::new("ổ khác/Lữ Khách Đồng Quê/thumbnail 01.jpg")));
+        #[cfg(windows)]
+        assert!(!granted.to_str().unwrap().starts_with(r"\\?\"));
+        assert!(scope.is_allowed(&granted));
+        assert!(!scope.is_allowed(&root));
+    }
+    #[test]
     fn rejects_directory() {
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
@@ -122,7 +142,7 @@ mod tests {
     #[test]
     fn reveal_accepts_root_and_nested_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = canonical(dir.path()).unwrap();
         assert_eq!(validate_reveal_target(dir.path(), "").unwrap(), root);
         std::fs::create_dir_all(dir.path().join("outputs/s1")).unwrap();
         assert_eq!(
@@ -136,7 +156,14 @@ mod tests {
     fn reveal_rejects_parent_and_absolute_components() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("outputs")).unwrap();
-        for bad in ["../x", "/etc", "outputs/../../x", "outputs/..", "C:\\x", "outputs\\..\\..\\x"] {
+        for bad in [
+            "../x",
+            "/etc",
+            "outputs/../../x",
+            "outputs/..",
+            "C:\\x",
+            "outputs\\..\\..\\x",
+        ] {
             assert!(
                 matches!(
                     validate_reveal_target(dir.path(), bad),
@@ -154,7 +181,8 @@ mod tests {
         #[cfg(unix)]
         let linked = std::os::unix::fs::symlink(outside.path(), root.path().join("outputs/link"));
         #[cfg(windows)]
-        let linked = std::os::windows::fs::symlink_dir(outside.path(), root.path().join("outputs/link"));
+        let linked =
+            std::os::windows::fs::symlink_dir(outside.path(), root.path().join("outputs/link"));
         if linked.is_err() {
             return; // symlink creation not permitted on this machine
         }

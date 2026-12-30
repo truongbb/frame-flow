@@ -10,7 +10,9 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, field, replace
+from importlib import import_module
 from pathlib import Path
+from queue import LifoQueue
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
@@ -113,12 +115,13 @@ def _reading_rows(boxes: list[_TextBox]) -> list[_TextRow]:
 
 
 class RapidOcrBackend:
-    def __init__(self, spec: ModelSpec, model_dir: Path, device: DevicePreference = "auto") -> None:
+    def __init__(
+        self, spec: ModelSpec, model_dir: Path, device: DevicePreference = "auto", *, parallel: bool = False
+    ) -> None:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
-        import onnxruntime  # type: ignore[import-not-found]
-        from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
-
-        self._rapidocr = RapidOCR
+        onnxruntime = import_module("onnxruntime")
+        self._rapidocr = import_module("rapidocr_onnxruntime").RapidOCR
+        self._parallel = parallel
         self._files = {Path(f.rel_path).stem: model_dir / f.rel_path for f in spec.files}
         providers = set(onnxruntime.get_available_providers())
         requested, reason = _requested_device(device, providers)
@@ -178,23 +181,45 @@ class RapidOcrBackend:
 
     def _build_sessions(self, device: str) -> Any:
         files = self._files
-        return self._rapidocr(
-            det_model_path=str(files["det"]),
-            rec_model_path=str(files["rec"]),
-            cls_model_path=str(files["cls"]) if "cls" in files else None,
+        threads = job_cpu_threads()
+        # CPU ONNX sessions can run two independent frames concurrently. GPU sessions keep
+        # their existing serialization and fallback guards. Both CPU calls together stay
+        # inside the current job's core budget rather than each using the whole allocation.
+        self.parallel_workers = min(2, threads) if self._parallel and device == "cpu" else 1
+        self._session_kwargs = {
+            "det_model_path": str(files["det"]),
+            "rec_model_path": str(files["rec"]),
+            "cls_model_path": str(files["cls"]) if "cls" in files else None,
             # ONNX Runtime otherwise sizes every session to all cores; parallel OCR jobs then
             # oversubscribe the processor. RapidOCR copies these to the det/cls/rec sessions
             # (with DirectML they still size the CPU fallback for unsupported operators).
-            intra_op_num_threads=job_cpu_threads(),
-            inter_op_num_threads=1,
-            det_use_cuda=device == "cuda", cls_use_cuda=device == "cuda", rec_use_cuda=device == "cuda",
-            det_use_dml=device == "dml", cls_use_dml=device == "dml", rec_use_dml=device == "dml",
-        )
+            "intra_op_num_threads": max(1, threads // self.parallel_workers),
+            "inter_op_num_threads": 1,
+            "det_use_cuda": device == "cuda", "cls_use_cuda": device == "cuda", "rec_use_cuda": device == "cuda",
+            "det_use_dml": device == "dml", "cls_use_dml": device == "dml", "rec_use_dml": device == "dml",
+        }
+        engine = self._rapidocr(**self._session_kwargs)
+        self._cpu_engines: LifoQueue[Any] | None = None
+        if self.parallel_workers > 1:
+            # RapidOCR's detector stores a shape-specific preprocess object. Each in-flight
+            # frame borrows its own wrapper and sessions. The second wrapper is loaded lazily.
+            self._cpu_engines = LifoQueue()
+            self._cpu_engines.put(None)
+            self._cpu_engines.put(engine)
+        return engine
 
     def _run_engine(self, image: np.ndarray) -> Any:
         device = getattr(getattr(self, "used", None), "device", "cpu")
         if device == "cpu":
-            return self._engine(image)
+            if (engines := getattr(self, "_cpu_engines", None)) is None:
+                return self._engine(image)
+            engine = engines.get()
+            try:
+                if engine is None:
+                    engine = self._rapidocr(**self._session_kwargs)
+                return engine(image)
+            finally:
+                engines.put(engine)
         if device == "dml":
             # The guard also covers releasing the DirectML sessions (native code) after a failure.
             with gpu_runtime.directml_attempt(recognition=True):
@@ -334,5 +359,7 @@ class RapidOcrBackend:
         return OcrResult(chosen.text, chosen.confidence)
 
 
-def create_rapidocr(spec: ModelSpec, model_dir: Path, device: DevicePreference) -> RapidOcrBackend:
-    return RapidOcrBackend(spec, model_dir, device)
+def create_rapidocr(
+    spec: ModelSpec, model_dir: Path, device: DevicePreference, *, parallel: bool = False
+) -> RapidOcrBackend:
+    return RapidOcrBackend(spec, model_dir, device, parallel=parallel)

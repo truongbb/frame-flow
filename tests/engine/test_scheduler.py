@@ -264,6 +264,24 @@ def test_an_instant_proxy_does_not_wait_for_a_full_set_of_long_steps(
         worker.stop(timeout_s=5)
 
 
+def test_only_one_proxy_runs_beside_other_work_with_free_general_slots(
+    app_db, app_data_dir, make_job, plenty_of_memory
+):
+    gate = _Gate()
+    heavy = _queued(make_job, "extract")
+    worker = _parallel(app_db, app_data_dir, gate, max_concurrency=4, cpu_budget=3)
+    worker.start()
+    try:
+        assert _wait_for(lambda: heavy.id in gate.entered)
+        proxies = [_queued(make_job, "proxy") for _ in range(3)]
+        translate = _queued(make_job, "translate")
+        assert _wait_for(lambda: proxies[0].id in gate.entered and translate.id in gate.entered)
+        assert not _wait_for(lambda: any(p.id in gate.entered for p in proxies[1:]), timeout=0.2)
+    finally:
+        gate.release.set()
+        worker.stop(timeout_s=5)
+
+
 def test_a_lone_job_still_starts_without_free_memory(app_db, app_data_dir, make_job, monkeypatch):
     monkeypatch.setattr(
         worker_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=0, total=8 * GIB)

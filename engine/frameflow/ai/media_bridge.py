@@ -8,6 +8,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+from uuid import UUID, uuid5
 
 from frameflow.ai.retry import MAX_RETRIES
 from frameflow.ai.runs import assert_run_write, run_voice_engine
@@ -269,6 +271,13 @@ def _audio_evidence_block(ffmpeg: Path, path: Path, run: dict[str, Any]) -> dict
     snapshot = run.get("connection_snapshot")
     protocol = snapshot.get("protocol") if isinstance(snapshot, dict) else None
     transport = _AUDIO_TRANSPORT.get(protocol) if isinstance(protocol, str) else None
+    if protocol == "openai_chat_completions":
+        # OpenAI-compatible gateways vary in their accepted audio formats. Keep WAV for
+        # custom endpoints, and use MP3 only for the documented OpenAI endpoint.
+        base_url = snapshot.get("base_url") if isinstance(snapshot, dict) else None
+        hostname = urlsplit(base_url).hostname if isinstance(base_url, str) else None
+        if hostname != "api.openai.com":
+            transport = None
     if transport is None:
         return _inline(path, "audio", "audio/wav")
     suffix, mime, codec = transport
@@ -735,6 +744,13 @@ def _synthesize_one(
         is_local_config,
     )
 
+    candidate_id = str(uuid5(UUID(ctx.job.id), utterance["id"]))
+    # A new job can generate its own candidate. A retry of this job reuses the result it saved.
+    if ctx.db.connection().execute(
+        "SELECT 1 FROM ai_audio_candidates WHERE id=?", (candidate_id,)
+    ).fetchone():
+        return
+
     root = ctx.project_root
     key = raw_tts_key(
         text=utterance["spoken_text"],
@@ -887,12 +903,12 @@ def _synthesize_one(
                 sha256_json(fit.as_dict()),
                 "ai_tts_fitted",
             )
-    _tts_fence(app, ctx, payload)
     with ctx.db.transaction() as tx:
+        _tts_fence(app, ctx, payload, tx.conn)
         tx.conn.execute(
             "INSERT INTO ai_audio_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                new_id(),
+                candidate_id,
                 payload["run_id"],
                 source.id,
                 utterance["id"],
@@ -967,8 +983,10 @@ def handle_ai_tts(app: AppContext, ctx: JobContext, payload: dict[str, Any]) -> 
         duration_ms=source.duration_ms or max((u["end_ms"] for u in enabled), default=0),
         dst=path,
     )
-    _tts_fence(app, ctx, payload)
     with ctx.db.transaction() as tx:
+        # Fence in the same write transaction as the track insert. A cancellation or replacement
+        # attempt between a standalone check and BEGIN must not let a stale worker publish audio.
+        _tts_fence(app, ctx, payload, tx.conn)
         ids = [latest[u["id"]]["id"] for u in enabled]
         key = sha256_json({"candidates": ids, "plan": payload["speech_revision"]})
         artifact = _artifact(

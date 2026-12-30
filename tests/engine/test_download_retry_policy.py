@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from frameflow.errors import ErrorCode
 from frameflow.jobs.policy import (
     auto_retry_plan,
     automatic_retries_exhausted,
@@ -107,3 +108,26 @@ def test_transient_failures_are_network_errors(error: str) -> None:
 )
 def test_permanent_failures_are_not_network_errors(error: str, code: str) -> None:
     assert classify_ytdlp_failure(f"ERROR: {error}", had_cookies=False).code == code
+
+
+@pytest.mark.parametrize("message", [
+    "ERROR: curl: (18) Transferred a partial file",
+    "ERROR: curl: (35) SSL connect error",
+    "ERROR: curl: (52) Empty reply from server",
+    "ERROR: curl: (92) HTTP/2 stream was not closed cleanly",
+    "ERROR: Response ended prematurely",
+    "ERROR: [WinError 10052] Network dropped connection on reset",
+])
+def test_more_transient_transport_failures_are_retryable(message):
+    assert classify_ytdlp_failure(message, had_cookies=False).code == ErrorCode.SOURCE_NETWORK_ERROR
+
+
+@pytest.mark.parametrize("message", [
+    "ERROR: urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed",
+    "ERROR: curl: (35) certificate verification failed",
+    "ERROR: TLS self-signed certificate; urlopen error",
+])
+def test_certificate_errors_are_not_hidden_by_generic_network_patterns(message):
+    failure = classify_ytdlp_failure(message, had_cookies=False)
+    assert failure.code == ErrorCode.SOURCE_EXTRACTOR_FAILED
+    assert "TLS verification stays enabled" in failure.suggestion

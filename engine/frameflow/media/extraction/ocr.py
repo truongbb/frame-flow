@@ -6,8 +6,10 @@ import math
 import re
 import shutil
 import unicodedata
-from collections import Counter
-from collections.abc import Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -445,6 +447,25 @@ def _decode_frames(env: ModeEnv, rect: PixelRect, fps: float) -> list[tuple[int,
     return out
 
 
+def _ordered_recognition(
+    pool: ThreadPoolExecutor,
+    frames: Sequence[tuple[int, Path]],
+    recognize: Callable[[Path], list[object]],
+    workers: int,
+) -> Iterator[list[object]]:
+    # Inference can finish out of order. Keep only two frames per worker in flight and
+    # hand each result back in source order before submitting more work.
+    remaining = iter(frames)
+    pending: deque[Future[list[object]]] = deque()
+    for _ in range(min(len(frames), workers * 2)):
+        _, path = next(remaining)
+        pending.append(pool.submit(recognize, path))
+    while pending:
+        yield pending.popleft().result()
+        if (frame := next(remaining, None)) is not None:
+            pending.append(pool.submit(recognize, frame[1]))
+
+
 def run_ocr(env: ModeEnv) -> ModeOutcome:
     import cv2
 
@@ -474,32 +495,57 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
     positions: list[CaptionPosition] = []
     band_observations: list[tuple[int, list[object]]] = []
     recognize_all = getattr(env.ocr, "recognize_all_subtitles", None)
-    for i, (n, path) in enumerate(frames):
+    select_band = getattr(env.ocr, "select_subtitle_band", None)
+    geometry = callable(recognize_all) and callable(select_band)
+
+    def load_frame(path: Path) -> np.ndarray:
         env.cancel.raise_if_cancelled()
         raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if raw is None:
             raise MediaTranscodeFailed("A sampled frame could not be read")
         if observe is not None:
             observe(raw)
-        image = preprocess_frame(raw)
-        select_band = getattr(env.ocr, "select_subtitle_band", None)
-        bands: list[object] = []
-        if callable(recognize_all) and callable(select_band):
-            bands = list(recognize_all(image, region))
-            band_observations.append((sample_time_ms(n, fps), bands))
-            result = select_band(bands, region)
-        else:
-            result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
-            if callable(recognize_all):
-                bands = list(recognize_all(image, region))
-                band_observations.append((sample_time_ms(n, fps), bands))
-        samples.append(classify_ocr_result(sample_time_ms(n, fps), result))
-        bounds = getattr(env.ocr, "last_subtitle_bounds", None)
-        if isinstance(bounds, NormalizedRect) and samples[-1].kind == "text":
-            positions.append(
-                CaptionPosition(sample_time_ms(n, fps), bounds, _band_glyph_height(bands, bounds))
-            )
-        env.progress((i + 1) / max(1, len(frames)), "Reading on-screen text")
+        return preprocess_frame(raw)
+
+    def recognize_geometry(path: Path) -> list[object]:
+        assert callable(recognize_all)
+        image = load_frame(path)
+        env.cancel.raise_if_cancelled()
+        return list(recognize_all(image, region))
+
+    workers = max(1, min(2, getattr(env.ocr, "parallel_workers", 1)))
+    with ExitStack() as cleanup:
+        recognized = None
+        if geometry and observe is None and workers > 1 and len(frames) > 1:
+            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="frameflow-ocr")
+            # Cancel queued frames and let native calls finish before the job releases resources.
+            cleanup.callback(pool.shutdown, cancel_futures=True)
+            recognized = _ordered_recognition(pool, frames, recognize_geometry, workers)
+        for i, (n, path) in enumerate(frames):
+            env.cancel.raise_if_cancelled()
+            t_ms = sample_time_ms(n, fps)
+            bands: list[object] = []
+            if callable(recognize_all) and callable(select_band):
+                bands = next(recognized) if recognized is not None else recognize_geometry(path)
+                env.cancel.raise_if_cancelled()
+                # Selection publishes last_subtitle_bounds. Keep it on the consumer thread
+                # and read the bounds before selecting the next frame.
+                result = select_band(bands, region)
+                band_observations.append((t_ms, bands))
+            else:
+                image = load_frame(path)
+                result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
+                if callable(recognize_all):
+                    bands = list(recognize_all(image, region))
+                    band_observations.append((t_ms, bands))
+            sample = classify_ocr_result(t_ms, result)
+            samples.append(sample)
+            bounds = getattr(env.ocr, "last_subtitle_bounds", None)
+            if isinstance(bounds, NormalizedRect) and sample.kind == "text":
+                positions.append(
+                    CaptionPosition(t_ms, bounds, _band_glyph_height(bands, bounds))
+                )
+            env.progress((i + 1) / len(frames), "Reading on-screen text")
     cues = merge_ocr_samples(
         samples,
         fps=fps,

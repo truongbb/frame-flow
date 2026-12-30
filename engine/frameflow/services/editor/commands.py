@@ -38,6 +38,9 @@ class CommandResult:
     timing_changed: frozenset[str]
     voice_enabled_changed: frozenset[str]
     review_status_changed: bool
+    # IDs whose translated_text field was present in a command, including an explicit replay of
+    # the same value. Invalidation needs the intent because value comparison alone loses it.
+    translated_text_touched: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -91,6 +94,7 @@ class _Engine:
         self.claimed_drafts: set[str] = set()
         self.tombstoned: list[str] = []
         self.errors: dict[str, list[str]] = {}
+        self.translated_text_touched: set[str] = set()
 
     def _add(self, w: _Work) -> None:
         w.seq = self.seq
@@ -178,6 +182,8 @@ class _Engine:
             if "translated_text" not in fields:
                 w.translation_status = TranslationStatus.stale
         if "translated_text" in fields:
+            if w.original is not None:
+                self.translated_text_touched.add(w.original.id)
             if c.translated_text != w.translated_text:
                 edited = True
             w.translated_text = c.translated_text
@@ -369,6 +375,7 @@ def apply_segment_commands(
         id_map=id_map,
         source_text_changed=changed(lambda w, o: w.source_text != o.source_text),
         translated_text_changed=changed(lambda w, o: w.translated_text != o.translated_text),
+        translated_text_touched=frozenset(eng.translated_text_touched),
         timing_changed=changed(lambda w, o: (w.start_ms, w.end_ms) != (o.start_ms, o.end_ms)),
         voice_enabled_changed=changed(lambda w, o: w.voice_enabled != o.voice_enabled),
         review_status_changed=bool(changed(lambda w, o: w.review_status != o.review_status)),

@@ -539,7 +539,13 @@ def test_speech_model_load_waits_are_cancellable_and_bounded(monkeypatch):
             backends._ASR_LOADS.release()
 
 
-def test_rapidocr_sessions_use_the_job_thread_share(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "parallel,threads,workers,intra_threads",
+    [(True, 1, 1, 1), (True, 2, 2, 1), (True, 3, 2, 1), (True, 8, 2, 4), (False, 8, 1, 8)],
+)
+def test_rapidocr_sessions_use_the_job_thread_share(
+    monkeypatch, tmp_path, parallel, threads, workers, intra_threads
+):
     from types import SimpleNamespace
 
     from frameflow.media import compute
@@ -556,12 +562,46 @@ def test_rapidocr_sessions_use_the_job_thread_share(monkeypatch, tmp_path):
     monkeypatch.setattr("frameflow.jobs.priority.physical_cores", lambda: 8)
     spec = SimpleNamespace(
         files=[SimpleNamespace(rel_path="det.onnx"), SimpleNamespace(rel_path="rec.onnx")],
-        backend="rapidocr", model_id="m", version="1",
+        area="ocr", backend="rapidocr", model_id="m", version="1",
     )
-    with compute.task_compute_scope(isolated=True, cpu_threads=3):
-        backend = RapidOcrBackend(spec, tmp_path)
-    assert (seen["intra_op_num_threads"], seen["inter_op_num_threads"]) == (3, 1)
+    from frameflow.media.extraction.backends import default_backend_registry
+
+    with compute.task_compute_scope(isolated=True, cpu_threads=threads):
+        registry = default_backend_registry()
+        backend = registry.load_ocr(spec, tmp_path, parallel=True) if parallel else registry.load_ocr(spec, tmp_path)
+    assert (seen["intra_op_num_threads"], seen["inter_op_num_threads"]) == (intra_threads, 1)
+    assert backend.parallel_workers == workers
     assert backend.used.device == "cpu"
+
+
+def test_parallel_rapidocr_calls_isolate_shape_specific_engine_state(rapidocr, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from types import SimpleNamespace
+
+    from frameflow.media import compute
+
+    overlap = Barrier(2, timeout=3)
+    built = []
+
+    class StatefulEngine:
+        def __init__(self, **kwargs):
+            built.append(self)
+
+        def __call__(self, image):
+            self.input_shape = image.shape
+            overlap.wait()
+            assert self.input_shape == image.shape
+            return self.input_shape
+
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=StatefulEngine))
+    with compute.task_compute_scope(isolated=True, cpu_threads=2):
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir, device="cpu", parallel=True)
+        assert len(built) == 1
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            images = [np.zeros(shape, dtype=np.uint8) for shape in ((120, 640), (1080, 480))]
+            assert list(pool.map(backend._run_engine, images)) == [image.shape for image in images]
+    assert len(built) == 2
 
 
 def test_all_subtitle_bands_include_simultaneous_caption_and_side_label():
@@ -649,12 +689,13 @@ def test_rapidocr_uses_directml_on_windows_when_onnxruntime_has_it(rapidocr, mon
     monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: False)
     rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
     with caplog.at_level("INFO"), compute.task_compute_scope(isolated=True, cpu_threads=3):
-        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir, parallel=True)
         # DirectML has its own budget: Whisper's single inference slot stays free.
         assert compute._inference.acquire(blocking=False)
         compute._inference.release()
     assert rapidocr.builds == [("dml", 3, 1)]  # the job's CPU thread share still reaches the sessions
     assert backend.used.device == "dml"
+    assert backend.parallel_workers == 1
     assert "OCR: DirectML (high-performance adapter)" in caplog.text
 
 

@@ -422,6 +422,13 @@ describe("stage mask windows match the export (tests/engine/test_render_plan.py)
     expect(stageMasks(spec, [seg(0, 500)])).toEqual([]);
     expect(stageMasks({ ...spec, subtitle_regions: [{ ...region, enabled: false }] }, lines)).toEqual([]);
   });
+  it("does not bridge a gap for a boxed regional style", () => {
+    const region = { id: "r1", mask_id: "cover", enabled: true, rect, kind: "label" as const, voice: false,
+      style: { ...state.render_spec.subtitle_style, background_rgba: "#000000CC" } };
+    const spec = specWith({}, { subtitle_box_mask_id: null, subtitle_regions: [region] });
+    const [m] = stageMasks(spec, [seg(1000, 2000, "r1"), seg(2020, 3000, "r1")]);
+    expect(windows(m!)).toEqual([[1000, 2000], [2020, 3000]]);
+  });
   it("in a region each line hides its own caption, not the whole region (engine region_caption)", () => {
     const region = { id: "r1", mask_id: "cover", enabled: true, rect, kind: "dialogue" as const, voice: true };
     const wide = { x: 0.35, y: 0.82, width: 0.3, height: 0.04 }, short = { x: 0.45, y: 0.82, width: 0.1, height: 0.04 };

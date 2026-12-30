@@ -22,14 +22,19 @@ from frameflow.domain.hashing import sha256_file, sha256_json
 from frameflow.domain.project import Project
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import new_id
-from frameflow.jobs.handlers import CancelToken
+from frameflow.jobs.handlers import CancelToken, JobCancelled
 from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
 from frameflow.media.probe import probe_media
 from frameflow.media.sources.download_job import THUMBNAIL_PROFILE, _thumbnail_argv
 from frameflow.media.sources.placement import place_project_file
 from frameflow.media.sources.services import get_source_services
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
-from frameflow.services.project_folder import is_moving, root_available
+from frameflow.services.project_folder import (
+    ProjectFolderUnavailable,
+    is_moving,
+    root_available,
+    thumbnail_repair_access,
+)
 
 if TYPE_CHECKING:
     from frameflow.api.context import AppContext
@@ -38,8 +43,18 @@ log = logging.getLogger(__name__)
 _creation_lock = threading.Lock()
 
 
-class ProjectFolderUnavailable(Exception):
-    """The folder is missing or being moved: nothing may be written there now, but later it may."""
+class _RepairCancel(CancelToken):
+    def __init__(self, shutdown: CancelToken, project_id: str):
+        super().__init__()
+        self.shutdown = shutdown
+        self.project_id = project_id
+
+    def is_cancelled(self) -> bool:
+        return self.shutdown.is_cancelled() or is_moving(self.project_id)
+
+    def raise_if_cancelled(self) -> None:
+        if self.is_cancelled():
+            raise JobCancelled()
 
 
 def _scratch_root(ctx: AppContext) -> Path:
@@ -63,6 +78,16 @@ def _dimensions(path: Path) -> tuple[int, int]:
 
 def repair_thumbnail(ctx: AppContext, expected: SourceVideo, cancel: CancelToken) -> bool:
     """Write a new artifact and change only the thumbnail pointer, with a CAS fence."""
+    with thumbnail_repair_access(expected.project_id):
+        try:
+            return _repair_thumbnail(ctx, expected, _RepairCancel(cancel, expected.project_id))
+        except JobCancelled:
+            if is_moving(expected.project_id):
+                raise ProjectFolderUnavailable(expected.project_id) from None
+            raise
+
+
+def _repair_thumbnail(ctx: AppContext, expected: SourceVideo, cancel: CancelToken) -> bool:
     conn = ctx.db.connection()
     project = get_project(conn, expected.project_id)
     if project is None or not expected.source_path or not expected.thumbnail_path:

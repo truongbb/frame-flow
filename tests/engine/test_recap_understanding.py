@@ -141,7 +141,8 @@ def test_understanding_worker_and_transcript_routes(
     def get_connection(context, selected):
         assert backend == "asr" and context is app and selected == connection_id
         return SimpleNamespace(capabilities={"image":True}, revision=7)
-    def generate_turn(context, selected, messages, tools, expected_revision):
+    def generate_turn(context, selected, messages, tools, expected_revision, timeout_s):
+        assert timeout_s == 300
         assert context is app and selected == connection_id and tools == [] and expected_revision == 7
         calls.append(messages)
         if error:

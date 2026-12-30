@@ -94,7 +94,8 @@ def test_one_item_recap_transcript_script_narration_clip_and_assembly(
     monkeypatch.setattr("frameflow.ai.connections.get_connection", lambda *_: connection)
     script_scenes: list[dict] = []
 
-    def generate_turn(_ctx, _connection_id, messages, _tools, expected_revision):
+    def generate_turn(_ctx, _connection_id, messages, _tools, expected_revision, timeout_s):
+        assert timeout_s == 300
         assert expected_revision == 1
         if isinstance(messages[0]["content"], list):
             return AITurn({"content": "frames accepted"}, [], {})

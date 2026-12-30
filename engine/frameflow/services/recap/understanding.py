@@ -268,7 +268,9 @@ def optional_multimodal(
         }
     )
     try:
-        turn = generate_turn(ctx.app, connection_id, messages, tools=[], expected_revision=revision)
+        turn = generate_turn(
+            ctx.app, connection_id, messages, tools=[], expected_revision=revision, timeout_s=300
+        )
     except FrameFlowError as exc:
         code = (
             "unknown_provider_outcome"

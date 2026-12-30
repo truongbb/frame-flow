@@ -1,8 +1,10 @@
 """AI runs that go on by themselves after a lost reply, a crash or a busy database."""
 
 import json
+import sqlite3
 import threading
 import time
+from contextlib import closing
 
 import pytest
 from frameflow.ai import retry, runs
@@ -16,6 +18,7 @@ from tests.engine.ai.test_runs import _coordinator, _drain
 pytest_plugins = ("tests.engine.ai.test_runs",)
 
 _WAITS = (5, 15, 45, 90, 180)
+_NON_REPLAYABLE_TOOLS = {"record_review", "set_subtitle_layout", "set_caption_regions"}
 
 
 def _text(content="Done"):
@@ -93,6 +96,49 @@ def test_lost_replies_are_retried_five_times_then_wait_for_the_user(
     assert resumed.auto_retries_used is None
     _drain(worker)
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+@pytest.mark.parametrize("max_turns", [1, 4])
+def test_truncated_batch_reply_counts_usage_and_retries_without_tools(
+    run_context, source_with_active_set, project, clock, max_turns
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=max_turns)
+    provider = _Script(_lost(response_received=True, usage={"input_tokens": 10, "output_tokens": 7}))
+    media = [
+        {"type": "audio", "mime_type": "audio/wav", "data_base64": sample * 800_000}
+        for sample in "AB"
+    ]
+
+    def dispatch(*_args):
+        pytest.fail("A truncated evidence reply must not execute tools")
+
+    worker = AICoordinator(
+        ctx,
+        generate=provider,
+        dispatch=dispatch,
+        definitions=lambda: [{"name": "apply_segment_changes"}],
+        initial_context=lambda *_: [{"role": "user", "content": media}],
+        check_completion=lambda *_: {"status": "pass"},
+    )
+    _drain(worker)
+    saved = runs.get_run(ctx, project.id, view.id)
+    assert saved.usage == {"input_tokens": 10, "output_tokens": 7}
+    assert saved.turn_count == 1
+    if max_turns == 1:
+        assert saved.state == "waiting_review"
+        assert provider.calls == 1
+        return
+
+    assert (saved.state, saved.retry_code) == ("queued", "MODEL_INVALID_RESPONSE")
+    clock.advance(5)
+    _drain(worker)
+    retry_request = provider.messages[1]
+    assert [part for part in retry_request[0]["content"] if part["type"] == "audio"] == media[:1]
+    assert "Do not call tools" in retry_request[-1]["content"]
+    assert "apply_segment_changes" not in retry_request[-1]["content"]
+    assert runs.get_run(ctx, project.id, view.id).usage == saved.usage
+    assert provider.calls == 3
 
 
 def test_one_lost_reply_needs_no_user_action(run_context, source_with_active_set, project, clock):
@@ -197,6 +243,38 @@ def test_the_lease_outlives_a_slow_request(
     assert others == [None] * 6
     run = runs.get_run(ctx, project.id, view.id)
     assert (run.state, run.turn_count) == ("completed", 1)
+
+
+def test_heartbeat_retries_after_sqlite_busy(run_context, source_with_active_set, clock):
+    ctx, create = run_context
+    create(source_with_active_set[0])
+    run = runs.claim(ctx.db)
+    assert run is not None
+    ctx.db.connection().execute("PRAGMA busy_timeout=1")
+    waits = []
+
+    with closing(sqlite3.connect(ctx.db.path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+
+        class Stop:
+            def wait(self, delay):
+                waits.append(delay)
+                if len(waits) == 2:
+                    # Model the standard 15 s busy wait without sleeping in this test.
+                    clock.advance(15)
+                    writer.rollback()
+                if len(waits) == 3:
+                    return True
+                clock.advance(delay)
+                return False
+
+        _coordinator(ctx, _Script())._heartbeat(run, Stop())
+
+    assert waits == [10, 1, 10]
+    lease_until = ctx.db.connection().execute(
+        "SELECT lease_until FROM ai_runs WHERE id=?", (run["id"],)
+    ).fetchone()[0]
+    assert lease_until == pytest.approx(clock.time() + runs.LEASE_SECONDS)
 
 
 # --- steps cut off by a crash, a shutdown or an unexpected error ---
@@ -348,7 +426,30 @@ def test_every_tool_was_checked_for_running_twice():
     """A new tool must be classified: safe to repeat after a crash, or pausing the run."""
     from frameflow.ai.tools import tool_definitions
 
-    assert {d["name"] for d in tool_definitions()} == retry.REPLAY_SAFE_TOOLS
+    assert {d["name"] for d in tool_definitions()} - _NON_REPLAYABLE_TOOLS == retry.REPLAY_SAFE_TOOLS
+
+
+@pytest.mark.parametrize("tool", sorted(_NON_REPLAYABLE_TOOLS))
+def test_a_non_replayable_tool_stops_after_losing_its_checkpoint(
+    run_context, source_with_active_set, project, clock, tool
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = []
+
+    def dispatch(_ctx, run, name, _arguments):
+        calls.append(name)
+        with ctx.db.transaction() as tx:
+            runs.update_step(tx, run, changes=[{"tool": name}])
+        raise RuntimeError("checkpoint lost after commit")
+
+    coordinator = _coordinator(ctx, _Script(_tools(tool)), dispatch)
+    _drain(coordinator)
+    clock.advance(600)
+    _drain(coordinator)
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.step) == ("waiting_review", "tool_unknown")
+    assert (calls, run.changes) == ([tool], [{"tool": tool}])
 
 
 def test_a_tool_lost_in_a_crash_runs_again_as_the_same_command(

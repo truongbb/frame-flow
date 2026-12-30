@@ -527,7 +527,11 @@ class JobWorker:
         if self.max_concurrency == 1:
             first = self._query(conn, owned, offline, set(), 1)
             return (first[0], job_need(conn, first[0])) if first else None
+        # Either the general or prep lane can claim the first proxy. Both must respect the
+        # same cap so free general slots cannot claim additional proxies beside it.
         other_lane = {str(k) for k in DOWNLOAD_KINDS}
+        if any(j.kind in PREP_KINDS for j in owned):
+            other_lane.update(str(k) for k in PREP_KINDS)
         head = next(iter(self._query(conn, owned, offline, other_lane, 1)), None)
         if head is None:
             return None
@@ -571,18 +575,25 @@ class JobWorker:
             return 0
         free = self._free_gib(owned) - need.ram_gib
         videos = {job.source_video_id} if job.source_video_id else set()
+        proxy_claimed = job.kind in PREP_KINDS or any(j.kind in PREP_KINDS for j in owned)
+        excluded = _all_kinds_except(CPU_HEAVY_KINDS)
+        if proxy_claimed:
+            excluded.update(str(k) for k in PREP_KINDS)
         coming = 0
         for other in self._query(
-            conn, owned, offline, _all_kinds_except(CPU_HEAVY_KINDS), CANDIDATE_SCAN,
+            conn, owned, offline, excluded, CANDIDATE_SCAN,
             also_blocked=tuple(videos),
         ):
             if other.id == job.id or (other.source_video_id and other.source_video_id in videos):
                 continue  # one running step per video
+            if proxy_claimed and other.kind in PREP_KINDS:
+                continue
             ram = job_need(conn, other).ram_gib
             if ram > free:
                 continue
             free -= ram
             coming += 1
+            proxy_claimed |= other.kind in PREP_KINDS
             if other.source_video_id:
                 videos.add(other.source_video_id)
             if coming >= room:

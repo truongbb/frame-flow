@@ -256,13 +256,30 @@ def generation_request(
     return f"{connection.base_url}/chat/completions", body
 
 
-def _token_counts(usage: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+def _token_counts(usage: object, keys: tuple[str, ...]) -> dict[str, Any]:
+    if not isinstance(usage, dict):
+        return {}
     normalized = ("input_tokens", "output_tokens", "total_tokens")
     return {
         target: usage[source]
         for source, target in zip(keys, normalized)
         if type(usage.get(source)) is int and usage[source] >= 0
     }
+
+
+def _turn_usage(connection: AIConnectionView, data: dict[str, Any]) -> dict[str, Any]:
+    if connection.protocol == "gemini_native":
+        metadata = data.get("usageMetadata")
+        usage = _token_counts(
+            metadata, ("promptTokenCount", "candidatesTokenCount", "totalTokenCount")
+        )
+        thoughts = metadata.get("thoughtsTokenCount") if isinstance(metadata, dict) else None
+        if type(thoughts) is int and thoughts >= 0:
+            usage["reasoning_tokens"] = thoughts
+        return usage
+    if connection.protocol == "anthropic_messages":
+        return _token_counts(data.get("usage"), ("input_tokens", "output_tokens"))
+    return _token_counts(data.get("usage"), ("prompt_tokens", "completion_tokens", "total_tokens"))
 
 
 def _call(call_id: str, name: str, arguments: object) -> dict[str, Any]:
@@ -275,7 +292,7 @@ def _call(call_id: str, name: str, arguments: object) -> dict[str, Any]:
     return {"id": call_id, "name": name, "arguments": arguments}
 
 
-def _gemini_turn(data: dict[str, Any]) -> AITurn:
+def _gemini_turn(data: dict[str, Any], usage: dict[str, Any]) -> AITurn:
     candidate = data["candidates"][0]
     if candidate.get("finishReason") not in (None, "STOP"):
         raise ValueError
@@ -290,13 +307,6 @@ def _gemini_turn(data: dict[str, Any]) -> AITurn:
             )
         if "text" in part and not part.get("thought"):
             texts.append(part["text"])
-    usage = _token_counts(
-        data.get("usageMetadata", {}),
-        ("promptTokenCount", "candidatesTokenCount", "totalTokenCount"),
-    )
-    thoughts = data.get("usageMetadata", {}).get("thoughtsTokenCount")
-    if type(thoughts) is int and thoughts >= 0:
-        usage["reasoning_tokens"] = thoughts
     return AITurn(
         {
             "role": "assistant",
@@ -309,7 +319,7 @@ def _gemini_turn(data: dict[str, Any]) -> AITurn:
     )
 
 
-def _chat_turn(data: dict[str, Any]) -> AITurn:
+def _chat_turn(data: dict[str, Any], usage: dict[str, Any]) -> AITurn:
     choice = data["choices"][0]
     if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
         raise ValueError
@@ -331,14 +341,11 @@ def _chat_turn(data: dict[str, Any]) -> AITurn:
         assistant["provider_tool_calls"] = wire_calls
     if isinstance(message.get("reasoning_content"), str):
         assistant["reasoning_content"] = message["reasoning_content"]
-    usage = _token_counts(
-        data.get("usage") or {}, ("prompt_tokens", "completion_tokens", "total_tokens")
-    )
     return AITurn(assistant, calls, usage)
 
 
-def _anthropic_turn(data: dict[str, Any]) -> AITurn:
-    if data.get("stop_reason") not in (None, "end_turn", "tool_use", "max_tokens"):
+def _anthropic_turn(data: dict[str, Any], usage: dict[str, Any]) -> AITurn:
+    if data.get("stop_reason") not in (None, "end_turn", "tool_use"):
         raise ValueError
     parts = data["content"]
     calls = []
@@ -348,7 +355,6 @@ def _anthropic_turn(data: dict[str, Any]) -> AITurn:
             texts.append(part["text"])
         elif part.get("type") == "tool_use":
             calls.append(_call(part["id"], part["name"], part.get("input", {})))
-    usage = _token_counts(data.get("usage") or {}, ("input_tokens", "output_tokens"))
     return AITurn(
         {"role": "assistant", "content": "\n".join(texts), "tool_calls": calls, "provider_parts": parts},
         calls,
@@ -357,13 +363,14 @@ def _anthropic_turn(data: dict[str, Any]) -> AITurn:
 
 
 def parse_turn(connection: AIConnectionView, data: dict[str, Any]) -> AITurn:
+    usage = _turn_usage(connection, data)
     try:
         if connection.protocol == "gemini_native":
-            turn = _gemini_turn(data)
+            turn = _gemini_turn(data, usage)
         elif connection.protocol == "anthropic_messages":
-            turn = _anthropic_turn(data)
+            turn = _anthropic_turn(data, usage)
         else:
-            turn = _chat_turn(data)
+            turn = _chat_turn(data, usage)
         if len({call["id"] for call in turn.tool_calls}) != len(turn.tool_calls):
             raise ValueError
         if not turn.tool_calls and not (turn.assistant_message["content"] or "").strip():
@@ -374,5 +381,9 @@ def parse_turn(connection: AIConnectionView, data: dict[str, Any]) -> AITurn:
             ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
             "The model returned an incomplete or unsupported response",
             status_code=502,
-            details={"response_received": True, "auto_retry": True},
+            details={
+                "response_received": True,
+                "auto_retry": True,
+                **({"usage": usage} if usage else {}),
+            },
         ) from None

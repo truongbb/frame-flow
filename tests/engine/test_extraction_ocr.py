@@ -1,12 +1,17 @@
+import threading
 from dataclasses import replace
+from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from extraction_fixtures import FakeOcrBackend, TripwireCancel, mode_env
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import ErrorCode
-from frameflow.jobs.handlers import JobCancelled
-from frameflow.media.extraction.backends import OcrResult
+from frameflow.jobs.handlers import CancelToken, JobCancelled
+from frameflow.media.extraction import ocr as ocr_module
+from frameflow.media.extraction.backends import OcrResult, UsedModel
+from frameflow.media.extraction.caption_tracks import CaptionBand
 from frameflow.media.extraction.ocr import (
     OcrSample,
     PixelRect,
@@ -511,8 +516,6 @@ def test_ocr_maps_selected_video_stream_not_first(ffmpeg_tools, tmp_path):
     assert argvs[0][argvs[0].index("-map") + 1] == "0:1"
     assert fake.raw_shapes[0] == (48, 320)
     frames = sorted((tmp_path / "ocr_frames").glob("*.png"))
-    import cv2
-
     first, last = cv2.imread(str(frames[0])), cv2.imread(str(frames[-1]))
     assert not np.array_equal(first, last)  # moving testsrc2, not the static first stream
 
@@ -769,9 +772,12 @@ def test_run_ocr_proposes_multiple_regions_with_one_recognition_per_frame(ffmpeg
 
     class Backend(FakeOcrBackend):
         calls = 0
+        # Backends with a stateful raw-frame hook stay sequential even if they opt in.
+        parallel_workers = 2
         last_subtitle_bounds = BOTTOM
 
         def recognize_all_subtitles(self, image, region):
+            assert threading.current_thread() is threading.main_thread()
             self.calls += 1
             return [
                 CaptionBand("Dialogue", .95, BOTTOM, .03),
@@ -793,6 +799,79 @@ def test_run_ocr_proposes_multiple_regions_with_one_recognition_per_frame(ffmpeg
     assert len(outcome.subtitle_keyframes) == 1
     assert outcome.subtitle_keyframes[0].rect.y == pytest.approx(BOTTOM.y)
     assert outcome.subtitle_keyframes[0].rect.x == pytest.approx(BOTTOM.x)
+
+
+@pytest.fixture
+def indexed_frames(tmp_path, monkeypatch):
+    count = 12
+    frames = [(n, tmp_path / f"{n:06}.png") for n in range(count)]
+    probe = MediaProbe(
+        format_names=("mp4",), duration_ms=6000, audio=(), subtitle_stream_count=0,
+        video=VideoStreamInfo(index=0, codec_name="mpeg4", pix_fmt="yuv420p", width=16,
+                              height=16, rotation=0, frame_rate=25.0),
+    )
+    monkeypatch.setattr(ocr_module, "_decode_frames", lambda *_: frames)
+    monkeypatch.setattr(ocr_module, "preprocess_frame", lambda raw: raw)
+    monkeypatch.setattr(
+        cv2, "imread", lambda path, _: np.full((16, 16), int(Path(path).stem), dtype=np.uint8)
+    )
+    return mode_env(None, tmp_path / "clip.mp4", tmp_path, probe=probe, mode="ocr", sample_fps=2)
+
+
+class _GeometryOcr:
+    used = UsedModel("ocr", "fake-ocr", "geometry", "1", "cpu")
+
+    def __init__(self, parallel_workers):
+        self.parallel_workers = parallel_workers
+        self.second_frame_ready = threading.Event()
+        self.finished = []
+        self.selected = []
+        self.last_subtitle_bounds = None
+
+    def recognize_all_subtitles(self, image, region):
+        n = int(image[0, 0])
+        if self.parallel_workers > 1 and n == 0:
+            assert self.second_frame_ready.wait(3), "First OCR frame could not overlap the second"
+        self.finished.append(n)
+        if n == 1:
+            self.second_frame_ready.set()
+        rect = NormalizedRect(x=0.15 + n / 100, y=0.8, width=0.3, height=0.04)
+        text = "字幕一" if n < 6 else "字幕二"
+        return [CaptionBand(text, 0.9, rect, 0.025)]
+
+    def select_subtitle_band(self, bands, region):
+        assert threading.current_thread() is threading.main_thread()
+        band = bands[0]
+        self.selected.append(band.rect.x)
+        self.last_subtitle_bounds = band.rect
+        return OcrResult(band.text, band.confidence)
+
+    def recognize_subtitles(self, image, region):
+        raise AssertionError("recognition should not run twice")
+
+
+def test_parallel_geometry_matches_serial_with_out_of_order_completion(indexed_frames):
+    serial, parallel = _GeometryOcr(1), _GeometryOcr(2)
+    expected = run_ocr(replace(indexed_frames, ocr=serial))
+    actual = run_ocr(replace(indexed_frames, ocr=parallel))
+    assert parallel.finished.index(1) < parallel.finished.index(0)
+    assert parallel.selected == sorted(parallel.selected) == serial.selected
+    assert actual == expected
+    assert actual.cues and actual.subtitle_keyframes and actual.caption_tracks
+
+
+def test_parallel_ocr_cancel_does_not_schedule_more_frames(indexed_frames):
+    backend = _GeometryOcr(2)
+    cancel = CancelToken()
+
+    def cancel_after_first_frame(fraction, _):
+        if fraction > 0:
+            cancel.cancel()
+
+    with pytest.raises(JobCancelled):
+        run_ocr(replace(indexed_frames, ocr=backend, cancel=cancel, progress=cancel_after_first_frame))
+    assert len(backend.selected) == 1
+    assert {0, 1} <= set(backend.finished) <= {0, 1, 2, 3}
 
 
 def test_detected_spans_without_a_sample_of_their_own_keep_the_region():

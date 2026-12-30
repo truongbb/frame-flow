@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -130,6 +131,7 @@ def asr_load_slot() -> Iterator[None]:
 class _Entry:
     factory: BackendFactory
     import_name: str
+    parallel_factory: BackendFactory | None
 
 
 class BackendRegistry:
@@ -137,12 +139,13 @@ class BackendRegistry:
         self._entries: dict[tuple[str, str], _Entry] = {}
 
     def register(
-        self, area: Area, backend_id: str, factory: BackendFactory, *, import_name: str
+        self, area: Area, backend_id: str, factory: BackendFactory, *, import_name: str,
+        parallel_factory: BackendFactory | None = None,
     ) -> None:
-        self._entries[(area, backend_id)] = _Entry(factory, import_name)
+        self._entries[(area, backend_id)] = _Entry(factory, import_name, parallel_factory)
 
     def _build(
-        self, area: Area, spec: ModelSpec, model_dir: Path, device: DevicePreference
+        self, area: Area, spec: ModelSpec, model_dir: Path, device: DevicePreference, *, parallel: bool = False
     ) -> object:
         from frameflow.optional_runtime import unavailable_reason
 
@@ -152,7 +155,8 @@ class BackendRegistry:
         if entry is None or spec.area != area:
             raise BackendUnavailable(f"No {area} backend named {spec.backend}")
         try:
-            return entry.factory(spec, model_dir, device)
+            factory = entry.parallel_factory if parallel and entry.parallel_factory else entry.factory
+            return factory(spec, model_dir, device)
         except FrameFlowError:
             raise
         except ImportError as exc:
@@ -168,9 +172,9 @@ class BackendRegistry:
             )
             raise BackendUnavailable(f"The {area} backend failed to start") from exc
 
-    def load_ocr(self, spec: ModelSpec, model_dir: Path) -> OcrBackend:
+    def load_ocr(self, spec: ModelSpec, model_dir: Path, *, parallel: bool = False) -> OcrBackend:
         with model_loading():
-            return self._build("ocr", spec, model_dir, "auto")  # type: ignore[return-value]
+            return self._build("ocr", spec, model_dir, "auto", parallel=parallel)  # type: ignore[return-value]
 
     def load_asr(
         self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
@@ -219,7 +223,10 @@ def default_backend_registry() -> BackendRegistry:
     from frameflow.media.separation.backends import create_torchaudio_hdemucs
 
     reg = BackendRegistry()
-    reg.register("ocr", "rapidocr", create_rapidocr, import_name="rapidocr_onnxruntime")
+    reg.register(
+        "ocr", "rapidocr", create_rapidocr, import_name="rapidocr_onnxruntime",
+        parallel_factory=partial(create_rapidocr, parallel=True),
+    )
     reg.register("asr", "faster-whisper", create_faster_whisper, import_name="faster_whisper")
     reg.register(
         "separation", "torchaudio-hdemucs", create_torchaudio_hdemucs, import_name="torchaudio"

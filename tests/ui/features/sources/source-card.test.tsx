@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { SourceCard } from "@/features/sources/SourceCard";
 import { pipelineStages } from "@/features/sources/pipeline-stages";
@@ -94,15 +94,37 @@ describe("waiting for an automatic retry", () => {
       review: { state: "processing", job_id: job.id, job_kind: "download", job_state: "queued", job_revision: 4 } });
   };
   it("says when a download is tried again, and out of how many", () => {
-    useSyncStore.getState().applyJobEvent(event);
+    const created_at = new Date().toISOString();
+    useSyncStore.getState().applyJobEvent({ ...event, created_at });
     draw(queued(5));
-    const at = new Date("2026-12-30T07:05:00Z").toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const at = new Date(Date.parse(created_at) + 300_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     expect(screen.getAllByText(`Network error. Retrying automatically at ${at} (5/10)`).length).toBeGreaterThan(0);
     expect(screen.getByText("Waiting to retry")).toBeVisible();
   });
-  it("still says it is a retry when the event was not seen", () => {
+  it("shows the queued state when a retry time has passed", () => {
+    useSyncStore.getState().applyJobEvent({ ...event, created_at: new Date(Date.now() - 360_000).toISOString() });
     draw(queued(5));
+    expect(screen.queryByText(/Retrying automatically at/)).toBeNull();
     expect(screen.getAllByText("Queued to try again — 5 attempts so far").length).toBeGreaterThan(0);
+    expect(screen.getByText("Waiting to retry")).toBeVisible();
+  });
+  it("clears an elapsed retry time while the worker is still busy", () => {
+    vi.useFakeTimers();
+    try {
+      const created_at = new Date().toISOString();
+      useSyncStore.getState().applyJobEvent({ ...event, created_at });
+      draw(queued(5));
+      expect(screen.getAllByText(/Retrying automatically at/).length).toBeGreaterThan(0);
+      act(() => { vi.advanceTimersByTime(300_001); });
+      expect(screen.queryByText(/Retrying automatically at/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("still says it is a retry when the event was not seen", () => {
+    draw(queued(1));
+    expect(screen.getAllByText("Queued to try again — 1 attempt so far").length).toBeGreaterThan(0);
+    expect(screen.getByText("Waiting to retry")).toBeVisible();
   });
   it("says when a queued AI run tries again, not that it needs the user", () => {
     draw(aiSummary({ setup_status: "review", workflow_status: "ai_running", ai_run: run({ state: "queued", step: "request", detail: null,

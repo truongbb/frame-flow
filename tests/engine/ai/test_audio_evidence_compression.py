@@ -65,14 +65,16 @@ def test_gemini_flac_is_lossless_and_smaller_than_saved_wav(tmp_path: Path) -> N
 
 
 @pytest.mark.requires_ffmpeg
-def test_chat_completions_gets_mp3_in_a_third_of_the_batches(tmp_path: Path) -> None:
+def test_official_openai_gets_mp3_in_a_third_of_the_batches(tmp_path: Path) -> None:
     from frameflow.ai.protocols import _chat_part
 
     wav = tmp_path / "voice.wav"
     saved = _voiced_wav(wav)
     ffmpeg = Path(shutil.which("ffmpeg") or pytest.fail("ffmpeg is required"))
     block = media_bridge._audio_evidence_block(
-        ffmpeg, wav, {"connection_snapshot": {"protocol": "openai_chat_completions"}}
+        ffmpeg, wav, {"connection_snapshot": {
+            "protocol": "openai_chat_completions", "base_url": "https://api.openai.com/v1",
+        }}
     )
     assert block["mime_type"] == "audio/mpeg"
     assert _chat_part(block)["input_audio"]["format"] == "mp3"
@@ -98,6 +100,22 @@ def test_other_protocols_keep_wav(tmp_path: Path) -> None:
         assert block["mime_type"] == "audio/wav"
 
 
+def test_compatible_chat_gateway_gets_original_wav(tmp_path: Path) -> None:
+    from frameflow.ai.protocols import _chat_part
+
+    wav = tmp_path / "voice.wav"
+    saved = _voiced_wav(wav, seconds=1)
+    block = media_bridge._audio_evidence_block(
+        Path("ffmpeg"), wav, {"connection_snapshot": {
+            "protocol": "openai_chat_completions",
+            "base_url": "https://api.openai.com.example/v1",
+        }},
+    )
+    wire_audio = _chat_part(block)["input_audio"]
+    assert wire_audio["format"] == "wav"
+    assert base64.b64decode(wire_audio["data"]) == saved
+
+
 @pytest.mark.parametrize("protocol", ["gemini_native", "openai_chat_completions"])
 def test_failed_compression_falls_back_to_wav(
     tmp_path: Path, monkeypatch: Any, protocol: str
@@ -108,7 +126,9 @@ def test_failed_compression_falls_back_to_wav(
         media_bridge, "_run", lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 1, b"", b"failed")
     )
     block = media_bridge._audio_evidence_block(
-        Path("ffmpeg"), wav, {"connection_snapshot": {"protocol": protocol}}
+        Path("ffmpeg"), wav, {"connection_snapshot": {
+            "protocol": protocol, "base_url": "https://api.openai.com/v1",
+        }}
     )
     assert block["mime_type"] == "audio/wav"
 

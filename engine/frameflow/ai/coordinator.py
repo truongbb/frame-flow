@@ -113,6 +113,13 @@ _EVIDENCE_BLOCKED_NOTICE = (
     "request_review explaining what cannot be interpreted. Do not fabricate "
     "observations or pass reviews without evidence."
 )
+_BATCH_RESPONSE_RECOVERY = (
+    "Your previous response for this evidence batch was invalid and was not "
+    "accepted. No tool calls were executed and all pending media is still here. "
+    "Return only non-empty plain-text observations, at most 400 words, "
+    "about the samples in this batch. Do not call tools or claim to have seen "
+    "samples outside this batch. If the media is unclear, state that uncertainty."
+)
 
 _RETRY_MESSAGES = {
     retry.GATEWAY: "The API endpoint is temporarily unavailable",
@@ -231,9 +238,10 @@ class AICoordinator:
                 "the saved observations from earlier batches and continue the workflow. "
                 "Earlier observations cover only their identified samples; retain uncertainty.",
             })
-        if checkpoint.get("response_recovery_prompt"):
+        if recovery_prompt := checkpoint.get("response_recovery_prompt"):
             request_messages.append({
-                "role": "user", "content": checkpoint["response_recovery_prompt"],
+                "role": "user",
+                "content": _BATCH_RESPONSE_RECOVERY if more_media else recovery_prompt,
             })
         self._checkpoint(
             run,
@@ -278,13 +286,7 @@ class AICoordinator:
                     "The model did not return text observations for this evidence batch. "
                     "Pending media is kept; no requested tools were executed."
                 )
-                checkpoint["response_recovery_prompt"] = (
-                    "Your previous response for this evidence batch was invalid and was not "
-                    "accepted. No tool calls were executed and all pending media is still here. "
-                    "Return only non-empty plain-text observations, at most 8000 characters, "
-                    "about the samples in this batch. Do not call tools or claim to have seen "
-                    "samples outside this batch. If the media is unclear, state that uncertainty."
-                )
+                checkpoint["response_recovery_prompt"] = _BATCH_RESPONSE_RECOVERY
                 usage = _accumulate_usage(run["usage"], result.usage)
                 if self._schedule_retry(
                     run, FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, detail, status_code=502),
@@ -702,6 +704,7 @@ class AICoordinator:
             return
         kind = _retry_kind(error) if run["step"] == "request" else None
         processed = kind in {retry.INVALID_RESPONSE, retry.OUTCOME_UNKNOWN}
+        usage = None
         timed_out_s = (error.details or {}).get("timed_out_s")
         if kind == retry.OUTCOME_UNKNOWN and isinstance(timed_out_s, int | float):
             # The same request would time out again: give the next tries more time.
@@ -709,6 +712,9 @@ class AICoordinator:
                 _MAX_REQUEST_TIMEOUT_S, math.ceil(timed_out_s) * 2
             )
         if kind == retry.INVALID_RESPONSE:
+            provider_usage = (error.details or {}).get("usage")
+            if isinstance(provider_usage, dict):
+                usage = _accumulate_usage(run["usage"], provider_usage)
             # Often an answer cut off at the output limit: the same prompt would be cut again.
             run["checkpoint"].setdefault(
                 "response_recovery_prompt",
@@ -716,13 +722,21 @@ class AICoordinator:
                 "applied. Answer again with less in one turn: at most about 20 cues per "
                 "apply_segment_changes call, and continue with the rest in the next turns.",
             )
-        if kind is not None and self._schedule_retry(run, error, kind, processed=processed):
+        if kind is not None and self._schedule_retry(
+            run, error, kind, processed=processed, usage=usage
+        ):
             return
         # Retries are spent (or the error is not retryable): the pause below is the user's
         # turn, and a later resume starts with a fresh budget.
         if code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN:
             if (error.details or {}).get("response_received") is True:
-                self._pause(run, error.message, step="review_required")
+                self._pause(
+                    run,
+                    error.message,
+                    step="review_required",
+                    checkpoint=run["checkpoint"],
+                    **({"usage": usage} if usage is not None else {}),
+                )
             elif processed and run["turn_count"] + 1 >= run["max_turns"]:
                 self._pause(run, runs.TURN_LIMIT_DETAIL, step="review_required")
             else:
@@ -811,7 +825,9 @@ class AICoordinator:
         return True
 
     def _heartbeat(self, run: dict[str, Any], stop: threading.Event) -> None:
-        while not stop.wait(runs.LEASE_SECONDS / 3):
+        interval = runs.LEASE_SECONDS / 3
+        delay = interval
+        while not stop.wait(delay):
             try:
                 with self.ctx.db.transaction() as tx:
                     runs.leased_run(tx, run)
@@ -819,10 +835,13 @@ class AICoordinator:
                         "UPDATE ai_runs SET lease_until=? WHERE id=?",
                         (time.time() + runs.LEASE_SECONDS, run["id"]),
                     )
+                delay = interval
             except AttemptFenceRejected:
                 return
-            except FrameFlowError:
+            except (FrameFlowError, sqlite3.Error):
                 log.warning("AI lease heartbeat could not update")
+                # A SQLite busy wait may already have consumed most of the lease.
+                delay = 1.0
 
     def _loop(self) -> None:
         while not self.stopping.is_set():

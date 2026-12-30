@@ -175,7 +175,7 @@ class ExtractHandler:
         if "ocr" in inp.models:
             pinned = inp.models["ocr"]
             ocr = self.backends.load_ocr(
-                self.registry.get_spec(pinned.model_id), self.registry.require_pinned(pinned)
+                self.registry.get_spec(pinned.model_id), self.registry.require_pinned(pinned), parallel=True
             )
         if "asr" in inp.models:
             pinned = inp.models["asr"]

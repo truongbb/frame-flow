@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useMediaUrl } from "@/lib/media-url";
 import { Link, useNavigate } from "react-router";
 import { useNative } from "@/app/providers";
@@ -144,15 +144,26 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const activeProgress = active?.state === "running" && !/^Initializing\b/i.test(active.step ?? "") ? active.progress : null;
   const activeStage = active ? stageOfKind(active === renderEntry ? "render" : active === frontier ? review.job_kind : currentJob?.kind) : null;
   // A download put back in the queue after a failure is waiting on the app, not on the user.
-  const activeAttempts = active?.job?.attempts ?? (currentJob && active === live ? currentJob.attempts : undefined);
-  const downloadWait = active?.state !== "queued" || activeStage !== "download" ? null
-    : active.retry ? t(active.retry.rateLimited ? "batch.card.downloadRetry.rateLimit" : "batch.card.downloadRetry.network", {
-      time: new Date(active.retry.nextAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      attempt: active.retry.attempt, limit: active.retry.limit,
+  const activeAttempts = active?.job?.attempts ?? (active === live ? currentJob?.attempts : undefined) ?? 0;
+  const queuedDownload = active?.state === "queued" && activeStage === "download";
+  const downloadRetry = queuedDownload ? active.retry : null;
+  const downloadRetryAt = downloadRetry ? Date.parse(downloadRetry.nextAt) : null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (downloadRetryAt === null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, downloadRetryAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [downloadRetryAt]);
+  const pendingDownloadRetry = downloadRetryAt !== null && downloadRetryAt > now;
+  const queuedDownloadRetry = queuedDownload && (activeAttempts > 0 || !!downloadRetry);
+  const downloadWait = downloadRetry && pendingDownloadRetry
+    ? t(downloadRetry.rateLimited ? "batch.card.downloadRetry.rateLimit" : "batch.card.downloadRetry.network", {
+      time: new Date(downloadRetry.nextAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      attempt: downloadRetry.attempt, limit: downloadRetry.limit,
     })
-    : activeAttempts ? t.plural("batch.card.downloadRetry.queuedAgain", activeAttempts) : null;
+    : queuedDownloadRetry && activeAttempts > 0 ? t.plural("batch.card.downloadRetry.queuedAgain", activeAttempts) : null;
   const aiRetry = retryNotice(t, summary.ai_run);
-  const waitingRetry = !!aiRetry || !!active?.retry;
+  const waitingRetry = !!aiRetry || queuedDownloadRetry;
   const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) })
     : waitingRetry ? t("batch.card.waitingRetry")
     : summary.setup_status === "processing" ? phaseLabel(summary.phase) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
