@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
+
 from frameflow.api.schemas.common import ApiModel
 from frameflow.domain.enums import ExtractionModeField
+from frameflow.domain.library import StyleFieldList
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.types import NormalizedRect, PositiveMs, UUIDStr
@@ -22,6 +25,8 @@ class SetupPut(ApiModel):
     extraction_mode: ExtractionModeField | None = None
     # Omit to keep the stored settings (seeded with the free local defaults when none exist).
     localization_settings: LocalizationSettings | None = None
+    # Style fields this save set from a library style or a preset: not user-owned (design 7.6).
+    library_style_fields: StyleFieldList = Field(default_factory=list)
 
 
 class SetupResponse(ApiModel):

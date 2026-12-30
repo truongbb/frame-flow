@@ -1,0 +1,30 @@
+CREATE TABLE watermark_library(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,kind TEXT NOT NULL,text TEXT,
+image_rel_path TEXT,image_sha256 TEXT,image_size_bytes INTEGER,
+font_rel_path TEXT,font_sha256 TEXT,font_size_bytes INTEGER,
+font_size_px INTEGER,font_color TEXT,outline_color TEXT,outline_px REAL,opacity REAL NOT NULL,
+placement_json TEXT NOT NULL,created_by_preset_id TEXT,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+CHECK (length(name) BETWEEN 1 AND 120),
+CHECK (kind IN ('text','image')),
+CHECK ((kind='text' AND text IS NOT NULL AND image_rel_path IS NULL) OR (kind='image' AND text IS NULL AND image_rel_path IS NOT NULL)),
+CHECK ((image_rel_path IS NULL) = (image_sha256 IS NULL) AND (image_rel_path IS NULL) = (image_size_bytes IS NULL)),
+CHECK ((font_rel_path IS NULL) = (font_sha256 IS NULL) AND (font_rel_path IS NULL) = (font_size_bytes IS NULL)),
+CHECK (image_size_bytes IS NULL OR image_size_bytes>=0),
+CHECK (font_size_bytes IS NULL OR font_size_bytes>=0),
+CHECK (opacity BETWEEN 0 AND 1),
+CHECK (json_valid(placement_json)),
+CHECK (revision>=1),
+CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'));
+CREATE TABLE subtitle_style_library(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,style_json TEXT NOT NULL,
+font_rel_path TEXT,font_sha256 TEXT,font_size_bytes INTEGER,
+created_by_preset_id TEXT,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+CHECK (length(name) BETWEEN 1 AND 120),
+CHECK (json_valid(style_json)),
+CHECK ((font_rel_path IS NULL) = (font_sha256 IS NULL) AND (font_rel_path IS NULL) = (font_size_bytes IS NULL)),
+CHECK (font_size_bytes IS NULL OR font_size_bytes>=0),
+CHECK (revision>=1),
+CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'));
+-- NULL keeps a preset in the legacy form: its slots derive from render_spec_defaults.watermarks.
+ALTER TABLE presets ADD COLUMN watermark_slots_json TEXT NULL;
+ALTER TABLE presets ADD COLUMN subtitle_style_id TEXT NULL;

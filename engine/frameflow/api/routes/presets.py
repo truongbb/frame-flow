@@ -11,7 +11,6 @@ from fastapi.responses import FileResponse
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.presets import PresetAssetView, PresetUpdate
-from frameflow.db.connection import Transaction
 from frameflow.db.repositories.presets import (
     delete_preset,
     get_preset,
@@ -22,12 +21,12 @@ from frameflow.db.repositories.presets import (
     list_presets,
     update_preset,
 )
-from frameflow.db.repositories.voices import get_voice
 from frameflow.domain.enums import PresetAssetKind
 from frameflow.domain.preset import Preset, PresetAsset, PresetValue
 from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, NotFound, ValidationFailed
 from frameflow.media.assets import store_validated_upload
+from frameflow.services.preset_validation import validate_preset_value
 from frameflow.services.presets import preset_asset_file
 
 router = APIRouter(tags=["presets"])
@@ -41,58 +40,6 @@ MEDIA_TYPES = {
     ".ttc": "font/collection",
     ".wav": "audio/wav",
 }
-
-
-def _validate_asset_refs(
-    tx: Transaction, value: PresetValue, previous: Preset | None = None
-) -> None:
-    errors: dict[str, list[str]] = {}
-    spec = value.render_spec_defaults
-    font = spec.subtitle_style.font_artifact_id
-    if font is not None:
-        asset = get_preset_asset(tx.conn, font)
-        if asset is None or asset.kind != "font":
-            errors["body.render_spec_defaults.subtitle_style.font_artifact_id"] = [
-                "Unknown font asset"
-            ]
-    for i, mark in enumerate(spec.watermarks):
-        if mark.font_artifact_id is not None:
-            asset = get_preset_asset(tx.conn, mark.font_artifact_id)
-            if asset is None or asset.kind != "font":
-                errors[f"body.render_spec_defaults.watermarks.{i}.font_artifact_id"] = [
-                    "Unknown font asset"
-                ]
-        if mark.image_artifact_id is None:
-            continue
-        asset = get_preset_asset(tx.conn, mark.image_artifact_id)
-        if asset is None or asset.kind != "watermark":
-            errors[f"body.render_spec_defaults.watermarks.{i}.image_artifact_id"] = [
-                "Unknown watermark image"
-            ]
-    if spec.audio.music_artifact_id is not None:
-        # Added music is a project file, and a trim belongs to one video.
-        errors["body.render_spec_defaults.audio.music_artifact_id"] = [
-            "Presets cannot hold added music"
-        ]
-    if spec.transform.trim_start_ms or spec.transform.trim_end_ms is not None:
-        errors["body.render_spec_defaults.transform"] = ["Presets cannot hold a trim"]
-    voice = value.voice
-    # A dangling id left by an earlier delete must not block edits of other fields.
-    unchanged = (
-        previous is not None and previous.voice.reference_asset_id == voice.reference_asset_id
-    )
-    if (
-        voice.reference_asset_id is not None
-        and not unchanged
-        and get_voice(tx.conn, voice.reference_asset_id) is None
-    ):
-        errors["body.voice.reference_asset_id"] = ["Unknown reference voice"]
-    for name in ("reference_artifact_id", "reference_sha256", "reference_text"):
-        if getattr(voice, name) is not None:
-            # Project copies are made at batch intake; a preset names only its library asset.
-            errors[f"body.voice.{name}"] = ["Set by batch intake; use reference_asset_id"]
-    if errors:
-        raise ValidationFailed("Unknown preset asset", field_errors=errors)
 
 
 def _referenced(preset: Preset) -> set[str]:
@@ -112,7 +59,7 @@ def presets(ctx: ContextDep) -> list[Preset]:
 @router.post("/presets", status_code=201, response_model=Preset, responses=ERROR_RESPONSES)
 def create_preset(body: PresetValue, ctx: ContextDep) -> Preset:
     with ctx.db.transaction() as tx:
-        _validate_asset_refs(tx, body)
+        validate_preset_value(tx.conn, body)
         return insert_preset(
             tx,
             Preset(
@@ -139,7 +86,7 @@ def put_preset(preset_id: str, body: PresetUpdate, ctx: ContextDep) -> Preset:
         previous = get_preset(tx.conn, preset_id)
         if previous is None:
             raise NotFound("Preset not found")
-        _validate_asset_refs(tx, body.value, previous)
+        validate_preset_value(tx.conn, body.value, previous)
         return update_preset(
             tx, preset_id, expected_revision=body.expected_revision, value=body.value
         )

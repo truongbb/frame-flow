@@ -1,3 +1,7 @@
+import { watermarkLibraryVi } from "./parts/watermark-library.vi";
+import { subtitleStyleLibraryVi } from "./parts/subtitle-style-library.vi";
+import { presetLibraryVi } from "./parts/preset-library.vi";
+import { studioLibraryVi } from "./parts/studio-library.vi";
 /**
  * The Vietnamese catalogue: the source of truth for every message key.
  * Each phase appends only under its own namespaces; keep the namespace order stable.
@@ -75,6 +79,8 @@ export const vi = {
     projects: "Dự án",
     presets: "Preset",
     voices: "Giọng mẫu",
+    watermarks: "Watermark",
+    subtitleStyles: "Kiểu phụ đề",
     settings: "Cài đặt",
     recents: "Gần đây",
     downloading: "Đang tải xuống",
@@ -2172,6 +2178,7 @@ export const vi = {
     ATTEMPT_FENCED: "Một lần chạy mới hơn đã thay thế lần này.",
     SNAPSHOT_CORRUPT: "Một bản lưu nhanh bị hỏng và không đọc được.",
     PRESET_ASSET_CORRUPT: "Một tệp trong preset này bị hỏng.",
+    LIBRARY_ITEM_IN_USE: "Mục này đang được dùng trong preset: {presets}. Hãy bỏ nó khỏi các preset đó trước khi xoá.",
     SCHEMA_TOO_NEW: "Dự án này được lưu bằng phiên bản FrameFlow mới hơn.",
     CONFIG_INVALID: "Tệp cài đặt không hợp lệ.",
     SIDECAR_BIND_FAILED: "Engine cục bộ không mở được kết nối cục bộ.",
@@ -2387,4 +2394,8 @@ export const vi = {
     initializing: "Đang khởi tạo",
     finalizing: "Đang hoàn tất",
   },
+  watermarkLibrary: watermarkLibraryVi,
+  subtitleStyleLibrary: subtitleStyleLibraryVi,
+  presetLibrary: presetLibraryVi,
+  studioLibrary: studioLibraryVi,
 } as const;

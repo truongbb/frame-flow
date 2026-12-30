@@ -8,19 +8,24 @@ from . import (
     editor,
     events,
     jobs,
+    library_from_source,
     localization,
     media,
     presets,
     projects,
     recap,
+    recap_jobs,
     render,
     settings,
     setup,
+    source_library,
     sources,
+    subtitle_style_library,
     system,
     tools,
     voices,
-    workflow, recap_jobs,
+    watermark_library,
+    workflow,
 )
 
 ROUTERS = [
@@ -30,6 +35,9 @@ ROUTERS = [
     events.router,
     projects.router,
     recap.router,
+    # Before presets and the library routers: its literal /from-source paths must never be taken
+    # by a /{id} route.
+    library_from_source.router,
     presets.router,
     batches.router,
     jobs.router,
@@ -43,6 +51,9 @@ ROUTERS = [
     setup.router,
     tools.router,
     voices.router,
+    watermark_library.router,
+    subtitle_style_library.router,
+    source_library.router,
     workflow.router, recap_jobs.router,
 ]
 

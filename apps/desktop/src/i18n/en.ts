@@ -1,4 +1,8 @@
 import type { Messages } from "./types";
+import { watermarkLibraryEn } from "./parts/watermark-library.en";
+import { subtitleStyleLibraryEn } from "./parts/subtitle-style-library.en";
+import { presetLibraryEn } from "./parts/preset-library.en";
+import { studioLibraryEn } from "./parts/studio-library.en";
 
 /** The English catalogue. Copy for strings that exist today is today's English text verbatim. */
 export const en = {
@@ -74,6 +78,8 @@ export const en = {
     projects: "Projects",
     presets: "Presets",
     voices: "Voices",
+    watermarks: "Watermarks",
+    subtitleStyles: "Subtitle styles",
     settings: "Settings",
     recents: "Recents",
     downloading: "Downloading",
@@ -2171,6 +2177,7 @@ export const en = {
     ATTEMPT_FENCED: "A newer attempt replaced this one.",
     SNAPSHOT_CORRUPT: "A saved snapshot is damaged and cannot be read.",
     PRESET_ASSET_CORRUPT: "A file in this preset is damaged.",
+    LIBRARY_ITEM_IN_USE: "This item is used by these presets: {presets}. Remove it from them before deleting it.",
     SCHEMA_TOO_NEW: "This project was saved by a newer version of FrameFlow.",
     CONFIG_INVALID: "The settings file is not valid.",
     SIDECAR_BIND_FAILED: "The local engine could not start a local connection.",
@@ -2386,4 +2393,8 @@ export const en = {
     initializing: "Initializing",
     finalizing: "Finalizing",
   },
+  watermarkLibrary: watermarkLibraryEn,
+  subtitleStyleLibrary: subtitleStyleLibraryEn,
+  presetLibrary: presetLibraryEn,
+  studioLibrary: studioLibraryEn,
 } satisfies Messages;

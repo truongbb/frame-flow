@@ -21,6 +21,12 @@ from frameflow.api.middleware import (
 )
 from frameflow.api.routes import register_routers
 from frameflow.api.routes.events import EventAuthenticatedMessage, JobEventMessage
+from frameflow.api.schemas.library import (
+    SubtitleStyleLibraryCreate,
+    SubtitleStyleLibraryUpdate,
+    WatermarkLibraryCreate,
+    WatermarkLibraryUpdate,
+)
 from frameflow.config import SidecarSettings
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate
@@ -46,6 +52,11 @@ from frameflow.process_tree import terminate_descendants
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,
+    # Sent as the multipart ``data`` field of the library create/update routes.
+    WatermarkLibraryCreate,
+    WatermarkLibraryUpdate,
+    SubtitleStyleLibraryCreate,
+    SubtitleStyleLibraryUpdate,
     JobEvent,
     EventAuthenticatedMessage,
     JobEventMessage,

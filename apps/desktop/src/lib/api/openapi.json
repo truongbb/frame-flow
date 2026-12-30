@@ -1083,6 +1083,21 @@
         "title": "AdapterCapabilities",
         "type": "object"
       },
+      "AddLibraryWatermarkRequest": {
+        "additionalProperties": false,
+        "description": "Copy a library watermark's files into the video's project; the response is a ``Watermark``.",
+        "properties": {
+          "library_id": {
+            "title": "Library Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "library_id"
+        ],
+        "title": "AddLibraryWatermarkRequest",
+        "type": "object"
+      },
       "AppliedPresetPut": {
         "additionalProperties": false,
         "properties": {
@@ -1121,6 +1136,47 @@
           "preset_revision"
         ],
         "title": "AppliedPresetResponse",
+        "type": "object"
+      },
+      "ApplyLibraryStyleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "library_id": {
+            "title": "Library Id",
+            "type": "string"
+          },
+          "overwrite_all": {
+            "default": false,
+            "title": "Overwrite All",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "library_id"
+        ],
+        "title": "ApplyLibraryStyleRequest",
+        "type": "object"
+      },
+      "ApplyLibraryStyleResponse": {
+        "additionalProperties": false,
+        "description": "The style to merge into the draft (font copied into the project) and the fields it sets.",
+        "properties": {
+          "applied_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied Fields",
+            "type": "array"
+          },
+          "style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          }
+        },
+        "required": [
+          "style",
+          "applied_fields"
+        ],
+        "title": "ApplyLibraryStyleResponse",
         "type": "object"
       },
       "Artifact": {
@@ -1948,6 +2004,73 @@
         "title": "BatchView",
         "type": "object"
       },
+      "Body_create_style_item_subtitle_style_library_post": {
+        "properties": {
+          "data": {
+            "description": "SubtitleStyleLibraryCreate as JSON",
+            "title": "Data",
+            "type": "string"
+          },
+          "font": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Body_create_style_item_subtitle_style_library_post",
+        "type": "object"
+      },
+      "Body_create_watermark_item_watermark_library_post": {
+        "properties": {
+          "data": {
+            "description": "WatermarkLibraryCreate as JSON",
+            "title": "Data",
+            "type": "string"
+          },
+          "font": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Body_create_watermark_item_watermark_library_post",
+        "type": "object"
+      },
       "Body_import_asset_projects__project_id__assets_post": {
         "properties": {
           "file": {
@@ -2012,6 +2135,73 @@
           "file"
         ],
         "title": "Body_put_credential_settings_source_credentials__platform__put",
+        "type": "object"
+      },
+      "Body_put_style_item_subtitle_style_library__item_id__put": {
+        "properties": {
+          "data": {
+            "description": "SubtitleStyleLibraryUpdate as JSON",
+            "title": "Data",
+            "type": "string"
+          },
+          "font": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Body_put_style_item_subtitle_style_library__item_id__put",
+        "type": "object"
+      },
+      "Body_put_watermark_item_watermark_library__item_id__put": {
+        "properties": {
+          "data": {
+            "description": "WatermarkLibraryUpdate as JSON",
+            "title": "Data",
+            "type": "string"
+          },
+          "font": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "Body_put_watermark_item_watermark_library__item_id__put",
         "type": "object"
       },
       "Body_upload_preset_asset_presets__preset_id__assets_post": {
@@ -2254,6 +2444,34 @@
           }
         },
         "title": "CreateRecap",
+        "type": "object"
+      },
+      "CreatedLibraryItem": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "watermark",
+              "subtitle_style"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "CreatedLibraryItem",
         "type": "object"
       },
       "CredentialKind": {
@@ -2558,6 +2776,13 @@
             "title": "Expected Editor Revision",
             "type": "integer"
           },
+          "library_style_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Library Style Fields",
+            "type": "array"
+          },
           "localization_settings": {
             "anyOf": [
               {
@@ -2855,6 +3080,7 @@
           "ATTEMPT_FENCED",
           "SNAPSHOT_CORRUPT",
           "PRESET_ASSET_CORRUPT",
+          "LIBRARY_ITEM_IN_USE",
           "SCHEMA_TOO_NEW",
           "CONFIG_INVALID",
           "SIDECAR_BIND_FAILED",
@@ -3430,6 +3656,26 @@
           "sha256"
         ],
         "title": "FontRef",
+        "type": "object"
+      },
+      "FreePlacement": {
+        "additionalProperties": false,
+        "description": "A library watermark kept at a fixed rect (no anchor): it renders like a legacy watermark.",
+        "properties": {
+          "mode": {
+            "const": "free",
+            "default": "free",
+            "title": "Mode",
+            "type": "string"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/NormalizedRect"
+          }
+        },
+        "required": [
+          "rect"
+        ],
+        "title": "FreePlacement",
         "type": "object"
       },
       "GpuDevice": {
@@ -4473,6 +4719,110 @@
         "title": "LatestRenderModel",
         "type": "object"
       },
+      "LibraryStyleValue": {
+        "additionalProperties": false,
+        "description": "The presentation fields of a ``SubtitleStyle``: no font artifact and no position.",
+        "properties": {
+          "background_direction": {
+            "default": "horizontal",
+            "enum": [
+              "horizontal",
+              "vertical"
+            ],
+            "title": "Background Direction",
+            "type": "string"
+          },
+          "background_end_rgba": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background End Rgba"
+          },
+          "background_radius_px": {
+            "default": 12,
+            "maximum": 200,
+            "minimum": 0,
+            "title": "Background Radius Px",
+            "type": "integer"
+          },
+          "background_rgba": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Background Rgba"
+          },
+          "background_shape": {
+            "default": "square",
+            "enum": [
+              "square",
+              "rounded",
+              "pill"
+            ],
+            "title": "Background Shape",
+            "type": "string"
+          },
+          "font_family": {
+            "default": "Noto Sans",
+            "title": "Font Family",
+            "type": "string"
+          },
+          "font_size_px": {
+            "default": 48,
+            "maximum": 200,
+            "minimum": 8,
+            "title": "Font Size Px",
+            "type": "integer"
+          },
+          "font_weight": {
+            "default": 400,
+            "maximum": 900,
+            "minimum": 100,
+            "multipleOf": 100,
+            "title": "Font Weight",
+            "type": "integer"
+          },
+          "outline_color": {
+            "default": "#000000FF",
+            "pattern": "^#[0-9A-F]{8}$",
+            "title": "Outline Color",
+            "type": "string"
+          },
+          "outline_px": {
+            "default": 3.0,
+            "minimum": 0,
+            "title": "Outline Px",
+            "type": "number"
+          },
+          "primary_color": {
+            "default": "#FFFFFFFF",
+            "pattern": "^#[0-9A-F]{8}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "shadow_px": {
+            "default": 0.0,
+            "minimum": 0,
+            "title": "Shadow Px",
+            "type": "number"
+          }
+        },
+        "title": "LibraryStyleValue",
+        "type": "object"
+      },
       "LocalizationJobCreated": {
         "additionalProperties": false,
         "properties": {
@@ -4641,6 +4991,42 @@
         ],
         "title": "MaskMode",
         "type": "string"
+      },
+      "MaterializePresetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "preset_id": {
+            "title": "Preset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset_id"
+        ],
+        "title": "MaterializePresetRequest",
+        "type": "object"
+      },
+      "MaterializePresetResponse": {
+        "additionalProperties": false,
+        "description": "The preset's watermarks (slot order, new ids) and style, re-pointed at project artifacts.",
+        "properties": {
+          "subtitle_style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          },
+          "watermarks": {
+            "items": {
+              "$ref": "#/components/schemas/Watermark"
+            },
+            "title": "Watermarks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "watermarks",
+          "subtitle_style"
+        ],
+        "title": "MaterializePresetResponse",
+        "type": "object"
       },
       "MediaAccessRequest": {
         "additionalProperties": false,
@@ -5395,6 +5781,17 @@
             "$ref": "#/components/schemas/SeparationPolicy",
             "default": "off"
           },
+          "subtitle_style_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Style Id"
+          },
           "translation_profile": {
             "$ref": "#/components/schemas/TranslationProfile"
           },
@@ -5405,6 +5802,20 @@
           },
           "voice": {
             "$ref": "#/components/schemas/VoiceSettings"
+          },
+          "watermark_slots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WatermarkSlot"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark Slots"
           }
         },
         "required": [
@@ -5495,6 +5906,53 @@
         "title": "PresetAssetView",
         "type": "object"
       },
+      "PresetFromSourceRequest": {
+        "additionalProperties": false,
+        "description": "Create a preset from a video draft; draft files become library items in one transaction.",
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/PresetValue"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "preset",
+          "name"
+        ],
+        "title": "PresetFromSourceRequest",
+        "type": "object"
+      },
+      "PresetFromSourceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created_library_items": {
+            "items": {
+              "$ref": "#/components/schemas/CreatedLibraryItem"
+            },
+            "title": "Created Library Items",
+            "type": "array"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/Preset"
+          }
+        },
+        "required": [
+          "preset",
+          "created_library_items"
+        ],
+        "title": "PresetFromSourceResponse",
+        "type": "object"
+      },
       "PresetUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -5539,11 +5997,36 @@
             "$ref": "#/components/schemas/SeparationPolicy",
             "default": "off"
           },
+          "subtitle_style_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Style Id"
+          },
           "translation_profile": {
             "$ref": "#/components/schemas/TranslationProfile"
           },
           "voice": {
             "$ref": "#/components/schemas/VoiceSettings"
+          },
+          "watermark_slots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WatermarkSlot"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark Slots"
           }
         },
         "title": "PresetValue",
@@ -7701,6 +8184,13 @@
               }
             ]
           },
+          "library_style_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Library Style Fields",
+            "type": "array"
+          },
           "localization_settings": {
             "anyOf": [
               {
@@ -9193,6 +9683,32 @@
         "title": "StartedSourceView",
         "type": "object"
       },
+      "StyleFromSourceRequest": {
+        "additionalProperties": false,
+        "description": "Save a video draft's subtitle style into the library (presentation fields and font).",
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/SubtitleStyle"
+          }
+        },
+        "required": [
+          "source_id",
+          "style",
+          "name"
+        ],
+        "title": "StyleFromSourceRequest",
+        "type": "object"
+      },
       "SubtitleRegion": {
         "additionalProperties": false,
         "properties": {
@@ -9408,6 +9924,132 @@
           }
         },
         "title": "SubtitleStyle",
+        "type": "object"
+      },
+      "SubtitleStyleLibraryCreate": {
+        "additionalProperties": false,
+        "description": "``data`` of ``POST /subtitle-style-library``; an own font comes as the ``font`` file.",
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/LibraryStyleValue"
+          }
+        },
+        "required": [
+          "name",
+          "style"
+        ],
+        "title": "SubtitleStyleLibraryCreate",
+        "type": "object"
+      },
+      "SubtitleStyleLibraryUpdate": {
+        "additionalProperties": false,
+        "description": "``data`` of ``PUT /subtitle-style-library/{id}``; a font file sent replaces the stored one.",
+        "properties": {
+          "clear_font": {
+            "default": false,
+            "title": "Clear Font",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "minimum": 1,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "style": {
+            "$ref": "#/components/schemas/LibraryStyleValue"
+          }
+        },
+        "required": [
+          "name",
+          "style",
+          "expected_revision"
+        ],
+        "title": "SubtitleStyleLibraryUpdate",
+        "type": "object"
+      },
+      "SubtitleStyleLibraryView": {
+        "additionalProperties": false,
+        "description": "A library subtitle style; its font is served by ``GET /subtitle-style-library/{id}/content``.",
+        "properties": {
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Preset Id"
+          },
+          "font_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Sha256"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "style": {
+            "$ref": "#/components/schemas/LibraryStyleValue"
+          },
+          "updated_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Used By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "style",
+          "font_sha256",
+          "used_by",
+          "created_by_preset_id",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SubtitleStyleLibraryView",
         "type": "object"
       },
       "TextPart": {
@@ -10245,6 +10887,16 @@
             ],
             "title": "Outline Px"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WatermarkPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rect": {
             "$ref": "#/components/schemas/NormalizedRect"
           },
@@ -10268,6 +10920,32 @@
         "title": "Watermark",
         "type": "object"
       },
+      "WatermarkFromSourceRequest": {
+        "additionalProperties": false,
+        "description": "Save a watermark of a video's draft into the library (its artifacts are copied).",
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "watermark": {
+            "$ref": "#/components/schemas/Watermark"
+          }
+        },
+        "required": [
+          "source_id",
+          "watermark",
+          "name"
+        ],
+        "title": "WatermarkFromSourceRequest",
+        "type": "object"
+      },
       "WatermarkKind": {
         "enum": [
           "text",
@@ -10275,6 +10953,511 @@
         ],
         "title": "WatermarkKind",
         "type": "string"
+      },
+      "WatermarkLibraryCreate": {
+        "additionalProperties": false,
+        "description": "``data`` of ``POST /watermark-library``; an image watermark needs the ``image`` file.",
+        "properties": {
+          "font_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Font Color"
+          },
+          "font_size_px": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 8,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Font Size Px"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WatermarkKind"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opacity": {
+            "default": 1.0,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Opacity",
+            "type": "number"
+          },
+          "outline_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outline Color"
+          },
+          "outline_px": {
+            "anyOf": [
+              {
+                "maximum": 20,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outline Px"
+          },
+          "placement": {
+            "discriminator": {
+              "mapping": {
+                "anchor": "#/components/schemas/WatermarkPlacement",
+                "free": "#/components/schemas/FreePlacement"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WatermarkPlacement"
+              },
+              {
+                "$ref": "#/components/schemas/FreePlacement"
+              }
+            ],
+            "title": "Placement"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "WatermarkLibraryCreate",
+        "type": "object"
+      },
+      "WatermarkLibraryUpdate": {
+        "additionalProperties": false,
+        "description": "``data`` of ``PUT /watermark-library/{id}``; files sent replace the stored ones.",
+        "properties": {
+          "clear_font": {
+            "default": false,
+            "title": "Clear Font",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "minimum": 1,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "font_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Font Color"
+          },
+          "font_size_px": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 8,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Font Size Px"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WatermarkKind"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opacity": {
+            "default": 1.0,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Opacity",
+            "type": "number"
+          },
+          "outline_color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outline Color"
+          },
+          "outline_px": {
+            "anyOf": [
+              {
+                "maximum": 20,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outline Px"
+          },
+          "placement": {
+            "discriminator": {
+              "mapping": {
+                "anchor": "#/components/schemas/WatermarkPlacement",
+                "free": "#/components/schemas/FreePlacement"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WatermarkPlacement"
+              },
+              {
+                "$ref": "#/components/schemas/FreePlacement"
+              }
+            ],
+            "title": "Placement"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "expected_revision"
+        ],
+        "title": "WatermarkLibraryUpdate",
+        "type": "object"
+      },
+      "WatermarkLibraryView": {
+        "additionalProperties": false,
+        "description": "A library watermark as the API shows it. ``used_by`` lists the presets that use it.\n\nThe image and font are served by ``GET /watermark-library/{id}/content?part=image|font``;\ntheir hashes change on every file edit, so a client can use them to bust caches.",
+        "properties": {
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_preset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Preset Id"
+          },
+          "font_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Color"
+          },
+          "font_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Sha256"
+          },
+          "font_size_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Size Px"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Sha256"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WatermarkKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opacity": {
+            "title": "Opacity",
+            "type": "number"
+          },
+          "outline_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Color"
+          },
+          "outline_px": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Px"
+          },
+          "placement": {
+            "discriminator": {
+              "mapping": {
+                "anchor": "#/components/schemas/WatermarkPlacement",
+                "free": "#/components/schemas/FreePlacement"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WatermarkPlacement"
+              },
+              {
+                "$ref": "#/components/schemas/FreePlacement"
+              }
+            ],
+            "title": "Placement"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "updated_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Used By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "text",
+          "image_sha256",
+          "font_sha256",
+          "font_size_px",
+          "font_color",
+          "outline_color",
+          "outline_px",
+          "opacity",
+          "placement",
+          "used_by",
+          "created_by_preset_id",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WatermarkLibraryView",
+        "type": "object"
+      },
+      "WatermarkPlacement": {
+        "additionalProperties": false,
+        "description": "Where a watermark sits, relative to the full output frame (padding included).\n\nMargins and ``width_pct`` are percent (0-100) of the output width (x) and height (y).\n``width_pct`` applies to images only; a text box is sized from the font metrics. The rect is\ncomputed by ``media.render.watermark_placement.resolve_watermark_rect`` (and its UI mirror).",
+        "properties": {
+          "anchor": {
+            "default": "bottom_right",
+            "enum": [
+              "top_left",
+              "top_center",
+              "top_right",
+              "middle_left",
+              "center",
+              "middle_right",
+              "bottom_left",
+              "bottom_center",
+              "bottom_right"
+            ],
+            "title": "Anchor",
+            "type": "string"
+          },
+          "margin_x_pct": {
+            "default": 3.0,
+            "maximum": 50,
+            "minimum": 0,
+            "title": "Margin X Pct",
+            "type": "number"
+          },
+          "margin_y_pct": {
+            "default": 3.0,
+            "maximum": 50,
+            "minimum": 0,
+            "title": "Margin Y Pct",
+            "type": "number"
+          },
+          "mode": {
+            "const": "anchor",
+            "default": "anchor",
+            "title": "Mode",
+            "type": "string"
+          },
+          "width_pct": {
+            "default": 15.0,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Width Pct",
+            "type": "number"
+          }
+        },
+        "title": "WatermarkPlacement",
+        "type": "object"
+      },
+      "WatermarkSlot": {
+        "additionalProperties": false,
+        "description": "One entry of a preset's ordered watermark list (design 7.7).",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "inline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Watermark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "library_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Id"
+          },
+          "slot_id": {
+            "title": "Slot Id",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "inline",
+              "library"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_id",
+          "source"
+        ],
+        "title": "WatermarkSlot",
+        "type": "object"
       },
       "WorkflowSettings": {
         "additionalProperties": false,
@@ -13462,6 +14645,126 @@
         "summary": "Create Preset",
         "tags": [
           "presets"
+        ]
+      }
+    },
+    "/presets/from-source": {
+      "post": {
+        "description": "Every draft watermark becomes a slot (in order) and the preset is created, in one transaction.",
+        "operationId": "preset_from_source_presets_from_source_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetFromSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetFromSourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preset From Source",
+        "tags": [
+          "library"
         ]
       }
     },
@@ -21389,6 +22692,263 @@
         ]
       }
     },
+    "/sources/{source_id}/library/subtitle-style": {
+      "post": {
+        "operationId": "apply_library_style_sources__source_id__library_subtitle_style_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyLibraryStyleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyLibraryStyleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Apply Library Style",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/sources/{source_id}/library/watermarks": {
+      "post": {
+        "description": "A new ``Watermark`` (new id) for the draft, pointing at project copies of the files.",
+        "operationId": "add_library_watermark_sources__source_id__library_watermarks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddLibraryWatermarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watermark"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Add Library Watermark",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/sources/{source_id}/logs": {
       "get": {
         "operationId": "source_logs_sources__source_id__logs_get",
@@ -21504,6 +23064,134 @@
         "summary": "Source Logs",
         "tags": [
           "sources"
+        ]
+      }
+    },
+    "/sources/{source_id}/materialize-preset": {
+      "post": {
+        "operationId": "materialize_preset_sources__source_id__materialize_preset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterializePresetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaterializePresetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Materialize Preset",
+        "tags": [
+          "library"
         ]
       }
     },
@@ -23398,6 +25086,722 @@
         ]
       }
     },
+    "/subtitle-style-library": {
+      "get": {
+        "operationId": "subtitle_style_library_subtitle_style_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SubtitleStyleLibraryView"
+                  },
+                  "title": "Response Subtitle Style Library Subtitle Style Library Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Subtitle Style Library",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      },
+      "post": {
+        "operationId": "create_style_item_subtitle_style_library_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_style_item_subtitle_style_library_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Style Item",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      }
+    },
+    "/subtitle-style-library/from-source": {
+      "post": {
+        "description": "Keeps only the library style fields; an existing same-content item is returned.",
+        "operationId": "style_from_source_subtitle_style_library_from_source_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleFromSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Style From Source",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/subtitle-style-library/{item_id}": {
+      "delete": {
+        "description": "409 ``LIBRARY_ITEM_IN_USE`` (``details.presets``) while a preset uses the style.",
+        "operationId": "remove_style_item_subtitle_style_library__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Remove Style Item",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      },
+      "get": {
+        "operationId": "style_item_subtitle_style_library__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Style Item",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      },
+      "put": {
+        "operationId": "put_style_item_subtitle_style_library__item_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_put_style_item_subtitle_style_library__item_id__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleStyleLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Style Item",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      }
+    },
+    "/subtitle-style-library/{item_id}/content": {
+      "get": {
+        "description": "The style's own font file; 404 when it uses a bundled font.",
+        "operationId": "style_item_content_subtitle_style_library__item_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Style Item Content",
+        "tags": [
+          "subtitle-style-library"
+        ]
+      }
+    },
     "/tools": {
       "get": {
         "operationId": "tools_tools_get",
@@ -24362,6 +26766,735 @@
         "summary": "Voice Content",
         "tags": [
           "voices"
+        ]
+      }
+    },
+    "/watermark-library": {
+      "get": {
+        "operationId": "watermark_library_watermark_library_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WatermarkLibraryView"
+                  },
+                  "title": "Response Watermark Library Watermark Library Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Watermark Library",
+        "tags": [
+          "watermark-library"
+        ]
+      },
+      "post": {
+        "operationId": "create_watermark_item_watermark_library_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_watermark_item_watermark_library_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatermarkLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Watermark Item",
+        "tags": [
+          "watermark-library"
+        ]
+      }
+    },
+    "/watermark-library/from-source": {
+      "post": {
+        "description": "An existing item with the same content is returned instead of a new one.",
+        "operationId": "watermark_from_source_watermark_library_from_source_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-frameflow-project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Frameflow-Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatermarkFromSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatermarkLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Watermark From Source",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/watermark-library/{item_id}": {
+      "delete": {
+        "description": "409 ``LIBRARY_ITEM_IN_USE`` (``details.presets``) while a preset uses the item.",
+        "operationId": "remove_watermark_item_watermark_library__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Remove Watermark Item",
+        "tags": [
+          "watermark-library"
+        ]
+      },
+      "get": {
+        "operationId": "watermark_item_watermark_library__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatermarkLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Watermark Item",
+        "tags": [
+          "watermark-library"
+        ]
+      },
+      "put": {
+        "operationId": "put_watermark_item_watermark_library__item_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_put_watermark_item_watermark_library__item_id__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatermarkLibraryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Watermark Item",
+        "tags": [
+          "watermark-library"
+        ]
+      }
+    },
+    "/watermark-library/{item_id}/content": {
+      "get": {
+        "operationId": "watermark_item_content_watermark_library__item_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "part",
+            "required": false,
+            "schema": {
+              "default": "image",
+              "enum": [
+                "image",
+                "font"
+              ],
+              "title": "Part",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Watermark Item Content",
+        "tags": [
+          "watermark-library"
         ]
       }
     }

@@ -22,6 +22,13 @@ describe("engine strings", () => {
     expect(diagnosticText(t, "NEW_DIAG", "As received")).toBe("As received");
     expect(jobKindLabel(t, "brand_new_kind")).toBe("brand_new_kind");
   });
+  it("names the presets that block deleting a library item", () => {
+    const details = { presets: ["Douyin 9:16", "YouTube"] };
+    expect(errorMessage(t, "LIBRARY_ITEM_IN_USE", "raw", details)).toContain("Douyin 9:16, YouTube");
+    expect(errorMessage(vi, "LIBRARY_ITEM_IN_USE", "raw", details)).toContain("Douyin 9:16, YouTube");
+    // Without the names the placeholder cannot be filled, so the engine's own text is kept.
+    expect(errorMessage(t, "LIBRARY_ITEM_IN_USE", "The library item is used by presets")).toBe("The library item is used by presets");
+  });
   it("labels exact, patterned, headed and unknown steps", () => {
     expect(jobStepLabel(t, "Translating")).toBe(translateIn("en", "steps.translating"));
     expect(jobStepLabel(t, "Generating voice · 3 / 10 segments")).toBe(translateIn("en", "steps.generatingVoiceSegments", { done: 3, total: 10 }));

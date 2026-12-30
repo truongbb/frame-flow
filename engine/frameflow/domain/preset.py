@@ -13,6 +13,7 @@ from frameflow.domain.enums import (
     SeparationPolicy,
     SeparationPolicyField,
 )
+from frameflow.domain.library import WatermarkSlot
 from frameflow.domain.render import RenderSpecValue
 from frameflow.domain.types import (
     DomainModel,
@@ -88,6 +89,25 @@ class PresetValue(DomainModel):
     fitting: FittingOptions = Field(default_factory=FittingOptions)
     separation: SeparationPolicyField = SeparationPolicy.off
     auto_run_until: AutoRunUntilField = AutoRunUntil.preview_rendered
+    # Ordered watermark list (design 7.7). None: a legacy preset, whose slots derive from
+    # ``render_spec_defaults.watermarks`` (``domain.library.effective_watermark_slots``).
+    watermark_slots: list[WatermarkSlot] | None = None
+    # A subtitle style library item; its presentation fields win over
+    # ``render_spec_defaults.subtitle_style``, whose position fields are kept.
+    subtitle_style_id: UUIDStr | None = None
+
+    @model_validator(mode="after")
+    def one_watermark_source(self) -> Self:
+        if self.watermark_slots is None:
+            return self
+        if self.render_spec_defaults.watermarks:
+            raise ValueError(
+                "A preset with watermark_slots keeps no render_spec_defaults.watermarks"
+            )
+        ids = [slot.slot_id for slot in self.watermark_slots]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Watermark slot ids must be unique")
+        return self
 
 
 class Preset(PresetValue):

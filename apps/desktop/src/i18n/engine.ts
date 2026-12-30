@@ -1,9 +1,26 @@
 import { hasMessage, type MessageKey, type Params, type T } from "./index";
 
-/** Unknown error codes return the engine's own text, so nothing is dropped. */
-export function errorMessage(t: T, code: string | undefined, fallback: string): string {
+/** `{placeholder}` values from an error's `details`: lists are joined (LIBRARY_ITEM_IN_USE's `presets`). */
+export function errorParams(details: unknown): Params {
+  const params: Params = {};
+  if (details === null || typeof details !== "object") return params;
+  for (const [name, value] of Object.entries(details as Record<string, unknown>)) {
+    if (typeof value === "string" || typeof value === "number") params[name] = value;
+    else if (Array.isArray(value) && value.every((v) => typeof v === "string" || typeof v === "number")) params[name] = value.join(", ");
+  }
+  return params;
+}
+
+/**
+ * Unknown error codes return the engine's own text, so nothing is dropped. A message whose
+ * `{placeholders}` the error's `details` cannot fill (for example LIBRARY_ITEM_IN_USE without
+ * `details.presets`) also returns the engine's text.
+ */
+export function errorMessage(t: T, code: string | undefined, fallback: string, details?: unknown): string {
   const key = code ? `errors.${code}` : "";
-  return code && hasMessage(key) ? t(key) : fallback;
+  if (!code || !hasMessage(key)) return fallback;
+  const message = t(key, errorParams(details));
+  return /\{\w+\}/.test(message) ? fallback : message;
 }
 
 export function diagnosticText(t: T, code: string, fallback: string): string {

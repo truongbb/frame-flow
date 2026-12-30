@@ -23,6 +23,7 @@ class ErrorCode(StrEnum):
     ATTEMPT_FENCED = "ATTEMPT_FENCED"
     SNAPSHOT_CORRUPT = "SNAPSHOT_CORRUPT"
     PRESET_ASSET_CORRUPT = "PRESET_ASSET_CORRUPT"
+    LIBRARY_ITEM_IN_USE = "LIBRARY_ITEM_IN_USE"
     SCHEMA_TOO_NEW = "SCHEMA_TOO_NEW"
     CONFIG_INVALID = "CONFIG_INVALID"
     SIDECAR_BIND_FAILED = "SIDECAR_BIND_FAILED"
@@ -225,6 +226,17 @@ class SnapshotCorrupt(FrameFlowError):
 class PresetAssetCorrupt(FrameFlowError):
     def __init__(self, message: str = "PresetAssetCorrupt", **kwargs: Unpack[ErrorOptions]) -> None:
         super().__init__(ErrorCode.PRESET_ASSET_CORRUPT, message, status_code=422, **kwargs)
+
+
+class LibraryItemInUse(FrameFlowError):
+    """A watermark or subtitle style library item cannot be deleted while presets use it."""
+
+    def __init__(
+        self, message: str = "The library item is used by presets", *, presets: list[str]
+    ) -> None:
+        super().__init__(
+            ErrorCode.LIBRARY_ITEM_IN_USE, message, status_code=409, details={"presets": presets}
+        )
 
 
 class SchemaTooNew(FrameFlowError):

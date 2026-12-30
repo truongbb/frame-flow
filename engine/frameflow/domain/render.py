@@ -97,6 +97,35 @@ class Mask(DomainModel):
         return self
 
 
+WatermarkAnchor = Literal[
+    "top_left",
+    "top_center",
+    "top_right",
+    "middle_left",
+    "center",
+    "middle_right",
+    "bottom_left",
+    "bottom_center",
+    "bottom_right",
+]
+Percent = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class WatermarkPlacement(DomainModel):
+    """Where a watermark sits, relative to the full output frame (padding included).
+
+    Margins and ``width_pct`` are percent (0-100) of the output width (x) and height (y).
+    ``width_pct`` applies to images only; a text box is sized from the font metrics. The rect is
+    computed by ``media.render.watermark_placement.resolve_watermark_rect`` (and its UI mirror).
+    """
+
+    mode: Literal["anchor"] = "anchor"
+    anchor: WatermarkAnchor = "bottom_right"
+    margin_x_pct: Annotated[Percent, Field(ge=0, le=50)] = 3.0
+    margin_y_pct: Annotated[Percent, Field(ge=0, le=50)] = 3.0
+    width_pct: Annotated[Percent, Field(ge=1, le=100)] = 15.0
+
+
 class Watermark(DomainModel):
     id: UUIDStr
     kind: WatermarkKindField
@@ -111,6 +140,9 @@ class Watermark(DomainModel):
     outline_color: Color | None = None
     outline_px: Annotated[float, Field(ge=0, le=20)] | None = None
     enabled: bool = True
+    # Set: the rect is resolved from this placement for each output size, and ``rect`` holds
+    # only the last resolved value. None: ``rect`` is the watermark's position (legacy, free).
+    placement: WatermarkPlacement | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -118,6 +150,8 @@ class Watermark(DomainModel):
             raise ValueError("Text watermark needs text only")
         if self.kind == "image" and (self.image_artifact_id is None or self.text is not None):
             raise ValueError("Image watermark needs image only")
+        if self.kind == "text" and self.placement is not None and self.font_size_px is None:
+            raise ValueError("A placed text watermark needs font_size_px")
         return self
 
 

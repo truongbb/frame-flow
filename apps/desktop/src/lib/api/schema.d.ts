@@ -440,6 +440,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/presets/from-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preset From Source
+         * @description Every draft watermark becomes a slot (in order) and the preset is created, in one transaction.
+         */
+        post: operations["preset_from_source_presets_from_source_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presets/{preset_id}": {
         parameters: {
             query?: never;
@@ -1450,6 +1470,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sources/{source_id}/library/subtitle-style": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Library Style */
+        post: operations["apply_library_style_sources__source_id__library_subtitle_style_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sources/{source_id}/library/watermarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Library Watermark
+         * @description A new ``Watermark`` (new id) for the draft, pointing at project copies of the files.
+         */
+        post: operations["add_library_watermark_sources__source_id__library_watermarks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sources/{source_id}/logs": {
         parameters: {
             query?: never;
@@ -1461,6 +1518,23 @@ export interface paths {
         get: operations["source_logs_sources__source_id__logs_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sources/{source_id}/materialize-preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Materialize Preset */
+        post: operations["materialize_preset_sources__source_id__materialize_preset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1718,6 +1792,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/subtitle-style-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Subtitle Style Library */
+        get: operations["subtitle_style_library_subtitle_style_library_get"];
+        put?: never;
+        /** Create Style Item */
+        post: operations["create_style_item_subtitle_style_library_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/subtitle-style-library/from-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Style From Source
+         * @description Keeps only the library style fields; an existing same-content item is returned.
+         */
+        post: operations["style_from_source_subtitle_style_library_from_source_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/subtitle-style-library/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Style Item */
+        get: operations["style_item_subtitle_style_library__item_id__get"];
+        /** Put Style Item */
+        put: operations["put_style_item_subtitle_style_library__item_id__put"];
+        post?: never;
+        /**
+         * Remove Style Item
+         * @description 409 ``LIBRARY_ITEM_IN_USE`` (``details.presets``) while a preset uses the style.
+         */
+        delete: operations["remove_style_item_subtitle_style_library__item_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/subtitle-style-library/{item_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Style Item Content
+         * @description The style's own font file; 404 when it uses a bundled font.
+         */
+        get: operations["style_item_content_subtitle_style_library__item_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tools": {
         parameters: {
             query?: never;
@@ -1851,6 +2005,83 @@ export interface paths {
         };
         /** Voice Content */
         get: operations["voice_content_voices__voice_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watermark-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watermark Library */
+        get: operations["watermark_library_watermark_library_get"];
+        put?: never;
+        /** Create Watermark Item */
+        post: operations["create_watermark_item_watermark_library_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watermark-library/from-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Watermark From Source
+         * @description An existing item with the same content is returned instead of a new one.
+         */
+        post: operations["watermark_from_source_watermark_library_from_source_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watermark-library/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watermark Item */
+        get: operations["watermark_item_watermark_library__item_id__get"];
+        /** Put Watermark Item */
+        put: operations["put_watermark_item_watermark_library__item_id__put"];
+        post?: never;
+        /**
+         * Remove Watermark Item
+         * @description 409 ``LIBRARY_ITEM_IN_USE`` (``details.presets``) while a preset uses the item.
+         */
+        delete: operations["remove_watermark_item_watermark_library__item_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watermark-library/{item_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watermark Item Content */
+        get: operations["watermark_item_content_watermark_library__item_id__content_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2241,6 +2472,14 @@ export interface components {
             /** Voices */
             voices: components["schemas"]["VoiceOption"][];
         };
+        /**
+         * AddLibraryWatermarkRequest
+         * @description Copy a library watermark's files into the video's project; the response is a ``Watermark``.
+         */
+        AddLibraryWatermarkRequest: {
+            /** Library Id */
+            library_id: string;
+        };
         /** AppliedPresetPut */
         AppliedPresetPut: {
             /** Preset Id */
@@ -2254,6 +2493,25 @@ export interface components {
             preset_id: string;
             /** Preset Revision */
             preset_revision: number;
+        };
+        /** ApplyLibraryStyleRequest */
+        ApplyLibraryStyleRequest: {
+            /** Library Id */
+            library_id: string;
+            /**
+             * Overwrite All
+             * @default false
+             */
+            overwrite_all: boolean;
+        };
+        /**
+         * ApplyLibraryStyleResponse
+         * @description The style to merge into the draft (font copied into the project) and the fields it sets.
+         */
+        ApplyLibraryStyleResponse: {
+            /** Applied Fields */
+            applied_fields: string[];
+            style: components["schemas"]["SubtitleStyle"];
         };
         /** Artifact */
         Artifact: {
@@ -2538,6 +2796,28 @@ export interface components {
             /** Sources */
             sources: components["schemas"]["BatchSourceItem"][];
         };
+        /** Body_create_style_item_subtitle_style_library_post */
+        Body_create_style_item_subtitle_style_library_post: {
+            /**
+             * Data
+             * @description SubtitleStyleLibraryCreate as JSON
+             */
+            data: string;
+            /** Font */
+            font?: string | null;
+        };
+        /** Body_create_watermark_item_watermark_library_post */
+        Body_create_watermark_item_watermark_library_post: {
+            /**
+             * Data
+             * @description WatermarkLibraryCreate as JSON
+             */
+            data: string;
+            /** Font */
+            font?: string | null;
+            /** Image */
+            image?: string | null;
+        };
         /** Body_import_asset_projects__project_id__assets_post */
         Body_import_asset_projects__project_id__assets_post: {
             /**
@@ -2570,6 +2850,28 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** Body_put_style_item_subtitle_style_library__item_id__put */
+        Body_put_style_item_subtitle_style_library__item_id__put: {
+            /**
+             * Data
+             * @description SubtitleStyleLibraryUpdate as JSON
+             */
+            data: string;
+            /** Font */
+            font?: string | null;
+        };
+        /** Body_put_watermark_item_watermark_library__item_id__put */
+        Body_put_watermark_item_watermark_library__item_id__put: {
+            /**
+             * Data
+             * @description WatermarkLibraryUpdate as JSON
+             */
+            data: string;
+            /** Font */
+            font?: string | null;
+            /** Image */
+            image?: string | null;
         };
         /** Body_upload_preset_asset_presets__preset_id__assets_post */
         Body_upload_preset_asset_presets__preset_id__assets_post: {
@@ -2675,6 +2977,18 @@ export interface components {
              */
             rights_acknowledged: boolean;
         };
+        /** CreatedLibraryItem */
+        CreatedLibraryItem: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "watermark" | "subtitle_style";
+            /** Name */
+            name: string;
+        };
         /**
          * CredentialKind
          * @enum {string}
@@ -2772,6 +3086,8 @@ export interface components {
             expected_active_extraction_id: string | null;
             /** Expected Editor Revision */
             expected_editor_revision: number;
+            /** Library Style Fields */
+            library_style_fields?: string[];
             localization_settings?: components["schemas"]["LocalizationSettings"] | null;
             render_spec: components["schemas"]["RenderSpecValue"];
         };
@@ -2842,7 +3158,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "PROJECT_FOLDER_MISSING" | "RECAP_DISABLED" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "LIBRARY_ITEM_IN_USE" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "PROJECT_FOLDER_MISSING" | "RECAP_DISABLED" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -3021,6 +3337,18 @@ export interface components {
             family: string;
             /** Sha256 */
             sha256: string;
+        };
+        /**
+         * FreePlacement
+         * @description A library watermark kept at a fixed rect (no anchor): it renders like a legacy watermark.
+         */
+        FreePlacement: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "free";
+            rect: components["schemas"]["NormalizedRect"];
         };
         /** GpuDevice */
         GpuDevice: {
@@ -3319,6 +3647,74 @@ export interface components {
             snapshot_id: string | null;
             state: components["schemas"]["JobState"];
         };
+        /**
+         * LibraryStyleValue
+         * @description The presentation fields of a ``SubtitleStyle``: no font artifact and no position.
+         */
+        LibraryStyleValue: {
+            /**
+             * Background Direction
+             * @default horizontal
+             * @enum {string}
+             */
+            background_direction: "horizontal" | "vertical";
+            /**
+             * Background End Rgba
+             * @default null
+             */
+            background_end_rgba: string | null;
+            /**
+             * Background Radius Px
+             * @default 12
+             */
+            background_radius_px: number;
+            /**
+             * Background Rgba
+             * @default null
+             */
+            background_rgba: string | null;
+            /**
+             * Background Shape
+             * @default square
+             * @enum {string}
+             */
+            background_shape: "square" | "rounded" | "pill";
+            /**
+             * Font Family
+             * @default Noto Sans
+             */
+            font_family: string;
+            /**
+             * Font Size Px
+             * @default 48
+             */
+            font_size_px: number;
+            /**
+             * Font Weight
+             * @default 400
+             */
+            font_weight: number;
+            /**
+             * Outline Color
+             * @default #000000FF
+             */
+            outline_color: string;
+            /**
+             * Outline Px
+             * @default 3
+             */
+            outline_px: number;
+            /**
+             * Primary Color
+             * @default #FFFFFFFF
+             */
+            primary_color: string;
+            /**
+             * Shadow Px
+             * @default 0
+             */
+            shadow_px: number;
+        };
         /** LocalizationJobCreated */
         LocalizationJobCreated: {
             /** Job Id */
@@ -3369,6 +3765,20 @@ export interface components {
          * @enum {string}
          */
         MaskMode: "blur" | "solid";
+        /** MaterializePresetRequest */
+        MaterializePresetRequest: {
+            /** Preset Id */
+            preset_id: string;
+        };
+        /**
+         * MaterializePresetResponse
+         * @description The preset's watermarks (slot order, new ids) and style, re-pointed at project artifacts.
+         */
+        MaterializePresetResponse: {
+            subtitle_style: components["schemas"]["SubtitleStyle"];
+            /** Watermarks */
+            watermarks: components["schemas"]["Watermark"][];
+        };
         /** MediaAccessRequest */
         MediaAccessRequest: {
             /** Artifact Id */
@@ -3665,10 +4075,14 @@ export interface components {
             revision: number;
             /** @default off */
             separation: components["schemas"]["SeparationPolicy"];
+            /** Subtitle Style Id */
+            subtitle_style_id?: string | null;
             translation_profile?: components["schemas"]["TranslationProfile"];
             /** Updated At */
             updated_at: string;
             voice?: components["schemas"]["VoiceSettings"];
+            /** Watermark Slots */
+            watermark_slots?: components["schemas"]["WatermarkSlot"][] | null;
         };
         /**
          * PresetAssetKind
@@ -3704,6 +4118,23 @@ export interface components {
             /** Transcript */
             transcript?: string | null;
         };
+        /**
+         * PresetFromSourceRequest
+         * @description Create a preset from a video draft; draft files become library items in one transaction.
+         */
+        PresetFromSourceRequest: {
+            /** Name */
+            name: string;
+            preset: components["schemas"]["PresetValue"];
+            /** Source Id */
+            source_id: string;
+        };
+        /** PresetFromSourceResponse */
+        PresetFromSourceResponse: {
+            /** Created Library Items */
+            created_library_items: components["schemas"]["CreatedLibraryItem"][];
+            preset: components["schemas"]["Preset"];
+        };
         /** PresetUpdate */
         PresetUpdate: {
             /** Expected Revision */
@@ -3724,8 +4155,12 @@ export interface components {
             render_spec_defaults?: components["schemas"]["RenderSpecValue"];
             /** @default off */
             separation: components["schemas"]["SeparationPolicy"];
+            /** Subtitle Style Id */
+            subtitle_style_id?: string | null;
             translation_profile?: components["schemas"]["TranslationProfile"];
             voice?: components["schemas"]["VoiceSettings"];
+            /** Watermark Slots */
+            watermark_slots?: components["schemas"]["WatermarkSlot"][] | null;
         };
         /** PreviewAssRequest */
         PreviewAssRequest: {
@@ -4453,6 +4888,8 @@ export interface components {
             expected_extraction_config_revision?: number | null;
             extraction_mode?: components["schemas"]["ExtractionMode"] | null;
             extraction_region?: components["schemas"]["NormalizedRect"] | null;
+            /** Library Style Fields */
+            library_style_fields?: string[];
             localization_settings?: components["schemas"]["LocalizationSettings"] | null;
             render_spec: components["schemas"]["RenderSpecValue"];
         };
@@ -4810,6 +5247,17 @@ export interface components {
             /** Source Id */
             source_id: string;
         };
+        /**
+         * StyleFromSourceRequest
+         * @description Save a video draft's subtitle style into the library (presentation fields and font).
+         */
+        StyleFromSourceRequest: {
+            /** Name */
+            name: string;
+            /** Source Id */
+            source_id: string;
+            style: components["schemas"]["SubtitleStyle"];
+        };
         /** SubtitleRegion */
         SubtitleRegion: {
             /**
@@ -4923,6 +5371,54 @@ export interface components {
              * @default 0
              */
             shadow_px: number;
+        };
+        /**
+         * SubtitleStyleLibraryCreate
+         * @description ``data`` of ``POST /subtitle-style-library``; an own font comes as the ``font`` file.
+         */
+        SubtitleStyleLibraryCreate: {
+            /** Name */
+            name: string;
+            style: components["schemas"]["LibraryStyleValue"];
+        };
+        /**
+         * SubtitleStyleLibraryUpdate
+         * @description ``data`` of ``PUT /subtitle-style-library/{id}``; a font file sent replaces the stored one.
+         */
+        SubtitleStyleLibraryUpdate: {
+            /**
+             * Clear Font
+             * @default false
+             */
+            clear_font: boolean;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Name */
+            name: string;
+            style: components["schemas"]["LibraryStyleValue"];
+        };
+        /**
+         * SubtitleStyleLibraryView
+         * @description A library subtitle style; its font is served by ``GET /subtitle-style-library/{id}/content``.
+         */
+        SubtitleStyleLibraryView: {
+            /** Created At */
+            created_at: string;
+            /** Created By Preset Id */
+            created_by_preset_id: string | null;
+            /** Font Sha256 */
+            font_sha256: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            style: components["schemas"]["LibraryStyleValue"];
+            /** Updated At */
+            updated_at: string;
+            /** Used By */
+            used_by: string[];
         };
         /** TextPart */
         TextPart: {
@@ -5229,15 +5725,215 @@ export interface components {
             outline_color?: string | null;
             /** Outline Px */
             outline_px?: number | null;
+            placement?: components["schemas"]["WatermarkPlacement"] | null;
             rect: components["schemas"]["NormalizedRect"];
             /** Text */
             text?: string | null;
+        };
+        /**
+         * WatermarkFromSourceRequest
+         * @description Save a watermark of a video's draft into the library (its artifacts are copied).
+         */
+        WatermarkFromSourceRequest: {
+            /** Name */
+            name: string;
+            /** Source Id */
+            source_id: string;
+            watermark: components["schemas"]["Watermark"];
         };
         /**
          * WatermarkKind
          * @enum {string}
          */
         WatermarkKind: "text" | "image";
+        /**
+         * WatermarkLibraryCreate
+         * @description ``data`` of ``POST /watermark-library``; an image watermark needs the ``image`` file.
+         */
+        WatermarkLibraryCreate: {
+            /**
+             * Font Color
+             * @default null
+             */
+            font_color: string | null;
+            /**
+             * Font Size Px
+             * @default null
+             */
+            font_size_px: number | null;
+            kind: components["schemas"]["WatermarkKind"];
+            /** Name */
+            name: string;
+            /**
+             * Opacity
+             * @default 1
+             */
+            opacity: number;
+            /**
+             * Outline Color
+             * @default null
+             */
+            outline_color: string | null;
+            /**
+             * Outline Px
+             * @default null
+             */
+            outline_px: number | null;
+            /** Placement */
+            placement?: components["schemas"]["WatermarkPlacement"] | components["schemas"]["FreePlacement"];
+            /**
+             * Text
+             * @default null
+             */
+            text: string | null;
+        };
+        /**
+         * WatermarkLibraryUpdate
+         * @description ``data`` of ``PUT /watermark-library/{id}``; files sent replace the stored ones.
+         */
+        WatermarkLibraryUpdate: {
+            /**
+             * Clear Font
+             * @default false
+             */
+            clear_font: boolean;
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * Font Color
+             * @default null
+             */
+            font_color: string | null;
+            /**
+             * Font Size Px
+             * @default null
+             */
+            font_size_px: number | null;
+            kind: components["schemas"]["WatermarkKind"];
+            /** Name */
+            name: string;
+            /**
+             * Opacity
+             * @default 1
+             */
+            opacity: number;
+            /**
+             * Outline Color
+             * @default null
+             */
+            outline_color: string | null;
+            /**
+             * Outline Px
+             * @default null
+             */
+            outline_px: number | null;
+            /** Placement */
+            placement?: components["schemas"]["WatermarkPlacement"] | components["schemas"]["FreePlacement"];
+            /**
+             * Text
+             * @default null
+             */
+            text: string | null;
+        };
+        /**
+         * WatermarkLibraryView
+         * @description A library watermark as the API shows it. ``used_by`` lists the presets that use it.
+         *
+         *     The image and font are served by ``GET /watermark-library/{id}/content?part=image|font``;
+         *     their hashes change on every file edit, so a client can use them to bust caches.
+         */
+        WatermarkLibraryView: {
+            /** Created At */
+            created_at: string;
+            /** Created By Preset Id */
+            created_by_preset_id: string | null;
+            /** Font Color */
+            font_color: string | null;
+            /** Font Sha256 */
+            font_sha256: string | null;
+            /** Font Size Px */
+            font_size_px: number | null;
+            /** Id */
+            id: string;
+            /** Image Sha256 */
+            image_sha256: string | null;
+            kind: components["schemas"]["WatermarkKind"];
+            /** Name */
+            name: string;
+            /** Opacity */
+            opacity: number;
+            /** Outline Color */
+            outline_color: string | null;
+            /** Outline Px */
+            outline_px: number | null;
+            /** Placement */
+            placement: components["schemas"]["WatermarkPlacement"] | components["schemas"]["FreePlacement"];
+            /** Revision */
+            revision: number;
+            /** Text */
+            text: string | null;
+            /** Updated At */
+            updated_at: string;
+            /** Used By */
+            used_by: string[];
+        };
+        /**
+         * WatermarkPlacement
+         * @description Where a watermark sits, relative to the full output frame (padding included).
+         *
+         *     Margins and ``width_pct`` are percent (0-100) of the output width (x) and height (y).
+         *     ``width_pct`` applies to images only; a text box is sized from the font metrics. The rect is
+         *     computed by ``media.render.watermark_placement.resolve_watermark_rect`` (and its UI mirror).
+         */
+        WatermarkPlacement: {
+            /**
+             * Anchor
+             * @default bottom_right
+             * @enum {string}
+             */
+            anchor: "top_left" | "top_center" | "top_right" | "middle_left" | "center" | "middle_right" | "bottom_left" | "bottom_center" | "bottom_right";
+            /**
+             * Margin X Pct
+             * @default 3
+             */
+            margin_x_pct: number;
+            /**
+             * Margin Y Pct
+             * @default 3
+             */
+            margin_y_pct: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "anchor";
+            /**
+             * Width Pct
+             * @default 15
+             */
+            width_pct: number;
+        };
+        /**
+         * WatermarkSlot
+         * @description One entry of a preset's ordered watermark list (design 7.7).
+         */
+        WatermarkSlot: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            inline?: components["schemas"]["Watermark"] | null;
+            /** Library Id */
+            library_id?: string | null;
+            /** Slot Id */
+            slot_id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "inline" | "library";
+        };
         /** WorkflowSettings */
         WorkflowSettings: {
             /** Ai Connection Id */
@@ -7579,6 +8275,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preset_from_source_presets_from_source_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetFromSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetFromSourceResponse"];
                 };
             };
             /** @description Unauthorized */
@@ -13034,6 +13819,188 @@ export interface operations {
             };
         };
     };
+    apply_library_style_sources__source_id__library_subtitle_style_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyLibraryStyleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyLibraryStyleResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_library_watermark_sources__source_id__library_watermarks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddLibraryWatermarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Watermark"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     source_logs_sources__source_id__logs_get: {
         parameters: {
             query?: never;
@@ -13054,6 +14021,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceLogs"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    materialize_preset_sources__source_id__materialize_preset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterializePresetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterializePresetResponse"];
                 };
             };
             /** @description Unauthorized */
@@ -14472,6 +15530,605 @@ export interface operations {
             };
         };
     };
+    subtitle_style_library_subtitle_style_library_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleStyleLibraryView"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_style_item_subtitle_style_library_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_style_item_subtitle_style_library_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleStyleLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    style_from_source_subtitle_style_library_from_source_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StyleFromSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleStyleLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    style_item_subtitle_style_library__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleStyleLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_style_item_subtitle_style_library__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_put_style_item_subtitle_style_library__item_id__put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleStyleLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_style_item_subtitle_style_library__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    style_item_content_subtitle_style_library__item_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     tools_tools_get: {
         parameters: {
             query?: never;
@@ -15239,6 +16896,607 @@ export interface operations {
             header?: never;
             path: {
                 voice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    watermark_library_watermark_library_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatermarkLibraryView"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_watermark_item_watermark_library_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_watermark_item_watermark_library_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatermarkLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    watermark_from_source_watermark_library_from_source_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-frameflow-project"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatermarkFromSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatermarkLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    watermark_item_watermark_library__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatermarkLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_watermark_item_watermark_library__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_put_watermark_item_watermark_library__item_id__put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatermarkLibraryView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_watermark_item_watermark_library__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    watermark_item_content_watermark_library__item_id__content_get: {
+        parameters: {
+            query?: {
+                part?: "image" | "font";
+            };
+            header?: never;
+            path: {
+                item_id: string;
             };
             cookie?: never;
         };

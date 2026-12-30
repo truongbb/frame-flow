@@ -14,6 +14,7 @@ from frameflow.domain.enums import (
     ReviewStatusField,
     TranslationStatusField,
 )
+from frameflow.domain.library import StyleFieldList
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import (
     Mask,
@@ -97,6 +98,8 @@ class EditorSaveRequest(ApiModel):
     commands: Annotated[list[SegmentCommand], Field(default_factory=list, max_length=5000)]
     render_spec: RenderSpecValue
     localization_settings: LocalizationSettings | None = None  # None/omitted = unchanged
+    # Style fields this save set from a library style or a preset: not user-owned (design 7.6).
+    library_style_fields: StyleFieldList = Field(default_factory=list)
 
 
 class SegmentVoiceState(ApiModel):
