@@ -1,7 +1,7 @@
 /** The `watermarkLibrary` namespace (Vietnamese). Owned by its feature unit; plain object literal so `Messages` stays derivable. */
 export const watermarkLibraryVi = {
   title: "Watermark",
-  description: "Thư viện watermark dùng chung cho mọi preset và video. Sửa một chỗ thì mọi nơi dùng nó đều đổi theo.",
+  description: "Watermark dùng lại cho preset và video. Thay đổi cập nhật các preset đang trỏ tới; video đã tạo giữ nguyên bản sao đã lưu.",
   loading: "Đang tải thư viện watermark…",
   emptyTitle: "Chưa có watermark",
   emptyDescription: "Tạo một watermark chữ hoặc ảnh, rồi chọn nó trong preset hoặc thêm vào video.",

@@ -13,7 +13,6 @@ from frameflow.domain.recap import RecapArtifact
 from frameflow.domain.types import new_id
 from frameflow.media.recap_ingest import normalize_recap_input
 from frameflow.media.sources.base import SourceInput, parse_source_input
-from frameflow.media.sources.local import parse_local_path
 from frameflow.media.sources.services import adapter_for, get_source_services
 from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.security.paths import resolve_project_path

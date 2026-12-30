@@ -157,6 +157,7 @@ class ApplyLibraryStyleResponse(ApiModel):
 
 class MaterializePresetRequest(ApiModel):
     preset_id: UUIDStr
+    expected_revision: Annotated[int, Field(ge=1)] | None = None
 
 
 class MaterializePresetResponse(ApiModel):
@@ -164,3 +165,4 @@ class MaterializePresetResponse(ApiModel):
 
     watermarks: list[Watermark]
     subtitle_style: SubtitleStyle
+    subtitle_style_font_library_id: UUIDStr | None = None

@@ -1,4 +1,6 @@
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from frameflow.db.connection import Database
@@ -15,6 +17,8 @@ def migrate(db: Database, target: int | None = None) -> int:
     if current > SCHEMA_VERSION:
         raise SchemaTooNew("Database schema is newer than this application")
     target = SCHEMA_VERSION if target is None else target
+    if 0 < current < target:
+        _backup_before_upgrade(db, target)
     for v in range(current + 1, target + 1):
         sql = _sql(v)
         # Table rebuilds (SQLite's 12-step ALTER procedure) need foreign keys off;
@@ -61,6 +65,26 @@ def migrate(db: Database, target: int | None = None) -> int:
             if fk_off:
                 conn.execute("PRAGMA foreign_keys=ON")
     return target
+
+
+def _backup_before_upgrade(db: Database, target: int) -> None:
+    """Keep the previous database, including WAL data, before an irreversible upgrade."""
+    directory = db.path.parent / "backups"
+    directory.mkdir(parents=True, exist_ok=True)
+    # A unique name preserves the original backup even after a failed migration is retried.
+    with tempfile.NamedTemporaryFile(
+        prefix=f"{db.path.name}.before-v{target}-",
+        suffix=".sqlite3",
+        dir=directory,
+        delete=False,
+    ) as file:
+        path = Path(file.name)
+    try:
+        with closing(sqlite3.connect(path)) as backup:
+            db.connection().backup(backup)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _sql(v: int) -> str:

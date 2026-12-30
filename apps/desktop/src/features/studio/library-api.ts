@@ -5,8 +5,8 @@ import type { ApplyLibraryStyleResponse, MaterializePresetResponse, PresetFromSo
 const enc = encodeURIComponent;
 
 /** The preset's watermarks (slot order, new ids) and style, copied into the video's project. Writes no spec. */
-export function materializePreset(api: ApiLike, projectId: string, sourceId: string, presetId: string): Promise<MaterializePresetResponse> {
-  return api.post<MaterializePresetResponse>(`/sources/${enc(sourceId)}/materialize-preset`, { preset_id: presetId }, { projectId });
+export function materializePreset(api: ApiLike, projectId: string, sourceId: string, presetId: string, expectedRevision?: number): Promise<MaterializePresetResponse> {
+  return api.post<MaterializePresetResponse>(`/sources/${enc(sourceId)}/materialize-preset`, { preset_id: presetId, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) }, { projectId });
 }
 
 /** A new draft watermark (new id) whose files were copied from the library into the project. */

@@ -393,7 +393,8 @@ def test_freeze_expands_mixed_slots_in_order_without_library_ids(
     frozen = _freeze(app_db, project, app_data_dir, preset)
     marks = frozen.render_spec_defaults.watermarks
     assert [m.kind for m in marks] == ["image", "image", "text"]
-    assert marks[0].id == slots[0].inline.id and marks[2].id == slots[2].inline.id
+    assert marks[0].id != slots[0].inline.id and marks[2].id != slots[2].inline.id
+    assert len({mark.id for mark in marks}) == len(slots)
     assert marks[1].id not in {s.slot_id for s in slots}
     assert frozen.watermark_slots is None and frozen.subtitle_style_id is None
     artifacts = [
@@ -451,7 +452,7 @@ def test_a_legacy_preset_freezes_as_before(
     asset = make_preset_asset(kind="watermark", content=b"synthetic-png", ext=".png")
     preset = make_preset(watermark_asset_id=asset.id)
     marks = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
-    assert len(marks) == 1 and marks[0].id == preset.render_spec_defaults.watermarks[0].id
+    assert len(marks) == 1 and marks[0].id != preset.render_spec_defaults.watermarks[0].id
     assert marks[0].enabled and marks[0].placement is None
 
 

@@ -28,6 +28,6 @@ export async function applyLibraryPreset(api: ApiLike, studio: StoreApi<StudioSt
   if (!studio.getState().extraction.form) throw new Error(t("studio.save.notLoaded"));
   // The engine copies the preset's watermarks (image ones too), its library items and its font into the project; a failure here
   // changes nothing, and a copy no draft keeps is cleaned up later.
-  const materialized = await studio.getState().materializePreset(preset.id);
+  const materialized = await studio.getState().materializePreset(preset.id, preset.revision);
   if (!studio.getState().applyPresetValue(preset, voice, materialized)) throw new Error(t("studio.presetChip.busySaving"));
 }

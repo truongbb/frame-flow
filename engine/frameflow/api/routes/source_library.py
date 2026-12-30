@@ -41,10 +41,15 @@ def _source(ctx: ContextDep, project: ProjectDep, source_id: str) -> SourceVideo
 def materialize_preset(
     source_id: str, body: MaterializePresetRequest, project: ProjectDep, ctx: ContextDep
 ) -> MaterializePresetResponse:
-    """A preset's watermarks (slot order, new ids for library slots) and style as project values."""
+    """A preset's watermarks (slot order, new ids) and style as project values."""
     source = _source(ctx, project, source_id)
     return library_materialize.materialize_preset(
-        ctx.db, ctx.settings.app_data_dir, project, source, body.preset_id
+        ctx.db,
+        ctx.settings.app_data_dir,
+        project,
+        source,
+        body.preset_id,
+        expected_revision=body.expected_revision,
     )
 
 

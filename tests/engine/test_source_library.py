@@ -371,7 +371,8 @@ def test_materialize_preset_copies_legacy_assets_and_library_items_in_slot_order
     marks = body["watermarks"]
     assert [m["kind"] for m in marks] == ["image", "image", "image", "text"]
     assert [m["enabled"] for m in marks] == [True, True, False, True]
-    assert marks[0]["id"] == slots[0].inline.id  # an inline watermark keeps its id
+    assert marks[0]["id"] != slots[0].inline.id
+    assert len({mark["id"] for mark in marks}) == len(slots)
     assert marks[1]["id"] != marks[2]["id"]  # a library item in two slots: distinct ids
     assert marks[0]["image_artifact_id"] != asset.id
     arts = {a.id: a for a in _materialized(app_db, project)}
@@ -384,6 +385,7 @@ def test_materialize_preset_copies_legacy_assets_and_library_items_in_slot_order
     assert body["subtitle_style"]["alignment"] == 8
     assert body["subtitle_style"]["margin_vertical_px"] == 99
     assert arts[body["subtitle_style"]["font_artifact_id"]].kind == "font"
+    assert body["subtitle_style_font_library_id"] == style.id
     assert get_render_spec(app_db.connection(), source.id) is None
 
 
@@ -419,6 +421,75 @@ def test_materialize_preset_errors(
         _url(source, "materialize-preset"), json={"preset_id": preset.id}, headers=project_headers
     )
     assert r.status_code == 422 and r.json()["code"] == "PRESET_ASSET_CORRUPT"
+    assert _materialized(app_db, project) == []
+
+
+def test_materialize_rejects_a_stale_preset_revision(
+    api_client, app_db, project, project_headers, source
+):
+    preset = insert_slot_preset(app_db, slots=[inline_slot()])
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE presets SET revision=revision+1 WHERE id=?", (preset.id,))
+    response = api_client.post(
+        _url(source, "materialize-preset"),
+        json={"preset_id": preset.id, "expected_revision": preset.revision},
+        headers=project_headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "REVISION_CONFLICT"
+    assert _materialized(app_db, project) == []
+
+
+def test_materialize_does_not_attribute_a_legacy_font_to_a_fontless_library_style(
+    api_client, app_db, app_data_dir, project_headers, source, make_preset_asset
+):
+    font = make_preset_asset(kind="font", content=FONT, ext=".otf")
+    style = make_library_style(app_db, app_data_dir, font=None)
+    preset = insert_slot_preset(
+        app_db,
+        subtitle_style_id=style.id,
+        render_spec_defaults=RenderSpecValue(
+            subtitle_style=SubtitleStyle(font_artifact_id=font.id)
+        ),
+    )
+    response = api_client.post(
+        _url(source, "materialize-preset"),
+        json={"preset_id": preset.id, "expected_revision": preset.revision},
+        headers=project_headers,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["subtitle_style"]["font_artifact_id"] not in (None, font.id)
+    assert body["subtitle_style_font_library_id"] is None
+
+
+@pytest.mark.parametrize("change", ["edit", "delete"])
+def test_materialize_rechecks_the_preset_before_committing_copies(
+    api_client, app_db, app_data_dir, project, project_headers, source, monkeypatch, change
+):
+    from frameflow.services import library_materialize
+
+    item = make_library_watermark(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, slots=[library_slot(item)])
+    expand = library_materialize.expand_preset
+
+    def change_during_copy(*args, **kwargs):
+        values = expand(*args, **kwargs)
+        with app_db.transaction() as tx:
+            if change == "delete":
+                tx.conn.execute("DELETE FROM presets WHERE id=?", (preset.id,))
+            else:
+                tx.conn.execute("UPDATE presets SET revision=revision+1 WHERE id=?", (preset.id,))
+        return values
+
+    monkeypatch.setattr(library_materialize, "expand_preset", change_during_copy)
+    response = api_client.post(
+        _url(source, "materialize-preset"),
+        json={"preset_id": preset.id, "expected_revision": preset.revision},
+        headers=project_headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "REVISION_CONFLICT"
     assert _materialized(app_db, project) == []
 
 

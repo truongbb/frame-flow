@@ -1,7 +1,7 @@
 /** The `watermarkLibrary` namespace (English). Owned by its feature unit; plain object literal so `Messages` stays derivable. */
 export const watermarkLibraryEn = {
   title: "Watermarks",
-  description: "Watermarks shared by every preset and video. Change one here and everything that uses it follows.",
+  description: "Reusable watermarks for presets and videos. Changes update linked presets; existing videos keep their saved copy.",
   loading: "Loading watermarks…",
   emptyTitle: "No watermarks yet",
   emptyDescription: "Create a text or image watermark, then pick it in a preset or add it to a video.",

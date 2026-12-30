@@ -34,7 +34,7 @@ from frameflow.domain.library import (
     effective_watermark_slots,
     merge_library_style,
 )
-from frameflow.domain.preset import PresetAsset, PresetValue
+from frameflow.domain.preset import Preset, PresetAsset, PresetValue
 from frameflow.domain.project import Project
 from frameflow.domain.render import SubtitleStyle, Watermark
 from frameflow.domain.source import SourceVideo
@@ -420,8 +420,8 @@ def expand_preset(
 ) -> tuple[list[Watermark], SubtitleStyle]:
     """The preset's watermarks (slot order, disabled ones kept) and its style, as project values.
 
-    Inline slots keep their watermark (and id) and point at project copies of their preset assets;
-    a library slot becomes a new ``Watermark`` (new id) from the library row. ``enabled`` is
+    Every slot receives a new watermark id and points at project copies of its assets.
+    A library slot takes its values from the library row. ``enabled`` is
     ``slot.enabled and inline.enabled`` for an inline slot and ``slot.enabled`` for a library slot.
     """
     watermarks: list[Watermark] = []
@@ -431,6 +431,7 @@ def expand_preset(
             watermarks.append(
                 mark.model_copy(
                     update={
+                        "id": new_id(),
                         "image_artifact_id": copier.copy_preset_asset(
                             sources.preset_assets[mark.image_artifact_id]
                         )
@@ -481,30 +482,52 @@ def _copier(
     )
 
 
-def _commit(db: Database, copier: LibraryCopier) -> None:
-    """Record the copies' artifacts, unless a library row changed since it was read."""
+def _commit(db: Database, copier: LibraryCopier, *, preset: Preset | None = None) -> None:
+    """Record the copies only while their preset and library revisions are still current."""
     with db.transaction() as tx:
         tx.after_commit(copier.mark_committed)
+        if preset is not None:
+            current = get_preset(tx.conn, preset.id)
+            if current is None or current.revision != preset.revision:
+                raise RevisionConflict(
+                    current_revision=current.revision if current else preset.revision
+                )
         verify_library_reads(tx.conn, copier.reads)
         for artifact in copier.artifacts:
             insert_artifact(tx, artifact)
 
 
 def materialize_preset(
-    db: Database, app_data_dir: Path, project: Project, source: SourceVideo, preset_id: str
+    db: Database,
+    app_data_dir: Path,
+    project: Project,
+    source: SourceVideo,
+    preset_id: str,
+    *,
+    expected_revision: int | None = None,
 ) -> MaterializePresetResponse:
     """Copy a preset's legacy assets and library items into the project, in one transaction."""
     with db.read() as conn:
         preset = get_preset(conn, preset_id)
         if preset is None:
             raise NotFound("Preset not found")
+        if expected_revision is not None and preset.revision != expected_revision:
+            raise RevisionConflict(current_revision=preset.revision)
         sources = load_preset_sources(conn, preset)
     with _copier(
         db, app_data_dir, project, source, {"preset_id": preset_id, "source_id": source.id}
     ) as copier:
         watermarks, style = expand_preset(preset, copier, sources)
-        _commit(db, copier)
-    return MaterializePresetResponse(watermarks=watermarks, subtitle_style=style)
+        _commit(db, copier, preset=preset)
+    return MaterializePresetResponse(
+        watermarks=watermarks,
+        subtitle_style=style,
+        subtitle_style_font_library_id=(
+            sources.style_item.id
+            if sources.style_item is not None and sources.style_item.font_rel_path is not None
+            else None
+        ),
+    )
 
 
 def add_library_watermark(

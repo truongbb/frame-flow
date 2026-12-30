@@ -1,5 +1,4 @@
 import pytest
-
 from frameflow.api.capabilities import probe_capabilities
 from frameflow.config import SidecarSettings, recap_enabled
 

@@ -4995,6 +4995,18 @@
       "MaterializePresetRequest": {
         "additionalProperties": false,
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "preset_id": {
             "title": "Preset Id",
             "type": "string"
@@ -5012,6 +5024,17 @@
         "properties": {
           "subtitle_style": {
             "$ref": "#/components/schemas/SubtitleStyle"
+          },
+          "subtitle_style_font_library_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Style Font Library Id"
           },
           "watermarks": {
             "items": {
@@ -23070,7 +23093,7 @@
     },
     "/sources/{source_id}/materialize-preset": {
       "post": {
-        "description": "A preset's watermarks (slot order, new ids for library slots) and style as project values.",
+        "description": "A preset's watermarks (slot order, new ids) and style as project values.",
         "operationId": "materialize_preset_sources__source_id__materialize_preset_post",
         "parameters": [
           {

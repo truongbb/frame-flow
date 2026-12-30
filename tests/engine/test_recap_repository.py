@@ -1,8 +1,6 @@
 import sqlite3
 
 import pytest
-from pydantic import ValidationError
-
 from frameflow.db.connection import Database
 from frameflow.db.migrate import migrate
 from frameflow.db.repositories import recap
@@ -19,6 +17,7 @@ from frameflow.domain.recap import (
 )
 from frameflow.domain.types import new_id
 from frameflow.errors import NotFound, PathOutsideProject
+from pydantic import ValidationError
 
 
 @pytest.fixture

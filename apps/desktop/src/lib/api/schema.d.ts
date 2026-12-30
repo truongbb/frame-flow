@@ -1541,7 +1541,7 @@ export interface paths {
         put?: never;
         /**
          * Materialize Preset
-         * @description A preset's watermarks (slot order, new ids for library slots) and style as project values.
+         * @description A preset's watermarks (slot order, new ids) and style as project values.
          */
         post: operations["materialize_preset_sources__source_id__materialize_preset_post"];
         delete?: never;
@@ -3776,6 +3776,8 @@ export interface components {
         MaskMode: "blur" | "solid";
         /** MaterializePresetRequest */
         MaterializePresetRequest: {
+            /** Expected Revision */
+            expected_revision?: number | null;
             /** Preset Id */
             preset_id: string;
         };
@@ -3785,6 +3787,8 @@ export interface components {
          */
         MaterializePresetResponse: {
             subtitle_style: components["schemas"]["SubtitleStyle"];
+            /** Subtitle Style Font Library Id */
+            subtitle_style_font_library_id?: string | null;
             /** Watermarks */
             watermarks: components["schemas"]["Watermark"][];
         };
