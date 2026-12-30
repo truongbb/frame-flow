@@ -28,8 +28,20 @@ frameflow = "frameflow.__main__:main"
 
 [project.optional-dependencies]
 # Engines are pinned from the Phase-0 ledger once selected; OpenCV/NumPy drive OCR sampling.
-ocr = ["opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "rapidocr-onnxruntime>=1.4,<2"]
-asr = ["faster-whisper>=1.1,<2"]
+# Windows gets ONNX Runtime's DirectML build (the same `onnxruntime` module, GPU through DirectX 12)
+# in place of the CPU-only `onnxruntime` wheel; the override below removes the plain one there.
+# Every extra whose packages import onnxruntime (rapidocr, faster-whisper's VAD, soe-vinorm) lists it.
+ocr = [
+    "opencv-python-headless>=4.10,<5",
+    "numpy>=1.26,<3",
+    "rapidocr-onnxruntime>=1.4,<2",
+    "onnxruntime-directml==1.24.4; sys_platform == 'win32'",
+]
+asr = ["faster-whisper>=1.1,<2", "onnxruntime-directml==1.24.4; sys_platform == 'win32'"]
+# Installed on demand (Windows with an NVIDIA GPU only): the cuBLAS 12 DLLs the locked CTranslate2
+# opens for Whisper on CUDA. Its Windows build has no cuDNN dependency (built WITH_CUDNN=OFF).
+# Pinned: newer cuBLAS releases ship no Windows wheel.
+gpu-cuda = ["nvidia-cublas-cu12==12.9.1.4; sys_platform == 'win32'"]
 separation = ["torch>=2.5,<3", "torchaudio>=2.5,<3", "numpy>=1.26,<3"]
 providers = []
 # Free local voice: upstream F5-TTS (MIT code) on the app's own torch/numpy stack, plus the
@@ -61,6 +73,7 @@ tts-local = [
     # ViZipVoice (vendored inference code): lhotse feature extraction, soe-vinorm text normalizer.
     "lhotse>=2.0,<3",
     "soe-vinorm==0.3.2",
+    "onnxruntime-directml==1.24.4; sys_platform == 'win32'",
 ]
 dev = [
     "pytest>=8,<10",
@@ -89,7 +102,8 @@ override-dependencies = [
     # the bundled torch/numpy/onnxruntime stack backwards. These overrides replace its caps so the
     # bundled versions stay; FrameFlow passes soe-vinorm a local model path, so the hub cap is moot.
     "numpy>=1.26,<3",
-    "onnxruntime>=1.20,<2",
+    # Not on Windows: the extras install onnxruntime-directml there, which provides the same module.
+    "onnxruntime>=1.20,<2; sys_platform != 'win32'",
     "huggingface-hub>=0.33,<2",
 ]
 

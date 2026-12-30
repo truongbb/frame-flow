@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import weakref
 
 NICENESS = 10
 # CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
@@ -48,17 +49,42 @@ def run_background(argv: list[str], *, timeout_s: float) -> subprocess.Completed
     return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
-def inference_threads() -> int:
-    """CPU threads for a PyTorch model inside this process: leaves two for everything else."""
+def physical_cores() -> int:
+    """Physical processor cores (logical ones when the platform does not report them)."""
     import psutil
 
     logical = os.cpu_count() or 1
-    physical = psutil.cpu_count(logical=False) or logical
-    return max(1, min(physical, logical - 2))
+    return max(1, psutil.cpu_count(logical=False) or logical)
+
+
+def inference_threads() -> int:
+    """CPU threads for a PyTorch model inside this process: leaves two for everything else."""
+    logical = os.cpu_count() or 1
+    return max(1, min(physical_cores(), logical - 2))
+
+
+# PyTorch's own thread choice, per torch module, before FrameFlow first changed it.
+_torch_own_threads: weakref.WeakKeyDictionary[object, int] = weakref.WeakKeyDictionary()
+
+
+def _own_torch_threads(torch: object) -> int:
+    current = int(torch.get_num_threads())  # type: ignore[attr-defined]
+    try:
+        return _torch_own_threads.setdefault(torch, current)
+    except TypeError:  # not weak-referenceable: only ever lower
+        return current
 
 
 def limit_torch_threads(torch: object) -> None:
-    """Only ever lowers PyTorch's own choice."""
-    limit = inference_threads()
-    if torch.get_num_threads() > limit:  # type: ignore[attr-defined]
+    """Never above PyTorch's own choice; within it, the current job's CPU thread share.
+
+    Depending on the build the count applies to the whole process (native thread pool) or to
+    the calling thread (OpenMP), so it is set again at every model load from the loading job's
+    share rather than once per process.
+    """
+    from frameflow.media.compute import job_cpu_threads
+
+    own = _own_torch_threads(torch)
+    limit = max(1, min(own, inference_threads(), job_cpu_threads()))
+    if torch.get_num_threads() != limit:  # type: ignore[attr-defined]
         torch.set_num_threads(limit)  # type: ignore[attr-defined]

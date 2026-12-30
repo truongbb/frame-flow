@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_SCHEMA_VERSION = 1
+log = logging.getLogger(__name__)
 
 
 def _target() -> str:
@@ -101,4 +103,10 @@ def configure_bundle_environment(*, resources: Path | None = None, app_data: Pat
 
     if mechanism == "pbs-uv":
         activate_runtime(root, app_root, python_executable=executable_path)
+        from frameflow.media.gpu_runtime import configure as configure_gpu_runtime
+
+        try:
+            configure_gpu_runtime(root, app_root, python_executable=executable_path)
+        except Exception:
+            log.exception("Could not configure Windows GPU acceleration")
     return root

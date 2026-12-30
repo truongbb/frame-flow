@@ -131,3 +131,82 @@ it("shows diagnostics in Vietnamese", async () => {
   const issues = await screen.findByRole("list", { name: translateIn("vi", "diagnostics.sections.issues") });
   expect(within(issues).getByText(translateIn("vi", "diagnostics.issueAction.FFMPEG_MISSING"))).toBeVisible();
 });
+it("shows which device OCR and speech use, and installs the NVIDIA GPU pack on request", async () => {
+  const gpu = {
+    nvidia_gpu: "NVIDIA GeForce RTX 3060 Laptop GPU, 6 GB",
+    ocr: { device: "directml", detail: "DirectML (high-performance adapter)" },
+    asr: { device: "cpu", detail: "cublas64_12.dll not found; install the NVIDIA GPU pack" },
+    cuda_pack: { status: "not_installed" as const, offered: true },
+  };
+  let packReady = false;
+  const installedPack = { status: "ready", offered: true } as const;
+  const api = createMockApi()
+    .on("GET", "/health", health)
+    .on("GET", "/capabilities", () => ({
+      ...capabilities,
+      platform: "windows",
+      gpu: packReady
+        ? { ...gpu, asr: { device: "cuda", detail: "cuBLAS from GPU pack" }, cuda_pack: installedPack }
+        : gpu,
+    }))
+    .on("GET", "/gpu-pack", () => {
+      packReady = true;
+      return installedPack;
+    })
+    .on("POST", "/gpu-pack/install", { status: "installing", offered: true });
+  const { user } = renderApp({ route: "/diagnostics", api });
+  const section = await screen.findByRole("region", { name: "GPU acceleration" });
+  expect(within(section).getByText("Text recognition runs on").nextElementSibling).toHaveTextContent("GPU (DirectML)");
+  expect(within(section).getByText("Speech recognition runs on").nextElementSibling).toHaveTextContent("CPU");
+  expect(within(section).getByText("cublas64_12.dll not found; install the NVIDIA GPU pack")).toBeVisible();
+  await user.click(within(section).getByRole("button", { name: "Install GPU pack" }));
+  await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/gpu-pack/install")).toBe(true));
+  expect(await within(section).findByText("Installing…")).toBeVisible();
+  expect(within(section).queryByRole("button", { name: "Install GPU pack" })).toBeNull();
+  expect(await within(section).findByText("Installed", {}, { timeout: 4000 })).toBeVisible();
+  expect(await within(section).findByText("GPU (CUDA)")).toBeVisible();
+  expect(api.calls.filter((call) => call.path === "/gpu-pack")).toHaveLength(1);
+});
+it("hides the GPU pack row when the build or the PC cannot use it", async () => {
+  const gpu = {
+    nvidia_gpu: null,
+    ocr: { device: "cpu", detail: "macOS: OCR runs on the CPU" },
+    asr: { device: "cpu", detail: "macOS: CTranslate2 has no GPU backend" },
+    cuda_pack: { status: "unsupported" as const, offered: false, detail: "Only the Windows app uses the NVIDIA GPU pack." },
+  };
+  renderApp({ route: "/diagnostics", api: createMockApi().on("GET", "/health", health).on("GET", "/capabilities", { ...capabilities, gpu }) });
+  const section = await screen.findByRole("region", { name: "GPU acceleration" });
+  expect(within(section).getByText("macOS: OCR runs on the CPU")).toBeVisible();
+  expect(within(section).queryByText("NVIDIA GPU pack")).toBeNull();
+  expect(within(section).queryByRole("button")).toBeNull();
+});
+it("re-enables DirectML after the crash guard turned it off", async () => {
+  const reason = "The engine stopped during DirectML OCR twice in a row; OCR stays on the CPU until DirectML is re-enabled in Diagnostics";
+  const gpu = {
+    nvidia_gpu: "NVIDIA GeForce RTX 3060, 6 GB",
+    ocr_directml_disabled: reason,
+    ocr: { device: "cpu", detail: reason },
+    asr: { device: "cuda", detail: "cuBLAS from GPU pack" },
+    cuda_pack: { status: "ready" as const, offered: true },
+  };
+  const api = createMockApi()
+    .on("GET", "/health", health)
+    .on("GET", "/capabilities", { ...capabilities, platform: "windows", gpu })
+    .on("POST", "/gpu/directml/reset", null);
+  const { user } = renderApp({ route: "/diagnostics", api });
+  const section = await screen.findByRole("region", { name: "GPU acceleration" });
+  await user.click(within(section).getByRole("button", { name: "Re-enable DirectML" }));
+  await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/gpu/directml/reset")).toBe(true));
+});
+it("does not offer to re-enable DirectML when the environment forces the CPU", async () => {
+  const gpu = {
+    nvidia_gpu: null,
+    ocr_directml_disabled: "FRAMEFLOW_FORCE_CPU_OCR=1 is set",
+    ocr: { device: "cpu", detail: "FRAMEFLOW_FORCE_CPU_OCR=1 is set" },
+    asr: { device: "cpu", detail: null },
+    cuda_pack: { status: "unsupported" as const, offered: false },
+  };
+  renderApp({ route: "/diagnostics", api: createMockApi().on("GET", "/health", health).on("GET", "/capabilities", { ...capabilities, platform: "windows", gpu }) });
+  const section = await screen.findByRole("region", { name: "GPU acceleration" });
+  expect(within(section).queryByRole("button", { name: "Re-enable DirectML" })).toBeNull();
+});

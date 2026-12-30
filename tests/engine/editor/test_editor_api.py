@@ -263,9 +263,9 @@ def test_subtitle_region_recomputes_the_main_caption_area(
     body = response.json()
     box = body["subtitle_box"]
     assert box["y"] < 0.71 and box["y"] + box["height"] > 0.752 and box["width"] >= 0.9
-    # Only the main region's caption times, each with the region itself as its rect.
+    # The placement box is broad, but older detections still retain the source caption bounds.
     assert [(k["start_ms"], k["end_ms"]) for k in body["keyframes"]] == [(0, 3000), (4000, 9000)]
-    assert all(k["rect"] == box for k in body["keyframes"])
+    assert [k["rect"] for k in body["keyframes"]] == [kf(0, 3000, 0.71)["rect"], kf(4000, 9000, 0.712)["rect"]]
 
 
 def test_subtitle_region_without_detected_captions_is_not_found(

@@ -3,7 +3,15 @@ import os
 from fastapi import APIRouter, BackgroundTasks, Request
 
 from frameflow import __version__
-from frameflow.api.capabilities import BackendAvailability, CapabilitiesResponse, probe_capabilities
+from frameflow.api.capabilities import (
+    BackendAvailability,
+    CapabilitiesResponse,
+    GpuPackStatus,
+    GpuStatus,
+    gpu_pack_status,
+    probe_capabilities,
+    probe_gpu_status,
+)
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
 from frameflow.api.schemas.common import ApiModel
@@ -83,12 +91,41 @@ def capabilities(ctx: ContextDep) -> CapabilitiesResponse:
             "models_dir": str(ctx.settings.models_path),
             "free_disk_bytes": inputs.free_disk_bytes,
             "issues": collect_issues(inputs),
+            "gpu": probe_gpu_status(),
         }
     )
 
 
+@router.post("/gpu-pack/install", response_model=GpuPackStatus, responses=ERROR_RESPONSES)
+def install_gpu_pack() -> GpuPackStatus:
+    """Start installing the NVIDIA GPU pack (Windows with an NVIDIA GPU); also a retry."""
+    from frameflow.media import gpu_runtime
+
+    if gpu_runtime.pack_offered():
+        gpu_runtime.install_pack()
+    return gpu_pack_status()
+
+
+@router.post("/gpu/directml/reset", response_model=GpuStatus | None, responses=ERROR_RESPONSES)
+def reset_directml() -> GpuStatus | None:
+    """Re-enable OCR on DirectML after the crash guard turned it off."""
+    from frameflow.media import gpu_runtime
+
+    gpu_runtime.reset_directml()
+    return probe_gpu_status()
+
+
+@router.get("/gpu-pack", response_model=GpuPackStatus, responses=ERROR_RESPONSES)
+def get_gpu_pack() -> GpuPackStatus:
+    return gpu_pack_status()
+
+
 @router.post("/shutdown", status_code=202, responses=ERROR_RESPONSES)
 def shutdown(request: Request, tasks: BackgroundTasks) -> dict[str, str]:
+    from frameflow.media.gpu_runtime import directml_engine_stopping
+
+    directml_engine_stopping()
+
     def stop() -> None:
         server = getattr(request.app.state, "server", None)
         if server is not None:

@@ -54,11 +54,31 @@ _RULES: tuple[tuple[tuple[str, ...], ErrorCode, str | None], ...] = (
 _NETWORK = (
     "urlopen error",
     "timed out",
+    "read timed out",
     "name or service not known",
     "nodename nor servname",
+    "temporary failure in name resolution",
     "connection reset",
     "connection refused",
+    "connection aborted",
+    "connectionreseterror",
+    "connection attempt failed",
+    "forcibly closed",
+    "network is unreachable",
+    "remote end closed",
+    "incompleteread",
     "getaddrinfo",
+    # Windows socket errors: aborted, reset, timed out, refused, network/host unreachable.
+    "winerror 10053",
+    "winerror 10054",
+    "winerror 10060",
+    "winerror 10061",
+    "winerror 10051",
+    "winerror 10065",
+    # Gateway errors from the platform's edge are temporary.
+    "http error 502",
+    "http error 503",
+    "http error 504",
 )
 
 
@@ -88,7 +108,11 @@ def failure_detail(stderr: str) -> str:
 
 
 def classify_ytdlp_failure(stderr: str, *, had_cookies: bool) -> SourceFailure:
-    text = stderr.lower()
+    # The ERROR: lines say why the run failed. Other lines can mention a network hiccup or a
+    # rate limit that yt-dlp retried past (WARNING ... Retrying), so they decide only when
+    # there is no ERROR line at all.
+    errors = [line.strip() for line in stderr.splitlines() if line.strip().startswith("ERROR:")]
+    text = ("\n".join(errors) if errors else stderr).lower()
     detail = failure_detail(stderr)
     for patterns, code, suggestion in _RULES:
         if any(p in text for p in patterns):

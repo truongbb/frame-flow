@@ -52,7 +52,7 @@ it("saves AI auto workflow settings", async () => {
   const saved = { ai_connection_id: "c1", max_turns: 40, max_repairs: 5, voice_engine: "vizip" };
   const api = settingsApi()
     .on("GET", "/voice-engines", ENGINES)
-    .on("GET", "/settings/workflow", manual)
+    .on("GET", "/settings/workflow", { ...manual, ai_connection_id: null })
     .on("GET", AI_CONNECTIONS, { connections: [connection({ id: "c1", label: "Gemini" })] })
     .on("PUT", "/settings/workflow", saved);
   const { user } = renderWithApi(<SettingsPage />, api);
@@ -60,6 +60,7 @@ it("saves AI auto workflow settings", async () => {
   await screen.findByLabelText("AI connection");
   expect(screen.queryByRole("radiogroup", { name: "Default mode" })).toBeNull();
   const save = screen.getByRole("button", { name: "Save workflow" });
+  expect(save).toBeDisabled();
   await user.selectOptions(await screen.findByLabelText("AI connection"), "c1");
   expect(save).toBeEnabled();
   expect(screen.getByLabelText("Max turns")).toHaveValue(40);

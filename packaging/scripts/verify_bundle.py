@@ -20,6 +20,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from build_runtime import (
+    ON_DEMAND_DIR,
     RUNTIME_MANIFEST_SCHEMA_VERSION,
     WINDOWS_MAX_REL_PATH,
     BuildConfig,
@@ -121,6 +122,10 @@ def verify_resources(resources: Path, target: str, pins_dir: Path) -> list[str]:
             problems.append(f"{record_path.relative_to(resources)}: missing or invalid")
     if not (resources / "runtime/isolated/vieneu.lock.txt").is_file():
         problems.append("runtime/isolated/vieneu.lock.txt: missing")
+    if target == "x86_64-pc-windows-msvc" and mechanism == "pbs-uv":
+        gpu_lock = f"{ON_DEMAND_DIR}/gpu-cuda.lock.txt"
+        if not (resources / gpu_lock).is_file():
+            problems.append(f"{gpu_lock}: missing")
     notices = resources / "THIRD_PARTY_NOTICES.txt"
     if not notices.is_file():
         problems.append("THIRD_PARTY_NOTICES.txt: missing")

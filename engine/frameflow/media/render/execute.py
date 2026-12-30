@@ -264,6 +264,7 @@ def _place(src: Path, dest: Path) -> None:
 class _Materialized:
     inputs: RenderInputs
     probe: MediaProbe
+    subtitle_font: Path | None = None  # the uploaded subtitle font, if the style uses one
 
 
 def _materialize(
@@ -350,13 +351,9 @@ def _materialize(
         probe.display_width, probe.display_height, spec.transform, preview=False
     )
     (wd / "subtitles").mkdir(exist_ok=True)
+    subtitle_font = wd / font_names[style_font] if style_font in font_names else None
     (wd / "subtitles" / "vi.ass").write_text(
-        place_subtitles(
-            body.segments,
-            spec,
-            final,
-            font_path=wd / font_names[style_font] if style_font in font_names else None,
-        ),
+        place_subtitles(body.segments, spec, final, font_path=subtitle_font),
         encoding="utf-8",
     )
     ctx.cancel.raise_if_cancelled()
@@ -378,6 +375,7 @@ def _materialize(
             music=music,
         ),
         probe,
+        subtitle_font,
     )
 
 
@@ -536,7 +534,11 @@ def run_render(
     ctx.progress(0.02, "preparing")
     m = _materialize(ctx, runtime, snapshot, pinned)
     plan = build_render_plan(
-        snapshot.body, probe=m.probe, inputs=m.inputs, preview=purpose == "preview"
+        snapshot.body,
+        probe=m.probe,
+        inputs=m.inputs,
+        preview=purpose == "preview",
+        subtitle_font_path=m.subtitle_font,
     )
     missing = sorted(_required_filters(plan) & set(missing_render_filters(runtime.tools)))
     if missing:

@@ -40,6 +40,7 @@ from frameflow.domain.segment import Segment
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.voice_engine import is_clone_provider
 from frameflow.errors import NotFound
+from frameflow.media.extraction.cover import restore_caption_rects
 from frameflow.media.localization.voice_deps import VoiceDependencyReport, check_voice_dependencies
 from frameflow.services.ai_voice import CurrentAIVoice, current_ai_voice
 from frameflow.services.render import get_render_job_input
@@ -260,6 +261,8 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
     extraction = (
         get_extraction(conn, source.active_extraction_id) if source.active_extraction_id else None
     )
+    if extraction is not None:
+        spec = restore_caption_rects(spec, extraction.confidence_summary)
     assets = [
         AssetRef(
             artifact_id=a.id,

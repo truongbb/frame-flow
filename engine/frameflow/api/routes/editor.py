@@ -86,6 +86,8 @@ def preview_ass(
             subtitle_box=body.subtitle_box,
             captions=body.captions,
             subtitle_regions=body.subtitle_regions,
+            masks=body.masks,
+            subtitle_box_mask_id=body.subtitle_box_mask_id,
             mirror=body.transform.mirror,
             font_path=custom_font_path(ctx.db.connection(), project, body.subtitle_style),
         ),

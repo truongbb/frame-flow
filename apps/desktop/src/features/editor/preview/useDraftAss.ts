@@ -28,6 +28,10 @@ export function useDraftAss(
         subtitle_box: draft.render_spec.subtitle_box,
         captions: followedCaptions(draft.render_spec),
         subtitle_regions: draft.render_spec.subtitle_regions,
+        // The covers of the original captions: a line's background box is grown to hold the one
+        // it replaces, as in the export.
+        masks: draft.render_spec.masks,
+        subtitle_box_mask_id: draft.render_spec.subtitle_box_mask_id,
       })
     : null;
   useEffect(() => {

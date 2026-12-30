@@ -176,3 +176,16 @@ it("raises an exhausted repair limit when resuming", async () => {
     body: { max_turns: 40, max_repairs: 5 },
   });
 });
+
+it("shows a localized clock-time line while a run waits for an automatic retry", async () => {
+  const waiting = aiRun({
+    state: "queued", step: "request", error_detail: "Could not connect to the API endpoint. Retrying in 15 s (2/5)",
+    retry_next_at: "2026-12-30T07:05:00Z", retry_attempt: 2, retry_limit: 5, retry_code: "PROVIDER_UNREACHABLE",
+  });
+  const api = createMockApi()
+    .on("GET", sourceRuns, { runs: [waiting] })
+    .on("GET", `${runPath}/changes`, { changes: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
+    draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  expect(await screen.findByText(/^Could not reach the API\. Retrying at .+ \(2\/5\)$/)).toBeTruthy();
+});

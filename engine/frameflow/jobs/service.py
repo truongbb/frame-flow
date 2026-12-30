@@ -216,7 +216,18 @@ def cancel_job(tx: Transaction, job_id: str) -> Job:
     )
 
 
-def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool) -> Job:
+def retry_job(
+    tx: Transaction,
+    job_id: str,
+    *,
+    acknowledge_possible_charge: bool,
+    message: str = "Retry queued",
+    automatic: bool = False,
+) -> Job:
+    """Requeue a failed, cancelled or reviewed job.
+
+    A user's retry (``automatic=False``) also gives the job a fresh automatic-retry budget.
+    """
     from frameflow.db.repositories.provider_requests import (
         acknowledge_provider_requests,
         list_unresolved_provider_requests,
@@ -229,7 +240,13 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
         replacement = _job(tx, resumed[0])
         if replacement.state in (JobState.queued, JobState.running, JobState.completed):
             return replacement
-        return retry_job(tx, replacement.id, acknowledge_possible_charge=acknowledge_possible_charge)
+        return retry_job(
+            tx,
+            replacement.id,
+            acknowledge_possible_charge=acknowledge_possible_charge,
+            message=message,
+            automatic=automatic,
+        )
     j = _job(tx, job_id)
     if j.state not in (JobState.failed, JobState.cancelled, JobState.waiting_review):
         raise InvalidStateTransition("Job cannot be retried in its current state")
@@ -242,6 +259,11 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
     fresh_voice = _resume_local_voice_with_reference(tx, j)
     if fresh_voice is not None:
         return fresh_voice
+    if not automatic:
+        from frameflow.jobs.policy import record_user_retry
+
+        attempts_so_far = j.attempts
+        tx.after_commit(lambda: record_user_retry(j.id, attempts_so_far))
     return _save(
         tx,
         j.model_copy(
@@ -257,7 +279,7 @@ def retry_job(tx: Transaction, job_id: str, *, acknowledge_possible_charge: bool
                 "updated_at": tx.now_iso,
             }
         ),
-        message="Retry queued",
+        message=message,
     )
 
 

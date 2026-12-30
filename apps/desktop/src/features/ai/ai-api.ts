@@ -89,6 +89,11 @@ export interface AIRun {
   issues: Array<Record<string, unknown>>;
   changes: Array<Record<string, unknown>>;
   usage: Record<string, number>;
+  /** Set while a queued run waits for an automatic retry of a transient provider failure. */
+  retry_next_at?: string | null;
+  retry_attempt?: number | null;
+  retry_limit?: number | null;
+  retry_code?: string | null;
 }
 
 const sourceRunsPath = (sourceId: string) => `/sources/${encodeURIComponent(sourceId)}/ai-runs`;

@@ -472,9 +472,11 @@ class ExtractHandler:
             model_name=primary.model_id if primary else None,
             model_version=primary.version if primary else None,
         )
-        # When OCR found several candidate regions, wait for AI frame confirmation before
-        # creating any automatic cover. This prevents a poster/sign candidate from being blurred.
-        if result.state == "completed" and outcome.status == "complete" and not outcome.caption_tracks:
+        # Time the cover by the dialogue captions, as activating the extraction by hand does.
+        # Other OCR candidate regions (caption_tracks) still wait for AI confirmation; the
+        # timed cover only hides the main dialogue position, each caption at its own place.
+        # Without keyframes the box's blur would otherwise stay on for the whole video.
+        if result.state == "completed" and outcome.status == "complete":
             expand_subtitle_cover(
                 tx, source.id, outcome.subtitle_bounds, outcome.subtitle_keyframes
             )

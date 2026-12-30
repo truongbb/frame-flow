@@ -9,7 +9,10 @@ import {
 import { SourceOverlay } from "@/features/editor/preview/OverlayLayer";
 import { computeStageLayout } from "@/features/editor/preview/geometry";
 import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
-import { draftFromState } from "@/features/editor/model";
+import { draftFromState, stageMasks, type DraftRenderSpec } from "@/features/editor/model";
+import { drawnLineRect } from "@/features/editor/preview/cover";
+import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
+import type { Mask } from "@/lib/api/types";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
 
 function rendererFactory() {
@@ -233,6 +236,14 @@ describe("video preview composition", () => {
     rerender(bridge(<VideoCanvas {...p} mode="source" />));
     expect(screen.queryByLabelText("Added music")).toBeNull();
   });
+  it("stops the video when the preview leaves the page, so it never plays on in the background", async () => {
+    const { container, unmount } = render(bridge(<VideoCanvas {...props()} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+    unmount();
+    expect(pause).toHaveBeenCalled();
+  });
   it("plays only the part a trim keeps, and all of it in the original view", async () => {
     const p = props();
     p.draft = { ...p.draft, base: { ...p.draft.base, duration_ms: 10_000 },
@@ -300,11 +311,12 @@ it("moves the OCR cover with source time and hides it in gaps", () => {
       keyframes: [{ start_ms: 1000, end_ms: 2000, rect: top },
         { start_ms: 4000, end_ms: 5000, rect: bottom }] }] };
   const { rerender } = render(<SourceOverlay {...props} positionMs={1500} />);
-  expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "120px" });
+  // Another mask's keyframe is padded by 0.25 of its glyph height (its own height here) above and below.
+  expect(parseFloat(screen.getByRole("button", { name: "Mask mask" }).style.top)).toBeCloseTo(115.2);
   rerender(<SourceOverlay {...props} positionMs={2000} />);
   expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
   rerender(<SourceOverlay {...props} positionMs={4500} />);
-  expect(screen.getByRole("button", { name: "Mask mask" })).toHaveStyle({ top: "172.79999999999998px" });
+  expect(parseFloat(screen.getByRole("button", { name: "Mask mask" }).style.top)).toBeCloseTo(168);
   rerender(<SourceOverlay {...props} masks={props.masks.map(m => ({ ...m, enabled: false }))} positionMs={4500} />);
   expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
 });
@@ -320,6 +332,109 @@ it("covers each caption where it is instead of the box", () => {
       captions: [{ start_ms: 1000, end_ms: 2000, rect: { ...rect, y: .1, height: .1 } }, { start_ms: 3000, end_ms: 4000, rect }] }] }} positionMs={1500} />);
   const covers = container.querySelectorAll<HTMLElement>("[data-cover-caption]");
   expect(covers).toHaveLength(1);
-  expect(parseFloat(covers[0]!.style.top)).toBeCloseTo(15.6);   // 10% of 240, less the export's margin
+  expect(parseFloat(covers[0]!.style.top)).toBeCloseTo(18);   // 10% of 240, less 0.25 of the caption's 0.1 glyph height
   expect(screen.queryByRole("button", { name: "Mask mask" })).toBeNull();
+});
+
+
+// Parity with tests/engine/test_render_plan.py: a 1000 x 1000 frame, so one normalized unit is 1000 px.
+describe("the cover matches the export", () => {
+  const g = { source_width: 1000, source_height: 1000, crop_x: 0, crop_y: 0, crop_width: 1000, crop_height: 1000,
+    output_width: 1000, output_height: 1000, content_x: 0, content_y: 0, content_width: 1000, content_height: 1000 };
+  const box = { x: 0.05, y: 0.795, width: 0.9, height: 0.08 };
+  const style = { ...DEFAULT_RENDER_SPEC.subtitle_style, background_rgba: "#000000CC", background_shape: "rounded" as const };
+  const seg = (start_ms: number, end_ms: number, translated_text: string) =>
+    ({ start_ms, end_ms, translated_text, region_id: null as string | null });
+  function covers(keyframes: Mask["keyframes"], segments: ReturnType<typeof seg>[], at: number, over: Partial<DraftRenderSpec> = {}, placement = box) {
+    const mask: Mask = { id: "mask", rect: placement, mode: "blur", blur_radius: 20, enabled: true, keyframes };
+    const spec: DraftRenderSpec = { ...structuredClone(DEFAULT_RENDER_SPEC), masks: [mask], subtitle_box: placement,
+      subtitle_box_mask_id: "mask", ...over };
+    const masks = stageMasks(spec, segments as never);
+    const { container } = render(<SourceOverlay {...{ geometry: g, projectId: "proj", selectedId: null, watermarks: [], onSelect: vi.fn(),
+      onMaskChange: vi.fn(), onWatermarkChange: vi.fn(), layout: computeStageLayout(g, false, { width: 1000, height: 1000 }, "output"),
+      masks, segments, subtitleStyle: style, subtitleMaskId: "mask", subtitleBox: spec.subtitle_box }} positionMs={at} />);
+    return [...container.querySelectorAll<HTMLElement>('[data-cover-caption], [role="button"]')].map((e) => ({
+      x: parseFloat(e.style.left), y: parseFloat(e.style.top), w: parseFloat(e.style.width), h: parseFloat(e.style.height) }));
+  }
+  const chinese = { x: 0.4, y: 0.82, width: 0.2, height: 0.03 };
+  const longVi = "Một câu tiếng Việt dài hơn hẳn dòng chữ Trung";
+
+  it("under a line with a background blurs only the caption's own glyphs: the line's box holds them", () => {
+    const frames = [{ start_ms: 1000, end_ms: 2000, rect: chinese, glyph_height: 0.03 },
+      { start_ms: 3000, end_ms: 4000, rect: chinese, glyph_height: 0.03 }];
+    const lines = [seg(1000, 2000, longVi), seg(3000, 4000, "Ừ")];
+    for (const at of [1500, 3500]) {
+      const [step] = covers(frames, lines, at);
+      // 0.3 glyph heights (9 px) each side, 0.25 (7.5 px) above and below, whatever the line.
+      expect([step!.x, step!.y, step!.w, step!.h].map((v) => Math.round(v * 2) / 2)).toEqual([391, 812.5, 218, 45]);
+    }
+    expect(covers(frames, lines, 999)).toEqual([]);   // OCR keyframes already include the lead
+    expect(covers(frames, lines, 2000)).toEqual([]);
+  });
+
+  it("under bare text is as tall as the Chinese line and as wide as the Vietnamese", () => {
+    const bare = { ...style, background_rgba: null };
+    const frames = [{ start_ms: 1000, end_ms: 2000, rect: chinese, glyph_height: 0.03 }];
+    const line = drawnLineRect(box, longVi, bare, g)!;
+    expect(line.width).toBeGreaterThan(chinese.width + 2 * 0.3 * chinese.height);
+    const masks = (at: number) => {
+      const mask: Mask = { id: "mask", rect: box, mode: "blur", blur_radius: 20, enabled: true, keyframes: frames };
+      const spec: DraftRenderSpec = { ...structuredClone(DEFAULT_RENDER_SPEC), masks: [mask], subtitle_box: box, subtitle_box_mask_id: "mask" };
+      const segments = [seg(1000, 2000, longVi)];
+      const { container } = render(<SourceOverlay {...{ geometry: g, projectId: "proj", selectedId: null, watermarks: [], onSelect: vi.fn(),
+        onMaskChange: vi.fn(), onWatermarkChange: vi.fn(), layout: computeStageLayout(g, false, { width: 1000, height: 1000 }, "output"),
+        masks: stageMasks(spec, segments as never), segments, subtitleStyle: bare, subtitleMaskId: "mask", subtitleBox: box }} positionMs={at} />);
+      return [...container.querySelectorAll<HTMLElement>('[role="button"]')].map((e) => ({
+        x: parseFloat(e.style.left), y: parseFloat(e.style.top), w: parseFloat(e.style.width), h: parseFloat(e.style.height) }));
+    };
+    const [step] = masks(1500);
+    expect(step!.w).toBeCloseTo(line.width * 1000, 0);
+    expect(step!.h).toBeCloseTo(45, 0);
+    expect(step!.y).toBeCloseTo(812.5, 0);
+  });
+
+  it("stays on the Chinese caption when the box is moved", () => {
+    const moved = { x: 0.05, y: 0.1, width: 0.9, height: 0.08 };
+    const [step] = covers([{ start_ms: 1000, end_ms: 2000, rect: chinese, glyph_height: 0.03 }],
+      [seg(1000, 2000, "Một câu tiếng Việt dài hơn hẳn")], 1500, { subtitle_box_user_set: true }, moved);
+    expect(step!.y).toBeCloseTo(812.5, 0);
+    expect(step!.w).toBeCloseTo(218, 0);
+  });
+
+  it("covers an unmeasured keyframe at its own rect, padded by its height, 0.5 s longer at both ends", () => {
+    const old = [{ start_ms: 1000, end_ms: 2000, rect: chinese }];
+    const [step] = covers(old, [], 600);
+    expect([step!.x, step!.y, step!.w, step!.h].map((v) => Math.round(v * 2) / 2)).toEqual([391, 812.5, 218, 45]);
+    expect(covers(old, [], 400)).toEqual([]);
+    expect(covers(old, [], 2400)).toHaveLength(1);
+    expect(covers(old, [], 2500)).toEqual([]);
+  });
+
+  it("under a background never blurs a box without keyframes whole: around each line, only under its box", () => {
+    for (const over of [{ subtitle_style: style }, { subtitle_style: style, subtitle_box_user_set: true }]) {
+      const lines = [seg(1000, 2000, "Ừ")];
+      const width = drawnLineRect(box, "Ừ", style, g)!.width * 1000;
+      for (const at of [600, 1500, 2400]) {
+        const shown = covers([], lines, at, over);
+        expect(shown).toHaveLength(1);
+        expect(shown[0]!.w).toBeCloseTo(width, 0);
+      }
+      expect(covers([], lines, 2600, over)).toEqual([]);
+    }
+  });
+
+  it("gives an unplaced caption with no line a caption-sized band in the middle of the box", () => {
+    const frames = [{ start_ms: 1000, end_ms: 2000, rect: chinese, glyph_height: 0.03 }, { start_ms: 4000, end_ms: 5000, rect: box }];
+    const [band] = covers(frames, [], 4500);
+    expect(band!.w).toBeCloseTo(218, 0);
+    expect(band!.x + band!.w / 2).toBeCloseTo(500, 0);
+  });
+
+  it("cuts a cover whose caption place is unknown to the background box of the line over it", () => {
+    const old = [{ start_ms: 1000, end_ms: 2000, rect: box }];   // an old save: the box itself
+    const line = drawnLineRect(box, "Xin chào các bạn", style, g)!;
+    const [step] = covers(old, [seg(1000, 2000, "Xin chào các bạn")], 1500);
+    expect(step!.w).toBeCloseTo(line.width * 1000, 0);
+    expect(step!.w).toBeLessThan(600);
+  });
 });

@@ -58,3 +58,25 @@ def test_pytorch_threads_are_only_ever_lowered(monkeypatch, own, limited):
     torch = Torch()
     priority.limit_torch_threads(torch)
     assert torch.threads == limited
+
+
+def test_pytorch_threads_follow_the_job_share_but_never_exceed_its_own_choice(monkeypatch):
+    from frameflow.media import compute
+
+    class Torch:
+        threads = 8
+
+        def get_num_threads(self):
+            return self.threads
+
+        def set_num_threads(self, count):
+            self.threads = count
+
+    monkeypatch.setattr(priority, "inference_threads", lambda: 6)
+    monkeypatch.setattr(priority, "physical_cores", lambda: 8)
+    torch = Torch()
+    with compute.task_compute_scope(isolated=True, cpu_threads=2):
+        priority.limit_torch_threads(torch)
+    assert torch.threads == 2  # four heavy jobs share eight cores
+    priority.limit_torch_threads(torch)
+    assert torch.threads == 6  # a lone job gets its share back, still below torch's own 8

@@ -26,5 +26,5 @@ def test_tts_local_declares_vizip_dependencies_and_overrides():
     extra = project["project"]["optional-dependencies"]["tts-local"]
     assert "lhotse>=2.0,<3" in extra and "soe-vinorm==0.3.2" in extra
     overrides = project["tool"]["uv"]["override-dependencies"]
-    for pin in ("numpy>=1.26,<3", "onnxruntime>=1.20,<2", "huggingface-hub>=0.33,<2"):
+    for pin in ("numpy>=1.26,<3", "onnxruntime>=1.20,<2; sys_platform != 'win32'", "huggingface-hub>=0.33,<2"):
         assert pin in overrides

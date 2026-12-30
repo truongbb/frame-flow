@@ -6,20 +6,68 @@ model files and pins are not yet in the catalog. Explicit local model paths only
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import median
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from frameflow.domain.types import NormalizedRect
-from frameflow.media.compute import choose_accelerator
+from frameflow.media import gpu_runtime
+from frameflow.media.compute import choose_accelerator, job_cpu_threads, release_accelerator
 from frameflow.media.extraction.backends import DevicePreference, OcrResult, UsedModel
 from frameflow.media.models.catalog import ModelSpec
 
 if TYPE_CHECKING:
     import numpy as np
+
+log = logging.getLogger(__name__)
+
+DML_PROVIDER = "DmlExecutionProvider"
+CUDA_PROVIDER = "CUDAExecutionProvider"
+
+# Why a GPU provider was ruled out for the rest of this process ({"dml": reason}): a provider
+# that failed to start or to run once is not tried again for every video.
+_gpu_failed: dict[str, str] = {}
+
+
+def _requested_device(device: DevicePreference, providers: set[str]) -> tuple[str, str | None]:
+    """The device to ask for and, when it is the CPU, why."""
+    if device == "cpu":
+        return "cpu", "CPU requested"
+    if sys.platform == "darwin":
+        return "cpu", "macOS: OCR runs on the CPU"
+    if reason := gpu_runtime.directml_disabled_reason():
+        return "cpu", reason
+    if device == "auto" and sys.platform == "win32":
+        if "dml" in _gpu_failed:
+            return "cpu", _gpu_failed["dml"]
+        if DML_PROVIDER in providers:
+            return "dml", None
+        return "cpu", f"{DML_PROVIDER} not available; onnxruntime is not the DirectML build"
+    if device in ("auto", "cuda") and CUDA_PROVIDER in providers and "cuda" not in _gpu_failed:
+        return "cuda", None
+    return "cpu", "no GPU execution provider in onnxruntime"
+
+
+def _session_device(infer: object) -> str:
+    """The provider ONNX Runtime actually put first."""
+    session = getattr(infer, "session", None)
+    try:
+        first = session.get_providers()[0] if session is not None else None
+    except Exception:  # noqa: BLE001 - a fake or closed session: use RapidOCR's own flags
+        first = None
+    if first is not None:
+        return {DML_PROVIDER: "dml", CUDA_PROVIDER: "cuda"}.get(str(first), "cpu")
+    if getattr(infer, "use_cuda", False):
+        return "cuda"
+    return "dml" if getattr(infer, "use_directml", False) else "cpu"
+
+
+def _gpu_label(device: str) -> str:
+    return gpu_runtime.directml_label() if device == "dml" else device
 
 
 @dataclass(frozen=True)
@@ -70,38 +118,105 @@ class RapidOcrBackend:
         import onnxruntime  # type: ignore[import-not-found]
         from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
 
-        files = {Path(f.rel_path).stem: model_dir / f.rel_path for f in spec.files}
+        self._rapidocr = RapidOCR
+        self._files = {Path(f.rel_path).stem: model_dir / f.rel_path for f in spec.files}
         providers = set(onnxruntime.get_available_providers())
-        requested: str = device
-        if requested == "auto":
-            requested = "cuda" if "CUDAExecutionProvider" in providers else (
-                "dml" if sys.platform == "win32" and "DmlExecutionProvider" in providers else "cpu"
-            )
-        if requested == "cuda" and "CUDAExecutionProvider" not in providers:
-            requested = "cpu"
-        if requested == "dml" and "DmlExecutionProvider" not in providers:
-            requested = "cpu"
-        selected: str = str(choose_accelerator(cast(DevicePreference, requested)))
-        flags = {
-            "det_use_cuda": selected == "cuda", "cls_use_cuda": selected == "cuda", "rec_use_cuda": selected == "cuda",
-            "det_use_dml": selected == "dml", "cls_use_dml": selected == "dml", "rec_use_dml": selected == "dml",
+        requested, reason = _requested_device(device, providers)
+        selected = choose_accelerator(requested)
+        if selected == "cpu" and requested != "cpu":
+            reason = "GPU busy or low GPU memory"
+        try:
+            self._engine = self._build(selected)
+        except Exception as exc:
+            if selected == "cpu":
+                raise
+            release_accelerator(selected)
+            reason = self._rule_out(selected, f"{_gpu_label(selected)} session failed: {exc}")
+            selected = "cpu"
+            self._engine = self._build("cpu")
+        if selected != "cpu" and self._providers() != {selected}:
+            release_accelerator(selected)
+            reason = self._rule_out(selected, f"ONNX Runtime put the {selected} session on the CPU")
+            self._release_engine(selected)
+            selected = "cpu"
+            self._engine = self._build(selected)
+        if selected == "cpu":
+            log.info("OCR: CPU (%s)", reason or "no GPU provider")
+        else:
+            log.info("OCR: %s", _gpu_label(selected))
+        self.used = UsedModel("ocr", spec.backend, spec.model_id, spec.version, selected)
+
+    def _providers(self) -> set[str]:
+        return {
+            _session_device(infer)
+            for name, attr in (("text_det", "infer"), ("text_cls", "infer"), ("text_rec", "session"))
+            if (infer := getattr(getattr(self._engine, name, None), attr, None)) is not None
         }
-        self._engine = RapidOCR(
+
+    def _release_engine(self, device: str) -> None:
+        """Drop the sessions; DirectML ones are released inside the crash guard."""
+        if device == "dml":
+            with gpu_runtime.directml_attempt():
+                self._engine = None
+        else:
+            self._engine = None
+
+    @staticmethod
+    def _rule_out(device: str, reason: str) -> str:
+        from frameflow.logging.redaction import redact
+
+        reason = redact(reason)[:300]
+        _gpu_failed.setdefault(device, reason)
+        log.warning("OCR: %s ruled out for this session: %s", _gpu_label(device), reason)
+        return reason
+
+    def _build(self, device: str) -> Any:
+        if device == "dml":
+            with gpu_runtime.directml_attempt():
+                return self._build_sessions(device)
+        return self._build_sessions(device)
+
+    def _build_sessions(self, device: str) -> Any:
+        files = self._files
+        return self._rapidocr(
             det_model_path=str(files["det"]),
             rec_model_path=str(files["rec"]),
             cls_model_path=str(files["cls"]) if "cls" in files else None,
-            **flags,
+            # ONNX Runtime otherwise sizes every session to all cores; parallel OCR jobs then
+            # oversubscribe the processor. RapidOCR copies these to the det/cls/rec sessions
+            # (with DirectML they still size the CPU fallback for unsupported operators).
+            intra_op_num_threads=job_cpu_threads(),
+            inter_op_num_threads=1,
+            det_use_cuda=device == "cuda", cls_use_cuda=device == "cuda", rec_use_cuda=device == "cuda",
+            det_use_dml=device == "dml", cls_use_dml=device == "dml", rec_use_dml=device == "dml",
         )
-        actual = "cpu"
-        infer = getattr(getattr(self._engine, "text_det", None), "infer", None)
-        if getattr(infer, "use_cuda", False):
-            actual = "cuda"
-        elif getattr(infer, "use_directml", False):
-            actual = "dml"
-        self.used = UsedModel("ocr", spec.backend, spec.model_id, spec.version, actual)
+
+    def _run_engine(self, image: np.ndarray) -> Any:
+        device = getattr(getattr(self, "used", None), "device", "cpu")
+        if device == "cpu":
+            return self._engine(image)
+        if device == "dml":
+            # The guard also covers releasing the DirectML sessions (native code) after a failure.
+            with gpu_runtime.directml_attempt(recognition=True):
+                try:
+                    return self._engine(image)
+                except Exception as exc:  # noqa: BLE001 - any DirectML failure falls back to the CPU
+                    reason = self._rule_out(device, f"{_gpu_label(device)} failed while recognizing: {exc}")
+                    self._engine = None
+        else:
+            try:
+                return self._engine(image)
+            except Exception as exc:  # noqa: BLE001 - any GPU failure falls back to the CPU
+                reason = self._rule_out(device, f"{_gpu_label(device)} failed while recognizing: {exc}")
+        self._engine = None  # drop the GPU sessions before the CPU ones load
+        release_accelerator(device)
+        self._engine = self._build("cpu")
+        self.used = replace(self.used, device="cpu")
+        log.info("OCR: CPU (%s)", reason)
+        return self._engine(image)
 
     def _boxes(self, image: np.ndarray) -> list[_TextBox]:
-        result, _ = self._engine(image)
+        result, _ = self._run_engine(image)
         if not result:
             return []
         return [

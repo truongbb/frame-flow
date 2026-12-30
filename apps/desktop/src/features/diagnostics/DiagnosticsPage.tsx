@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { Icons, type LucideIcon } from "@/components/app/icons";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Section } from "@/components/app/Section";
@@ -18,6 +18,7 @@ import {
   diagnosticsReportText,
   type DiagnosticsSnapshot,
 } from "./loadDiagnostics";
+import { GpuAccelerationSection } from "./GpuAccelerationSection";
 import { ModelsDirSetting } from "./ModelsDirSetting";
 import { issueAction, issueDetail, sortIssues } from "./issues";
 
@@ -98,6 +99,8 @@ export function DiagnosticsPage() {
   const api = useConnectionStore((s) => s.api);
   const sidecar = useConnectionStore((s) => s.sidecar);
   const [snapshot, setSnapshot] = useState<DiagnosticsSnapshot | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const refreshDiagnostics = useCallback(() => setRefresh((current) => current + 1), []);
   const stderrLabelId = useId();
   useEffect(() => {
     let current = true;
@@ -107,7 +110,7 @@ export function DiagnosticsPage() {
     return () => {
       current = false;
     };
-  }, [api, sidecar]);
+  }, [api, sidecar, refresh]);
   const health = snapshot?.health?.ok ? snapshot.health.value : null;
   const caps = snapshot?.capabilities?.ok ? snapshot.capabilities.value : null;
   const none = t("common.screens.none");
@@ -215,6 +218,7 @@ export function DiagnosticsPage() {
           />
         </Section>
       )}
+      {caps?.gpu && <GpuAccelerationSection gpu={caps.gpu} onPackSettled={refreshDiagnostics} />}
       <ModelsDirSetting />
       <Section icon={Icons.logs} title={t("diagnostics.sections.logs")}>
         <ul className="flex flex-col gap-1">

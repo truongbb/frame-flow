@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import UTC, datetime
 
 import pytest
 from frameflow.ai import runs
@@ -59,6 +60,30 @@ def run_context(app_db, app_data_dir, publisher, frozen_clock, project):
         )
 
     return ctx, create
+
+
+class _Clock:
+    """Controllable wall clock for the AI run claim and the coordinator's retry schedule."""
+
+    def __init__(self) -> None:
+        self.now = time.time()
+
+    def time(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+_UNREACHABLE_DELAYS = (5, 15, 45, 120, 300)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = _Clock()
+    monkeypatch.setattr("frameflow.ai.runs.time", fake)
+    monkeypatch.setattr("frameflow.ai.coordinator.time", fake)
+    return fake
 
 
 def _drain(coordinator):
@@ -411,7 +436,12 @@ def test_quota_pause_restarts_checkpoint_after_explicit_resume(
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise FrameFlowError(ErrorCode.PROVIDER_RATE_LIMITED, "Rate limited", status_code=429)
+            raise FrameFlowError(
+                ErrorCode.PROVIDER_RATE_LIMITED,
+                "Rate limited",
+                status_code=429,
+                details={"auto_retry": False},  # HTTP 402: waiting does not help
+            )
         return AITurn({"role": "assistant", "content": "Done"}, [], {})
 
     _drain(_coordinator(ctx, generate))
@@ -424,7 +454,7 @@ def test_quota_pause_restarts_checkpoint_after_explicit_resume(
 
 
 def test_unreachable_ai_pauses_with_its_reason_and_resumes(
-    run_context, source_with_active_set, project
+    run_context, source_with_active_set, project, clock
 ):
     ctx, create = run_context
     source = source_with_active_set[0]
@@ -446,7 +476,10 @@ def test_unreachable_ai_pauses_with_its_reason_and_resumes(
         assert summary is not None
         return summary.error
 
-    _drain(_coordinator(ctx, generate))
+    worker = _coordinator(ctx, generate)
+    for delay in (*_UNREACHABLE_DELAYS, 0):
+        _drain(worker)
+        clock.advance(delay)
     run = runs.get_run(ctx, project.id, view.id)
     assert (run.state, run.step) == ("waiting_review", "connection_failed")
     assert reason() == "Could not connect to the API endpoint"
@@ -1071,3 +1104,381 @@ def test_continue_starts_from_the_latest_run(app_db, run_context, source_with_ac
     assert started.id not in (older.id, latest.id) and started.state == "queued"
     goal = app_db.connection().execute("SELECT goal FROM ai_runs WHERE id=?", (started.id,)).fetchone()[0]
     assert "completed" in goal  # the recap describes the latest run, not the older failed one
+
+
+def _saved_checkpoint(ctx, run_id):
+    return json.loads(
+        ctx.db.connection()
+        .execute("SELECT checkpoint FROM ai_runs WHERE id=?", (run_id,))
+        .fetchone()[0]
+    )
+
+
+def _unreachable(*_a, **_k):
+    raise FrameFlowError(
+        ErrorCode.PROVIDER_UNREACHABLE, "Could not connect to the API endpoint", status_code=502
+    )
+
+
+def test_unreachable_twice_then_success_needs_no_user_action(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return _unreachable()
+        return AITurn({"role": "assistant", "content": "Done"}, [], {})
+
+    worker = _coordinator(ctx, generate)
+    _drain(worker)
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.step, run.turn_count) == ("queued", "request", 0)
+    assert run.error_detail == "Could not connect to the API endpoint. Retrying in 5 s (1/5)"
+    retry = _saved_checkpoint(ctx, view.id)["auto_retry"]
+    assert (retry["code"], retry["attempt"]) == ("PROVIDER_UNREACHABLE", 1)
+    assert retry["next_at"] == pytest.approx(clock.now + 5)
+    with ctx.db.transaction() as tx:
+        summary = latest_ai_run(tx.conn, source.id, [])
+    # Shown as a run in progress, with structured data the UI renders in its own language.
+    assert summary is not None and summary.state == "queued" and summary.error is None
+    assert summary.detail == "Asking the AI"
+    assert (summary.retry_attempt, summary.retry_limit, summary.retry_code) == (
+        1, 5, "PROVIDER_UNREACHABLE"
+    )
+    assert summary.retry_next_at == (
+        datetime.fromtimestamp(retry["next_at"], UTC).isoformat(timespec="seconds")
+    ).replace("+00:00", "Z")
+    assert (run.retry_attempt, run.retry_limit, run.retry_next_at) == (
+        1, 5, summary.retry_next_at
+    )
+
+    # Not claimable before next_at, claimable at it.
+    clock.advance(4.9)
+    assert runs.claim(ctx.db) is None and not worker.process_once()
+    clock.advance(0.1)
+    _drain(worker)
+    run = runs.get_run(ctx, project.id, view.id)
+    assert run.state == "queued" and calls == 2
+    assert run.error_detail == "Could not connect to the API endpoint. Retrying in 15 s (2/5)"
+
+    clock.advance(15)
+    _drain(worker)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.turn_count, final.error_detail) == ("completed", 1, None)
+    assert calls == 3
+    assert "auto_retry" not in _saved_checkpoint(ctx, view.id)
+
+
+def test_unreachable_retries_run_out_then_pause_and_resume_gets_a_fresh_budget(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        return _unreachable()
+
+    worker = _coordinator(ctx, generate)
+    waits = []
+    for _ in range(5):
+        _drain(worker)
+        retry = _saved_checkpoint(ctx, view.id)["auto_retry"]
+        waits.append(round(retry["next_at"] - clock.now))
+        clock.advance(waits[-1])
+    assert waits == list(_UNREACHABLE_DELAYS)
+    _drain(worker)
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.step, calls) == ("waiting_review", "connection_failed", 6)
+    assert run.error_detail == "Could not connect to the API endpoint"
+    assert "auto_retry" not in _saved_checkpoint(ctx, view.id)
+
+    assert runs.resume_run(ctx, project.id, view.id).state == "queued"
+    _drain(worker)
+    assert calls == 7
+    assert runs.get_run(ctx, project.id, view.id).error_detail.endswith("Retrying in 5 s (1/5)")
+
+
+def test_rate_limit_honours_retry_after_capped_and_falls_back_to_the_schedule(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    retry_after = [90, 3600, None, None, None]
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        seconds = retry_after[calls]
+        calls += 1
+        raise FrameFlowError(
+            ErrorCode.PROVIDER_RATE_LIMITED,
+            "API quota or rate limit reached",
+            status_code=429,
+            details={"retry_after_s": seconds} if seconds is not None else None,
+        )
+
+    worker = _coordinator(ctx, generate)
+    waits = []
+    for _ in range(4):
+        _drain(worker)
+        waits.append(round(_saved_checkpoint(ctx, view.id)["auto_retry"]["next_at"] - clock.now))
+        run = runs.get_run(ctx, project.id, view.id)
+        assert run.state == "queued"
+        clock.advance(waits[-1] - 1)
+        assert not worker.process_once()  # one second early
+        clock.advance(1)
+    # 90 s from the header, 3600 s capped at 10 min, then the schedule's 3rd and 4th delays.
+    assert waits == [90, 600, 120, 300]
+    assert run.error_detail == "API quota or rate limit reached. Retrying in 300 s (4/4)"
+    _drain(worker)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.step, calls) == ("waiting_quota", "request", 5)
+    assert "auto_retry" not in _saved_checkpoint(ctx, view.id)
+
+
+def test_rate_limit_without_header_starts_at_thirty_seconds(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+
+    def generate(*_a, **_k):
+        raise FrameFlowError(ErrorCode.PROVIDER_RATE_LIMITED, "Rate limited", status_code=429)
+
+    _drain(_coordinator(ctx, generate))
+    run = runs.get_run(ctx, project.id, view.id)
+    assert run.state == "queued" and run.error_detail == "Rate limited. Retrying in 30 s (1/4)"
+
+
+def test_gateway_errors_retry_three_times_then_keep_the_unknown_outcome(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        raise FrameFlowError(
+            ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
+            "Unknown",
+            status_code=502,
+            details={"not_processed": True},
+        )
+
+    worker = _coordinator(ctx, generate)
+    waits = []
+    for _ in range(3):
+        _drain(worker)
+        waits.append(round(_saved_checkpoint(ctx, view.id)["auto_retry"]["next_at"] - clock.now))
+        assert runs.get_run(ctx, project.id, view.id).state == "queued"
+        clock.advance(waits[-1])
+    assert waits == [10, 30, 90]
+    _drain(worker)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.step, calls) == ("waiting_review", "request_unknown", 4)
+    with pytest.raises(InvalidStateTransition, match="unknown outcome"):
+        runs.resume_run(ctx, project.id, view.id)
+
+
+def test_unknown_outcome_without_the_not_processed_mark_is_never_retried(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Gateway timeout", status_code=502)
+
+    _drain(_coordinator(ctx, generate))
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.step, calls) == ("waiting_review", "request_unknown", 1)
+
+
+def test_user_can_cancel_while_the_run_waits_for_a_retry(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        return _unreachable()
+
+    worker = _coordinator(ctx, generate)
+    _drain(worker)
+    assert runs.get_run(ctx, project.id, view.id).state == "queued"
+    assert runs.cancel_run(ctx, project.id, view.id).state == "cancelled"
+    clock.advance(3600)
+    assert runs.claim(ctx.db) is None and not worker.process_once()
+    assert calls == 1
+    assert runs.get_run(ctx, project.id, view.id).state == "cancelled"
+
+
+def test_a_cancel_during_the_retried_request_is_not_overwritten(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    worker = _coordinator(ctx, _unreachable)
+    _drain(worker)
+    clock.advance(5)
+
+    def cancel_then_fail(*_a, **_k):
+        runs.cancel_run(ctx, project.id, view.id)
+        return _unreachable()
+
+    _drain(_coordinator(ctx, cancel_then_fail))
+    assert runs.get_run(ctx, project.id, view.id).state == "cancelled"
+
+
+def test_retry_waiting_run_does_not_block_other_work_and_keeps_its_place(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    _drain(_coordinator(ctx, _unreachable))
+    row = ctx.db.connection().execute(
+        "SELECT state, step FROM ai_runs WHERE id=?", (view.id,)
+    ).fetchone()
+    assert tuple(row) == ("queued", "request")
+    assert runs.claim(ctx.db) is None
+    clock.advance(5)
+    claimed = runs.claim(ctx.db)
+    assert claimed is not None and claimed["id"] == view.id and claimed["step"] == "request"
+
+
+def test_failure_after_a_success_restarts_the_retry_count(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        if calls in (1, 2, 4):
+            return _unreachable()
+        # Success: one tool-less text answer would end the turn, so keep going with the gate.
+        return AITurn({"role": "assistant", "content": "Done"}, [], {})
+
+    outcomes = iter([False, True])
+
+    def gate(*_a):
+        return {"status": "pass"} if next(outcomes) else {"status": "fail", "issues": [{"code": "x"}]}
+
+    worker = _coordinator(ctx, generate, gate=gate)
+    _drain(worker)
+    clock.advance(5)
+    _drain(worker)
+    assert runs.get_run(ctx, project.id, view.id).error_detail.endswith("(2/5)")
+    clock.advance(15)
+    _drain(worker)  # call 3 succeeds, the gate asks for a repair, call 4 fails again
+    run = runs.get_run(ctx, project.id, view.id)
+    assert run.state == "queued" and calls == 4
+    assert run.error_detail == "Could not connect to the API endpoint. Retrying in 5 s (1/5)"
+    assert run.retry_attempt == 1
+
+
+def test_connection_and_quota_pauses_give_the_turn_back_but_unknown_keeps_it(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    worker = _coordinator(ctx, _unreachable)
+    for delay in (*_UNREACHABLE_DELAYS, 0):
+        _drain(worker)
+        clock.advance(delay)
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.step, run.turn_count) == ("connection_failed", 0)
+
+    ctx.db.connection().execute("UPDATE ai_runs SET state='cancelled' WHERE id=?", (view.id,))
+    quota = create(source)
+
+    def payment(*_a, **_k):
+        raise FrameFlowError(
+            ErrorCode.PROVIDER_RATE_LIMITED, "Quota", status_code=429, details={"auto_retry": False}
+        )
+
+    _drain(_coordinator(ctx, payment))
+    run = runs.get_run(ctx, project.id, quota.id)
+    assert (run.state, run.turn_count) == ("waiting_quota", 0)
+
+    ctx.db.connection().execute("UPDATE ai_runs SET state='cancelled' WHERE id=?", (quota.id,))
+    unknown = create(source)
+
+    def lost(*_a, **_k):
+        raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Lost", status_code=502)
+
+    _drain(_coordinator(ctx, lost))
+    run = runs.get_run(ctx, project.id, unknown.id)
+    assert (run.step, run.turn_count) == ("request_unknown", 1)
+
+
+def test_unverifiable_certificate_pauses_without_retrying(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_a, **_k):
+        nonlocal calls
+        calls += 1
+        raise FrameFlowError(
+            ErrorCode.PROVIDER_UNREACHABLE,
+            "The API endpoint's certificate could not be verified",
+            status_code=502,
+            details={"auto_retry": False},
+        )
+
+    _drain(_coordinator(ctx, generate))
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.step, calls) == ("waiting_review", "connection_failed", 1)
+
+
+def test_a_retry_time_far_in_the_future_means_the_clock_moved_back(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    _drain(_coordinator(ctx, _unreachable))
+    assert runs.claim(ctx.db) is None
+    clock.advance(-3600)  # the system clock was set back
+    claimed = runs.claim(ctx.db)
+    assert claimed is not None and claimed["id"] == view.id
+
+
+def test_shutdown_requeue_drops_a_stale_retry_note(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    _drain(_coordinator(ctx, _unreachable))
+    clock.advance(5)
+    claimed = runs.claim(ctx.db)
+    assert claimed is not None  # running again, before its request was sent
+    worker = _coordinator(ctx, _unreachable)
+    worker._active = claimed
+    worker.thread.join = lambda timeout=None: None  # the thread was never started
+    worker.stop()
+    run = runs.get_run(ctx, project.id, view.id)
+    assert (run.state, run.error_detail, run.retry_next_at) == ("queued", None, None)
+    assert "auto_retry" not in _saved_checkpoint(ctx, view.id)

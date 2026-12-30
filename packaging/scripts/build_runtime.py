@@ -21,7 +21,9 @@ from pins import TARGETS, load_pins, stage_artifact
 
 Mechanism = Literal["pyinstaller", "pbs-uv"]
 RUNTIME_MANIFEST_SCHEMA_VERSION = 1
-ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers", "tts-local"}
+ALLOWED_EXTRAS = {"ocr", "asr", "separation", "providers", "tts-local", "gpu-cuda"}
+# Hashed locks the app installs only when the user asks (never on first launch), per target.
+ON_DEMAND_DIR = "runtime/on-demand"
 VIENEU_LOCK_NAME = "vieneu.lock.txt"
 # One hashed lock per target (wheels and versions differ); shipped as VIENEU_LOCK_NAME.
 VIENEU_SOURCE_LOCKS = {
@@ -43,6 +45,7 @@ class CrossTargetRefused(ValueError):
 @dataclass(frozen=True)
 class TargetConfig:
     uv_extra_args: tuple[str, ...] = ()
+    on_demand_extras: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,12 +77,6 @@ def load_build_config(path: Path) -> BuildConfig:
         raise ValueError("extras must be a list of strings")
     if set(extras) - ALLOWED_EXTRAS:
         raise ValueError(f"Unknown extras: {sorted(set(extras) - ALLOWED_EXTRAS)}")
-    targets = {}
-    for target in TARGETS:
-        args = raw.get("targets", {}).get(target, {}).get("uv_extra_args", [])
-        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
-            raise ValueError(f"Invalid uv_extra_args for {target}")
-        targets[target] = TargetConfig(tuple(args))
     lazy_extras = runtime.get("lazy_extras", [])
     if not isinstance(lazy_extras, list) or any(not isinstance(extra, str) for extra in lazy_extras):
         raise ValueError("lazy_extras must be a list of strings")
@@ -87,6 +84,20 @@ def load_build_config(path: Path) -> BuildConfig:
         raise ValueError(f"Unknown lazy_extras: {sorted(set(lazy_extras) - ALLOWED_EXTRAS)}")
     if set(extras) & set(lazy_extras):
         raise ValueError("An extra cannot be both bundled and lazy")
+    targets = {}
+    for target in TARGETS:
+        section = raw.get("targets", {}).get(target, {})
+        args = section.get("uv_extra_args", [])
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            raise ValueError(f"Invalid uv_extra_args for {target}")
+        on_demand = section.get("on_demand_extras", [])
+        if not isinstance(on_demand, list) or any(not isinstance(extra, str) for extra in on_demand):
+            raise ValueError(f"on_demand_extras for {target} must be a list of strings")
+        if set(on_demand) - ALLOWED_EXTRAS:
+            raise ValueError(f"Unknown on_demand_extras for {target}: {sorted(set(on_demand) - ALLOWED_EXTRAS)}")
+        if set(on_demand) & (set(extras) | set(lazy_extras)):
+            raise ValueError("An on-demand extra cannot also be bundled or lazy")
+        targets[target] = TargetConfig(tuple(args), tuple(on_demand))
     return BuildConfig(cast(Mechanism, mechanism), decision.strip(), tuple(extras), targets, tuple(lazy_extras))
 
 
@@ -137,6 +148,36 @@ def split_source_build_requirements(requirements_text: str) -> tuple[str, str]:
         else:
             wheel_lines.append(raw)
     return "\n".join(wheel_lines).rstrip() + "\n", "\n".join(source_lines).rstrip() + "\n"
+
+
+def _requirement_blocks(requirements_text: str) -> list[tuple[str | None, str]]:
+    """(``name==version`` or None for comments/options, text) per requirement and its hash lines."""
+    blocks: list[tuple[str | None, str]] = []
+    for raw in requirements_text.splitlines(keepends=True):
+        stripped = raw.strip()
+        # Hash continuations and the indented "# via" notes belong to the requirement above.
+        if blocks and blocks[-1][0] is not None and (
+            blocks[-1][1].rstrip().endswith("\\") or (raw[:1].isspace() and stripped)
+        ):
+            blocks[-1] = (blocks[-1][0], blocks[-1][1] + raw)
+            continue
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([^\s;\\]+)", stripped)
+        if match and not raw[:1].isspace():
+            name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
+            blocks.append((f"{name}=={match.group(2)}", raw))
+        else:
+            blocks.append((None, raw))
+    return blocks
+
+
+def requirement_names(requirements_text: str) -> list[str]:
+    return [key for key, _ in _requirement_blocks(requirements_text) if key is not None]
+
+
+def subtract_requirements(requirements_text: str, base_text: str) -> str:
+    """``requirements_text`` without the requirements (same name and version) of ``base_text``."""
+    base = set(requirement_names(base_text))
+    return "".join(text for key, text in _requirement_blocks(requirements_text) if key not in base)
 
 
 def runtime_manifest(config: BuildConfig, target: str, app_version: str) -> dict[str, object]:
@@ -399,6 +440,26 @@ def build_runtime(
                 if lazy_sources.strip():
                     source_requirements = build_dir / "requirements.source-build.lock.txt"
                     source_requirements.write_text(lazy_sources, encoding="utf-8")
+    if config.mechanism == "pbs-uv":
+        for extra in config.targets[target].on_demand_extras:
+            # Shipped as a lock only; the app installs it when the user asks (e.g. the Windows
+            # NVIDIA GPU pack), into its own folder, never on first launch.
+            on_demand_dir = resources_dir / ON_DEMAND_DIR
+            on_demand_dir.mkdir(parents=True, exist_ok=True)
+            on_demand_lock = on_demand_dir / f"{extra}.lock.txt"
+            full_lock = build_dir / f"on-demand-{extra}.full.lock.txt"
+            base_lock = build_dir / "on-demand-base.lock.txt"
+            export = ["uv", "export", "--frozen", "--no-dev", "--no-emit-project", "--format", "requirements-txt"]
+            _run([*export, "--extra", extra, "-o", str(full_lock)], repo_root)
+            _run([*export, "-o", str(base_lock)], repo_root)
+            # Only the extra's own packages: the runtime Python already has the engine's.
+            on_demand_text = subtract_requirements(
+                full_lock.read_text(encoding="utf-8"), base_lock.read_text(encoding="utf-8")
+            )
+            bad_on_demand = check_requirements_hashed(on_demand_text)
+            if bad_on_demand or not requirement_names(on_demand_text):
+                raise ValueError(f"Unhashed or empty on-demand requirements for {extra}: {bad_on_demand}")
+            on_demand_lock.write_text(on_demand_text, encoding="utf-8")
     if config.mechanism == "pbs-uv" and target in VIENEU_SOURCE_LOCKS and "tts-local" in config.lazy_extras:
         # VieNeu-TTS runs in its own package folder (never runtime-packages/runtime/optional):
         # ship only its hashed lock; the app installs it when the user installs VieNeu from Models.

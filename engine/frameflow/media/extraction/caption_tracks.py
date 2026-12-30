@@ -100,6 +100,8 @@ class CaptionTrack:
                 "distinct_texts": len(distinct),
                 "position_jitter": jitter,
                 "mean_glyph_height": sum(glyph_heights) / len(glyph_heights),
+                # One line's height for the region's cover padding (robust to two-line frames).
+                "median_glyph_height": sorted(glyph_heights)[len(glyph_heights) // 2],
                 "mean_confidence": sum(confidence_values) / len(confidence_values) if confidence_values else None,
             },
             "samples": [{"t_ms": o.t_ms, "text": o.band.text} for o in self.observations[:3]],

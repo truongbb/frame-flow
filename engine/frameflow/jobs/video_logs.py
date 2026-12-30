@@ -81,6 +81,23 @@ def video_log_scope(ctx: WorkerJobContext) -> Iterator[None]:
             handler.close()
 
 
+def write_video_log(ctx: WorkerJobContext, level: int, message: str) -> None:
+    """Append one line to the video's log outside a ``video_log_scope`` (best effort)."""
+    if ctx.job.source_video_id is None:
+        return
+    try:
+        path = _path(ctx.app_data_dir, ctx.job.source_video_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = _VideoHandler(path, maxBytes=MAX_BYTES, backupCount=1, encoding="utf-8")
+    except OSError:
+        return
+    try:
+        handler.setFormatter(_VideoFormatter(ctx))
+        handler.handle(logging.LogRecord("frameflow.jobs.worker", level, __file__, 0, message, None, None))
+    finally:
+        handler.close()
+
+
 def read_video_logs(app_data: Path, source_id: str, *, limit: int = 300) -> tuple[list[dict[str, Any]], bool]:
     path = _path(app_data, source_id)
     entries: list[dict[str, Any]] = []

@@ -16,6 +16,7 @@ from frameflow.domain.enums import (
 )
 from frameflow.domain.preset import LocalizationSettings
 from frameflow.domain.render import (
+    Mask,
     MaskKeyframe,
     RenderSpecValue,
     SubtitleRegion,
@@ -262,6 +263,10 @@ class PreviewAssRequest(ApiModel):
     # The captions the lines follow (the cover's ``captions``); empty: every line in the box.
     captions: Annotated[list[MaskKeyframe], Field(max_length=10000)] = Field(default_factory=list)
     subtitle_regions: list[SubtitleRegion] = Field(default_factory=list)
+    # The covers of the original captions (the box's and the regions'): a line's background box
+    # is drawn large enough to hold the caption it replaces.
+    masks: Annotated[list[Mask], Field(max_length=1000)] = Field(default_factory=list)
+    subtitle_box_mask_id: str | None = None
 
 
 class PreviewAssResponse(ApiModel):

@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -75,6 +78,53 @@ class AsrBackend(Protocol):
 
 BackendFactory = Callable[[ModelSpec, Path, DevicePreference], object]
 
+# At most two speech models load at the same time (each load peaks at its full size in RAM).
+ASR_LOAD_SLOTS = 2
+# A load that never returns (seen with CTranslate2 on Windows) must not hold the others forever.
+ASR_LOAD_WAIT_S = 300.0
+_ASR_LOADS = threading.BoundedSemaphore(ASR_LOAD_SLOTS)
+
+
+@contextmanager
+def model_loading() -> Iterator[None]:
+    """Tell the worker this job is loading a model (its memory is not visible yet)."""
+    from frameflow.media.compute import current_task
+
+    task = current_task()
+    if task is not None:
+        task.models_loading += 1
+    loaded = False
+    try:
+        yield
+        loaded = True
+    finally:
+        if task is not None:
+            task.models_loading -= 1
+            task.models_loaded = task.models_loaded or loaded
+
+
+@contextmanager
+def asr_load_slot() -> Iterator[None]:
+    """A turn to load a speech model. The wait stays cancellable and is bounded."""
+    from frameflow.media.compute import current_task
+
+    task = current_task()
+    cancel = task.cancel if task is not None else None
+    with model_loading():
+        deadline = time.monotonic() + ASR_LOAD_WAIT_S
+        acquired = False
+        while not (acquired := _ASR_LOADS.acquire(timeout=0.25)):
+            if cancel is not None:
+                cancel.raise_if_cancelled()  # type: ignore[attr-defined]
+            if time.monotonic() >= deadline:
+                log.warning("Speech model loads still busy after %.0f s; loading anyway", ASR_LOAD_WAIT_S)
+                break
+        try:
+            yield
+        finally:
+            if acquired:
+                _ASR_LOADS.release()
+
 
 @dataclass(frozen=True)
 class _Entry:
@@ -108,30 +158,41 @@ class BackendRegistry:
         except ImportError as exc:
             raise BackendUnavailable(f"The {area} library is not installed") from exc
         except Exception as exc:
-            log.warning("Backend %s failed to initialise: %s", spec.backend, type(exc).__name__)
+            from frameflow.logging.redaction import redact
+
+            log.warning(
+                "Backend %s failed to initialise: %s: %s",
+                spec.backend,
+                type(exc).__name__,
+                redact(str(exc))[:500],
+            )
             raise BackendUnavailable(f"The {area} backend failed to start") from exc
 
     def load_ocr(self, spec: ModelSpec, model_dir: Path) -> OcrBackend:
-        return self._build("ocr", spec, model_dir, "auto")  # type: ignore[return-value]
+        with model_loading():
+            return self._build("ocr", spec, model_dir, "auto")  # type: ignore[return-value]
 
     def load_asr(
         self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
     ) -> tuple[AsrBackend, list[str]]:
-        try:
-            return self._build("asr", spec, model_dir, device), []  # type: ignore[return-value]
-        except BackendUnavailable:
-            if device not in ("auto", "cuda"):
-                raise
-            from frameflow.media.compute import prefer_cpu
+        # Loading reads the whole model into memory at once: parallel videos take turns.
+        with asr_load_slot():
+            try:
+                return self._build("asr", spec, model_dir, device), []  # type: ignore[return-value]
+            except BackendUnavailable:
+                if device not in ("auto", "cuda"):
+                    raise
+                from frameflow.media.compute import prefer_cpu
 
-            prefer_cpu()
-            backend = self._build("asr", spec, model_dir, "cpu")
-            return backend, ["cuda_fallback_cpu"]  # type: ignore[return-value]
+                prefer_cpu()  # the failed backend already returned its GPU claim
+                backend = self._build("asr", spec, model_dir, "cpu")
+                return backend, ["cuda_fallback_cpu"]  # type: ignore[return-value]
 
     def load_separation(
         self, spec: ModelSpec, model_dir: Path, *, device: DevicePreference = "auto"
     ) -> SeparationBackend:
-        return self._build("separation", spec, model_dir, device)  # type: ignore[return-value]
+        with model_loading():
+            return self._build("separation", spec, model_dir, device)  # type: ignore[return-value]
 
     def availability(self, area: str, models: ModelRegistry) -> BackendAvailability:
         from frameflow.optional_runtime import unavailable_reason

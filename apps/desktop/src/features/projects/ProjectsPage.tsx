@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
@@ -21,12 +21,13 @@ import { DeleteWorkspaceButton } from "./DeleteWorkspaceButton";
 import { IconButton } from "@/components/app/IconButton";
 import { MissingProjectCard } from "./MissingProjectCard";
 import { MoveProjectDialog } from "./MoveProjectDialog";
-import { useOpenProject } from "./use-open-project";
+import { useOpenProjects } from "./use-open-project";
+import { OpeningProjectCard } from "./OpeningProjectCard";
 import { ProjectCardSummary } from "./ProjectCardSummary";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 
-function ProjectRows({ projects, label, onDeleted, onMove, onLocated }: { projects: ProjectView[]; label: string; onDeleted(id: string): void; onMove(project: ProjectView): void; onLocated(project: ProjectView): void }) {
+function ProjectRows({ projects, label, onDeleted, onMove, onLocated }: { projects: ProjectView[]; label: string; onDeleted(id: string): void; onMove(project: ProjectView): void; onLocated(project: ProjectView): void | Promise<void> }) {
   const t = useT();
   return <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-label={label}>
     {projects.map((p) => p.available === false
@@ -69,8 +70,6 @@ export function ProjectsPage() {
   const loaded = res.data?.activity === activity ? res.data : undefined;
   const [creating, setCreating] = useState(false);
   const [moving, setMoving] = useState<ProjectView | null>(null);
-  const navigate = useNavigate();
-  const opener = useOpenProject();
   const [query, setQuery] = useState("");
   const projects = useMemo(() => loaded?.items ?? [], [loaded]);
   const recentIds = useMemo(() => {
@@ -102,27 +101,25 @@ export function ProjectsPage() {
   const recentSet = new Set(recent.map((p) => p.id));
   const rest = projects.filter((p) => view !== "recent" && !recentSet.has(p.id) && matches(p)).sort((a, b) => a.name.localeCompare(b.name));
   const onDeleted = (id: string) => { forgetRecentProject(id); void res.reload(); };
+  // Opening or locating never navigates: with several opens at once the user picks the card they want.
   const openedProject = (project: ProjectView, messageKey: "projects.open.done" | "projects.open.located") => {
     notify(t(messageKey, { name: project.name }), "success");
-    void reload();
-    navigate(paths.project(project.id));
+    return reload();
   };
-  async function openFolder() {
-    const project = await opener.run();
-    if (project) openedProject(project, "projects.open.done");
-  }
-  const showEmpty = projects.length === 0 && !res.loading && !res.error;
+  const opener = useOpenProjects((project) => openedProject(project, "projects.open.done"));
+  // A placeholder gives way as soon as the real card is in the list.
+  const placeholders = opener.opens.filter((o) => !(o.projectId && byId.has(o.projectId)));
+  const showEmpty = projects.length === 0 && !res.loading && !res.error && placeholders.length === 0;
   return <div className="flex flex-col gap-6">
     <PageHeader
       title={t("projects.list.title")}
       description={activity === "downloading" ? t("projects.list.activityDownloading") : activity === "rendering" ? t("projects.list.activityRendering") : t("projects.list.description")}
       actions={<>
-        <Button size="lg" variant="outline" disabled={opener.pending} onClick={() => void openFolder()}><Icons.folder aria-hidden="true" />{opener.pending ? t("projects.open.opening") : t("projects.open.button")}</Button>
+        <Button size="lg" variant="outline" onClick={() => void opener.open()}><Icons.folder aria-hidden="true" />{t("projects.open.button")}</Button>
         <Button size="lg" onClick={() => setCreating(true)}><Icons.add aria-hidden="true" />{t("projects.list.new")}</Button>
       </>}
     />
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
-    <ErrorBanner error={opener.error} onDismiss={opener.clearError} />
     {activity && showEmpty && (activity === "downloading"
       ? <EmptyState icon={Icons.download} title={t("projects.list.noDownloadsTitle")} description={t("projects.list.noDownloadsText")} />
       : <EmptyState icon={Icons.render} title={t("projects.list.noRendersTitle")} description={t("projects.list.noRendersText")} />)}
@@ -145,7 +142,10 @@ export function ProjectsPage() {
         <Input className="pl-8" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("projects.list.search")} aria-label={t("projects.list.search")} />
       </div>
     </div>}
-    {res.loading && projects.length === 0 && <LoadingState label={t("projects.list.loading")} />}
+    {res.loading && projects.length === 0 && placeholders.length === 0 && <LoadingState label={t("projects.list.loading")} />}
+    {placeholders.length > 0 && <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("projects.open.listLabel")}>
+      {placeholders.map((o) => <li key={o.id} className="relative"><OpeningProjectCard open={o} onDismiss={() => opener.dismiss(o.id)} /></li>)}
+    </ul>}
     {recent.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="recent-title">
       <h3 id="recent-title" className="text-md font-semibold text-text-strong">{t("projects.list.recent")}</h3>
       <ProjectRows projects={recent} label={t("projects.list.recent")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />

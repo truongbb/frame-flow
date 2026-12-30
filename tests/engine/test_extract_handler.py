@@ -615,12 +615,56 @@ def test_ocr_activation_moves_the_subtitle_region_to_the_detected_captions(
     assert mask.id == cover.id and mask.rect == box and mask.enabled == enabled
     assert len(mask.keyframes) == (1 if enabled else 0)
     if enabled:
-        assert mask.keyframes[0].rect == box
+        assert mask.keyframes[0].rect == detected
         assert (mask.keyframes[0].start_ms, mask.keyframes[0].end_ms) == (0, 1000)
         assert (
             current.revision
             == get_source_video(app_db.connection(), downloaded_source.id).editor_revision
         )
+
+
+def test_auto_promoted_ocr_with_caption_tracks_still_times_the_cover(
+    app_db, app_data_dir, downloaded_source, extract_setup, monkeypatch
+):
+    """OCR nearly always proposes caption tracks. The dialogue cover must still get its caption
+    times at auto-promotion (as manual activation gives it); a box blur without keyframes
+    would otherwise be on for the whole video."""
+    from frameflow.db.repositories.render_specs import get_render_spec
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.domain.types import NormalizedRect
+    from frameflow.media.extraction.cues import Cue
+    from frameflow.media.extraction.handler import ExtractHandler
+    from frameflow.media.extraction.modes import ModeOutcome
+
+    detected = NormalizedRect(x=0.35, y=0.82, width=0.3, height=0.05)
+    poster = NormalizedRect(x=0.05, y=0.1, width=0.3, height=0.08)
+    save_config(app_db, downloaded_source.id, mode="ocr", region=BOTTOM)
+    job, _ = enqueue(app_db, downloaded_source, registry=extract_setup.registry)
+    track = {"id": "track_2", "rect": poster.model_dump(), "cues": [], "classification": "unknown"}
+    monkeypatch.setattr(
+        ExtractHandler,
+        "_run_mode",
+        lambda *args: ModeOutcome(
+            "complete",
+            (Cue(0, 1000, "字幕"), Cue(2000, 3500, "再见")),
+            subtitle_bounds=detected,
+            subtitle_keyframes=(
+                MaskKeyframe(start_ms=0, end_ms=1000, rect=detected, glyph_height=0.04),
+                MaskKeyframe(start_ms=2000, end_ms=3500, rect=detected, glyph_height=0.04),
+            ),
+            caption_tracks=(track,),
+        ),
+    )
+    _, out = run(app_db, app_data_dir, extract_setup, job)
+    assert out.state == "completed"
+    spec = get_render_spec(app_db.connection(), downloaded_source.id).value
+    cover = next(m for m in spec.masks if m.id == spec.subtitle_box_mask_id)
+    assert [(k.start_ms, k.end_ms, k.rect) for k in cover.keyframes] == [
+        (0, 1000, detected),
+        (2000, 3500, detected),
+    ]
+    # The poster track waits for AI confirmation: it has no cover of its own.
+    assert len(spec.masks) == 1
 
 
 def test_hybrid_end_to_end_flags_disagreement(

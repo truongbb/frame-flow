@@ -17,6 +17,7 @@ import type {
 } from "@/lib/api/types";
 import { translate } from "@/i18n";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
+import { CAPTION_SAMPLE_STEP_MS, captionWindows } from "./preview/cover";
 
 export const EDITOR_DRAFT_SCHEMA_VERSION = 1 as const;
 export type SegmentCommand = NonNullable<EditorSaveRequest["commands"]>[number];
@@ -530,42 +531,67 @@ export function followedCaptions(spec: DraftRenderSpec): NonNullable<Mask["capti
   if (spec.subtitle_cover !== "follow") return [];
   return spec.masks.find((m) => m.id === spec.subtitle_box_mask_id)?.captions ?? [];
 }
-/** As the export's CAPTION_SAMPLE_SLACK_MS: captions are sampled twice a second. */
-const CAPTION_SLACK_MS = 500;
-/** The masks as the export times them: a followed caption stays covered while its line shows. */
+/** As the export (engine media/render/caption_cover.py): a keyframe without a measured glyph height gets up to this much more at both ends. */
+export { CAPTION_SAMPLE_STEP_MS };
+/** Without caption positions, a subtitle line's burned-in caption may outlast its timing. */
+export const LINE_TAIL_MS = 500;
+/** Windows this close are one: an end and a start rounded to different milliseconds. */
+export const WINDOW_TOUCH_MS = 40;
+type Keyframe = NonNullable<Mask["keyframes"]>[number];
+/** The keyframes with the times their covers are on (preview/cover.ts `captionWindows`). */
+function timed(keyframes: readonly Keyframe[]): Keyframe[] {
+  const windows = captionWindows(keyframes);
+  return keyframes.map((k, i) => ({ ...k, start_ms: windows[i]![0], end_ms: windows[i]![1] }));
+}
+/** Overlapping or touching spans as one. */
+function mergedSpans(spans: readonly (readonly [number, number])[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    if (end <= start) continue;
+    const last = out[out.length - 1];
+    if (last && start <= last[1] + WINDOW_TOUCH_MS) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
+}
+/**
+ * The masks as the export times them (the rects come from preview/cover.ts):
+ * - a caption keyframe is on exactly from its start to its end (unmeasured ones up to 0.5 s longer at each end, never into the next caption's), never stretched to a line;
+ * - a box without keyframes is on the whole video when the user drew it (or no line is timed), else around each line
+ *   (0.5 s before and after); those windows carry `glyph_height: 0`: where the caption is in the box is unknown;
+ * - a region mask is on while its lines are.
+ */
 export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segments"]): Mask[] {
   const captions = followedCaptions(spec);
-  const timed = captions.map((k) => ({
-    ...k, start_ms: Math.max(0, k.start_ms - CAPTION_SLACK_MS), end_ms: k.end_ms + CAPTION_SLACK_MS,
-  }));
-  const order = captions.map((_, i) => i).sort((a, b) => captions[a]!.start_ms - captions[b]!.start_ms);
-  let first = 0;   // captions before it end before any later line starts
-  for (const s of captions.length ? [...segments].sort((a, b) => a.start_ms - b.start_ms) : []) {
-    if (!s.translated_text?.trim()) continue;
-    while (first < order.length && captions[order[first]!]!.end_ms <= s.start_ms) first++;
-    let best = -1, longest = 0;
-    for (let n = first; n < order.length && captions[order[n]!]!.start_ms < s.end_ms; n++) {
-      const k = captions[order[n]!]!;
-      const overlap = Math.min(k.end_ms, s.end_ms) - Math.max(k.start_ms, s.start_ms);
-      if (overlap > longest) { best = order[n]!; longest = overlap; }
-    }
-    const k = timed[best];
-    if (!k) continue;
-    k.start_ms = Math.min(k.start_ms, s.start_ms);
-    k.end_ms = Math.max(k.end_ms, s.end_ms);
-  }
-  // Back on the fixed box, the captions of the last save no longer count.
+  const main = segments.filter((s) => s.region_id == null);
   return spec.masks.flatMap((m) => {
     const region = spec.subtitle_regions.find((r) => r.mask_id === m.id);
     if (region) {
       if (!region.enabled) return [];
-      const regional = segments
-        .filter((s) => s.region_id === region.id && s.translated_text?.trim())
-        .map((s) => ({ start_ms: Math.max(0, s.start_ms - CAPTION_SLACK_MS), end_ms: s.end_ms + CAPTION_SLACK_MS, rect: region.rect }));
-      return [{ ...m, keyframes: regional.length ? regional : m.keyframes }];
+      const spans = mergedSpans(segments.filter((s) => s.region_id === region.id).map((s) => [s.start_ms, s.end_ms] as const));
+      if (!spans.length) return [];
+      // One line's glyph height: the OCR track's (its keyframes'), else the region's height (engine `region_glyph`).
+      const heights = (m.keyframes ?? []).flatMap((k) => (k.glyph_height != null ? [k.glyph_height] : [])).sort((a, b) => a - b);
+      const glyph = heights.length ? heights[Math.floor(heights.length / 2)]! : region.rect.height;
+      return [{ ...m, keyframes: spans.map(([start_ms, end_ms]) => ({ start_ms, end_ms, rect: region.rect, glyph_height: glyph })) }];
     }
-    return [m.captions?.length
-      ? { ...m, captions: m.id === spec.subtitle_box_mask_id ? timed : [] } : m];
+    const plain = m.captions?.length ? { ...m, captions: [] } : m;
+    if (m.id === spec.subtitle_box_mask_id) {
+      // Each keyframe's own window; the Studio shows identical covers once (as the engine joins them).
+      if (captions.length) return [{ ...m, captions: timed(captions).filter((k) => k.end_ms > k.start_ms) }];
+      if (m.keyframes?.length) return [{ ...plain, keyframes: timed(m.keyframes).filter((k) => k.end_ms > k.start_ms) }];
+      const lines = main.filter((s) => s.translated_text?.trim() && s.end_ms > s.start_ms);
+      if (spec.subtitle_style.background_rgba != null && lines.length) {
+        // Under a line with a background: around each line, cut to its box (in OverlayLayer).
+        return [{ ...plain, keyframes: lines.map((s) => ({
+          start_ms: Math.max(0, s.start_ms - CAPTION_SAMPLE_STEP_MS), end_ms: s.end_ms + LINE_TAIL_MS, rect: m.rect, glyph_height: 0,
+        })) }];
+      }
+      if (spec.subtitle_box_user_set || !main.length) return [plain];
+      const spans = mergedSpans(main.map((s) => [Math.max(0, s.start_ms - CAPTION_SAMPLE_STEP_MS), s.end_ms + LINE_TAIL_MS] as const));
+      return [{ ...plain, keyframes: spans.map(([start_ms, end_ms]) => ({ start_ms, end_ms, rect: m.rect, glyph_height: 0 })) }];
+    }
+    return [m.keyframes?.length ? { ...plain, keyframes: timed(m.keyframes) } : plain];
   });
 }
 /** Put a detected subtitle region on the box and its linked blur (timed by the captions). */

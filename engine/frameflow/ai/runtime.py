@@ -5,9 +5,15 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
+import ssl
+import time
 import wave
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import uuid4
 
@@ -41,13 +47,67 @@ def _request_error(code: ErrorCode, message: str, status_code: int) -> FrameFlow
     return FrameFlowError(code, message, status_code=status_code)
 
 
-def _failed_request(status: int, paid: bool) -> FrameFlowError:
+def _retry_after_s(value: str | None) -> float | None:
+    """Seconds a ``Retry-After`` header asks to wait (delta-seconds or an HTTP date)."""
+    if not value or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(text)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            seconds = when.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if not math.isfinite(seconds):
+        return None
+    return max(0.0, seconds)
+
+
+# A 502 that comes back faster than this never reached a model turn (a proxy or gateway refused
+# it); a slow one may be an upstream failure after the model already ran and billed.
+_FAST_FAILURE_S = 3.0
+
+
+def _failed_request(
+    status: int,
+    paid: bool,
+    headers: Mapping[str, str] | None = None,
+    elapsed_s: float | None = None,
+) -> FrameFlowError:
     if status in (401, 403):
         return _request_error(ErrorCode.PROVIDER_AUTH_FAILED, "API credential rejected", 401)
-    if status in (402, 429):
-        return _request_error(
-            ErrorCode.PROVIDER_RATE_LIMITED, "API quota or rate limit reached", 429
+    if status == 402:
+        # Payment is owed: waiting does not help, so the run must not retry on its own.
+        return FrameFlowError(
+            ErrorCode.PROVIDER_RATE_LIMITED,
+            "API quota or rate limit reached",
+            status_code=429,
+            details={"auto_retry": False},
         )
+    if status == 429:
+        retry_after = _retry_after_s(headers.get("retry-after") if headers else None)
+        return FrameFlowError(
+            ErrorCode.PROVIDER_RATE_LIMITED,
+            "API quota or rate limit reached",
+            status_code=429,
+            details={"retry_after_s": retry_after} if retry_after is not None else None,
+        )
+    if paid and status in (502, 503):
+        # 503 means the service refused the request. A 502 is only trusted when it was fast or
+        # carries Retry-After: proxies also answer 502 after the upstream processed the call.
+        has_retry_after = _retry_after_s(headers.get("retry-after") if headers else None) is not None
+        fast = elapsed_s is not None and elapsed_s < _FAST_FAILURE_S
+        if status == 503 or fast or has_retry_after:
+            return FrameFlowError(
+                ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
+                "The model request outcome is unknown. Check provider usage before retrying.",
+                status_code=502,
+                details={"not_processed": True},
+            )
     if 300 <= status < 400:
         return _request_error(
             ErrorCode.PROVIDER_REQUEST_FAILED, "The API endpoint returned a redirect", 502
@@ -59,6 +119,17 @@ def _failed_request(status: int, paid: bool) -> FrameFlowError:
     return _request_error(
         ErrorCode.PROVIDER_REQUEST_FAILED, f"API request rejected (HTTP {status})", 502
     )
+
+
+def _certificate_rejected(error: BaseException) -> bool:
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen and len(seen) < 8:
+        if isinstance(current, ssl.SSLCertVerificationError):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _unknown_outcome() -> FrameFlowError:
@@ -117,6 +188,7 @@ def _request_json(
         if len(request_bytes) > MAX_REQUEST_BYTES:
             raise ValidationFailed("AI request exceeded the inline evidence size limit")
         headers["Content-Type"] = "application/json"
+    started = time.monotonic()
     try:
         with (
             httpx.Client(
@@ -130,7 +202,9 @@ def _request_json(
             ) as response,
         ):
             if not response.is_success:
-                raise _failed_request(response.status_code, paid)
+                raise _failed_request(
+                    response.status_code, paid, response.headers, time.monotonic() - started
+                )
             raw = bytearray()
             for chunk in response.iter_bytes():
                 if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
@@ -140,7 +214,15 @@ def _request_json(
             if not isinstance(data, dict) or (key and _contains_secret(data, key)):
                 raise ValueError
             return data
-    except (httpx.ConnectError, httpx.ConnectTimeout):
+    except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+        if _certificate_rejected(error):
+            # Waiting does not fix a bad certificate: pause at once instead of retrying.
+            raise FrameFlowError(
+                ErrorCode.PROVIDER_UNREACHABLE,
+                "The API endpoint's certificate could not be verified",
+                status_code=502,
+                details={"auto_retry": False},
+            ) from None
         raise _request_error(
             ErrorCode.PROVIDER_UNREACHABLE, "Could not connect to the API endpoint", 502
         ) from None

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from frameflow.db.editor_revision import bump_editor_revision
 from frameflow.db.repositories.artifacts import mark_artifacts_stale
@@ -7,10 +9,10 @@ from frameflow.db.repositories.segments import get_segment, update_segment
 from frameflow.db.repositories.sources import get_source_video, update_source_video
 from frameflow.db.repositories.voice_tracks import mark_voice_track_stale
 from frameflow.domain.enums import MusicMode
-from frameflow.domain.render import AudioMix
+from frameflow.domain.render import AudioMix, Mask, MaskKeyframe
 from frameflow.domain.segment import segment_content_hash
 from frameflow.domain.source import SeparationArtifacts
-from frameflow.domain.types import new_id
+from frameflow.domain.types import NormalizedRect, new_id
 from frameflow.errors import DependenciesStale, RevisionConflict
 from frameflow.media.render import fonts as fonts_module
 from frameflow.services.render import (
@@ -102,6 +104,42 @@ def test_snapshot_and_job_created_atomically(app_db, project, render_ready_sourc
     assert snap.body.source_artifact.artifact_id == r.source_artifact.id
     assert snap.body.renderer == RENDERER
     assert any(a.artifact_id for a in snap.body.assets)
+
+
+def test_saved_padded_cover_uses_extraction_bounds_in_editor_and_new_snapshot(
+    app_db, project, render_ready_source
+):
+    from frameflow.media.extraction.cover import main_caption_region
+    from frameflow.services.editor.state import load_editor_state
+
+    source = render_ready_source.source
+    caption = MaskKeyframe(
+        start_ms=0, end_ms=1000, rect=NormalizedRect(x=0.4, y=0.8, width=0.2, height=0.03)
+    )
+    region = main_caption_region([caption])
+    padded = caption.model_copy(update={"rect": region})
+    linked = Mask(id=new_id(), rect=region, mode="blur", blur_radius=20, keyframes=[padded])
+    logo = Mask(id=new_id(), rect=region, mode="blur", blur_radius=20, keyframes=[padded])
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE extractions SET confidence_summary_json=? WHERE id=?",
+            (json.dumps({"subtitle_keyframes": [caption.model_dump(mode="json")]}), source.active_extraction_id),
+        )
+        spec = get_render_spec(tx.conn, source.id)
+        value = spec.value.model_copy(update={
+            "subtitle_box": region, "subtitle_box_mask_id": linked.id, "masks": [linked, logo],
+        })
+        upsert_render_spec(tx, spec.model_copy(update={"value": value}))
+
+    editor = load_editor_state(app_db.connection(), project=project, source_id=source.id)
+    snap, _ = _create(app_db, project, source)
+    # The box's cover gets the caption's own rect back, timed as the old cover was (0.5 s more
+    # at the end) and marked as measured; the other mask is left as it is.
+    restored = caption.model_copy(update={"end_ms": 1500, "glyph_height": caption.rect.height})
+    for effective in (editor.render_spec, snap.body.render_spec):
+        assert effective.subtitle_box == region
+        assert effective.masks == [linked.model_copy(update={"keyframes": [restored]}), logo]
+    assert get_render_spec(app_db.connection(), source.id).value == value
 
 
 def test_legacy_snapshot_hash_uses_stored_json_not_new_model_defaults(

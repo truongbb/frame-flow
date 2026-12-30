@@ -82,13 +82,28 @@ def detect_caption_region(ctx: Any, project: Any, source_id: str) -> SubtitleReg
         )
     except subprocess.TimeoutExpired as exc:
         raise ValidationFailed("Reading video frames took too long. Try again.") from exc
-    found = main_region_keyframes(tuple(positions))
+    found = detection_keyframes(spans, positions)
     if found is None:
         raise NotFound("Could not find visible captions in the sampled frames. Adjust the subtitle box manually.")
-    region, _ = found
+    region, keyframes = found
     # Geometry-only result: the user applies/saves this draft; no extraction, text,
     # approval, editor revision or voice data is modified by detection.
-    return SubtitleRegionResponse(
-        subtitle_box=region,
-        keyframes=[MaskKeyframe(start_ms=start, end_ms=end, rect=region) for start, end in spans],
-    )
+    return SubtitleRegionResponse(subtitle_box=region, keyframes=keyframes)
+
+
+def detection_keyframes(
+    spans: list[tuple[int, int]], positions: list[MaskKeyframe]
+) -> tuple[NormalizedRect, list[MaskKeyframe]] | None:
+    """The subtitle box and one cover keyframe per span: the caption sampled in it, at its own
+    place. A span with no sampled caption of its own does not know where its caption is: it gets
+    the region (a placement), which the render treats as "place unknown" and the extraction's
+    OCR positions can replace later, never a guessed envelope of a few samples."""
+    found = main_region_keyframes(tuple(positions))
+    if found is None:
+        return None
+    region, captions = found
+    observed = {(k.start_ms, k.end_ms): k for k in captions}
+    return region, [
+        observed.get((start, end)) or MaskKeyframe(start_ms=start, end_ms=end, rect=region)
+        for start, end in spans
+    ]

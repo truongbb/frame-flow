@@ -1,4 +1,5 @@
 import {
+  useMemo,
   useRef,
   type CSSProperties,
   type PointerEvent,
@@ -21,6 +22,18 @@ import { cn } from "@/lib/utils";
 import { WatermarkContent } from "./WatermarkContent";
 import type { SubtitleStyle } from "@/lib/api/types";
 import { ResizeHandles } from "@/lib/ui/ResizeHandles";
+import {
+  captionLines,
+  coverRect,
+  drawnLineRect,
+  glyphHeight,
+  hasOwnRect,
+  lineRect,
+  medianCaption,
+  nearestInTime,
+  padCover,
+  clippedTo,
+} from "./cover";
 type S = components["schemas"];
 export interface OverlayLayerProps {
   layout: StageLayout;
@@ -29,8 +42,12 @@ export interface OverlayLayerProps {
   masks: readonly S["Mask"][];
   watermarks: readonly S["Watermark"][];
   subtitleStyle?: SubtitleStyle;
-  segments?: readonly { start_ms: number; end_ms: number; translated_text: string | null }[];
+  segments?: readonly { start_ms: number; end_ms: number; translated_text: string | null; region_id?: string | null }[];
   subtitleMaskId?: string | null;
+  /** Where the Vietnamese lines are placed; the box mask's own rect when unset. */
+  subtitleBox?: Mask["rect"] | null;
+  /** The detected subtitle regions: their masks are covered as wide as the line drawn in them. */
+  regions?: readonly S["SubtitleRegion"][];
   selectedId: string | null;
   positionMs?: number;
   onSelect(id: string | null): void;
@@ -129,43 +146,6 @@ function RectBox({
     </div>
   );
 }
-/** The export's margin around a detected caption, so its stroke edges are hidden too. */
-function captionMargin(r: Mask["rect"]): Mask["rect"] {
-  const padX = r.height * 0.25 + 0.01, padY = r.height * 0.35;
-  const x = Math.max(0, r.x - padX), y = Math.max(0, r.y - padY);
-  return {
-    x, y,
-    width: Math.min(1, r.x + r.width + padX) - x,
-    height: Math.min(1, r.y + r.height + padY) - y,
-  };
-}
-function lineRect(r: Mask["rect"]): Mask["rect"] {
-  const centre = r.x + r.width / 2;
-  const half = Math.max(r.width / 2, Math.min(0.45, centre, 1 - centre));
-  const x = Math.max(0, centre - half);
-  return { ...r, x, width: Math.min(1, centre + half) - x };
-}
-/** Keep the live cover aligned with the output's conservative text-width estimate. */
-function expandForText(r: Mask["rect"], text: string | null, style: SubtitleStyle | undefined, g: PreviewGeometry): Mask["rect"] {
-  if (!text?.trim() || !style) return r;
-  const width = Math.max(...text.split(/\r\n|\r|\n/).map((line) =>
-    [...line].reduce((n, c) => n + (c.codePointAt(0)! >= 0x2e80 ? 0.95 : 0.47), 0) * style.font_size_px));
-  const pad = Math.max(Math.round(style.outline_px), Math.round(style.font_size_px * 0.2));
-  const target = (width + 2 * pad) * g.crop_width / (g.source_width * g.content_width);
-  const w = Math.max(r.width, Math.min(1, target)), centre = r.x + r.width / 2;
-  const lines = Math.max(1, text.split(/\r\n|\r|\n/).length);
-  const targetHeight = (lines * style.font_size_px * 1.5 + 2 * Math.max(pad, style.outline_px + style.shadow_px))
-    * g.crop_height / (g.source_height * g.content_height);
-  const h = Math.max(r.height, Math.min(1, targetHeight));
-  const cy = r.y + r.height / 2;
-  return {
-    ...r,
-    x: w <= r.width ? r.x : Math.min(Math.max(0, centre - w / 2), 1 - w),
-    y: h <= r.height ? r.y : Math.min(Math.max(0, cy - h / 2), 1 - h),
-    width: w,
-    height: h,
-  };
-}
 export function SourceOverlay(p: OverlayLayerProps) {
   const {
     layout: l,
@@ -187,6 +167,30 @@ export function SourceOverlay(p: OverlayLayerProps) {
       height: Math.abs(b.y - a.y),
     };
   };
+  const style = p.subtitleStyle;
+  const mainLines = useMemo(
+    () => (p.segments ?? []).filter((s) => s.region_id == null && s.translated_text?.trim()),
+    [p.segments],
+  );
+  // The line each followed caption carries.
+  const owned = useMemo(
+    () => new Map(masks.map((m) => [m.id, m.captions?.length ? captionLines(m.captions, mainLines) : null] as const)),
+    [masks, mainLines],
+  );
+  const staticCover = useMemo(
+    () => {
+      const rect = masks.find((m) => m.id === p.subtitleMaskId)?.rect;
+      if (!rect) return null;
+      const lines = mainLines.map((s) => drawnLineRect(rect, s.translated_text, style, g))
+        .filter((r): r is Mask["rect"] => r !== null);
+      return coverRect(rect, 0, lines);
+    },
+    [masks, mainLines, style, g, p.subtitleMaskId],
+  );
+  const aspect = g.source_width ? g.source_height / g.source_width : 1;
+  // A line with a background: its box (drawn by the engine's ASS) is grown to hold the caption it
+  // replaces, so the blur stays on the caption's own glyphs, inside that box.
+  const boxed = style?.background_rgba != null;
   return (
     <div
       data-layer="source-overlay"
@@ -195,34 +199,79 @@ export function SourceOverlay(p: OverlayLayerProps) {
     >
       {masks.map((m) => {
         if (!m.enabled) return null;
-        const at = (k: { start_ms: number; end_ms: number }) => k.start_ms <= (p.positionMs ?? 0) && (p.positionMs ?? 0) < k.end_ms;
+        const position = p.positionMs ?? 0;
+        const at = (k: { start_ms: number; end_ms: number }) => k.start_ms <= position && position < k.end_ms;
+        const isBox = m.id === p.subtitleMaskId;
         const frames = m.keyframes ?? [];
-        const frame = frames.find(at);
         const cover = m.mode === "solid"
           ? { background: m.fill_rgba ?? "#000000FF" }
           : { backdropFilter: `blur(${((m.blur_radius ?? 20) * l.content.width) / g.crop_width}px)` };
-        if (m.captions?.length) return m.captions.filter(at).map((k, i) => {
-          const text = (p.segments ?? []).filter((s) => s.translated_text && s.end_ms > k.start_ms && s.start_ms < k.end_ms)
-            .map((s) => s.translated_text!).sort((a, b) => b.length - a.length)[0] ?? null;
-          const o = display(captionMargin(expandForText(lineRect(k.rect), text, p.subtitleStyle, g)));
-          return <div key={`${m.id}:${k.start_ms}:${i}`} data-cover-caption="" className="absolute"
-            style={{ left: o.x, top: o.y, width: o.width, height: o.height, ...cover }} />;
-        });
-        if (frames.length && !frame) return null;
-        const original = frame?.rect ?? m.rect;
-        const text = m.id === p.subtitleMaskId ? (p.segments ?? []).find(at)?.translated_text ?? null : null;
-        const rect = expandForText(original, text, p.subtitleStyle, g);
-        return (
+        if (m.captions?.length) {
+          const lines = owned.get(m.id);
+          return m.captions.flatMap((k, i) => {
+            if (!at(k)) return [];
+            const drawn = boxed ? [] : (lines?.[i] ?? []).map((s) => drawnLineRect(lineRect(k.rect), s.translated_text, style, g))
+              .filter((r): r is Mask["rect"] => r !== null);
+            const o = display(coverRect(k.rect, glyphHeight(k), drawn, aspect));
+            return [<div key={`${m.id}:${k.start_ms}:${i}`} data-cover-caption="" className="absolute"
+              style={{ left: o.x, top: o.y, width: o.width, height: o.height, ...cover }} />];
+          });
+        }
+        const region = p.regions?.find((r) => r.mask_id === m.id);
+        const placement = p.subtitleBox ?? m.rect;
+        const rectOf = (k: NonNullable<Mask["keyframes"]>[number]): Mask["rect"] | null => {
+          const during = (s: { start_ms: number; end_ms: number }) => s.end_ms > k.start_ms && s.start_ms < k.end_ms;
+          if (region) {
+            const regionStyle = region.style ?? style;
+            const lines = regionStyle?.background_rgba != null ? [] : (p.segments ?? [])
+              .filter((s) => s.region_id === region.id && during(s))
+              .map((s) => drawnLineRect(region.rect, s.translated_text, regionStyle, g))
+              .filter((r): r is Mask["rect"] => r !== null);
+            return coverRect(region.rect, glyphHeight(k), lines, aspect);
+          }
+          if (!isBox) return padCover(k.rect, glyphHeight(k), aspect);
+          const drawnOf = (lines: readonly { translated_text: string | null }[]) => lines
+            .map((s) => drawnLineRect(placement, s.translated_text, style, g))
+            .filter((r): r is Mask["rect"] => r !== null);
+          if (hasOwnRect(k, p.subtitleBox, m.rect)) {
+            return coverRect(k.rect, glyphHeight(k), boxed ? [] : drawnOf(mainLines.filter(during)), aspect);
+          }
+          if (!boxed) return coverRect(k.rect, 0, drawnOf(mainLines.filter(during)), aspect);
+          // Where in the box the caption is was never saved (engine `_clipped_pieces`): the part of
+          // the box the background of the line on screen hides, else of the nearest line; with no
+          // line, a caption-sized band in the middle of the box (nothing for the Studio's own windows).
+          const candidates = mainLines.filter(during);
+          const onScreen = candidates.filter(at);
+          const near = onScreen.length ? onScreen : nearestInTime(candidates, position);
+          const clipped = clippedTo(k.rect, drawnOf(near));
+          if (clipped) return clipped;
+          if (k.glyph_height === 0) return null;
+          return band ? band(k.rect) : k.rect;
+        };
+        const band = isBox ? medianCaption(frames.filter((k) => hasOwnRect(k, p.subtitleBox, m.rect))
+          .map((k) => padCover(k.rect, glyphHeight(k), aspect))) : null;
+        const seen = new Set<string>();
+        const shown: { key: string; rect: Mask["rect"] }[] = frames.length
+          ? frames.filter(at).flatMap((k, i) => {
+            const rect = rectOf(k);
+            const id = rect && `${rect.x}:${rect.y}:${rect.width}:${rect.height}`;
+            // Identical covers at the same moment are one (the engine joins them).
+            if (!rect || seen.has(id!)) return [];
+            seen.add(id!);
+            return [{ key: `${m.id}:${k.start_ms}:${i}`, rect }];
+          })
+          : [{ key: m.id, rect: isBox ? staticCover ?? m.rect : m.rect }];
+        return shown.map(({ key, rect }) => (
           <RectBox
             label={t("studio.stage.maskBox", { id: m.id })}
-            key={m.id}
+            key={key}
             box={display(rect)}
             selected={m.id === selectedId}
             enabled={m.enabled}
             onSelect={() => onSelect(m.id)}
             style={cover}
-            onDelta={(dx, dy, key, handle) => {
-              const d = key.startsWith("keyboard:")
+            onDelta={(dx, dy, dragKey, handle) => {
+              const d = dragKey.startsWith("keyboard:")
                 ? { dx: l.mirror && l.mode === "output" ? -dx : dx, dy }
                 : displayDeltaToSourceNorm(l, g, dx, dy);
               const mirroredHandle =
@@ -239,11 +288,11 @@ export function SourceOverlay(p: OverlayLayerProps) {
                     ? resizeRect(rect, mirroredHandle, d.dx, d.dy)
                     : moveRect(rect, d.dx, d.dy),
                 },
-                key,
+                dragKey,
               );
             }}
           />
-        );
+        ));
       })}
     </div>
   );

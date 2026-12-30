@@ -297,6 +297,120 @@ def merge_ocr_samples(
     return cues
 
 
+@dataclass(frozen=True)
+class CaptionPosition:
+    """Where the chosen caption was in one sample; ``glyph_height`` None: not measured."""
+
+    t_ms: int
+    rect: NormalizedRect
+    glyph_height: float | None = None
+
+
+def _band_glyph_height(bands: Sequence[object], bounds: NormalizedRect) -> float | None:
+    """The measured line height of the band the backend chose (its rect is ``bounds``)."""
+    for band in bands:
+        rect = getattr(band, "rect", None)
+        glyph = getattr(band, "glyph_height", None)
+        if rect == bounds and isinstance(glyph, (int, float)) and 0 < glyph <= 1:
+            return float(glyph)
+    return None
+
+
+def _median(values: Sequence[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def cover_keyframes(
+    cues: Sequence[Cue],
+    samples: Sequence[OcrSample],
+    positions: Sequence[CaptionPosition],
+    *,
+    fps: float,
+    duration_ms: int | None,
+) -> list[MaskKeyframe]:
+    """When and where each caption must be hidden in the source picture.
+
+    One keyframe per cue: the union of that cue's own detected boxes, with the glyph height of
+    one line. Its time is the cue's, extended over unreadable samples right before or after it
+    (a caption fading in or out is still visible), and started one sample earlier, since the
+    caption may have appeared just after the previous sample. Without a measured glyph height
+    a keyframe is left as one saved before (``glyph_height`` None, no lead): the render plan
+    then gives it the old time allowance. A dialogue-like reading too brief
+    to be a cue gets its own one-sample keyframe; other brief text (posters, boards, adverts)
+    gets none. Keyframes never overlap.
+    """
+    from frameflow.media.extraction.cover import (
+        centred_in,
+        dialogue_sized,
+        main_caption_group,
+        main_caption_region,
+    )
+
+    step_ms = max(1, sample_time_ms(1, fps))
+    ordered = sorted(samples, key=lambda x: x.t_ms)
+
+    def next_t(t: int) -> int:
+        return sample_time_ms(round(t * fps / 1000) + 1, fps)
+
+    def clamp(t: int) -> int:
+        return min(t, duration_ms) if duration_ms else t
+
+    def glyph(found: Sequence[CaptionPosition]) -> float | None:
+        measured = [p.glyph_height for p in found if p.glyph_height is not None]
+        return _median(measured) if measured else None
+
+    def union(found: Sequence[CaptionPosition]) -> NormalizedRect:
+        left, top = min(p.rect.x for p in found), min(p.rect.y for p in found)
+        right = max(p.rect.x + p.rect.width for p in found)
+        bottom = max(p.rect.y + p.rect.height for p in found)
+        return NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+
+    spans: list[tuple[int, int, NormalizedRect, float | None]] = []
+    for cue in cues:
+        found = [p for p in positions if cue.start_ms <= p.t_ms < cue.end_ms]
+        if not found:
+            continue
+        start, end = cue.start_ms, cue.end_ms
+        before = [x for x in ordered if x.t_ms < start]
+        for x in reversed(before):
+            if x.kind != "unreadable":
+                break
+            start = x.t_ms
+        for x in (x for x in ordered if x.t_ms >= end):
+            if x.kind != "unreadable" or x.t_ms != end:
+                break
+            end = clamp(next_t(x.t_ms))
+        spans.append((start, end, union(found), glyph(found)))
+
+    cue_frames = tuple(
+        MaskKeyframe(start_ms=a, end_ms=b, rect=r, glyph_height=g) for a, b, r, g in spans
+    )
+    group = main_caption_group(cue_frames)
+    if group:
+        band = main_caption_region(group)
+        measured = all(p.glyph_height is not None for p in positions)
+        typical = _median([k.glyph_height or k.rect.height for k in group])
+        for p in positions:
+            if any(cue.start_ms <= p.t_ms < cue.end_ms for cue in cues):
+                continue
+            height = p.glyph_height if p.glyph_height is not None else p.rect.height
+            if centred_in(p.rect, band) and dialogue_sized(height, typical, measured=measured):
+                spans.append((p.t_ms, clamp(p.t_ms + step_ms), p.rect, p.glyph_height))
+
+    keyframes: list[MaskKeyframe] = []
+    for start, end, rect, glyph_height in sorted(spans, key=lambda x: (x[0], x[1])):
+        prior_end = keyframes[-1].end_ms if keyframes else 0
+        start = max(prior_end, start - (step_ms if glyph_height is not None else 0), 0)
+        if end <= start:
+            continue
+        keyframes.append(
+            MaskKeyframe(start_ms=start, end_ms=end, rect=rect, glyph_height=glyph_height)
+        )
+    return keyframes
+
+
 def _decode_frames(env: ModeEnv, rect: PixelRect, fps: float) -> list[tuple[int, Path]]:
     assert env.probe.video is not None
     frames_dir = env.work_dir / "ocr_frames"
@@ -357,7 +471,7 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
     ]
     observe = getattr(env.ocr, "observe_raw", None)
     samples: list[OcrSample] = []
-    positions: list[tuple[int, NormalizedRect]] = []
+    positions: list[CaptionPosition] = []
     band_observations: list[tuple[int, list[object]]] = []
     recognize_all = getattr(env.ocr, "recognize_all_subtitles", None)
     for i, (n, path) in enumerate(frames):
@@ -369,6 +483,7 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
             observe(raw)
         image = preprocess_frame(raw)
         select_band = getattr(env.ocr, "select_subtitle_band", None)
+        bands: list[object] = []
         if callable(recognize_all) and callable(select_band):
             bands = list(recognize_all(image, region))
             band_observations.append((sample_time_ms(n, fps), bands))
@@ -376,11 +491,14 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
         else:
             result = detect_subtitles(image, region) if detect_subtitles else env.ocr.recognize(image)
             if callable(recognize_all):
-                band_observations.append((sample_time_ms(n, fps), list(recognize_all(image, region))))
+                bands = list(recognize_all(image, region))
+                band_observations.append((sample_time_ms(n, fps), bands))
         samples.append(classify_ocr_result(sample_time_ms(n, fps), result))
         bounds = getattr(env.ocr, "last_subtitle_bounds", None)
         if isinstance(bounds, NormalizedRect) and samples[-1].kind == "text":
-            positions.append((sample_time_ms(n, fps), bounds))
+            positions.append(
+                CaptionPosition(sample_time_ms(n, fps), bounds, _band_glyph_height(bands, bounds))
+            )
         env.progress((i + 1) / max(1, len(frames)), "Reading on-screen text")
     cues = merge_ocr_samples(
         samples,
@@ -407,34 +525,7 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
             "no_content", (), warnings=("no_text_found",), models=(env.ocr.used,),
             caption_tracks=tuple(caption_tracks),
         )
-    keyframes = []
-    for cue in cues:
-        rects = [r for t, r in positions if cue.start_ms <= t < cue.end_ms]
-        if not rects:
-            continue
-        left, top = min(r.x for r in rects), min(r.y for r in rects)
-        right = max(r.x + r.width for r in rects)
-        bottom = max(r.y + r.height for r in rects)
-        keyframes.append(
-            MaskKeyframe(
-                start_ms=cue.start_ms,
-                end_ms=cue.end_ms,
-                rect=NormalizedRect(x=left, y=top, width=right - left, height=bottom - top),
-            )
-        )
-    # Filtering a fleeting cue removes it from translation, not from the source picture.
-    # Cover confident detected text even when its reading is too brief to keep as a cue.
-    step_ms = max(1, sample_time_ms(1, fps))
-    for t, brief_rect in positions:
-        if any(cue.start_ms <= t < cue.end_ms for cue in cues):
-            continue
-        end = min(t + step_ms, duration) if duration else t + step_ms
-        following = [k.start_ms for k in keyframes if k.start_ms > t]
-        if following:
-            end = min(end, min(following))
-        if end > t:
-            keyframes.append(MaskKeyframe(start_ms=t, end_ms=end, rect=brief_rect))
-    keyframes.sort(key=lambda k: k.start_ms)
+    keyframes = cover_keyframes(cues, samples, positions, fps=fps, duration_ms=duration)
     kept_positions = [k.rect for k in keyframes]
     subtitle_bounds = None
     if kept_positions:

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -281,7 +282,11 @@ def delete_workspace(
 ) -> DeletionResult:
     cleanup_id = new_id()
     root: Path | None = None
+    scope = "video" if source_id else "batch" if batch_id else "project"
+    started = time.monotonic()
+    log.info("Delete %s: waiting for the database", scope)
     with db.transaction() as tx:
+        log.info("Delete %s: started after %.1f s", scope, time.monotonic() - started)
         conn = tx.conn
         project = get_project(conn, project_id)
         if project is None:
@@ -438,12 +443,14 @@ def delete_workspace(
             remove("batches", "id", [batch_id])
         elif not source_id:
             remove("batches", "project_id", [project_id])
+        scan_started = time.monotonic()
         referenced = set().union(
             *(
                 _references(list(conn.execute(f"SELECT * FROM {table}")))
                 for table in REFERENCE_TABLES
             )
         )
+        log.info("Delete %s: reference scan took %.1f s", scope, time.monotonic() - scan_started)
         deleting = candidates - referenced
         protected = {a["path"] for a in all_artifacts if a["id"] not in deleting}
         for row in conn.execute(
@@ -480,6 +487,7 @@ def delete_workspace(
                 for p in _files(root, rel, recap=True)
                 if not any(p.is_relative_to(other) for other in nested_roots)
             )
+            log.info("Delete %s: %d files planned", scope, len(paths))
             if paths:
                 entries = []
                 for path in sorted(paths):
@@ -503,7 +511,12 @@ def delete_workspace(
             if referenced & candidates:
                 raise ProjectBusy("Another project still references files in this project")
             remove("projects", "id", [project_id])
+    log.info("Delete %s: records removed after %.1f s", scope, time.monotonic() - started)
     removed, pending = _cleanup_pending(db, cleanup_id)
+    log.info(
+        "Delete %s: finished in %.1f s, %d files removed%s",
+        scope, time.monotonic() - started, removed, ", some left for later" if pending else "",
+    )
     return DeletionResult(True, removed, pending)
 
 

@@ -9,20 +9,36 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Protocol
 
 from frameflow.domain.render import (
     CaptionLookup,
     RenderSpecValue,
+    SubtitleRegion,
     SubtitleStyle,
     followed_captions,
 )
 from frameflow.domain.types import NormalizedRect
 from frameflow.media.render import fonts as bundled_fonts
+from frameflow.media.render.caption_cover import (
+    CAPTION_SAMPLE_STEP_MS,
+    CaptionCover,
+    DrawnLines,
+    caption_windows,
+    clipped_pieces,
+    cover_pad,
+    glyph_of,
+    has_own_rect,
+    main_captions,
+    median_caption,
+    region_glyph,
+)
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
 from frameflow.media.render.geometry import PixelRect, RenderGeometry, source_rect_to_output
 from frameflow.media.render.text_layout import (
@@ -40,6 +56,17 @@ _NEWLINES = re.compile(r"\r\n|\r|\n")
 _BLANK_LINES = re.compile(r"\n(?:[ \t]*\n)+")
 # Colour steps of a gradient subtitle background.
 GRADIENT_STRIPS = 24
+
+
+@dataclass(frozen=True)
+class BoxSpan:
+    """A part of the time a line's background box is on, and the caption covers it must hold."""
+
+    start_ms: int
+    end_ms: int
+    covers: tuple[PixelRect, ...] = ()
+    # Before or after the line itself, while the caption it replaces is still on screen.
+    beyond_line: bool = False
 
 
 class SubtitleCue(Protocol):
@@ -233,15 +260,21 @@ def _ass_face(style: SubtitleStyle, family: str) -> tuple[str, str]:
     return family, "-1" if style.font_weight >= 600 else "0"
 
 
-def _measure_for(style: SubtitleStyle, family: str, font_path: Path | None) -> Measure:
-    """Line widths from the font file libass draws with (the custom font's, else the bundled
-    face of the style's weight), or an estimate when none can be read."""
+def _font_file_for(style: SubtitleStyle, family: str, font_path: Path | None) -> Path | None:
+    """The readable font file libass draws with (the custom font's, else the bundled face of
+    the style's weight); None when there is none."""
     path = font_path
     if path is None and style.font_artifact_id is None:
         try:
             path = bundled_fonts.bundled_font_path(family, style.font_weight)
         except KeyError:
             path = None
+    return path if font_measure(path, style.font_size_px) is not None else None
+
+
+def _measure_for(style: SubtitleStyle, family: str, font_path: Path | None) -> Measure:
+    """Line widths from the font file libass draws with, or an estimate when none can be read."""
+    path = _font_file_for(style, family, font_path)
     return font_measure(path, style.font_size_px) or estimate_measure(style.font_size_px)
 
 
@@ -253,6 +286,71 @@ def _side_padding(style: SubtitleStyle, pad: int, radius: float) -> int:
     rest = max(0.0, radius - inset)
     clear = radius - math.sqrt(max(0.0, radius * radius - rest * rest))
     return max(pad, math.ceil(clear))
+
+
+def _box_radius(style: SubtitleStyle, width: float, height: float) -> float:
+    """The corner radius of a hand-drawn background: none for a square one."""
+    if style.background_shape == "square":
+        return 0.0
+    return corner_radius(style.background_shape, style.background_radius_px, width, height)
+
+
+def _box_events(
+    times: str,
+    edges: tuple[int, int, int, int],
+    style: SubtitleStyle,
+    play_res: tuple[int, int],
+) -> list[str]:
+    """The background box (left, top, right, bottom) as drawings: one, or a gradient's strips."""
+    assert style.background_rgba is not None
+    left, top, right, bottom = edges
+    width, height = right - left, bottom - top
+    shape = rounded_rect_path(width, height, _box_radius(style, width, height))
+    place = f"\\an7\\pos({left},{top})\\p1\\bord0\\shad0"
+    if style.background_end_rgba is None:
+        colour = ass_color(style.background_rgba)
+        return [
+            (
+                f"Dialogue: 0,{times},Default,,0,0,0,,"
+                f"{{{place}\\1c&H{colour[4:]}&\\1a&H{colour[2:4]}&}}{shape}"
+            )
+        ]
+    vertical = style.background_direction == "vertical"
+    return _strip_events(
+        style,
+        low=top if vertical else left,
+        high=bottom if vertical else right,
+        vertical=vertical,
+        play_res=play_res,
+        dialogue=lambda i, clip, bgr, transparency: (
+            f"Dialogue: {i},{times},Default,,0,0,0,,"
+            f"{{{place}\\clip({clip})\\1c&H{bgr}&\\1a&H{transparency}&}}{shape}"
+        ),
+    )
+
+
+def _hold_covers(
+    box: tuple[int, int, int, int],
+    covers: Sequence[PixelRect],
+    style: SubtitleStyle,
+    play_res: tuple[int, int],
+) -> tuple[int, int, int, int] | None:
+    """``box`` (left, top, right, bottom) grown just enough to hold the caption covers on its
+    line, corners included; None when none of them is on its line."""
+    left, top, right, bottom = box
+    held = [c for c in covers if c.y < box[3] and c.y + c.h > box[1]]
+    if not held:
+        return None
+    x0, y0 = min(c.x for c in held), min(c.y for c in held)
+    x1, y1 = max(c.x + c.w for c in held), max(c.y + c.h for c in held)
+    top, bottom = min(top, y0), max(bottom, y1)
+    left, right = min(left, x0), max(right, x1)
+    # A round corner must not cut into the cover either: room for its arc at the cover's edge.
+    radius = _box_radius(style, right - left, bottom - top)
+    rest = max(0.0, radius - min(y0 - top, bottom - y1))
+    arc = math.ceil(radius - math.sqrt(max(0.0, radius * radius - rest * rest)))
+    left, right = min(left, x0 - arc), max(right, x1 + arc)
+    return max(0, left), max(0, top), min(play_res[0], right), min(play_res[1], bottom)
 
 
 def _rounded_events(
@@ -268,14 +366,16 @@ def _rounded_events(
     box: PixelRect | None,
     clamp: bool,
     margins: str,
+    spans: Sequence[tuple[str, BoxSpan]] = (),
 ) -> list[str]:
-    """A cue with a rounded or pill background: the box as a vector drawing under the text.
+    """A cue with a background drawn by hand: the box as a vector drawing under the text.
 
     The lines are wrapped here to the width left inside ``area`` (and libass's own wrapping is
     switched off with ``\\q2``), so the box is the measured block of lines plus the padding.
     ``box`` centres the block in a region (``clamp``: keeping it inside the frame), otherwise
     the style's alignment and margins place it, with an explicit position so the box knows
-    where the text is.
+    where the text is. ``spans`` (each with its ASS times) split the box's time where the
+    original captions under it change: it holds those, and is no larger than that needs.
     """
     assert style.background_rgba is not None
     height = play_res[1]
@@ -313,33 +413,17 @@ def _rounded_events(
         left = (px - side, px - box_w / 2, px + side - box_w)[column]
         top = (py + pad - box_h, py - box_h / 2, py - pad)[row]
     left, top = round(left), round(top)
-    box_w, box_h = round(box_w), round(box_h)
-    shape = rounded_rect_path(
-        box_w, box_h, corner_radius(style.background_shape, style.background_radius_px, box_w, box_h)
-    )
-    place = f"\\an7\\pos({left},{top})\\p1\\bord0\\shad0"
+    line_box = (left, top, left + round(box_w), top + round(box_h))
     events: list[str] = []
-    if style.background_end_rgba is None:
-        colour = ass_color(style.background_rgba)
-        events.append(
-            f"Dialogue: 0,{seg_times},Default,,0,0,0,,"
-            f"{{{place}\\1c&H{colour[4:]}&\\1a&H{colour[2:4]}&}}{shape}"
-        )
-        layer = 1
-    else:
-        vertical = style.background_direction == "vertical"
-        events += _strip_events(
-            style,
-            low=top if vertical else left,
-            high=top + box_h if vertical else left + box_w,
-            vertical=vertical,
-            play_res=play_res,
-            dialogue=lambda i, clip, bgr, transparency: (
-                f"Dialogue: {i},{seg_times},Default,,0,0,0,,"
-                f"{{{place}\\clip({clip})\\1c&H{bgr}&\\1a&H{transparency}&}}{shape}"
-            ),
-        )
-        layer = GRADIENT_STRIPS
+    boxes: list[tuple[str, tuple[int, int, int, int]]] = []
+    for times, span in spans or [(seg_times, BoxSpan(0, 0))]:
+        grown = _hold_covers(line_box, span.covers, style, play_res)
+        if grown is None and span.beyond_line:
+            continue  # that caption is not under this line's box
+        boxes.append((times, grown or line_box))
+    layer = 1 if style.background_end_rgba is None else GRADIENT_STRIPS
+    for times, edges in boxes:
+        events += _box_events(times, edges, style, play_res)
     body = _escape_ass_text("\n".join(lines))
     events.append(
         f"Dialogue: {layer},{seg_times},Default,,{margins},0,,"
@@ -359,11 +443,16 @@ def serialize_ass(
     subtitle_box_pixels: PixelRect | None = None,
     line_boxes: Sequence[PixelRect | None] = (),
     font_path: Path | None = None,
+    box_spans: Sequence[Sequence[BoxSpan]] = (),
+    extra_boxes: Sequence[tuple[int, int, PixelRect]] = (),
 ) -> str:
     """ASS script with source-time events; ``font_family`` None -> ``style.font_family``.
 
     ``line_boxes`` (one per segment) places single lines in a box of their own. ``font_path``
     is the uploaded font file the style uses, if any: rounded boxes are sized by measuring it.
+    ``box_spans`` (one list per segment) are the original captions each background box hides;
+    ``extra_boxes`` (source-time start, end, output rect) are captions with no line around them,
+    which get a background box of their own, so no blur is ever seen without a box.
     """
     width, height = play_res
     font = _ass_field(font_family or style.font_family or "") or DEFAULT_FONT_FAMILY
@@ -375,7 +464,10 @@ def serialize_ass(
     # text keeps its own outline. (BorderStyle 3 paints the box in the outline colour.)
     solid = style.background_rgba is not None and not gradient
     # A rounded or pill box is drawn by hand (below), not by libass: the text keeps just its outline.
-    rounded = style.background_rgba is not None and style.background_shape != "square"
+    # So is a square one that has to hold the original captions.
+    rounded = style.background_rgba is not None and (
+        style.background_shape != "square" or any(box_spans)
+    )
     border_style = 4 if solid and not rounded else 1
     shadow = (0 if rounded else _box_padding(style)) if solid else style.shadow_px
     face, bold = _ass_face(style, font)
@@ -428,7 +520,14 @@ def serialize_ass(
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    if style.background_rgba is not None:
+        for start_ms, end_ms, r in extra_boxes:
+            times = f"{_ass_time(start_ms)[0]},{_ass_time(end_ms)[0]}"
+            edges = (max(0, r.x), max(0, r.y), min(width, r.x + r.w), min(height, r.y + r.h))
+            if edges[2] > edges[0] and edges[3] > edges[1]:
+                lines += _box_events(times, edges, style, play_res)
     own = {id(seg): line for seg, line in zip(segments, line_boxes, strict=False) if line}
+    spans_of = {id(seg): spans for seg, spans in zip(segments, box_spans, strict=False)}
     style_margins, common = (ml, mr), box
     for seg, text in _cues(segments):
         box = own.get(id(seg), common)
@@ -454,6 +553,10 @@ def serialize_ass(
                 box=box,
                 clamp=box is not common,
                 margins=margins,
+                spans=[
+                    (f"{_ass_time(b.start_ms)[0]},{_ass_time(b.end_ms)[0]}", b)
+                    for b in spans_of.get(id(seg), ())
+                ],
             )
             continue
         body = _escape_ass_text(text)
@@ -550,8 +653,8 @@ def serialize_vtt(
     return "\n".join(blocks)
 
 
-def _line_rect(rect: NormalizedRect) -> NormalizedRect:
-    """Room for a line centred on the caption it replaces."""
+def line_rect(rect: NormalizedRect) -> NormalizedRect:
+    """Room for a line centred on the caption it replaces (placement, not the cover)."""
     centre = rect.x + rect.width / 2
     # Vietnamese lines run longer than the Chinese they replace.
     half = max(rect.width / 2, min(0.45, centre, 1 - centre))
@@ -597,6 +700,240 @@ def expanded_subtitle_rect(
     return rect.model_copy(update={"x": x, "y": y, "width": width, "height": height})
 
 
+def drawn_line_rect(
+    placement: NormalizedRect,
+    text: str | None,
+    style: SubtitleStyle,
+    geometry: RenderGeometry,
+    font_path: Path | None = None,
+) -> NormalizedRect | None:
+    """Source-space area the translated text takes when placed in ``placement``.
+
+    ``place_subtitles`` centres the (wrapped) lines in the placement box, widened by
+    ``expanded_subtitle_rect`` when the text is wider. This is that text block with its
+    outline, or its background box, not the whole placement box.
+    """
+    if not text or not text.strip():
+        return None
+    box = expanded_subtitle_rect(placement, text, style, geometry, font_path)
+    if source_rect_to_output(box, geometry) is None:
+        return None
+    measure = _measure_for(style, style.font_family, font_path)
+    scale_x = max(1.0, geometry.source_width * geometry.content_width / geometry.crop_width)
+    scale_y = max(1.0, geometry.source_height * geometry.content_height / geometry.crop_height)
+    size = style.font_size_px
+    pad = _box_padding(style)
+    cue = _normalize_text(text)
+    area = box.width * scale_x
+    side = pad
+    lines = wrap_lines(cue, max(1.0, area - 2 * side), measure)
+    if style.background_rgba is not None and style.background_shape != "square":
+        # As ``_rounded_events``: big corners push the text in from the box's sides.
+        for _ in range(3):
+            radius = corner_radius(
+                style.background_shape, style.background_radius_px, math.inf, len(lines) * size + 2 * pad
+            )
+            wider = _side_padding(style, pad, radius)
+            if wider == side:
+                break
+            side = wider
+            lines = wrap_lines(cue, max(1.0, area - 2 * side), measure)
+    if style.background_rgba is None:
+        edge_x = edge_y = style.outline_px + style.shadow_px  # bare text: its outline and shadow
+    else:
+        edge_x, edge_y = side, pad
+    # libass makes a font's ascent + descent the font size; without the font's metrics, allow
+    # for Vietnamese marks above and descenders below.
+    cell = size if _font_file_for(style, style.font_family, font_path) is not None else 1.3 * size
+    longest = max((measure(line) for line in lines), default=0.0)
+    width = min(box.width, 1.0, (longest + 2 * edge_x) / scale_x)
+    height = min(1.0, (len(lines) * cell + 2 * edge_y) / scale_y)
+    cx, cy = box.x + box.width / 2, box.y + box.height / 2
+    x = min(max(0.0, cx - width / 2), 1.0 - width)
+    y = min(max(0.0, cy - height / 2), 1.0 - height)
+    return NormalizedRect(x=x, y=y, width=width, height=height)
+
+
+# Without caption positions, a subtitle line's burned-in caption may outlast its timing.
+LINE_TAIL_MS = 500
+
+
+def drawn_lines(
+    placement: NormalizedRect,
+    segments: Sequence[SubtitleCue],
+    style: SubtitleStyle,
+    geometry: RenderGeometry,
+    font_path: Path | None = None,
+) -> DrawnLines:
+    """Where each translated line is drawn in ``placement``, by time."""
+    spans = []
+    for s in segments:
+        rect = drawn_line_rect(placement, s.translated_text, style, geometry, font_path)
+        if rect is not None and s.end_ms > s.start_ms:
+            spans.append((s.start_ms, s.end_ms, rect))
+    return DrawnLines(spans)
+
+
+def unplaced_covers(
+    spec: RenderSpecValue,
+    segments: Sequence[SubtitleCue],
+    geometry: RenderGeometry,
+    *,
+    font_path: Path | None = None,
+    duration_ms: int | None = None,
+    aspect: float,
+) -> list[CaptionCover]:
+    """Under a line with a background, the covers of captions whose place in the subtitle box is
+    unknown: each a piece of the box cut to the background of the line drawn over it then (or
+    the nearest line's), so the box can hold it. Shared by the blur (``plan``) and the boxes.
+
+    A keyframe without its own place covers its window; with no line in it, a caption-sized band
+    in the middle of the box. A box without keyframes covers each line from one sample before
+    to 0.5 s after it. Bare text, follow mode or no linked cover: none.
+    """
+    style = spec.subtitle_style
+    mask = next((m for m in spec.masks if m.id == spec.subtitle_box_mask_id), None)
+    if style.background_rgba is None or mask is None or not mask.enabled or followed_captions(spec):
+        return []
+    placement = spec.subtitle_box or mask.rect
+    main = [s for s in segments if getattr(s, "region_id", None) is None]
+    translated = [s for s in main if (s.translated_text or "").strip()]
+    drawn = drawn_lines(placement, translated, style, geometry, font_path)
+
+    def clamp(t: int) -> int:
+        return min(t, duration_ms) if duration_ms else t
+
+    covers: list[CaptionCover] = []
+    if mask.keyframes:
+        own = [has_own_rect(k, spec, mask) for k in mask.keyframes]
+        band = median_caption(
+            [cover_pad(k.rect, glyph_of(k), aspect) for k, o in zip(mask.keyframes, own, strict=True) if o]
+        )
+        windows = caption_windows(mask.keyframes, duration_ms)
+        for k, is_own, (start, end) in zip(mask.keyframes, own, windows, strict=True):
+            if not is_own and end > start:
+                covers += clipped_pieces(
+                    k.rect, start, end, drawn.spans_during(start, end), band(k.rect) if band else k.rect
+                )
+        return covers
+    around: list[list[int]] = []
+    for a, b, _ in drawn.spans:
+        start, end = max(0, a - CAPTION_SAMPLE_STEP_MS), clamp(b + LINE_TAIL_MS)
+        if around and start <= around[-1][1]:
+            around[-1][1] = max(around[-1][1], end)
+        elif end > start:
+            around.append([start, end])
+    for start, end in around:
+        covers += clipped_pieces(mask.rect, start, end, drawn.spans_during(start, end), None)
+    return covers
+
+
+def _box_spans(
+    segments: Sequence[SubtitleCue],
+    captions: Sequence[CaptionCover],
+    geometry: RenderGeometry,
+    *,
+    mirror: bool,
+) -> tuple[list[list[BoxSpan]], list[tuple[int, int, PixelRect]]]:
+    """For each line, the captions its background box has to hold, and when; and the captions no
+    line's box holds (no line on screen around them), which get a box of their own.
+
+    The box changes only where a caption under it comes or goes. While a caption is on screen
+    just before or after its line, the line's box is already or still there, so that the blur
+    under it never shows on its own. No two boxes cover the same moment for that.
+    """
+    # libass counts centiseconds: spans that start and end on them neither overlap nor gap.
+    def cs(ms: int) -> int:
+        return 10 * _round_half_up(Fraction(ms, 10))
+
+    def cs_down(ms: int) -> int:
+        return 10 * (ms // 10)
+
+    def cs_up(ms: int) -> int:
+        return -10 * (-ms // 10)
+
+    grow = math.ceil(max(1.0, geometry.content_width / geometry.crop_width)) + 1
+    placed: list[tuple[int, int, PixelRect]] = []
+    for c in captions:
+        px = source_rect_to_output(c.rect, geometry, mirror=mirror)
+        # The box is there from before the blur comes on until after it goes: libass counts
+        # centiseconds, so its start is rounded down and its end up.
+        if px is not None and cs_up(c.end_ms) > cs_down(c.start_ms):
+            # The blur grows to even source pixels: hold those as well.
+            held = PixelRect(px.x - grow, px.y - grow, px.w + 2 * grow, px.h + 2 * grow)
+            placed.append((cs_down(c.start_ms), cs_up(c.end_ms), held))
+    if not placed:
+        return [], []
+    placed.sort(key=lambda p: p[:2])
+    starts = [start for start, _, _ in placed]
+    latest = list(accumulate((end for _, end, _ in placed), max))
+
+    def under(start: int, end: int) -> list[tuple[int, int, PixelRect]]:
+        found = placed[bisect_right(latest, start) : bisect_left(starts, end)]
+        return [p for p in found if p[1] > start]
+
+    def split(
+        start: int, end: int, active: list[tuple[int, int, PixelRect]], *, beyond: bool = False
+    ) -> list[BoxSpan]:
+        cuts = sorted({start, end, *(t for a, b, _ in active for t in (a, b) if start < t < end)})
+        out: list[BoxSpan] = []
+        for a, b in pairwise(cuts):
+            covers = tuple(r for x, y, r in active if x < b and y > a)
+            if out and out[-1].covers == covers:
+                out[-1] = replace(out[-1], end_ms=b)
+            elif covers or not beyond:
+                out.append(BoxSpan(a, b, covers, beyond))
+        return out
+
+    spans: list[list[BoxSpan]] = [[] for _ in segments]
+    captions_of: dict[int, list[tuple[int, int, PixelRect]]] = {}
+    # Stretches of time with a line on screen: (start, end, first line, last line).
+    busy: list[tuple[int, int, int, int]] = []
+    order = sorted(range(len(segments)), key=lambda i: (segments[i].start_ms, segments[i].end_ms))
+    for i in order:
+        if not (segments[i].translated_text or "").strip():
+            continue
+        start = cs(segments[i].start_ms)
+        end = max(start + 10, cs(segments[i].end_ms))
+        captions_of[i] = under(start, end)
+        if captions_of[i]:
+            spans[i] = split(start, end, captions_of[i])
+        if busy and start < busy[-1][1]:
+            since, until, first, last = busy[-1]
+            busy[-1] = (since, max(until, end), first, i if end > until else last)
+        else:
+            busy.append((start, end, i, i))
+    # The time between lines: the next line's box from when its caption comes on, before that
+    # the previous line's while its caption stays.
+    for prior, following in pairwise([None, *busy, None]):
+        gap_start = prior[1] if prior else 0
+        gap_end = following[0] if following else latest[-1]
+        lead = gap_end
+        if following and (coming := [p for p in captions_of[following[2]] if p[0] < gap_end]):
+            lead = max(gap_start, min(p[0] for p in coming))
+            if lead < gap_end:
+                spans[following[2]][:0] = split(lead, gap_end, coming, beyond=True)
+        if prior and (staying := [p for p in captions_of[prior[3]] if p[1] > gap_start]):
+            tail = min(lead, max(p[1] for p in staying))
+            if gap_start < tail:
+                spans[prior[3]] += split(gap_start, tail, staying, beyond=True)
+    kept = {id(p) for found in captions_of.values() for p in found}
+    return spans, [p for p in placed if id(p) not in kept]
+
+
+def _region_spans(
+    group: Sequence[SubtitleCue], region: SubtitleRegion, spec: RenderSpecValue, geometry: RenderGeometry
+) -> list[list[BoxSpan]]:
+    """As ``_box_spans`` for a secondary region: its caption is the region, while its lines are on."""
+    mask = next((m for m in spec.masks if m.id == region.mask_id), None)
+    style = region.style or spec.subtitle_style
+    if mask is None or not mask.enabled or style.background_rgba is None or not geometry.source_width:
+        return []
+    rect = cover_pad(region.rect, region_glyph(region, mask), geometry.source_height / geometry.source_width)
+    covers = [CaptionCover(rect, s.start_ms, s.end_ms) for s in group if s.end_ms > s.start_ms]
+    return _box_spans(group, covers, geometry, mirror=spec.transform.mirror)[0]
+
+
 def place_subtitles(
     segments: Sequence[SubtitleCue],
     spec: RenderSpecValue,
@@ -635,6 +972,7 @@ def place_subtitles(
                 ),
                 line_boxes=lines,
                 font_path=font_path,
+                box_spans=_region_spans(group, region, spec, geometry),
             )
             style_name = f"Region_{number}"
             scripts.append(
@@ -659,7 +997,7 @@ def place_subtitles(
     found = [lookup.longest_overlap(s.start_ms, s.end_ms) for s in segments] if captions else []
     placement_boxes: list[NormalizedRect | None] = []
     for segment, index in zip(segments, found if captions else [None] * len(segments), strict=True):
-        base = _line_rect(captions[index].rect) if index is not None else spec.subtitle_box
+        base = line_rect(captions[index].rect) if index is not None else spec.subtitle_box
         expanded = expanded_subtitle_rect(base, segment.translated_text, spec.subtitle_style, geometry, font_path) if base is not None else None
         if index is None and base is not None and all(
             abs(getattr(expanded, field) - getattr(base, field)) <= 1e-6
@@ -673,11 +1011,26 @@ def place_subtitles(
         if spec.subtitle_box
         else None
     )
+    aspect = geometry.source_height / geometry.source_width if geometry.source_width else 1.0
+    boxed = spec.subtitle_style.background_rgba is not None
+    spans, alone = (
+        _box_spans(
+            segments,
+            main_captions(spec, aspect=aspect)
+            + unplaced_covers(spec, segments, geometry, font_path=font_path, aspect=aspect),
+            geometry,
+            mirror=spec.transform.mirror,
+        )
+        if boxed
+        else ([], [])
+    )
     return serialize_ass(
         segments,
         spec.subtitle_style,
         play_res=(geometry.output_width, geometry.output_height),
         subtitle_box_pixels=box,
+        box_spans=spans,
+        extra_boxes=alone,
         line_boxes=[
             source_rect_to_output(line, geometry, mirror=spec.transform.mirror) if line else None
             for line in placement_boxes

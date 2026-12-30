@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from frameflow.domain.render import (
     Mask,
+    MaskKeyframe,
     OutputSettings,
     SnapshotSegment,
     Watermark,
@@ -69,7 +70,7 @@ def test_timed_mask_only_covers_its_source_intervals(make_snapshot_body):
         preview=False,
     )
     graph = graph_of(compile_plan(plan))
-    # Each keyframe plus the OCR sampling slack (0.5 s either side).
+    # Keyframes without a measured glyph height: one OCR sample (0.5 s) either side.
     assert "enable='gte(t,0.500)*lt(t,2.500)'" in graph
     assert "enable='gte(t,3.500)*lt(t,5.500)'" in graph
     assert graph.index("enable=") < graph.index("setpts=PTS/2")
@@ -1035,7 +1036,9 @@ def test_many_blur_masks_branch_from_one_split(make_snapshot_body, inputs_all):
     g = graph_of(compile_plan(plan))
     assert g.count("split=") == 1 and "split=41" in g
     assert g.count("gblur") == 40 and g.count("overlay=") >= 40
-    assert "enable='gte(t,0.000)*lt(t,0.560)'" in g
+    # Keyframes without a glyph height get 0.5 s more at each end, but never into the next
+    # caption's, whose own cover is on by then.
+    assert "enable='gte(t,0.000)*lt(t,0.030)'" in g
 
 
 @pytest.mark.requires_ffmpeg
@@ -1092,9 +1095,10 @@ def test_caption_keyframes_get_a_margin_but_static_masks_do_not(make_snapshot_bo
     assert logo == PixelRect(0, 0, 100, 100)
 
 
-def test_caption_blur_spans_sampling_slack_and_the_line_placed_on_it(make_snapshot_body):
-    """OCR samples twice a second, so a caption shows up to 0.5 s before and after its
-    keyframe; the Vietnamese line drawn on it may also start earlier. The blur covers both."""
+def test_old_caption_blur_gets_one_sample_either_side_not_the_line_span(make_snapshot_body):
+    """A keyframe without a measured glyph height (saved before, or timed by the lines) gets
+    one OCR sample (0.5 s) either side. The blur is no longer stretched to the Vietnamese line's
+    span: that line has its own outline."""
     tracked = Mask.model_validate(
         {
             "id": new_id(),
@@ -1124,7 +1128,7 @@ def test_caption_blur_spans_sampling_slack_and_the_line_placed_on_it(make_snapsh
         body, probe=make_probe(duration_ms=60_000), inputs=make_inputs(), preview=False
     )
     windows = [(s.start_ms, s.end_ms) for s in plan.video_steps if isinstance(s, MaskStep)]
-    assert windows == [(42000, 45500), (46000, 51000)]
+    assert windows == [(42500, 45500), (46000, 51000)]
 
 
 def test_subtitle_region_blur_is_one_rect_on_while_captions_or_lines_show(make_snapshot_body):
@@ -1152,7 +1156,8 @@ def test_subtitle_region_blur_is_one_rect_on_while_captions_or_lines_show(make_s
         preview=False,
     )
     steps = [s for s in plan.video_steps if isinstance(s, MaskStep)]
-    # Slack-widened windows that touch are merged; every step uses the region itself.
+    # Keyframes saved before covers were tight carry the region as their rect: each is on one
+    # sample either side, windows that touch are merged, and the region is used as it is.
     assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 4500), (7500, 9500)]
     assert {s.rect for s in steps} == {PixelRect(50, 660, 900, 100)}
 
@@ -1225,6 +1230,387 @@ def test_subtitle_cover_expands_for_long_vietnamese_line(make_snapshot_body):
     )
     (step,) = [s for s in plan.video_steps if isinstance(s, MaskStep)]
     assert step.rect.w > 500
+
+
+def _box_cover_spec(keyframes, box=None, **update):
+    """A subtitle box (placement) and its blur, timed by OCR caption keyframes: (start, end,
+    rect) as saved before covers were tight, or (start, end, rect, glyph height) as OCR saves
+    them now."""
+    box = box or NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    frames = []
+    for start, end, rect, *glyph in keyframes:
+        frame = {"start_ms": start, "end_ms": end, "rect": rect.model_dump()}
+        if glyph:
+            frame["glyph_height"] = glyph[0]
+        frames.append(frame)
+    mask = Mask.model_validate({
+        "id": new_id(), "rect": box.model_dump(), "mode": "blur", "blur_radius": 20,
+        "keyframes": frames,
+    })
+    return default_render_spec_value().model_copy(
+        update={"subtitle_box": box, "subtitle_box_mask_id": mask.id, "masks": [mask], **update}
+    )
+
+
+def _covers(make_snapshot_body, spec, segments=(), duration_ms=10_000):
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec, segments=list(segments)),
+        probe=make_probe(1000, 1000, duration_ms=duration_ms),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    return [s for s in plan.video_steps if isinstance(s, MaskStep)]
+
+
+def test_bare_text_cover_is_as_tall_as_the_chinese_and_as_wide_as_the_vietnamese(make_snapshot_body):
+    """Without a background, the blur is the caption's glyphs plus 0.25 glyph height above and
+    below (never the 0.08 box nor the Vietnamese line's height), and as wide as the caption or
+    the Vietnamese line drawn over it, whichever reaches further."""
+    from frameflow.media.render.subtitles import drawn_line_rect
+
+    chinese = NormalizedRect(x=0.4, y=0.82, width=0.2, height=0.03)  # 30 px glyphs
+    spec = _box_cover_spec([(1000, 2000, chinese, 0.03), (3000, 4000, chinese, 0.03)])
+    long_vi = "Một câu tiếng Việt dài hơn hẳn dòng chữ Trung"
+    first, second = _covers(
+        make_snapshot_body, spec,
+        [segment(0, 1000, 2000, long_vi), segment(1, 3000, 4000, "Ừ")],
+    )
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    line = drawn_line_rect(spec.subtitle_box, long_vi, spec.subtitle_style, geometry)
+    assert line is not None and line.width > chinese.width + 2 * 0.3 * chinese.height
+    assert line.height * 1000 > 45  # the Vietnamese line is taller; the cover is not
+    # OCR keyframes already start one sample early: the windows are the keyframes.
+    assert [(s.start_ms, s.end_ms) for s in (first, second)] == [(1000, 2000), (3000, 4000)]
+    assert first.rect.w == pytest.approx(line.width * 1000, abs=3)
+    for step in (first, second):
+        assert step.rect.h == pytest.approx(45, abs=2)
+        assert step.rect.y == pytest.approx(812.5, abs=1)
+    # A short Vietnamese line: the caption padded by 0.3 x 30 px each side.
+    assert second.rect.w == pytest.approx(218, abs=2)
+    assert abs((second.rect.x + second.rect.w / 2) - 500) <= 2
+
+
+def _ass_boxes(ass):
+    """(start, end, left, top, right, bottom) of each hand-drawn background box in the script."""
+    import re
+
+    boxes = []
+    for line in ass.splitlines():
+        found = re.match(
+            r"Dialogue: \d+,([0-9:.]+),([0-9:.]+),.*\\pos\((-?\d+),(-?\d+)\)\\p1.*?}(m .*)$", line
+        )
+        if not found:
+            continue
+        start, end, left, top, path = found.groups()
+        numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", path)]
+        xs, ys = numbers[0::2], numbers[1::2]
+        boxes.append((start, end, int(left), int(top), int(left) + max(xs), int(top) + max(ys)))
+    return boxes
+
+
+@pytest.mark.parametrize("shape", ["square", "rounded"])
+def test_a_background_box_holds_the_caption_it_replaces_and_the_blur_stays_inside(
+    make_snapshot_body, shape
+):
+    """With a background, the line's box is the cover: grown just enough to hold the caption's
+    glyphs (and the even-pixel blur under them), and the blur never shows around it."""
+    from frameflow.media.render.subtitles import place_subtitles
+
+    chinese = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.03)
+    spec = _box_cover_spec([(1000, 2000, chinese, 0.025)])
+    spec = spec.model_copy(update={"subtitle_style": spec.subtitle_style.model_copy(
+        update={"background_rgba": "#000000CC", "background_shape": shape}
+    )})
+    lines = [segment(0, 1000, 2000, "Ừ")]
+    (blur,) = _covers(make_snapshot_body, spec, lines)
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    (box,) = _ass_boxes(place_subtitles(lines, spec, geometry))
+    _, _, left, top, right, bottom = box
+    # The blur is the caption padded (0.3 / 0.25 glyph height), not the Vietnamese line's width.
+    assert blur.rect.w == pytest.approx(400 + 2 * 7.5, abs=3)
+    assert blur.rect.h == pytest.approx(30 + 2 * 6.25, abs=3)
+    # Even-aligned as FFmpeg draws it, the blur is inside the box.
+    x0, y0 = blur.rect.x - blur.rect.x % 2, blur.rect.y - blur.rect.y % 2
+    x1 = blur.rect.x + blur.rect.w + (blur.rect.x + blur.rect.w) % 2
+    y1 = blur.rect.y + blur.rect.h + (blur.rect.y + blur.rect.h) % 2
+    assert left <= x0 and top <= y0 and x1 <= right and y1 <= bottom
+    # ... and the box is no larger than the caption, the short line and the corners need.
+    assert right - left <= (x1 - x0) + 2 * 16
+    assert bottom - top == pytest.approx(48 + 2 * 10, abs=1)  # one line with its padding
+
+
+def test_unplaced_caption_under_a_background_box_is_blurred_only_under_the_box(make_snapshot_body):
+    """An old keyframe whose caption's place could not be recovered repeats the wide box. Under
+    a line with a background, its blur is cut to the line's box, not the frame-wide band."""
+    from frameflow.media.render.subtitles import drawn_line_rect
+
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    spec = _box_cover_spec([(1000, 2000, box)], box=box)
+    spec = spec.model_copy(update={"subtitle_style": spec.subtitle_style.model_copy(
+        update={"background_rgba": "#000000CC"}
+    )})
+    lines = [segment(0, 1000, 2000, "Xin chào các bạn")]
+    (blur,) = _covers(make_snapshot_body, spec, lines)
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    line = drawn_line_rect(box, "Xin chào các bạn", spec.subtitle_style, geometry)
+    assert line is not None
+    assert blur.rect.w == pytest.approx(line.width * 1000, abs=2) and blur.rect.w < 600
+    # Bare text keeps the old cover: the box itself.
+    bare = _box_cover_spec([(1000, 2000, box)], box=box)
+    (wide,) = _covers(make_snapshot_body, bare, lines)
+    assert wide.rect.w == 900
+
+
+def _boxed(spec):
+    return spec.model_copy(update={"subtitle_style": spec.subtitle_style.model_copy(
+        update={"background_rgba": "#000000CC"}
+    )})
+
+
+@pytest.mark.parametrize("user_set", [False, True])
+def test_box_without_keyframes_under_a_background_blurs_only_under_each_line(
+    make_snapshot_body, user_set
+):
+    """Under a line with a background, a box without caption positions (automatic or drawn by
+    the user) is never blurred whole: around each line (0.5 s either side), only the part of
+    the box the line's background hides."""
+    from frameflow.media.render.subtitles import drawn_line_rect
+
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    spec = _boxed(_box_cover_spec([], box=box, subtitle_box_user_set=user_set))
+    lines = [segment(0, 1000, 2000, "Ừ"), segment(1, 5000, 6000, "Một câu dài hơn một chút")]
+    steps = _covers(make_snapshot_body, spec, lines)
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    widths = [drawn_line_rect(box, s.translated_text, spec.subtitle_style, geometry).width for s in lines]
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 2500), (4500, 6500)]
+    assert [s.rect.w for s in steps] == [pytest.approx(w * 1000, abs=2) for w in widths]
+    assert all(s.rect.w < 900 for s in steps)
+
+
+def test_a_merged_span_is_cut_to_the_line_on_screen_not_all_its_lines(make_snapshot_body):
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    spec = _boxed(_box_cover_spec([], box=box))
+    short, long = segment(0, 1000, 2000, "Ừ"), segment(1, 2200, 3000, "Một câu dài hơn hẳn câu trước")
+    steps = _covers(make_snapshot_body, spec, [short, long])
+    # The two lines' windows overlap: one span, but each moment is cut to the line shown then
+    # (before and after a line, the nearest one's box).
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 2100), (2100, 3500)]  # split mid-gap
+    assert steps[0].rect.w < 100 and steps[1].rect.w > 300
+
+
+def test_an_unplaced_caption_with_no_line_gets_a_caption_sized_band(make_snapshot_body):
+    """A keyframe whose caption's place is unknown and with no line over it: a band the size of
+    the known captions, in the middle of the box, not the whole box."""
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    known = NormalizedRect(x=0.4, y=0.82, width=0.2, height=0.03)
+    spec = _boxed(_box_cover_spec([(1000, 2000, known, 0.03), (4000, 5000, box)], box=box))
+    steps = _covers(make_snapshot_body, spec)
+    band = [s for s in steps if s.start_ms >= 3500]
+    assert band and all(s.rect.w == pytest.approx(218, abs=2) for s in band)
+    assert all(abs((s.rect.x + s.rect.w / 2) - 500) <= 2 for s in band)
+
+
+def test_a_wide_followed_caption_still_gets_a_box_that_holds_it():
+    from frameflow.domain.render import Mask
+    from frameflow.media.render.subtitles import place_subtitles
+
+    box = NormalizedRect(x=0.0, y=0.78, width=1.0, height=0.08)
+    wide = NormalizedRect(x=0.02, y=0.8, width=0.96, height=0.04)
+    mask = Mask.model_validate({
+        "id": new_id(), "rect": box.model_dump(), "mode": "blur", "blur_radius": 20,
+        "captions": [{"start_ms": 1000, "end_ms": 2000, "rect": wide.model_dump()}],
+    })
+    spec = _boxed(default_render_spec_value().model_copy(update={
+        "subtitle_box": box, "subtitle_box_mask_id": mask.id, "masks": [mask], "subtitle_cover": "follow",
+    }))
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    boxes = _ass_boxes(place_subtitles([segment(0, 1000, 2000, "Ừ")], spec, geometry))
+    assert boxes and all(left <= 20 and right >= 980 for _, _, left, _, right, _ in boxes)
+
+
+def _secs(clock):
+    h, m, rest = clock.split(":")
+    return round((int(h) * 3600 + int(m) * 60 + float(rest)) * 1000)
+
+
+def _held_everywhere(steps, boxes):
+    """Every blur step, at every moment it is on, inside some box shown then (even-aligned)."""
+    for step in steps:
+        x0, y0 = step.rect.x - step.rect.x % 2, step.rect.y - step.rect.y % 2
+        x1 = step.rect.x + step.rect.w + (step.rect.x + step.rect.w) % 2
+        y1 = step.rect.y + step.rect.h + (step.rect.y + step.rect.h) % 2
+        for t in range(step.start_ms, step.end_ms, 10):
+            if not any(
+                _secs(a) <= t < _secs(b) and left <= x0 and top <= y0 and x1 <= right and y1 <= bottom
+                for a, b, left, top, right, bottom in boxes
+            ):
+                return False
+    return True
+
+
+@pytest.mark.parametrize("keyframes", [False, True])
+def test_under_a_background_every_unplaced_blur_has_its_box_around_it(make_snapshot_body, keyframes):
+    """Before and after a line, and between lines, the blur of a caption whose place is unknown
+    is held by a box of the same time and shape: no blur is ever seen without its box."""
+    from frameflow.media.render.subtitles import place_subtitles
+
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    frames = [(800, 4200, box)] if keyframes else []
+    spec = _boxed(_box_cover_spec(frames, box=box))
+    lines = [segment(0, 1000, 2000, "Ừ"), segment(1, 2600, 3500, "Một câu dài hơn hẳn")]
+    steps = _covers(make_snapshot_body, spec, lines)
+    assert steps and min(s.start_ms for s in steps) < 1000 and max(s.end_ms for s in steps) > 3500
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    boxes = _ass_boxes(place_subtitles(lines, spec, geometry))
+    assert _held_everywhere(steps, boxes)
+
+
+def test_an_unplaced_caption_with_no_line_gets_a_box_of_its_own(make_snapshot_body):
+    from frameflow.media.render.subtitles import place_subtitles
+
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    known = NormalizedRect(x=0.4, y=0.82, width=0.2, height=0.03)
+    spec = _boxed(_box_cover_spec([(1000, 2000, known, 0.03), (4000, 5000, box)], box=box))
+    lines = [segment(0, 1000, 2000, "Ừ")]
+    steps = _covers(make_snapshot_body, spec, lines)
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    boxes = _ass_boxes(place_subtitles(lines, spec, geometry))
+    assert any(_secs(a) <= 3500 and _secs(b) >= 5500 for a, b, *_ in boxes)  # the band's own box
+    assert _held_everywhere(steps, boxes)
+
+
+def test_a_square_background_drawn_by_hand_keeps_square_corners():
+    from frameflow.media.render.subtitles import place_subtitles
+
+    chinese = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.03)
+    spec = _box_cover_spec([(1000, 2000, chinese, 0.025)])
+    spec = spec.model_copy(update={"subtitle_style": spec.subtitle_style.model_copy(
+        update={"background_rgba": "#000000CC", "background_shape": "square"}
+    )})
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    ass = place_subtitles([segment(0, 1000, 2000, "Ừ")], spec, geometry)
+    drawings = [line for line in ass.splitlines() if "\\p1" in line]
+    assert drawings and not any(" b " in line for line in drawings)
+
+
+def test_a_box_without_keyframes_cuts_to_the_line_where_the_box_places_it(make_snapshot_body):
+    """The line is drawn in the subtitle box; the blur follows it there, even when the box and
+    its cover's rect differ."""
+    from frameflow.media.render.subtitles import drawn_line_rect
+
+    cover = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    placed = NormalizedRect(x=0.0, y=0.795, width=0.5, height=0.08)
+    spec = _boxed(_box_cover_spec([], box=cover)).model_copy(update={"subtitle_box": placed})
+    (step,) = _covers(make_snapshot_body, spec, [segment(0, 1000, 2000, "Xin chào")])
+    geometry = resolve_render_geometry(1000, 1000, spec.transform, preview=False)
+    line = drawn_line_rect(placed, "Xin chào", spec.subtitle_style, geometry)
+    assert abs((step.rect.x + step.rect.w / 2) - (line.x + line.width / 2) * 1000) <= 2
+
+
+def test_old_extraction_uses_detected_caption_rects_in_render(make_snapshot_body):
+    """Extraction bounds remain usable when older saves lack glyph heights."""
+    from frameflow.media.extraction.cover import main_region_keyframes
+
+    tight = NormalizedRect(x=0.4, y=0.82, width=0.2, height=0.03)
+    found = main_region_keyframes(
+        (
+            MaskKeyframe(start_ms=1000, end_ms=2000, rect=tight),
+            MaskKeyframe(start_ms=4000, end_ms=5000, rect=tight),
+        )
+    )
+    assert found is not None
+    region, timed = found
+    spec = _box_cover_spec([(k.start_ms, k.end_ms, k.rect) for k in timed], box=region)
+    steps = _covers(make_snapshot_body, spec)
+    assert region.width >= 0.9 and region.height >= 0.08
+    # Each caption's own rect, padded by its box height (no glyph height was measured).
+    assert len({s.rect for s in steps}) == 1
+    assert steps[0].rect.w == pytest.approx(218, abs=2) and steps[0].rect.h == pytest.approx(45, abs=2)
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 2500), (3500, 5500)]
+
+
+def test_two_line_caption_is_padded_by_one_lines_glyph_height(make_snapshot_body):
+    two_lines = NormalizedRect(x=0.4, y=0.76, width=0.2, height=0.07)
+    (step,) = _covers(make_snapshot_body, _box_cover_spec([(1000, 2000, two_lines, 0.03)]))
+    assert step.rect.h == pytest.approx(70 + 2 * 7.5, abs=2)
+    assert step.rect.w == pytest.approx(200 + 2 * 9, abs=2)
+
+
+def test_cover_stays_on_the_chinese_caption_when_the_box_is_moved(make_snapshot_body):
+    """The box only places the Vietnamese line. Drawn elsewhere, that line does not widen the
+    cover, which stays on the caption it hides."""
+    chinese = NormalizedRect(x=0.4, y=0.82, width=0.2, height=0.03)
+    moved = NormalizedRect(x=0.05, y=0.1, width=0.9, height=0.08)
+    spec = _box_cover_spec([(1000, 2000, chinese, 0.03)], box=moved, subtitle_box_user_set=True)
+    (step,) = _covers(
+        make_snapshot_body, spec, [segment(0, 1000, 2000, "Một câu tiếng Việt dài hơn hẳn")]
+    )
+    assert step.rect.y == pytest.approx(812.5, abs=1)
+    assert step.rect.w == pytest.approx(218, abs=2)
+
+
+def test_cover_rect_is_each_captions_own(make_snapshot_body):
+    """Captions at different heights are covered where each is, one after the other in time."""
+    low = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.04)
+    high = NormalizedRect(x=0.3, y=0.77, width=0.4, height=0.04)
+    steps = _covers(
+        make_snapshot_body, _box_cover_spec([(500, 2000, low, 0.04), (2000, 3000, high, 0.04)])
+    )
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 2000), (2000, 3000)]
+    assert steps[0].rect.y > steps[1].rect.y
+    assert all(s.rect.h == pytest.approx(60, abs=2) for s in steps)
+
+
+def test_cover_windows_only_join_when_they_touch(make_snapshot_body):
+    rect = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.04)
+    steps = _covers(
+        make_snapshot_body,
+        _box_cover_spec(
+            [(500, 2000, rect, 0.04), (2000, 3000, rect, 0.04), (3500, 5000, rect, 0.04)]
+        ),
+    )
+    # 2000 touches 2000: one window; a 0.5 s gap before 3500 is kept.
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 3000), (3500, 5000)]
+
+
+def test_box_cover_without_caption_keyframes(make_snapshot_body):
+    lines = [segment(0, 1000, 2000, "Một"), segment(1, 5000, 6000, "Hai")]
+    # An automatic box: on around each line, one sample before and 0.5 s after.
+    steps = _covers(make_snapshot_body, _box_cover_spec([]), lines)
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(500, 2500), (4500, 6500)]
+    # A box the user drew is on the whole time, as is any box without subtitle timing.
+    drawn = _box_cover_spec([], subtitle_box_user_set=True)
+    assert [(s.start_ms, s.end_ms) for s in _covers(make_snapshot_body, drawn, lines)] == [
+        (None, None)
+    ]
+    assert [(s.start_ms, s.end_ms) for s in _covers(make_snapshot_body, _box_cover_spec([]))] == [
+        (None, None)
+    ]
+
+
+def test_cover_measures_the_vietnamese_line_with_the_uploaded_font(make_snapshot_body, tmp_path):
+    """The covers measure the line with the font ``place_subtitles`` draws it with."""
+    from frameflow.media.render import fonts as bundled_fonts
+
+    chinese = NormalizedRect(x=0.45, y=0.82, width=0.1, height=0.03)
+    spec = _box_cover_spec([(1000, 2000, chinese, 0.03)])
+    spec = spec.model_copy(update={"subtitle_style": spec.subtitle_style.model_copy(
+        update={"font_artifact_id": new_id()}
+    )})
+    body = make_snapshot_body(
+        render_spec=spec, segments=[segment(0, 1000, 2000, "Một câu tiếng Việt dài hơn")]
+    )
+
+    def width(font_path):
+        plan = build_render_plan(
+            body, probe=make_probe(1000, 1000), inputs=make_inputs(), preview=False,
+            subtitle_font_path=font_path,
+        )
+        (step,) = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+        return step.rect.w
+
+    real = bundled_fonts.bundled_font_path("Noto Sans", 400)
+    assert width(real) != width(None)  # a real font's widths, not the estimate
 
 
 # --- zoom, trim and added music ---

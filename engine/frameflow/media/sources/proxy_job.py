@@ -17,6 +17,7 @@ from frameflow.domain.types import new_id
 from frameflow.errors import ArtifactMissing, FrameFlowError, MediaTranscodeFailed, NotFound
 from frameflow.jobs.handlers import HandlerOutcome, JobContext
 from frameflow.logging.redaction import redact
+from frameflow.media.compute import job_cpu_threads
 from frameflow.media.probe import MediaProbe, probe_media
 from frameflow.media.sources.placement import place_project_file
 from frameflow.security.paths import resolve_existing_project_file
@@ -68,6 +69,7 @@ def proxy_argv(
     *,
     video_stream_index: int,
     audio_stream_index: int | None,
+    threads: int | None = None,
 ) -> list[str]:
     audio_map = ["-map", f"0:{audio_stream_index}"] if audio_stream_index is not None else []
     audio_codec = (
@@ -100,6 +102,8 @@ def proxy_argv(
         "+faststart",
         "-map_metadata",
         "-1",
+        # The worker's CPU share for this job; libx264 would otherwise use every core.
+        *(["-threads", str(threads)] if threads else []),
         str(dest),
     ]
 
@@ -170,6 +174,7 @@ def handle_proxy(ctx: JobContext, *, services: SourceServices) -> HandlerOutcome
             work,
             video_stream_index=probe.video.index,
             audio_stream_index=audio_index,
+            threads=job_cpu_threads(),
         )
     )
     if cp.returncode != 0 or not work.is_file():

@@ -39,6 +39,7 @@ from frameflow.errors import (
     RevisionConflict,
 )
 from frameflow.jobs.batch_status import refresh_batch_status
+from frameflow.jobs.policy import RETRY_BACKOFF_S
 from frameflow.jobs.service import create_job, enqueue_job
 from frameflow.media.extraction.service import create_chain_extract_job
 from frameflow.media.localization.jobs import create_translate_job, create_tts_job
@@ -116,6 +117,10 @@ def build_chain(
                 source_video_id=source.id,
                 input_snapshot_hash=source_job_input_hash(kind, source),
                 next_job_id=next_id,
+                # A download gets one first try plus every automatic network-error retry.
+                max_attempts=1 + len(RETRY_BACKOFF_S[ErrorCode.SOURCE_NETWORK_ERROR])
+                if kind == JobKind.download
+                else 3,
             )
         elif kind == JobKind.separate:
             job = create_separate_job(

@@ -54,6 +54,7 @@ from frameflow.errors import (
     ValidationFailed,
 )
 from frameflow.jobs.service import create_job, enqueue_job
+from frameflow.media.extraction.cover import restore_caption_rects
 from frameflow.media.localization.voice_deps import check_voice_dependencies
 from frameflow.media.render import fonts as bundled_fonts
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
@@ -422,7 +423,7 @@ def build_snapshot_body(
             for s in segments
         ],
         render_spec_revision=spec.revision,
-        render_spec=spec.value,
+        render_spec=restore_caption_rects(spec.value, extraction.confidence_summary),
         voice_artifacts=pinned_voices,
         voice_track=voice_track,
         assets=assets,

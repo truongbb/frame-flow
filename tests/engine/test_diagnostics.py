@@ -309,3 +309,52 @@ def test_seeded_local_providers_appear_in_diagnostics(app_context, app_db):
         configure_localization_runtime(None)
     # Tests point Ollama at a closed port and have no F5 runtime models: both not ready.
     assert found == {("ollama", "translation"), ("f5", "tts"), ("vizip", "tts"), ("vieneu", "tts")}
+
+
+def test_capabilities_report_the_gpu_devices_and_pack(api_client, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(gpu_runtime, "ocr_device_report", lambda: gpu_runtime.DeviceReport("directml", "DirectML (RTX)"))
+    monkeypatch.setattr(gpu_runtime, "asr_device_report", lambda: gpu_runtime.DeviceReport("cpu", "cublas64_12.dll not found; install the NVIDIA GPU pack"))
+    monkeypatch.setattr(gpu_runtime, "nvidia_gpu_name", lambda: "RTX, 6 GB")
+    monkeypatch.setattr(gpu_runtime, "pack_offered", lambda: True)
+    monkeypatch.setattr(gpu_runtime, "pack_state", lambda: gpu_runtime.GpuPackState("not_installed"))
+    gpu = api_client.get("/capabilities").json()["gpu"]
+    assert gpu == {
+        "nvidia_gpu": "RTX, 6 GB",
+        "ocr_directml_disabled": None,
+        "ocr": {"device": "directml", "detail": "DirectML (RTX)"},
+        "asr": {"device": "cpu", "detail": "cublas64_12.dll not found; install the NVIDIA GPU pack"},
+        "cuda_pack": {"status": "not_installed", "detail": None, "offered": True},
+    }
+    assert api_client.get("/gpu-pack").json() == gpu["cuda_pack"]
+    started = []
+    monkeypatch.setattr(gpu_runtime, "install_pack", lambda: started.append(1))
+    assert api_client.post("/gpu-pack/install").status_code == 200 and started == [1]
+
+
+def test_gpu_pack_install_is_refused_quietly_where_it_is_not_offered(api_client, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(gpu_runtime, "install_pack", lambda: pytest.fail("must not install"))
+    body = api_client.post("/gpu-pack/install").json()
+    assert body["status"] == "unsupported" and body["offered"] is False
+    assert api_client.get("/capabilities").json()["gpu"]["cuda_pack"]["offered"] is False
+
+
+def test_capabilities_say_why_directml_is_off(api_client, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setenv(gpu_runtime.FORCE_CPU_OCR_ENV, "1")
+    gpu = api_client.get("/capabilities").json()["gpu"]
+    assert gpu["ocr_directml_disabled"] == "FRAMEFLOW_FORCE_CPU_OCR=1 is set"
+
+
+def test_re_enabling_directml_clears_the_crash_guard(api_client, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    calls = []
+    monkeypatch.setattr(gpu_runtime, "reset_directml", lambda: calls.append(1))
+    response = api_client.post("/gpu/directml/reset")
+    assert response.status_code == 200 and calls == [1]
+    assert response.json() is None or "ocr" in response.json()

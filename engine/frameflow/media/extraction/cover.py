@@ -7,6 +7,8 @@ it is.
 """
 
 import sqlite3
+from bisect import bisect_left, bisect_right, insort
+from itertools import accumulate
 
 from frameflow.db.connection import Transaction
 from frameflow.db.repositories.extractions import get_extraction
@@ -21,8 +23,11 @@ from frameflow.domain.render import (
 )
 from frameflow.domain.types import NormalizedRect, new_id
 
+# The subtitle box (where the Vietnamese line is placed) has room for longer, two-line text.
+# The blur does not use it: each caption is covered at its own detected place (render plan).
 MIN_REGION_WIDTH = 0.9  # Vietnamese lines run longer than the Chinese they replace
 MIN_REGION_HEIGHT = 0.08  # room for two lines
+GLYPH_HEIGHT_TOLERANCE = 0.3  # a caption's text is within ±30% of the dialogue's typical height
 
 
 def _center_y(rect: NormalizedRect) -> float:
@@ -35,16 +40,6 @@ def _median(values: list[float]) -> float:
     return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
-def _inside(rect: NormalizedRect, box: NormalizedRect) -> bool:
-    slack = 0.005
-    return (
-        rect.x >= box.x - slack
-        and rect.y >= box.y - slack
-        and rect.x + rect.width <= box.x + box.width + slack
-        and rect.y + rect.height <= box.y + box.height + slack
-    )
-
-
 def main_caption_group(keyframes: tuple[MaskKeyframe, ...]) -> list[MaskKeyframe]:
     """The keyframes of the caption position that is on screen the longest.
 
@@ -53,15 +48,21 @@ def main_caption_group(keyframes: tuple[MaskKeyframe, ...]) -> list[MaskKeyframe
     position into one frame-sized group.
     """
     groups: list[list[MaskKeyframe]] = []
+    # The last group's running centre sum and sorted heights: one pass, not one per caption.
+    centre_sum, heights = 0.0, list[float]()
     for k in sorted(keyframes, key=lambda k: _center_y(k.rect)):
         last = groups[-1] if groups else None
         if last is not None:
-            mean = sum(_center_y(g.rect) for g in last) / len(last)
-            typical = _median([g.rect.height for g in last])
+            mean = centre_sum / len(last)
+            mid = len(heights) // 2
+            typical = heights[mid] if len(heights) % 2 else (heights[mid - 1] + heights[mid]) / 2
             if abs(_center_y(k.rect) - mean) <= max(0.02, 0.75 * typical):
                 last.append(k)
+                centre_sum += _center_y(k.rect)
+                insort(heights, k.rect.height)
                 continue
         groups.append([k])
+        centre_sum, heights = _center_y(k.rect), [k.rect.height]
     if not groups:
         return []
     best = max(groups, key=lambda g: sum(k.end_ms - k.start_ms for k in g))
@@ -69,7 +70,7 @@ def main_caption_group(keyframes: tuple[MaskKeyframe, ...]) -> list[MaskKeyframe
 
 
 def main_caption_region(group: list[MaskKeyframe]) -> NormalizedRect:
-    """The group's extent, padded so the blur hides stroke edges and fits two Vietnamese lines.
+    """The subtitle box: the group's extent, padded so it fits two Vietnamese lines.
 
     Boxes much taller than the group's typical caption (false detections) are left out.
     """
@@ -89,18 +90,57 @@ def main_caption_region(group: list[MaskKeyframe]) -> NormalizedRect:
     return NormalizedRect(x=x, y=y, width=width, height=height)
 
 
+def centred_in(rect: NormalizedRect, box: NormalizedRect) -> bool:
+    """True when ``rect``'s centre is in ``box``: a two-line caption reaches above the box
+    sized for the usual one-line dialogue, but is centred on it."""
+    cx, cy = rect.x + rect.width / 2, _center_y(rect)
+    return box.x <= cx <= box.x + box.width and box.y <= cy <= box.y + box.height
+
+
+def glyph_of(k: MaskKeyframe) -> float:
+    """One line's glyph height; a keyframe saved before OCR measured it has its rect's."""
+    return k.glyph_height if k.glyph_height is not None else k.rect.height
+
+
+def dialogue_sized(glyph: float, typical: float, *, measured: bool = True) -> bool:
+    """True when text with this glyph height is about as tall as the dialogue's (posters and
+    signs rarely are). ``measured`` False: the heights are of whole boxes, so a two-line
+    caption (twice the height) is dialogue-sized as well."""
+    if typical <= 0:
+        return False
+    ratio = glyph / typical
+    if abs(ratio - 1) <= GLYPH_HEIGHT_TOLERANCE:
+        return True
+    return not measured and abs(ratio - 2) <= GLYPH_HEIGHT_TOLERANCE
+
+
 def main_region_keyframes(
     keyframes: tuple[MaskKeyframe, ...],
 ) -> tuple[NormalizedRect, list[MaskKeyframe]] | None:
-    """The main caption region and its caption times (each keyframe's rect is the region)."""
+    """The main caption region (the subtitle box) and the captions its blur covers.
+
+    Each keyframe keeps its own detected rectangle, including older detections that measured
+    the caption's bounds but did not record the glyph height. A detection off the main position
+    is covered only when it is centred in the box and its text is dialogue-sized.
+    """
     group = main_caption_group(keyframes)
     if not group:
         return None
     region = main_caption_region(group)
-    # A caption slightly off the main position but still in the box is hidden by it as well.
-    shown = [k for k in keyframes if k in group or _inside(k.rect, region)]
+    measured = all(k.glyph_height is not None for k in keyframes)
+    typical = _median([glyph_of(k) for k in group])
+    members = {id(k) for k in group}
+    shown = [
+        k
+        for k in keyframes
+        if id(k) in members
+        or (
+            centred_in(k.rect, region)
+            and dialogue_sized(glyph_of(k), typical, measured=measured)
+        )
+    ]
     shown.sort(key=lambda k: k.start_ms)
-    return region, [MaskKeyframe(start_ms=k.start_ms, end_ms=k.end_ms, rect=region) for k in shown]
+    return region, shown
 
 
 def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyframe, ...]:
@@ -108,6 +148,65 @@ def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyfram
     if not isinstance(raw, list):
         return ()
     return tuple(MaskKeyframe.model_validate(k) for k in raw)
+
+
+def restore_caption_rects(
+    spec: RenderSpecValue, confidence_summary: dict[str, object]
+) -> RenderSpecValue:
+    """Give old saved covers their captions' places back, from the active extraction.
+
+    Older versions saved the subtitle box's cover with the wide box as every keyframe's rect.
+    Each keyframe whose caption's place is unknown (``has_own_rect`` False) becomes one keyframe
+    per detected caption on screen during it, at that caption's own rect and glyph height, timed
+    as its cover was (one sample either side, never into a neighbour's): from then on it reads
+    as a measured keyframe. One with no caption detected during it is left as it is.
+    """
+    from frameflow.media.render.caption_cover import caption_windows, has_own_rect
+
+    mask = next((m for m in spec.masks if m.id == spec.subtitle_box_mask_id), None)
+    if mask is None or all(has_own_rect(k, spec, mask) for k in mask.keyframes):
+        return spec
+    detected = stored_keyframes(confidence_summary)
+    found = main_region_keyframes(detected) if detected else None
+    if not found:
+        return spec
+    captions = sorted(found[1], key=lambda k: (k.start_ms, k.end_ms))
+    timed = sorted(zip(caption_windows(captions), captions, strict=True), key=lambda t: t[0])
+    # Ordered by window start (measured and unmeasured windows start differently), so both
+    # searches below see sorted values.
+    caption_times = [w for w, _ in timed]
+    captions = [c for _, c in timed]
+    starts = [start for start, _ in caption_times]
+    latest = list(accumulate((end for _, end in caption_times), max))
+    windows = caption_windows(mask.keyframes)
+    keyframes: list[MaskKeyframe] = []
+    for k, (start, end) in zip(mask.keyframes, windows, strict=True):
+        if has_own_rect(k, spec, mask):
+            keyframes.append(k)
+            continue
+        pieces = []
+        for i in range(bisect_right(latest, start), bisect_left(starts, end)):
+            c_start, c_end = caption_times[i]
+            a, b = max(start, c_start), min(end, c_end)
+            if b > a:
+                c = captions[i]
+                glyph = c.glyph_height if c.glyph_height is not None else c.rect.height
+                pieces.append(MaskKeyframe(start_ms=a, end_ms=b, rect=c.rect, glyph_height=glyph))
+        keyframes.extend(pieces or [k])
+    keyframes.sort(key=lambda k: (k.start_ms, k.end_ms))
+    # Two captions may share a moment (sampling): the later starts when the earlier ends.
+    tidy: list[MaskKeyframe] = []
+    for k in keyframes:
+        if tidy and k.start_ms < tidy[-1].end_ms:
+            if k.end_ms <= tidy[-1].end_ms:
+                continue
+            k = k.model_copy(update={"start_ms": tidy[-1].end_ms})
+        tidy.append(k)
+    if tidy == mask.keyframes:
+        return spec
+    return spec.model_copy(update={
+        "masks": [m.model_copy(update={"keyframes": tidy}) if m.id == mask.id else m for m in spec.masks],
+    })
 
 
 def source_keyframes(
@@ -138,7 +237,7 @@ def expand_subtitle_cover(
 ) -> None:
     """Put the subtitle box (and its linked blur) on the main caption region.
 
-    The blur's keyframes keep only the main region's caption times; their rect is the region.
+    The blur's keyframes are the main region's captions, each at its own detected rect.
     """
     found = main_region_keyframes(keyframes)
     if found is None:

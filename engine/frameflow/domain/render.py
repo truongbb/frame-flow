@@ -58,6 +58,11 @@ class MaskKeyframe(DomainModel):
     start_ms: Ms
     end_ms: PositiveMs
     rect: NormalizedRect
+    # Height of one line of the caption's glyphs, as a fraction of the frame height. Set on
+    # every keyframe OCR detects (whose start already includes one sample of lead time and
+    # whose rect is the caption's own). None: a keyframe saved before, whose rect may be the
+    # whole subtitle box and whose start has no lead.
+    glyph_height: Annotated[float, Field(gt=0, le=1)] | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:

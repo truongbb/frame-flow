@@ -29,6 +29,24 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     disconnect(): void {}
   };
 }
+// jsdom 26 does not provide PointerEvent; React's pointer handlers still need
+// the coordinates and pointer identity that fireEvent.pointer* supplies.
+if (typeof window.PointerEvent === "undefined") {
+  class TestPointerEvent extends MouseEvent {
+    readonly pointerId: number;
+    readonly pointerType: string;
+    readonly isPrimary: boolean;
+
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? "mouse";
+      this.isPrimary = init.isPrimary ?? true;
+    }
+  }
+  Object.defineProperty(window, "PointerEvent", { configurable: true, value: TestPointerEvent });
+  Object.defineProperty(globalThis, "PointerEvent", { configurable: true, value: TestPointerEvent });
+}
 if (!Element.prototype.hasPointerCapture) Element.prototype.hasPointerCapture = () => false;
 if (!Element.prototype.setPointerCapture) Element.prototype.setPointerCapture = () => {};
 if (!Element.prototype.releasePointerCapture) Element.prototype.releasePointerCapture = () => {};

@@ -209,6 +209,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/gpu-pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Gpu Pack */
+        get: operations["get_gpu_pack_gpu_pack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gpu-pack/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Gpu Pack
+         * @description Start installing the NVIDIA GPU pack (Windows with an NVIDIA GPU); also a retry.
+         */
+        post: operations["install_gpu_pack_gpu_pack_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gpu/directml/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Directml
+         * @description Re-enable OCR on DirectML after the crash guard turned it off.
+         */
+        post: operations["reset_directml_gpu_directml_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2097,6 +2154,14 @@ export interface components {
             repair_count: number;
             /** Request Timeout S */
             request_timeout_s?: number | null;
+            /** Retry Attempt */
+            retry_attempt?: number | null;
+            /** Retry Code */
+            retry_code?: string | null;
+            /** Retry Limit */
+            retry_limit?: number | null;
+            /** Retry Next At */
+            retry_next_at?: string | null;
             /** Source Id */
             source_id: string;
             /**
@@ -2550,6 +2615,7 @@ export interface components {
             cuda: components["schemas"]["ProbeResult"];
             /** Free Disk Bytes */
             free_disk_bytes: number;
+            gpu?: components["schemas"]["GpuStatus"] | null;
             /** Issues */
             issues: components["schemas"]["DiagnosticIssue"][];
             metal: components["schemas"]["ProbeResult"];
@@ -2956,6 +3022,41 @@ export interface components {
             /** Sha256 */
             sha256: string;
         };
+        /** GpuDevice */
+        GpuDevice: {
+            /** Detail */
+            detail?: string | null;
+            /** Device */
+            device: string;
+        };
+        /** GpuPackStatus */
+        GpuPackStatus: {
+            /** Detail */
+            detail?: string | null;
+            /**
+             * Offered
+             * @default false
+             */
+            offered: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unsupported" | "not_installed" | "installing" | "ready" | "failed";
+        };
+        /**
+         * GpuStatus
+         * @description Which device OCR and speech recognition will use, and the NVIDIA GPU pack's state.
+         */
+        GpuStatus: {
+            asr: components["schemas"]["GpuDevice"];
+            cuda_pack: components["schemas"]["GpuPackStatus"];
+            /** Nvidia Gpu */
+            nvidia_gpu?: string | null;
+            ocr: components["schemas"]["GpuDevice"];
+            /** Ocr Directml Disabled */
+            ocr_directml_disabled?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3257,6 +3358,8 @@ export interface components {
         MaskKeyframe: {
             /** End Ms */
             end_ms: number;
+            /** Glyph Height */
+            glyph_height?: number | null;
             rect: components["schemas"]["NormalizedRect"];
             /** Start Ms */
             start_ms: number;
@@ -3628,9 +3731,13 @@ export interface components {
         PreviewAssRequest: {
             /** Captions */
             captions?: components["schemas"]["MaskKeyframe"][];
+            /** Masks */
+            masks?: components["schemas"]["Mask"][];
             /** Segments */
             segments: components["schemas"]["PreviewAssSegment"][];
             subtitle_box?: components["schemas"]["NormalizedRect"] | null;
+            /** Subtitle Box Mask Id */
+            subtitle_box_mask_id?: string | null;
             /** Subtitle Regions */
             subtitle_regions?: components["schemas"]["SubtitleRegion"][];
             subtitle_style: components["schemas"]["SubtitleStyle"];
@@ -4384,6 +4491,14 @@ export interface components {
             pending: {
                 [key: string]: number;
             };
+            /** Retry Attempt */
+            retry_attempt?: number | null;
+            /** Retry Code */
+            retry_code?: string | null;
+            /** Retry Limit */
+            retry_limit?: number | null;
+            /** Retry Next At */
+            retry_next_at?: string | null;
             /** State */
             state: string;
             /** Step */
@@ -6263,6 +6378,255 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CapabilitiesResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_gpu_pack_gpu_pack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuPackStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    install_gpu_pack_gpu_pack_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuPackStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_directml_gpu_directml_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuStatus"] | null;
                 };
             };
             /** @description Unauthorized */

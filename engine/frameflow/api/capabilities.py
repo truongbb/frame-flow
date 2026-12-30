@@ -45,6 +45,53 @@ class ModelState(ApiModel):
     install_error_detail: str | None = None
 
 
+class GpuDevice(ApiModel):
+    device: str  # "directml", "cuda" or "cpu"
+    detail: str | None = None
+
+
+class GpuPackStatus(ApiModel):
+    status: Literal["unsupported", "not_installed", "installing", "ready", "failed"]
+    detail: str | None = None
+    # Windows build with an NVIDIA GPU: the UI may offer the install.
+    offered: bool = False
+
+
+class GpuStatus(ApiModel):
+    """Which device OCR and speech recognition will use, and the NVIDIA GPU pack's state."""
+
+    nvidia_gpu: str | None = None
+    # Why OCR may not use DirectML (FRAMEFLOW_FORCE_CPU_OCR=1, or a crash in an earlier run).
+    ocr_directml_disabled: str | None = None
+    ocr: GpuDevice
+    asr: GpuDevice
+    cuda_pack: GpuPackStatus
+
+
+def gpu_pack_status() -> GpuPackStatus:
+    from frameflow.media import gpu_runtime
+
+    state = gpu_runtime.pack_state()
+    return GpuPackStatus(status=state.status, detail=state.detail, offered=gpu_runtime.pack_offered())
+
+
+def probe_gpu_status() -> GpuStatus | None:
+    try:
+        from frameflow.media import gpu_runtime
+
+        ocr, asr = gpu_runtime.ocr_device_report(), gpu_runtime.asr_device_report()
+        return GpuStatus(
+            nvidia_gpu=gpu_runtime.nvidia_gpu_name(),
+            ocr_directml_disabled=gpu_runtime.directml_disabled_reason(),
+            ocr=GpuDevice(device=ocr.device, detail=ocr.detail),
+            asr=GpuDevice(device=asr.device, detail=asr.detail),
+            cuda_pack=gpu_pack_status(),
+        )
+    except Exception:
+        logger.exception("GPU status probe failed")
+        return None
+
+
 class CapabilitiesResponse(ApiModel):
     platform: Literal["darwin", "windows", "linux"]
     architecture: Literal["arm64", "x86_64"]
@@ -59,6 +106,8 @@ class CapabilitiesResponse(ApiModel):
     free_disk_bytes: int
     issues: list[DiagnosticIssue]
     ai_recap_studio: bool = False
+    # Read live on every request (None if the probe failed).
+    gpu: GpuStatus | None = None
 
 
 def _output(argv: list[str]) -> str | None:

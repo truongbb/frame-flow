@@ -1,4 +1,5 @@
 import json
+import time
 
 import httpx
 import pytest
@@ -397,3 +398,131 @@ def test_list_draft_models_reports_provider_errors():
     with pytest.raises(FrameFlowError) as error:
         list_draft_models(draft, transport=httpx.MockTransport(lambda _: httpx.Response(401)))
     assert error.value.code == ErrorCode.PROVIDER_AUTH_FAILED
+
+
+def _call_with(app_context, response):
+    view = _connect(app_context)
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context,
+            view.id,
+            MESSAGES,
+            TOOLS,
+            transport=httpx.MockTransport(lambda request: response),
+        )
+    return exc.value
+
+
+class _Time:
+    """Clock whose monotonic reading advances by ``step`` on each call."""
+
+    def __init__(self, step: float) -> None:
+        self.step, self.value = step, 1000.0
+
+    def monotonic(self) -> float:
+        self.value += self.step
+        return self.value
+
+    def time(self) -> float:
+        return time.time()
+
+
+def test_503_is_always_marked_not_processed(app_context, monkeypatch):
+    monkeypatch.setattr("frameflow.ai.runtime.time", _Time(step=20.0))  # even a slow one
+    error = _call_with(app_context, httpx.Response(503))
+    assert error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert (error.details or {}).get("not_processed") is True
+
+
+def test_fast_502_is_not_processed_but_a_slow_one_stays_unknown(app_context, monkeypatch):
+    monkeypatch.setattr("frameflow.ai.runtime.time", _Time(step=0.5))  # 1 s between readings
+    fast = _call_with(app_context, httpx.Response(502))
+    assert fast.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert (fast.details or {}).get("not_processed") is True
+    monkeypatch.setattr("frameflow.ai.runtime.time", _Time(step=5.0))  # 10 s
+    slow = _call_with(app_context, httpx.Response(502))
+    assert slow.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN and not slow.details
+
+
+def test_slow_502_with_retry_after_is_not_processed(app_context, monkeypatch):
+    monkeypatch.setattr("frameflow.ai.runtime.time", _Time(step=5.0))
+    error = _call_with(app_context, httpx.Response(502, headers={"Retry-After": "7"}))
+    assert (error.details or {}).get("not_processed") is True
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("refused"), httpx.ConnectTimeout("slow")])
+def test_connect_failures_are_unreachable_and_retryable(app_context, error):
+    view = _connect(app_context)
+
+    def handler(request):
+        raise error
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(handler)
+        )
+    assert exc.value.code == ErrorCode.PROVIDER_UNREACHABLE
+    assert not exc.value.details
+
+
+def test_certificate_failure_is_unreachable_but_never_retried(app_context):
+    import ssl
+
+    view = _connect(app_context)
+
+    def handler(request):
+        try:
+            raise ssl.SSLCertVerificationError("self-signed certificate")
+        except ssl.SSLCertVerificationError as cause:
+            raise httpx.ConnectError("tls") from cause
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(handler)
+        )
+    assert exc.value.code == ErrorCode.PROVIDER_UNREACHABLE
+    assert exc.value.details == {"auto_retry": False}
+    assert "certificate" in exc.value.message
+
+
+@pytest.mark.parametrize("status", [500, 504, 408])
+def test_other_server_statuses_stay_unknown_and_unmarked(app_context, status):
+    error = _call_with(app_context, httpx.Response(status))
+    assert error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert not error.details
+
+
+def test_read_timeout_stays_unknown_and_unmarked(app_context):
+    view = _connect(app_context)
+
+    def handler(request):
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(handler)
+        )
+    assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN and not exc.value.details
+
+
+def test_rate_limit_reads_retry_after_seconds_and_http_date(app_context):
+    from email.utils import formatdate
+
+    seconds = _call_with(app_context, httpx.Response(429, headers={"Retry-After": "42"}))
+    assert seconds.code == ErrorCode.PROVIDER_RATE_LIMITED
+    assert (seconds.details or {})["retry_after_s"] == 42
+    dated = _call_with(
+        app_context,
+        httpx.Response(429, headers={"Retry-After": formatdate(time.time() + 120, usegmt=True)}),
+    )
+    assert 100 < (dated.details or {})["retry_after_s"] <= 120
+    for bad in ("soon", "nan", ""):
+        error = _call_with(app_context, httpx.Response(429, headers={"Retry-After": bad}))
+        assert not error.details
+    assert not _call_with(app_context, httpx.Response(429)).details
+
+
+def test_payment_required_is_never_auto_retried(app_context):
+    error = _call_with(app_context, httpx.Response(402, headers={"Retry-After": "5"}))
+    assert error.code == ErrorCode.PROVIDER_RATE_LIMITED
+    assert (error.details or {}) == {"auto_retry": False}

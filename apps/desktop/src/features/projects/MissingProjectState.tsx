@@ -15,10 +15,10 @@ export function MissingProjectState({ projectId, project, onLocated, onDeleted }
   const t = useT();
   const opener = useOpenProject();
   async function locate() {
-    const opened = await opener.run(projectId);
-    if (!opened) return;
-    notify(t("projects.open.located", { name: opened.name }), "success");
-    onLocated(opened);
+    await opener.run(projectId, (opened) => {
+      notify(t("projects.open.located", { name: opened.name }), "success");
+      onLocated(opened);
+    });
   }
   return <div className="flex flex-col gap-4">
     <EmptyState
@@ -26,7 +26,7 @@ export function MissingProjectState({ projectId, project, onLocated, onDeleted }
       title={t("projects.route.folderMissing")}
       description={project ? t("projects.route.folderMissingHelp", { name: project.name, path: project.root_path }) : t("projects.route.folderMissingHelpUnknown")}
       action={<div className="flex flex-wrap items-center justify-center gap-2">
-        <Button type="button" disabled={opener.pending} onClick={() => void locate()}><Icons.folder aria-hidden="true" />{opener.pending ? t("projects.open.opening") : t("projects.missing.locate")}</Button>
+        <Button type="button" disabled={opener.pending} onClick={() => void locate()}><Icons.folder aria-hidden="true" />{t("projects.missing.locate")}</Button>
         <DeleteWorkspaceButton kind="project" id={projectId} projectId={projectId} name={project?.name ?? projectId} onDeleted={onDeleted} />
         <Button asChild variant="outline"><Link to={paths.projects}><Icons.back aria-hidden="true" />{t("projects.route.back")}</Link></Button>
       </div>}

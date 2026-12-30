@@ -35,7 +35,110 @@ def test_filtered_brief_text_still_gets_source_cover(ffmpeg_tools, tmp_path):
     fake = Backend([OcrResult("你好", 0.9)] * 2 + [OcrResult("", None), OcrResult("再见", 0.9)])
     out = run_ocr(mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=fake))
     assert [(c.start_ms, c.end_ms) for c in out.cues] == [(0, 1000)]
+    # The fake backend measures no glyph height: its keyframes keep the old timing (the render
+    # plan adds one sample either side).
     assert [(k.start_ms, k.end_ms) for k in out.subtitle_keyframes] == [(0, 1000), (1500, 2000)]
+    assert all(k.glyph_height is None for k in out.subtitle_keyframes)
+
+
+def test_brief_text_outside_the_dialogue_gets_no_cover_of_its_own(ffmpeg_tools, tmp_path):
+    """A poster, or text in the band but much taller than the dialogue, read for one sample is
+    not blurred; a dialogue-sized brief reading in the dialogue band still is."""
+    dialogue = NormalizedRect(x=0.3, y=0.85, width=0.4, height=0.05)
+    poster = NormalizedRect(x=0.05, y=0.1, width=0.3, height=0.1)
+    big_in_band = NormalizedRect(x=0.3, y=0.84, width=0.4, height=0.07)  # +40% glyph height
+    short_line = NormalizedRect(x=0.35, y=0.85, width=0.3, height=0.05)
+    readings = [
+        ("你好", dialogue), ("你好", dialogue), ("", None),
+        ("海报", poster), ("大字", big_in_band), ("嗯", short_line),
+    ]
+
+    class Backend(FakeOcrBackend):
+        last_subtitle_bounds = None
+
+        def recognize_subtitles(self, image, region):
+            text, bounds = readings.pop(0) if readings else ("", None)
+            self.last_subtitle_bounds = bounds
+            return OcrResult(text, 0.9 if text else None)
+
+    clip = make_clip(ffmpeg_tools, tmp_path / "strays.mp4", duration_s=3)
+    out = run_ocr(mode_env(ffmpeg_tools, clip, tmp_path, mode="ocr", sample_fps=2, ocr=Backend()))
+    assert [(c.start_ms, c.end_ms) for c in out.cues] == [(0, 1000)]
+    assert [(k.start_ms, k.end_ms) for k in out.subtitle_keyframes] == [(0, 1000), (2500, 3000)]
+    for kept, expected in zip(out.subtitle_keyframes, (dialogue, short_line), strict=True):
+        assert kept.rect.model_dump() == pytest.approx(expected.model_dump())
+
+
+def _keyframes_from(readings, fps):
+    """Cover keyframes for one reading per sample: (text, rect, glyph) or "blank"/"unreadable"."""
+    from frameflow.media.extraction.ocr import CaptionPosition, cover_keyframes
+
+    samples, positions = [], []
+    for i, reading in enumerate(readings):
+        t = sample_time_ms(i, fps)
+        if reading in ("blank", "unreadable"):
+            samples.append(OcrSample(t, reading, "", None if reading == "blank" else 0.2))
+            continue
+        text, rect, glyph = reading
+        samples.append(OcrSample(t, "text", text, 0.9))
+        positions.append(CaptionPosition(t, rect, glyph))
+    duration = sample_time_ms(len(readings), fps)
+    cues = merge_ocr_samples(
+        samples, fps=fps, merge_gap_ms=750, duration_ms=duration, min_duration_ms=500
+    )
+    return cues, cover_keyframes(cues, samples, positions, fps=fps, duration_ms=duration)
+
+
+LINE = NormalizedRect(x=0.3, y=0.85, width=0.4, height=0.05)
+
+
+def test_cover_keyframe_starts_one_real_sample_step_early():
+    _, at_one_fps = _keyframes_from(["blank", ("你好", LINE, 0.03), ("你好", LINE, 0.03)], fps=1)
+    assert [(k.start_ms, k.end_ms) for k in at_one_fps] == [(0, 3000)]  # 1 s lead at 1 fps
+    _, at_two_fps = _keyframes_from(["blank", ("你好", LINE, 0.03), ("你好", LINE, 0.03)], fps=2)
+    assert [(k.start_ms, k.end_ms) for k in at_two_fps] == [(0, 1500)]
+    assert at_two_fps[0].glyph_height == 0.03
+
+
+def test_unmeasured_keyframes_keep_the_old_timing_and_no_glyph_height():
+    """A backend that measures no glyph height: keyframes stay as before (no lead, glyph height
+    None), so the render plan and the subtitle region treat them like saved old ones."""
+    said = ("你好", LINE, None)
+    _, frames = _keyframes_from(["blank", said, said, "blank"], fps=2)
+    assert [(k.start_ms, k.end_ms, k.glyph_height) for k in frames] == [(500, 1500, None)]
+
+
+def test_a_fading_caption_stays_covered_while_it_is_unreadable():
+    """Unreadable samples next to a caption are the caption fading in or out: the cover spans
+    them, the cue (its text and timing) does not."""
+    said = ("你好", LINE, 0.03)
+    cues, frames = _keyframes_from(
+        ["blank", "blank", "unreadable", said, said, "unreadable", "unreadable", "blank"], fps=2
+    )
+    assert [(c.start_ms, c.end_ms) for c in cues] == [(1500, 2500)]
+    # From one sample before the first unreadable one (1.0 s) to the sample after the last.
+    assert [(k.start_ms, k.end_ms) for k in frames] == [(500, 3500)]
+
+
+def test_a_brief_two_line_caption_is_covered_like_a_one_line_one():
+    two_lines = NormalizedRect(x=0.3, y=0.8, width=0.4, height=0.1)  # twice LINE's height
+    said = ("你好", LINE, 0.03)
+    _, frames = _keyframes_from(
+        [said, said, said, "blank", ("一二\n三四", two_lines, 0.03), "blank"], fps=2
+    )
+    assert [(k.start_ms, k.end_ms) for k in frames] == [(0, 1500), (1500, 2500)]
+    assert frames[1].rect == two_lines and frames[1].glyph_height == 0.03
+
+
+def test_a_narrator_line_in_bigger_type_inside_the_box_is_covered_with_its_own_glyphs():
+    narrator = NormalizedRect(x=0.25, y=0.835, width=0.5, height=0.07)
+    said = ("你好", LINE, 0.03)
+    told = ("从前有座山", narrator, 0.05)
+    _, frames = _keyframes_from([said, said, "blank", told, told, "blank"], fps=2)
+    assert [(k.start_ms, k.end_ms, k.glyph_height) for k in frames] == [
+        (0, 1000, 0.03),
+        (1000, 2500, 0.05),
+    ]
 
 
 def test_region_to_pixels_rounds_outward_and_intersects():
@@ -460,6 +563,164 @@ def test_main_caption_region_is_the_position_shown_longest():
     assert region.width == pytest.approx(0.9) and region.x == pytest.approx(0.05)
 
 
+def test_main_region_keyframes_keep_each_captions_rect_and_skip_odd_sized_text():
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import main_region_keyframes
+
+    def kf(start, end, y, x=0.3, w=0.4, h=0.04, glyph=0.032):
+        return MaskKeyframe(
+            start_ms=start, end_ms=end, rect=NormalizedRect(x=x, y=y, width=w, height=h),
+            glyph_height=glyph,
+        )
+
+    dialogue = [kf(0, 3000, 0.71), kf(4000, 9000, 0.712, x=0.35, w=0.3)]
+    # Small sign text just above the captions: inside the box, but half the glyph height.
+    board = kf(3000, 3500, 0.69, x=0.1, w=0.3, h=0.02, glyph=0.016)
+    found = main_region_keyframes(tuple(sorted([*dialogue, board], key=lambda k: k.start_ms)))
+    assert found is not None
+    region, timed = found
+    assert region.width >= 0.9  # the subtitle box keeps room for the Vietnamese line
+    assert timed == dialogue  # each caption at its own rect; the board is not covered
+    # Keyframes saved before OCR measured glyphs keep their source rectangles.
+    old = [k.model_copy(update={"glyph_height": None}) for k in dialogue]
+    found = main_region_keyframes(tuple(old))
+    assert found is not None
+    region, timed = found
+    assert [k.rect for k in timed] == [k.rect for k in old]
+
+
+def _old_cover_spec(keyframes, box):
+    from frameflow.domain.render import Mask, default_render_spec_value
+    from frameflow.domain.types import new_id
+
+    mask = Mask.model_validate({
+        "id": new_id(), "rect": box.model_dump(), "mode": "blur", "blur_radius": 20,
+        "keyframes": [k.model_dump() for k in keyframes],
+    })
+    return default_render_spec_value().model_copy(
+        update={"subtitle_box": box, "subtitle_box_mask_id": mask.id, "masks": [mask]}
+    )
+
+
+def test_old_saved_covers_get_their_captions_places_back_from_the_extraction():
+    """Older versions saved every timed cover with the wide subtitle box as its rect. The
+    extraction still has each caption's place: the cover becomes one keyframe per caption shown
+    during it, at the caption's rect, timed as the old cover was, and marked as measured."""
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import (
+        main_caption_group,
+        main_caption_region,
+        restore_caption_rects,
+    )
+
+    def kf(start, end, rect):
+        return MaskKeyframe(start_ms=start, end_ms=end, rect=rect)
+
+    first = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.04)
+    second = NormalizedRect(x=0.35, y=0.821, width=0.3, height=0.04)
+    third = NormalizedRect(x=0.32, y=0.82, width=0.36, height=0.04)
+    detected = (kf(1000, 2000, first), kf(3000, 3500, second), kf(3500, 4000, third))
+    summary = {"subtitle_keyframes": [k.model_dump() for k in detected]}
+    region = main_caption_region(main_caption_group(detected))
+    manual = NormalizedRect(x=0.2, y=0.5, width=0.3, height=0.1)  # a rect the user set
+    spec = _old_cover_spec(
+        [kf(1000, 2000, region), kf(2900, 4100, region), kf(5000, 6000, region), kf(7000, 8000, manual)],
+        region,
+    )
+    restored = restore_caption_rects(spec, summary).masks[0].keyframes
+    # Same times as a detection: its rect, with the old cover's sampling allowance (0.5 s, but
+    # never into the next cover), now as a measured keyframe.
+    assert (restored[0].start_ms, restored[0].end_ms, restored[0].rect) == (500, 2400, first)
+    assert restored[0].glyph_height == pytest.approx(0.04)
+    # Timed by a line: one keyframe per caption during it, each at its own rect.
+    during = [k for k in restored if 2400 <= k.start_ms < 4500]
+    assert {k.rect.x for k in during} >= {second.x, third.x}
+    assert all(k.glyph_height is not None and k.rect != region for k in during)
+    # Nothing detected then: left as it was (its place stays unknown); a user's rect untouched.
+    assert [(k.start_ms, k.rect, k.glyph_height) for k in restored[-2:]] == [
+        (5000, region, None), (7000, manual, None)
+    ]
+    from itertools import pairwise
+
+    assert all(a.end_ms <= b.start_ms for a, b in pairwise(restored))
+    # Nothing to recover from: unchanged (e.g. an extraction that read no on-screen text).
+    assert restore_caption_rects(spec, {}) == spec
+    # Measured keyframes are never touched.
+    measured = _old_cover_spec([kf(1000, 2000, region).model_copy(update={"glyph_height": 0.03})], region)
+    assert restore_caption_rects(measured, summary) == measured
+
+
+def test_restore_finds_captions_with_mixed_measured_and_unmeasured_windows():
+    """Measured windows start where their caption does, unmeasured ones up to 0.5 s earlier:
+    the lookup still finds every caption during a cover."""
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import (
+        main_caption_group,
+        main_caption_region,
+        restore_caption_rects,
+    )
+
+    def kf(start, end, x, glyph=None):
+        return MaskKeyframe(
+            start_ms=start, end_ms=end, rect=NormalizedRect(x=x, y=0.82, width=0.4, height=0.04),
+            glyph_height=glyph,
+        )
+
+    detected = (kf(1000, 2000, 0.30, 0.03), kf(1200, 1300, 0.31), kf(3000, 3400, 0.32), kf(3450, 3900, 0.33, 0.03))
+    region = main_caption_region(main_caption_group(detected))
+    spec = _old_cover_spec([kf(900, 4000, 0.0).model_copy(update={"rect": region})], region)
+    restored = restore_caption_rects(spec, {"subtitle_keyframes": [k.model_dump() for k in detected]})
+    xs = {round(k.rect.x, 2) for k in restored.masks[0].keyframes}
+    assert xs == {0.30, 0.31, 0.32, 0.33}
+    from itertools import pairwise
+
+    assert all(a.end_ms <= b.start_ms for a, b in pairwise(restored.masks[0].keyframes))
+
+
+def test_a_wide_caption_restored_once_stays_known():
+    """A real caption as wide as the frame (a 9:16 video) is recovered once and then reads as
+    known: it is not taken for the wide box again."""
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import restore_caption_rects
+
+    wide = NormalizedRect(x=0.02, y=0.8, width=0.96, height=0.04)
+    detected = (MaskKeyframe(start_ms=1000, end_ms=2000, rect=wide),)
+    spec = _old_cover_spec(list(detected), NormalizedRect(x=0.0, y=0.78, width=1.0, height=0.08))
+    once = restore_caption_rects(spec, {"subtitle_keyframes": [k.model_dump() for k in detected]})
+    (k,) = once.masks[0].keyframes
+    assert k.rect == wide and k.glyph_height is not None
+    assert restore_caption_rects(once, {"subtitle_keyframes": []}) == once
+
+
+def test_restoring_two_thousand_old_covers_is_fast():
+    import time
+
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.media.extraction.cover import (
+        main_caption_group,
+        main_caption_region,
+        restore_caption_rects,
+    )
+
+    detected = tuple(
+        MaskKeyframe(
+            start_ms=i * 1000, end_ms=i * 1000 + 800,
+            rect=NormalizedRect(x=0.3 + (i % 5) * 0.01, y=0.82, width=0.4, height=0.04),
+        )
+        for i in range(2000)
+    )
+    region = main_caption_region(main_caption_group(detected))
+    spec = _old_cover_spec([k.model_copy(update={"rect": region}) for k in detected], region)
+    summary = {"subtitle_keyframes": [k.model_dump() for k in detected]}
+    started = time.perf_counter()
+    restored = restore_caption_rects(spec, summary)
+    assert time.perf_counter() - started < 0.2
+    assert all(k.glyph_height is not None for k in restored.masks[0].keyframes)
+    started = time.perf_counter()
+    assert restore_caption_rects(restored, summary) is restored  # nothing unknown: no work
+    assert time.perf_counter() - started < 0.05
+
+
 def test_main_caption_region_ignores_noisy_tall_detections():
     """Real OCR boxes from a 2:21 bakery clip: a few tall, brief false detections (up to 26% of
     the frame) must not chain every caption into one frame-sized region."""
@@ -532,3 +793,18 @@ def test_run_ocr_proposes_multiple_regions_with_one_recognition_per_frame(ffmpeg
     assert len(outcome.subtitle_keyframes) == 1
     assert outcome.subtitle_keyframes[0].rect.y == pytest.approx(BOTTOM.y)
     assert outcome.subtitle_keyframes[0].rect.x == pytest.approx(BOTTOM.x)
+
+
+def test_detected_spans_without_a_sample_of_their_own_keep_the_region():
+    """The editor's detection samples a few spans: those it did not read get the region (place
+    unknown), never an envelope of the few samples taken for a known place."""
+    from frameflow.domain.render import MaskKeyframe
+    from frameflow.services.editor.caption_detection import detection_keyframes
+
+    a = NormalizedRect(x=0.3, y=0.82, width=0.4, height=0.04)
+    b = NormalizedRect(x=0.35, y=0.83, width=0.3, height=0.04)
+    positions = [MaskKeyframe(start_ms=0, end_ms=1000, rect=a), MaskKeyframe(start_ms=2000, end_ms=3000, rect=b)]
+    found = detection_keyframes([(0, 1000), (1000, 2000), (2000, 3000)], positions)
+    assert found is not None
+    region, keyframes = found
+    assert [k.rect for k in keyframes] == [a, region, b]

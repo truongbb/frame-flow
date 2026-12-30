@@ -52,6 +52,11 @@ class AIRunView(BaseModel):
     issues: list[dict[str, Any]]
     changes: list[dict[str, Any]]
     usage: dict[str, int]
+    # Set while a queued run waits for an automatic retry of a transient provider failure.
+    retry_next_at: str | None = None
+    retry_attempt: int | None = None
+    retry_limit: int | None = None
+    retry_code: str | None = None
 
 
 class AIRunContinue(BaseModel):

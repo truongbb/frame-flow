@@ -120,7 +120,14 @@ def _is_installed(key: str, dist_infos: dict[str, dict[str, Path]]) -> bool:
     ``foo-A.dist-info`` beside ``foo-B.dist-info``; such a name must be reinstalled and cleaned.
     """
     name, _, version = key.partition("==")
-    return set(dist_infos.get(name, {})) == {version}
+    versions = dist_infos.get(name, {})
+    if set(versions) != {version}:
+        return False
+    if sys.platform == "win32" and name == "onnxruntime-directml":
+        # Downgrading the app can replace the shared import package while leaving
+        # DirectML metadata behind. Validate the package files as well.
+        return _has_directml(versions[version].parent)
+    return True
 
 
 def _remove_stale_dist_infos(package_root: Path, keys: Iterable[str]) -> None:
@@ -130,6 +137,27 @@ def _remove_stale_dist_infos(package_root: Path, keys: Iterable[str]) -> None:
         for other, info in dist_infos.get(name, {}).items():
             if other != version:
                 shutil.rmtree(info)
+
+
+# A distribution that provides another's import package: once it is installed, the other's
+# leftover dist-info (from an older lock) only misreports what is there. On Windows the DirectML
+# build of ONNX Runtime replaces the plain one (pip --target swaps the shared ``onnxruntime`` folder).
+SUPERSEDES = {"onnxruntime-directml": ("onnxruntime",)}
+
+
+def _has_directml(package_root: Path) -> bool:
+    return (package_root / "onnxruntime/capi/DirectML.dll").is_file()
+
+
+def _remove_superseded_dist_infos(package_root: Path) -> None:
+    dist_infos = _dist_infos(package_root)
+    for replacement, superseded in SUPERSEDES.items():
+        if replacement not in dist_infos or not _has_directml(package_root):
+            continue
+        for name in superseded:
+            for info in dist_infos.get(name, {}).values():
+                shutil.rmtree(info)
+                log.info("Removed %s, superseded by %s", info.name, replacement)
 
 
 def pip_install_locked(
@@ -162,12 +190,15 @@ def pip_install_locked(
     )
 
 
-def _run_pip(argv: list[str]) -> None:
+def _run_pip(argv: list[str], *, temporary_dir: Path | None = None) -> None:
+    env = {**os.environ, "PIP_CONFIG_FILE": os.devnull}
+    if temporary_dir is not None:
+        env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary_dir)))
     subprocess.run(
         # Never the sidecar's own stdin: on Windows pip would hang on the pipe the watchdog reads.
         argv, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         creationflags=0x08000000 if sys.platform == "win32" else 0,
-        env={**os.environ, "PIP_CONFIG_FILE": os.devnull},
+        env=env,
     )
 
 
@@ -200,7 +231,13 @@ def activate_runtime(resources_root: Path, app_root: Path, *, python_executable:
     package_root = app_root / "runtime-packages"
     marker = package_root / ".installed.json"
     payload = _marker_payload(locks)
-    if marker.is_file() and _read_marker(marker) == payload:
+    directml_required = sys.platform == "win32" and any(
+        any(key.startswith("onnxruntime-directml==") for key in lock_entries(lock.read_text(encoding="utf-8")))
+        for lock in locks
+    )
+    if marker.is_file() and _read_marker(marker) == payload and (
+        not directml_required or _has_directml(package_root)
+    ):
         _add_to_path(package_root)
         _state = RuntimeInstallState("ready")
         return
@@ -228,6 +265,10 @@ def activate_runtime(resources_root: Path, app_root: Path, *, python_executable:
                         python_executable, requirements, package_root, run=_run_pip, upgrade=True
                     )
                 _remove_stale_dist_infos(package_root, missing)
+            if directml_required:
+                if not _has_directml(package_root):
+                    raise OSError("ONNX Runtime is missing DirectML.dll after installation")
+                _remove_superseded_dist_infos(package_root)
             marker_tmp = marker.with_suffix(".tmp")
             marker_tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
             marker_tmp.replace(marker)

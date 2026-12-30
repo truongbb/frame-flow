@@ -94,6 +94,9 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     const speed = renderedArtifactId ? 1 : draft.render_spec.transform.speed;
     const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
     const bindVideo = useCallback((el: HTMLVideoElement | null) => {
+      // A video that leaves the page must stop: WebKit keeps a detached element sounding. Leaving the route, the
+      // studio or the preview unmounts it without any pause event of its own.
+      if (!el) video.current?.pause();
       video.current = el;
       setVideoEl(el);
     }, []);
@@ -334,6 +337,8 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       subtitleStyle: draft.render_spec.subtitle_style,
       segments: draft.segments,
       subtitleMaskId: draft.render_spec.subtitle_box_mask_id,
+      subtitleBox: draft.render_spec.subtitle_box,
+      regions: draft.render_spec.subtitle_regions,
       selectedId: props.selectedOverlayId,
       onSelect: props.onSelectOverlay,
       onMaskChange: props.onMaskChange,

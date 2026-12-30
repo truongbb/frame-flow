@@ -1,6 +1,7 @@
 """Parent-owned loopback process: token only in inherited environment."""
 
 import json
+import logging
 import os
 import socket
 import threading
@@ -64,6 +65,12 @@ def run_stdin_watchdog(
         stdin.read()
     except OSError:
         pass
+    try:
+        from frameflow.media.gpu_runtime import directml_engine_stopping
+
+        directml_engine_stopping()  # a forced stop of an OCR call is not a DirectML crash
+    except Exception:  # shutting down must not fail on this
+        logging.getLogger(__name__).debug("DirectML guard cleanup failed", exc_info=True)
     server.should_exit = True
     sweeper = threading.Timer(sweep_delay_s, sweep)
     sweeper.daemon = True

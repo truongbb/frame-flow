@@ -37,6 +37,7 @@ import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } f
 import { StageRing } from "./StageRing";
 import { pendingChecks } from "@/features/ai/pending-checks";
 import { compactAIRunError } from "@/features/ai/run-error";
+import { retryNotice } from "@/features/ai/retry-notice";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { deleteSource } from "./api";
@@ -93,6 +94,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<ApiError | null>(null);
   const deleteInFlight = useRef(false);
+  const deleteDialogOpen = useRef(false);
+  deleteDialogOpen.current = deleteDialog;
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const { source, review, latest_render: render, current_job: currentJob } = summary;
   const summaryKey = `${source.editor_revision}:${review.job_id}:${review.job_revision}:${currentJob?.revision}:${render?.revision}`;
@@ -190,8 +193,9 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       setDeleteDialog(false);
       await onChanged?.();
     } catch (error) {
-      // The dialog is modal, so the error is shown inside it (and as a toast); the card banner would be hidden behind it.
-      const err = toApiError(error); setDeleteError(err); notify(err.message, "error");
+      // Shown inside the dialog (its banner also toasts); a delete left to run in the background toasts on its own.
+      const err = toApiError(error); setDeleteError(err);
+      if (!deleteDialogOpen.current) notify(err.message, "error");
     }
     finally { deleteInFlight.current = false; setDeletePending(false); }
   }
@@ -285,7 +289,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           </li>;
         })}
       </ol>
-      {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
+      {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{retryNotice(t, summary.ai_run) ?? jobStepLabel(t, summary.ai_run.detail)}</p>}
       {summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
       {summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
@@ -296,6 +300,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
       <ConfirmDialog open={deleteDialog} pending={deletePending} title={t("batch.card.deleteVideoTitle")} message={t("batch.card.deleteVideoMessage", { title })}
         confirmLabel={deletePending ? t("common.screens.deleting") : t("batch.card.deleteVideoConfirm")} onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)}>
+        {/* The delete keeps running when the dialog closes; its result arrives as a notification. */}
+        {deletePending && <Button type="button" variant="outline" className="mt-2" onClick={() => setDeleteDialog(false)}>
+          {t("projects.delete.continueInBackground")}
+        </Button>}
         <ErrorBanner error={deleteError} />
       </ConfirmDialog>
       {render && renderState === "completed" && <div className="flex flex-wrap gap-2">

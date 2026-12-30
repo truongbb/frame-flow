@@ -47,6 +47,10 @@ class SourceAIRunModel(ApiModel):
     detail: str | None
     error: str | None
     pending: dict[str, int]
+    retry_next_at: str | None = None
+    retry_attempt: int | None = None
+    retry_limit: int | None = None
+    retry_code: str | None = None
 
 
 class SourceSummaryModel(ApiModel):

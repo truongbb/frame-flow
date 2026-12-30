@@ -18,6 +18,7 @@ import {
 import { AIRunChanges } from "./AIRunChanges";
 import { ReviewGuidance } from "./ReviewGuidance";
 import { runStateLabel } from "./run-state";
+import { retryNotice } from "./retry-notice";
 import type { EditorState } from "@/lib/api/types";
 
 const POLL_MS = 1500;
@@ -89,6 +90,7 @@ export function AIRunPanel({
   const resumeRepairValid = !!run && Number.isInteger(resumeRepair) && resumeRepair <= 50
     && resumeRepair >= run.max_repairs;
   const retryModel = !!run && !!retryModels[run.id];
+  const notice = retryNotice(t, run);
   const canResume = resumeLimitValid && resumeRepairValid && Number.isInteger(resumeTimeout) && resumeTimeout >= 1
     && resumeTimeout <= 300 && run?.step !== "tool_unknown" && (run?.step !== "request_unknown" || retryModel);
   const id = active?.id;
@@ -182,6 +184,7 @@ export function AIRunPanel({
       </Field>}
       <div className="flex flex-col gap-3">
         <p role="status" className="m-0 text-base"><strong className="font-semibold text-text-strong">{runStateLabel(t, run.state)}</strong></p>
+        {notice && <p role="status" className="m-0 text-sm text-text-body">{notice}</p>}
         <ReviewGuidance run={run} editorState={editorState} onReviewSubtitles={onReviewDraft} onListenAudio={onListenAudio} />
         {run.state === "waiting_auth" && <p className="m-0 text-sm text-text-body">
           {t("studio.ai.run.waitingAuth")} <Link className={LINK} to={settingsLink}>{t("studio.ai.run.manageConnections")}</Link>

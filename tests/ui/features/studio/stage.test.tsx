@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -113,6 +113,25 @@ describe("studio stage", () => {
     expect(screen.queryByTestId("region-surface")).toBeNull();
     expect(screen.getByLabelText("Video preview")).toBe(video);
     expect(video.closest("[hidden]")).toBeNull();
+    studio.getState().dispose();
+  });
+  it("pauses the video when draw mode hides it (adding a watermark or a box), instead of playing on out of sight", async () => {
+    const { studio } = await renderStage(studioApi({ preview: "playable" }));
+    const video = await screen.findByLabelText("Video preview") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+    expect(pause).not.toHaveBeenCalled();
+    act(() => studio.getState().setUi({ draw: "boxes" }));
+    expect(pause).toHaveBeenCalled();
+    studio.getState().dispose();
+  });
+  it("pauses the video when the studio is left", async () => {
+    const { unmount, studio } = await renderStage(studioApi({ preview: "playable" }));
+    const video = await screen.findByLabelText("Video preview") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+    unmount();
+    expect(pause).toHaveBeenCalled();
     studio.getState().dispose();
   });
   it("leaves draw mode with Escape", async () => {

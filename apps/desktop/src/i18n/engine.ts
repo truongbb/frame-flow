@@ -140,6 +140,7 @@ export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
   "Watermark images may be at most 40 megapixels": "engineTexts.watermarkSize",
   "The image is damaged or not supported": "engineTexts.imageDamaged",
   "Could not connect to the API endpoint": "engineTexts.aiConnect",
+  "The API endpoint's certificate could not be verified": "engineTexts.aiCertificate",
   "API endpoint unavailable": "engineTexts.aiUnavailable",
   "API credential rejected": "engineTexts.aiKeyRejected",
   "API quota or rate limit reached": "engineTexts.aiQuota",

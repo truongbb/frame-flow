@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { useProjectStore } from "./project-store";
 
-export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, iconOnly = false }: {
-  kind: "project" | "batch"; id: string; projectId: string; name: string; onDeleted(): void; iconOnly?: boolean;
+export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, iconOnly = false, disabled = false }: {
+  kind: "project" | "batch"; id: string; projectId: string; name: string; onDeleted(): void; iconOnly?: boolean; disabled?: boolean;
 }) {
   const t = useT();
   const api = useApi();
@@ -42,8 +42,8 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
   const continueInBackground = () => setOpen(false);
   return <>
     {iconOnly
-      ? <IconButton icon={Icons.delete} label={label} variant="destructive" size="sm" onClick={openConfirm} />
-      : <Button type="button" variant="destructive" aria-label={label} onClick={openConfirm}><Icons.delete aria-hidden="true" />{t(`projects.delete.${kind}.button`)}</Button>}
+      ? <IconButton icon={Icons.delete} label={label} variant="destructive" size="sm" disabled={disabled} onClick={openConfirm} />
+      : <Button type="button" variant="destructive" aria-label={label} disabled={disabled} onClick={openConfirm}><Icons.delete aria-hidden="true" />{t(`projects.delete.${kind}.button`)}</Button>}
     <ConfirmDialog
       open={open}
       title={t(`projects.delete.${kind}.title`)}

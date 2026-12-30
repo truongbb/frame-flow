@@ -16,6 +16,7 @@ from frameflow.api.schemas.editor import (
     SeparationMedia,
 )
 from frameflow.db.repositories.artifacts import get_artifact, get_artifact_by_path
+from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.render_specs import get_render_spec
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project
@@ -23,6 +24,7 @@ from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import ArtifactKind, ArtifactStatus
 from frameflow.domain.project import Project
 from frameflow.domain.render import (
+    Mask,
     MaskKeyframe,
     RenderSpecValue,
     SubtitleStyle,
@@ -34,6 +36,7 @@ from frameflow.domain.render import (
 from frameflow.domain.segment import Segment, segment_content_hash
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import FrameFlowError, NotFound, ValidationFailed
+from frameflow.media.extraction.cover import restore_caption_rects
 from frameflow.media.render import (
     BUNDLED_FONTS,
     RenderGeometry,
@@ -95,7 +98,11 @@ def build_preview_ass(
     mirror: bool = False,
     font_path: Path | None = None,
     subtitle_regions: Sequence[object] = (),
+    masks: Sequence[Mask] = (),
+    subtitle_box_mask_id: str | None = None,
 ) -> str:
+    """``masks``: the covers of the original captions (the subtitle box's and the regions'), which
+    a line's background box is grown to hold."""
     seen = set()
     rows = []
     items = cast(Sequence[Any], segments)
@@ -121,14 +128,18 @@ def build_preview_ass(
                 ),
             )
         )
+    linked = subtitle_box_mask_id if any(m.id == subtitle_box_mask_id for m in masks) else None
     spec = RenderSpecValue(
         subtitle_style=style, subtitle_box=subtitle_box, transform=Transform(mirror=mirror),
         subtitle_regions=list(cast(Any, subtitle_regions)),
+        masks=list(masks), subtitle_box_mask_id=linked,
     )
     if captions and subtitle_box:
         spec = normalize_subtitle_box_masks(spec.model_copy(update={"subtitle_cover": "follow"}))
-        cover = spec.masks[0].model_copy(update={"captions": list(captions)})
-        spec = spec.model_copy(update={"masks": [cover]})
+        spec = spec.model_copy(update={"masks": [
+            m.model_copy(update={"captions": list(captions)}) if m.id == spec.subtitle_box_mask_id else m
+            for m in spec.masks
+        ]})
     return place_subtitles(rows, spec, geometry, font_path=font_path)
 
 
@@ -140,6 +151,10 @@ def build_preview_manifest(
         raise NotFound("Source not found")
     row = get_render_spec(conn, source.id)
     spec = row.value if row else default_render_spec_value()
+    if source.active_extraction_id:
+        extraction = get_extraction(conn, source.active_extraction_id)
+        if extraction is not None:
+            spec = restore_caption_rects(spec, extraction.confidence_summary)
     segs = (
         list_active_segments(conn, source.active_extraction_id)
         if source.active_extraction_id
@@ -176,6 +191,8 @@ def build_preview_manifest(
             subtitle_box=spec.subtitle_box,
             subtitle_regions=spec.subtitle_regions,
             captions=followed_captions(spec),
+            masks=spec.masks,
+            subtitle_box_mask_id=spec.subtitle_box_mask_id,
             mirror=spec.transform.mirror,
             font_path=custom_font_path(conn, project, spec.subtitle_style),
         )

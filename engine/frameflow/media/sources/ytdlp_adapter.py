@@ -29,6 +29,14 @@ COMMON_ARGS = (
     "--no-color",
     "--socket-timeout",
     "20",
+    # Ride out brief connection drops inside one run; a whole failed run is retried by the
+    # worker with a backoff (jobs/policy.py).
+    "--retries",
+    "5",
+    "--fragment-retries",
+    "10",
+    "--extractor-retries",
+    "3",
 )
 
 # Sites that also offer 4K: take Full HD (by the short side, so portrait videos keep theirs) and,

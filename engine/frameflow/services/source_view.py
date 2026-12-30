@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
+from frameflow.ai import retry
 from frameflow.db.repositories.artifacts import get_artifact_by_path
 from frameflow.db.repositories.extractions import (
     get_extraction,
@@ -168,6 +169,11 @@ class AIRunSummary:
     error: str | None = None  # why it failed or paused
     # What a paused run still has to check or fix, counted by issue type.
     pending: dict[str, int] = field(default_factory=dict)
+    # A queued run waiting for an automatic retry: when, which try of how many, and why.
+    retry_next_at: str | None = None
+    retry_attempt: int | None = None
+    retry_limit: int | None = None
+    retry_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -262,9 +268,10 @@ def compute_setup_status(
     review: SourceReview,
 ) -> SetupStatus:
     """Where the per-video setup flow stands (plan B §4.4b)."""
-    if source.source_status == "failed":
-        return "failed"
     active = live_jobs(jobs)
+    # A download queued again (an automatic or user retry) outranks the last failure.
+    if source.source_status == "failed" and not any(j.kind == JobKind.download for j in active):
+        return "failed"
     if source.source_status != "downloaded" or (
         active and all(j.kind in _DOWNLOAD_KINDS for j in active)
     ):
@@ -335,7 +342,8 @@ def _pending_counts(issues: str) -> dict[str, int]:
 
 def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
     row = conn.execute(
-        "SELECT id, state, step, turn_count, max_turns, job_id, error_detail, issues FROM ai_runs "
+        "SELECT id, state, step, turn_count, max_turns, job_id, error_detail, issues, "
+        "json_extract(checkpoint, '$.auto_retry') AS auto_retry FROM ai_runs "
         "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (source_id,),
     ).fetchone()
@@ -350,6 +358,7 @@ def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> 
         _run_detail(row, jobs),
         row["error_detail"] if row["state"] in ("failed", *_AI_NEEDS_YOU) else None,
         _pending_counts(row["issues"]) if row["state"] == "waiting_review" else {},
+        **retry.view_fields(row["auto_retry"], row["state"]),
     )
 
 

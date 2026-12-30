@@ -51,7 +51,8 @@ export function useStudioShortcuts(ctx: Pick<StudioContextValue, "studio" | "edi
         if (!busy) editor.getState().redo();
       } else if (e.code === "Space" && panel !== "review" && !INTERACTIVE.includes(target?.tagName ?? "")) {
         e.preventDefault();
-        player.current?.toggle();
+        // While drawing, the video is hidden: Space must not start it out of sight.
+        if (s.ui.draw === null) player.current?.toggle();
       } else if (e.key === "Delete" && target?.closest('[role="listbox"]')) {
         const id = editor.getState().selection.segmentId;
         if (id && !busy) {

@@ -36,6 +36,11 @@ def good_tree(tmp_path: Path, target: str):
     isolated = resources / "runtime/isolated"
     isolated.mkdir(parents=True)
     (isolated / "vieneu.lock.txt").write_text("vieneu==3.9.0 --hash=sha256:" + "a" * 64)
+    if target.startswith("x86"):
+        (resources / "runtime/on-demand").mkdir(parents=True)
+        (resources / "runtime/on-demand/gpu-cuda.lock.txt").write_text(
+            "nvidia-cublas-cu12==12.9.1.4 --hash=sha256:" + "a" * 64
+        )
     return resources,pins
 
 
@@ -44,6 +49,16 @@ def test_verify_good_tree_and_hash_mismatch(tmp_path):
     assert verify_resources(resources,"aarch64-apple-darwin",pins) == []
     (resources/"ffmpeg/ffmpeg").write_bytes(b"tampered")
     assert any("ffmpeg/ffmpeg" in p and "sha256" in p for p in verify_resources(resources,"aarch64-apple-darwin",pins))
+
+
+def test_windows_pbs_bundle_requires_the_gpu_pack_lock(tmp_path):
+    target = "x86_64-pc-windows-msvc"
+    resources, pins = good_tree(tmp_path, target)
+    lock = resources / "runtime/on-demand/gpu-cuda.lock.txt"
+    lock.unlink()
+    assert f"{lock.relative_to(resources).as_posix()}: missing" in verify_resources(resources, target, pins)
+    lock.write_text("nvidia-cublas-cu12==12.9.1.4 --hash=sha256:" + "a" * 64)
+    assert verify_resources(resources, target, pins) == []
 
 
 def test_scrubbed_env_drops_python_path(tmp_path):

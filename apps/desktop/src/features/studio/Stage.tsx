@@ -62,6 +62,11 @@ export function Stage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [draw, studio]);
 
+  // Draw mode only hides the video (it stays mounted), and a hidden video would play on out of sight.
+  useEffect(() => {
+    if (draw !== null) player.current?.pause();
+  }, [draw, player]);
+
   const showCanvas = playable && draw === null;
   const flipMode = () => studio.getState().setUi({ stageMode: stageMode === "output" ? "source" : "output" });
   return (

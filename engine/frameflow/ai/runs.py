@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from frameflow.ai import retry
 from frameflow.api.schemas.ai_runs import (
     AIReviewOutcome,
     AIRunCreate,
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
     from frameflow.api.schemas.ai_connections import AIConnectionView
 
 LEASE_SECONDS = 30
+# A retry time further away than any real wait means the clock moved back: the run is due.
+MAX_RETRY_WAIT_S = retry.MAX_WAIT_S
 # Opt-in that unlocks user-edited cues for a run (spec §5.6). Only user-authored text counts:
 # the video's AI note, the approval note or the Editor AI-tab goal, never AI-written text.
 ALLOW_USER_EDITS_TOKEN = "allow_user_edits"
@@ -344,19 +347,32 @@ def continue_run(ctx: AppContext, project_id: str, source_id: str, note: str | N
     return get_run(ctx, project_id, run_id)
 
 
+_RETRY_FIELDS = ("retry_next_at", "retry_attempt", "retry_limit", "retry_code")
 _VIEW_COLUMNS = ", ".join(
-    "json_extract(checkpoint, '$.request_timeout_s') AS request_timeout_s"
-    if field == "request_timeout_s"
-    else field
-    for field in AIRunView.model_fields
+    [
+        "json_extract(checkpoint, '$.request_timeout_s') AS request_timeout_s"
+        if field == "request_timeout_s"
+        else field
+        for field in AIRunView.model_fields
+        if field not in _RETRY_FIELDS
+    ]
+    + ["json_extract(checkpoint, '$.auto_retry') AS auto_retry"]
 )
+
+
+def _view(data: dict[str, Any]) -> AIRunView:
+    """The API view of a decoded run row, with the retry wait of a queued run."""
+    raw = data.pop("auto_retry", None)
+    if raw is None and isinstance(data.get("checkpoint"), dict):
+        raw = data["checkpoint"].get("auto_retry")
+    return AIRunView.model_validate({**data, **retry.view_fields(raw, data["state"])})
 
 
 def list_runs(ctx: AppContext, project_id: str, source_id: str) -> list[AIRunView]:
     conn = ctx.db.connection()
     _source(conn, project_id, source_id)
     return [
-        AIRunView.model_validate(_decode(row))
+        _view(_decode(row))
         for row in conn.execute(
             f"SELECT {_VIEW_COLUMNS} FROM ai_runs WHERE project_id=? AND source_id=? "
             "ORDER BY created_at DESC, rowid DESC",
@@ -375,7 +391,7 @@ def get_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
     )
     if row is None:
         raise NotFound("AI run not found")
-    return AIRunView.model_validate(_decode(row))
+    return _view(_decode(row))
 
 
 def cancel_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
@@ -387,7 +403,7 @@ def cancel_run(ctx: AppContext, project_id: str, run_id: str) -> AIRunView:
                 "lease_until=NULL, updated_at=? WHERE id=?",
                 (tx.now_iso, run_id),
             )
-        return AIRunView.model_validate(_scoped(tx.conn, project_id, run_id))
+        return _view(_scoped(tx.conn, project_id, run_id))
 
 
 def pending_checks(issues: list[dict[str, Any]]) -> list[str]:
@@ -454,6 +470,8 @@ def resume_run(
             raise InvalidStateTransition("Cannot decrease this run's repair limit")
         exhausted = run["turn_count"] >= run["max_turns"]
         checkpoint = run["checkpoint"]
+        # An explicit resume starts a fresh automatic-retry budget.
+        checkpoint.pop("auto_retry", None)
         if body and body.request_timeout_s is not None:
             checkpoint["request_timeout_s"] = body.request_timeout_s
         checkpoint.setdefault("messages", []).append(
@@ -486,7 +504,7 @@ def resume_run(
                 run_id,
             ),
         )
-        return AIRunView.model_validate(_scoped(tx.conn, project_id, run_id))
+        return _view(_scoped(tx.conn, project_id, run_id))
 
 
 def command_id_for(run: dict[str, Any]) -> str:
@@ -542,13 +560,15 @@ def claim(db: Database) -> dict[str, Any] | None:
                LEFT JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
                                    AND j.source_video_id=r.source_id
                WHERE r.project_id NOT IN (SELECT value FROM json_each(?)) AND (
-                  r.state='queued'
+                  (r.state='queued' AND (
+                     COALESCE(json_extract(r.checkpoint, '$.auto_retry.next_at'), 0) <= ?
+                     OR json_extract(r.checkpoint, '$.auto_retry.next_at') > ?))
                   OR (r.state='running' AND r.lease_until<=?)
                   OR (r.state='waiting_job' AND (
                     j.id IS NULL OR j.state IN ('completed','failed','cancelled','waiting_review')
                   )))
                ORDER BY r.updated_at, r.rowid LIMIT 1""",
-            (offline, now),
+            (offline, now, now + MAX_RETRY_WAIT_S, now),
         ).fetchone()
         if row is None:
             return None

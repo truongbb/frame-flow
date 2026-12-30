@@ -234,3 +234,51 @@ def test_locked_version_beside_stale_dist_info_is_reinstalled(runtime_tree, monk
     assert "torch==2.15.0" in req and "lhotse==" not in req and "numpy==" not in req
     assert not (package_root / "torch-2.16.0.dist-info").exists()
     assert (package_root / "torch-2.15.0.dist-info").is_dir()
+
+
+@pytest.mark.parametrize("stale_directml_metadata", [False, True])
+def test_windows_update_to_the_directml_onnxruntime_drops_the_plain_ones_dist_info(
+    runtime_tree, monkeypatch, stale_directml_metadata
+):
+    # The lock exported for every platform: Windows installs only the DirectML line (pip skips
+    # the other by its marker), into the same ``onnxruntime`` folder the plain wheel had.
+    resources, app_root, package_root, lock, py, _calls = runtime_tree
+    lock.write_text(
+        "onnxruntime==1.32.0 ; sys_platform != 'win32' \\\n    --hash=sha256:ee\n"
+        "onnxruntime-directml==1.24.4 ; sys_platform == 'win32' \\\n    --hash=sha256:ff\n"
+    )
+    (package_root / "onnxruntime-1.32.0.dist-info").mkdir()  # from the previous app version
+    directml_info = package_root / "onnxruntime_directml-1.24.4.dist-info"
+    if stale_directml_metadata:
+        directml_info.mkdir()
+        (package_root / ".installed.json").write_text(json.dumps(optional_runtime._marker_payload([lock])))
+    monkeypatch.setattr(optional_runtime.sys, "platform", "win32")
+    calls = []
+
+    def windows_pip(argv):
+        requirements = Path(argv[argv.index("-r") + 1]).read_text()
+        calls.append(requirements)
+        directml_info.mkdir(exist_ok=True)
+        dll = package_root / "onnxruntime/capi/DirectML.dll"
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.touch()
+
+    monkeypatch.setattr(optional_runtime, "_run_pip", windows_pip)
+    activate_runtime(resources, app_root, python_executable=py)
+    wait_for_installer()
+    assert "onnxruntime-directml==1.24.4" in calls[0]
+    assert installed_distributions(package_root) >= {"onnxruntime-directml==1.24.4"}
+    assert "onnxruntime==1.32.0" not in installed_distributions(package_root)
+
+
+def test_macos_keeps_the_plain_onnxruntime(runtime_tree, monkeypatch):
+    resources, app_root, package_root, lock, py, _calls = runtime_tree
+    lock.write_text(
+        "onnxruntime==1.32.0 ; sys_platform != 'win32' \\\n    --hash=sha256:ee\n"
+        "onnxruntime-directml==1.24.4 ; sys_platform == 'win32' \\\n    --hash=sha256:ff\n"
+    )
+    (package_root / "onnxruntime-1.32.0.dist-info").mkdir()
+    monkeypatch.setattr(optional_runtime, "_run_pip", lambda argv: None)  # pip skips the Windows line
+    activate_runtime(resources, app_root, python_executable=py)
+    wait_for_installer()
+    assert "onnxruntime==1.32.0" in installed_distributions(package_root)

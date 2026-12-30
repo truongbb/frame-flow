@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from frameflow.ai import runs
+from frameflow.ai import retry, runs
 from frameflow.ai.evidence_batches import consume_batch, select_batch
 from frameflow.db.repositories.jobs import get_job
 from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError, ValidationFailed
@@ -66,6 +67,37 @@ def _accumulate_usage(totals: dict[str, Any], usage: dict[str, Any]) -> dict[str
 
 
 _SOURCE_CONTEXT_MARK = "CURRENT SOURCE CONTEXT:\n"
+
+_EVIDENCE_BLOCKED_NOTICE = (
+    "Repeated requests for the same evidence made no content progress. "
+    "Source frame/audio fetching is disabled for this turn. Use the evidence "
+    "already supplied to save supported findings/corrections in a batch, or "
+    "request_review explaining what cannot be interpreted. Do not fabricate "
+    "observations or pass reviews without evidence."
+)
+
+_GATEWAY_MESSAGE = "The API endpoint is temporarily unavailable"
+
+
+def _retry_kind(error: FrameFlowError) -> str | None:
+    """The automatic-retry class of a provider error; None when the user must decide."""
+    details = error.details or {}
+    if error.code == ErrorCode.PROVIDER_UNREACHABLE and details.get("auto_retry") is not False:
+        return retry.UNREACHABLE
+    if error.code == ErrorCode.PROVIDER_RATE_LIMITED and details.get("auto_retry") is not False:
+        return retry.RATE_LIMITED
+    if error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN and details.get("not_processed") is True:
+        return retry.GATEWAY
+    return None
+
+
+def _without_retry(current: dict[str, Any]) -> dict[str, Any]:
+    """Changes that drop a stale "Retrying..." wait from a run requeued by a shutdown."""
+    checkpoint = current["checkpoint"]
+    if "auto_retry" not in checkpoint and not current.get("error_detail"):
+        return {}
+    checkpoint.pop("auto_retry", None)
+    return {"checkpoint": checkpoint, "error_detail": None}
 
 
 class AICoordinator:
@@ -132,18 +164,12 @@ class AICoordinator:
         checkpoint["evidence_loop_blocked"] = _repeated_evidence(checkpoint["messages"])
         if checkpoint["evidence_loop_blocked"]:
             definitions = [d for d in definitions if d["name"] not in _EVIDENCE_TOOLS]
-            checkpoint["messages"].append(
-                {
-                    "role": "user",
-                    "content": (
-                        "Repeated requests for the same evidence made no content progress. "
-                        "Source frame/audio fetching is disabled for this turn. Use the evidence "
-                        "already supplied to save supported findings/corrections in a batch, or "
-                        "request_review explaining what cannot be interpreted. Do not fabricate "
-                        "observations or pass reviews without evidence."
-                    ),
-                }
-            )
+            # An automatic retry runs this step again on the saved checkpoint: add the notice once.
+            last = checkpoint["messages"][-1] if checkpoint["messages"] else None
+            if not (last and last.get("content") == _EVIDENCE_BLOCKED_NOTICE):
+                checkpoint["messages"].append(
+                    {"role": "user", "content": _EVIDENCE_BLOCKED_NOTICE}
+                )
         try:
             request_messages, selected_media, more_media = select_batch(checkpoint["messages"])
         except ValidationFailed as error:
@@ -159,7 +185,11 @@ class AICoordinator:
                 "Earlier observations cover only their identified samples; retain uncertainty.",
             })
         self._checkpoint(
-            run, step="request_inflight", turn_count=run["turn_count"] + 1, checkpoint=checkpoint
+            run,
+            step="request_inflight",
+            turn_count=run["turn_count"] + 1,
+            checkpoint=checkpoint,
+            error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
         )
         request_options = {"expected_revision": run["connection_revision"]}
         if checkpoint.get("request_timeout_s") is not None:
@@ -171,6 +201,8 @@ class AICoordinator:
             definitions,
             **request_options,
         )
+        # A successful request ends any run of automatic retries.
+        checkpoint.pop("auto_retry", None)
         if more_media:
             observation = result.assistant_message.get("content")
             if (result.tool_calls or not isinstance(observation, str)
@@ -499,32 +531,89 @@ class AICoordinator:
         else:
             raise ValueError("Invalid AI completion gate result")
 
+    def _schedule_retry(self, run: dict[str, Any], error: FrameFlowError, kind: str) -> bool:
+        """Requeue the run for a later automatic retry; False once its tries are used up."""
+        checkpoint = run["checkpoint"]
+        delays = retry.DELAYS[kind]
+        attempts = dict((checkpoint.get("auto_retry") or {}).get("attempts") or {})
+        used = int(attempts.get(kind, 0))
+        if used >= len(delays):
+            return False
+        delay = float(delays[used])
+        retry_after = (error.details or {}).get("retry_after_s")
+        if kind == retry.RATE_LIMITED and isinstance(retry_after, int | float) and retry_after >= 0:
+            delay = min(max(float(retry_after), 1.0), retry.MAX_WAIT_S)
+        attempts[kind] = used + 1
+        checkpoint["auto_retry"] = {
+            "code": kind,
+            "attempt": used + 1,
+            "limit": len(delays),
+            "next_at": time.time() + delay,
+            "attempts": attempts,
+        }
+        message = _GATEWAY_MESSAGE if kind == retry.GATEWAY else error.message
+        # Nothing was processed: the turn this request counted is given back.
+        self._checkpoint(
+            run,
+            state="queued",
+            step="request",
+            turn_count=run["turn_count"],
+            checkpoint=checkpoint,
+            error_detail=f"{message}. Retrying in {math.ceil(delay)} s ({used + 1}/{len(delays)})",
+        )
+        return True
+
     def _handle_error(self, run: dict[str, Any], error: FrameFlowError) -> None:
         code = error.code
+        kind = _retry_kind(error)
+        if kind is not None and run["step"] == "request" and self._schedule_retry(run, error, kind):
+            return
+        # Retries are spent (or the error is not retryable): the pause below is the user's
+        # turn, and a later resume starts with a fresh budget.
+        persisted: dict[str, Any] = {}
+        if run["checkpoint"].pop("auto_retry", None) is not None:
+            persisted["checkpoint"] = run["checkpoint"]
         if code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN:
+            # The request may have been processed (and billed): its turn stays counted.
             self._pause(
                 run,
                 "The provider request may have been processed. Its outcome is unknown.",
                 step="request_unknown",
+                **persisted,
             )
         elif code in {ErrorCode.PROVIDER_AUTH_FAILED, ErrorCode.PROVIDER_RATE_LIMITED}:
             state = "waiting_auth" if code == ErrorCode.PROVIDER_AUTH_FAILED else "waiting_quota"
-            self._checkpoint(run, state=state, step="request", error_detail=error.message)
+            # Nothing was processed, so the turn this request counted is given back.
+            self._checkpoint(
+                run,
+                state=state,
+                step="request",
+                turn_count=run["turn_count"],
+                error_detail=error.message,
+                **persisted,
+            )
         elif code == ErrorCode.PROVIDER_UNREACHABLE:
             # Nothing was processed: keep the run, so it can go on once the network is back.
-            self._pause(run, error.message, step="connection_failed")
+            self._pause(
+                run,
+                error.message,
+                step="connection_failed",
+                turn_count=run["turn_count"],
+                **persisted,
+            )
         elif code in {
             ErrorCode.REVISION_CONFLICT,
             ErrorCode.NOT_FOUND,
             ErrorCode.DEPENDENCIES_STALE,
         }:
-            self._pause(run, error.message, step="review_required")
+            self._pause(run, error.message, step="review_required", **persisted)
         else:
             self._checkpoint(
                 run,
                 state="failed",
                 step="failed",
                 error_detail=error.message,
+                **persisted,
             )
 
     def process_once(self) -> bool:
@@ -624,7 +713,9 @@ class AICoordinator:
                         current = runs.leased_run(tx, run)
                         step = current["step"]
                         if step == "tool_inflight" and runs.tool_receipt(tx.conn, current):
-                            runs.update_step(tx, run, state="queued", step="tool")
+                            runs.update_step(
+                                tx, run, state="queued", step="tool", **_without_retry(current)
+                            )
                         elif step in {"request_inflight", "tool_inflight"}:
                             runs.update_step(
                                 tx,
@@ -634,7 +725,7 @@ class AICoordinator:
                                 error_detail="Shutdown interrupted the operation. Its outcome is unknown.",
                             )
                         else:
-                            runs.update_step(tx, run, state="queued")
+                            runs.update_step(tx, run, state="queued", **_without_retry(current))
                 except AttemptFenceRejected:
                     pass
         self.thread.join(timeout=2)

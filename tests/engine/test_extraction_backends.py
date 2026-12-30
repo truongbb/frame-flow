@@ -263,11 +263,14 @@ def whisper(monkeypatch):
 
     from frameflow.media.extraction.backends import faster_whisper as module
 
-    state = SimpleNamespace(module=module, devices=[], cuda_error=None, cuda_cues_before_error=0)
+    state = SimpleNamespace(
+        module=module, devices=[], cpu_threads=[], cuda_error=None, cuda_cues_before_error=0, cuda_devices=1
+    )
 
     class WhisperModel:
-        def __init__(self, path, *, device, compute_type, local_files_only):
+        def __init__(self, path, *, device, compute_type, local_files_only, cpu_threads=0):
             state.devices.append((device, compute_type))
+            state.cpu_threads.append(cpu_threads)
             self.device = device
 
         def transcribe(self, audio, **kwargs):
@@ -281,8 +284,15 @@ def whisper(monkeypatch):
             return segments(), SimpleNamespace(duration=1.0)
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=WhisperModel))
+    monkeypatch.setitem(
+        sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: state.cuda_devices)
+    )
     monkeypatch.setattr(module, "_gpu_failed", False)
-    monkeypatch.setattr(module, "_load_windows_library", lambda name: None)
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(
+        gpu_runtime, "find_cuda_libraries", lambda: gpu_runtime.CudaLibraries(True, "GPU pack: C:/pack")
+    )
     return state
 
 
@@ -311,24 +321,41 @@ def _transcribe(backend, wav):
     return backend.transcribe(wav, language="zh", cancel=CancelToken(), progress=lambda f: None)
 
 
-def test_whisper_uses_the_cpu_when_windows_lacks_the_cuda_math_library(whisper, monkeypatch):
-    asked = []
+def test_whisper_uses_a_newly_installed_gpu_pack_without_restarting(whisper, monkeypatch, caplog):
+    from frameflow.media import compute, gpu_runtime, local_resources
 
-    def missing(name):
-        asked.append(name)
-        raise FileNotFoundError(name)
+    evicted = []
+    has_pack = False
+
+    def find_cublas():
+        if has_pack:
+            return gpu_runtime.CudaLibraries(True, "GPU pack: C:/pack")
+        return gpu_runtime.CudaLibraries(False, None, "cublas64_12.dll not found; install the NVIDIA GPU pack")
 
     monkeypatch.setattr(whisper.module.sys, "platform", "win32")
-    monkeypatch.setattr(whisper.module, "_load_windows_library", missing)
-    backend, warnings = _load_whisper()
-    assert asked == ["cublas64_12.dll"]
-    assert whisper.devices == [("cpu", "int8")]  # a CUDA model is never even built
-    assert (backend.used.device, warnings) == ("cpu", ["cuda_fallback_cpu"])
+    monkeypatch.setattr(gpu_runtime, "find_cuda_libraries", find_cublas)
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    monkeypatch.setattr(local_resources, "unload_for_accelerator", lambda: evicted.append(True))
+    with caplog.at_level("INFO"), compute.task_compute_scope(isolated=True) as task:
+        backend, warnings = _load_whisper()
+        assert not task.claims
+    assert "ASR: CPU (cublas64_12.dll not found; install the NVIDIA GPU pack)" in caplog.text
+    assert whisper.devices == [("cpu", "int8")]
+    assert (backend.used.device, warnings) == ("cpu", [])
+    assert not evicted and not whisper.module._gpu_failed
+
+    has_pack = True
+    with compute.task_compute_scope(isolated=True):
+        backend, warnings = _load_whisper()
+    assert (backend.used.device, warnings) == ("cuda", [])
+    assert evicted == [True]
 
 
-def test_whisper_keeps_using_a_gpu_that_works(whisper, monkeypatch, tmp_path):
+def test_whisper_keeps_using_a_gpu_that_works(whisper, monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(whisper.module.sys, "platform", "win32")
-    backend, warnings = _load_whisper()
+    with caplog.at_level("INFO"):
+        backend, warnings = _load_whisper()
+    assert "ASR: cuda (cuBLAS from GPU pack: C:/pack)" in caplog.text
     assert [c.text for c in _transcribe(backend, _silence(tmp_path))] == ["cuda"]
     assert (whisper.devices, backend.used.device, warnings) == ([("cuda", "float16")], "cuda", [])
 
@@ -349,7 +376,8 @@ def test_whisper_never_returns_to_a_gpu_that_failed(whisper, tmp_path):
     whisper.devices.clear()
     backend, warnings = _load_whisper()  # the retry that used to hang
     assert whisper.devices == [("cpu", "int8")]
-    assert (backend.used.device, warnings) == ("cpu", ["cuda_fallback_cpu"])
+    # Straight to the CPU: no GPU probe, no claim, no Ollama eviction, so no fallback warning.
+    assert (backend.used.device, warnings) == ("cpu", [])
 
 
 def test_whisper_failure_on_the_cpu_is_not_retried(whisper, monkeypatch, tmp_path):
@@ -364,6 +392,176 @@ def test_whisper_failure_on_the_cpu_is_not_retried(whisper, monkeypatch, tmp_pat
     with pytest.raises(RuntimeError, match="bad model"):
         _transcribe(backend, _silence(tmp_path))
     assert whisper.devices == []
+
+
+def test_whisper_without_a_cuda_runtime_never_claims_the_gpu(whisper, monkeypatch):
+    """macOS: CTranslate2 has no CUDA. A claim there took the single inference slot and asked
+    Ollama to unload its model for nothing, and ``device="cuda"`` failed with a ValueError."""
+    from frameflow.media import compute, local_resources
+
+    whisper.cuda_devices = 0
+    monkeypatch.setattr(whisper.module.sys, "platform", "darwin")
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    evicted = []
+    monkeypatch.setattr(local_resources, "unload_for_accelerator", lambda: evicted.append(1))
+    with compute.task_compute_scope(isolated=True):
+        backend, warnings = _load_whisper()
+        assert compute._inference.acquire(blocking=False)  # the slot stayed free
+        compute._inference.release()
+    assert (whisper.devices, backend.used.device, warnings, evicted) == ([("cpu", "int8")], "cpu", [], [])
+
+
+def test_whisper_returns_the_gpu_claim_when_the_gpu_model_fails_to_load(whisper, monkeypatch):
+    from frameflow.media import compute, local_resources
+
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    monkeypatch.setattr(local_resources, "unload_for_accelerator", lambda: None)
+    real = sys.modules["faster_whisper"].WhisperModel
+
+    def model(path, *, device, **kwargs):
+        if device == "cuda":
+            raise ValueError("This CTranslate2 package was not compiled with CUDA support")
+        return real(path, device=device, **kwargs)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", model)
+    with compute.task_compute_scope(isolated=True):
+        backend, warnings = _load_whisper()
+        assert (backend.used.device, warnings) == ("cpu", ["cuda_fallback_cpu"])
+        assert compute._inference.acquire(blocking=False)  # released before the job ends
+        compute._inference.release()
+
+
+def test_whisper_cpu_threads_follow_the_job_share(whisper, monkeypatch):
+    from frameflow.media import compute
+
+    monkeypatch.setattr("frameflow.jobs.priority.physical_cores", lambda: 8)
+    whisper.cuda_devices = 0
+    with compute.task_compute_scope(isolated=True, cpu_threads=2):
+        _load_whisper()
+    _load_whisper()  # outside a worker job: the whole processor
+    assert whisper.cpu_threads == [2, 8]
+
+
+def test_backend_start_failure_logs_the_reason(whisper, monkeypatch, caplog):
+    def broken(path, **kwargs):
+        raise ValueError("model.bin is truncated")
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", broken)
+    whisper.cuda_devices = 0
+    with pytest.raises(BackendUnavailable):
+        _load_whisper()
+    assert "ValueError: model.bin is truncated" in caplog.text
+
+
+def test_whisper_after_a_gpu_failure_skips_the_cuda_probe_and_the_claim(whisper, monkeypatch):
+    from types import SimpleNamespace
+
+    from frameflow.media import compute, local_resources
+
+    probes = []
+    monkeypatch.setitem(
+        sys.modules, "ctranslate2", SimpleNamespace(get_cuda_device_count=lambda: probes.append(1) or 1)
+    )
+    monkeypatch.setattr(whisper.module, "_gpu_failed", True)
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    evicted = []
+    monkeypatch.setattr(local_resources, "unload_for_accelerator", lambda: evicted.append(1))
+    with compute.task_compute_scope(isolated=True):
+        backend, _ = _load_whisper()
+        assert compute._inference.acquire(blocking=False)
+        compute._inference.release()
+    assert (probes, evicted, backend.used.device) == ([], [], "cpu")
+
+
+def test_a_failed_backend_returns_only_its_own_share_of_a_job_claim(monkeypatch):
+    from frameflow.media import compute
+
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    monkeypatch.setattr("frameflow.media.local_resources.unload_for_accelerator", lambda: None)
+    with compute.task_compute_scope(isolated=True):
+        assert compute.choose_accelerator("cuda") == "cuda"  # e.g. OCR
+        assert compute.choose_accelerator("cuda") == "cuda"  # e.g. Whisper, same claim
+        compute.prefer_cpu("cuda")  # Whisper failed on the GPU
+        assert not compute._inference.acquire(blocking=False)  # OCR still holds the device
+        assert compute.choose_accelerator("cuda") == "cpu"
+        compute.release_accelerator("cuda")
+        assert compute._inference.acquire(blocking=False)
+        compute._inference.release()
+    assert compute._inference.acquire(blocking=False)
+    compute._inference.release()
+
+
+def test_full_gpu_memory_while_building_the_model_does_not_rule_the_gpu_out(whisper, monkeypatch):
+    real = sys.modules["faster_whisper"].WhisperModel
+
+    def model(path, *, device, **kwargs):
+        if device == "cuda":
+            raise RuntimeError("CUDA failed with error out of memory")
+        return real(path, device=device, **kwargs)
+
+    monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", model)
+    backend, _ = _load_whisper()
+    assert backend.used.device == "cpu" and not whisper.module._gpu_failed
+
+
+def test_a_later_out_of_memory_does_not_clear_another_jobs_gpu_failure(whisper, tmp_path):
+    # One job's model build failed for good; another job, already on the GPU, then runs out of
+    # GPU memory while transcribing. The permanent failure must stay.
+    whisper.cuda_error = RuntimeError("CUDA failed with error out of memory")
+    backend, _ = _load_whisper()
+    assert backend.used.device == "cuda"
+    whisper.module._gpu_failed = True  # set by the other job's failed build
+    assert [c.text for c in _transcribe(backend, _silence(tmp_path))] == ["cpu"]
+    assert whisper.module._gpu_failed is True
+
+
+def test_speech_model_load_waits_are_cancellable_and_bounded(monkeypatch):
+    from frameflow.jobs.handlers import CancelToken, JobCancelled
+    from frameflow.media import compute
+    from frameflow.media.extraction import backends
+
+    held = [backends._ASR_LOADS.acquire(blocking=False) for _ in range(backends.ASR_LOAD_SLOTS)]
+    assert all(held)
+    try:
+        token = CancelToken()
+        token.cancel()
+        with compute.task_compute_scope(isolated=True, cancel=token) as task:
+            with pytest.raises(JobCancelled), backends.asr_load_slot():
+                pass
+            assert task.models_loading == 0 and not task.models_loaded
+        monkeypatch.setattr(backends, "ASR_LOAD_WAIT_S", 0.3)
+        with compute.task_compute_scope(isolated=True, cancel=CancelToken()) as task:
+            with backends.asr_load_slot():  # a hung load does not hold the others forever
+                assert task.models_loading == 1
+            assert task.models_loaded
+    finally:
+        for _ in held:
+            backends._ASR_LOADS.release()
+
+
+def test_rapidocr_sessions_use_the_job_thread_share(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from frameflow.media import compute
+
+    seen = {}
+
+    class RapidOCR:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            self.text_det = SimpleNamespace(infer=SimpleNamespace(use_cuda=False, use_directml=False))
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(get_available_providers=lambda: ["CPUExecutionProvider"]))
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=RapidOCR))
+    monkeypatch.setattr("frameflow.jobs.priority.physical_cores", lambda: 8)
+    spec = SimpleNamespace(
+        files=[SimpleNamespace(rel_path="det.onnx"), SimpleNamespace(rel_path="rec.onnx")],
+        backend="rapidocr", model_id="m", version="1",
+    )
+    with compute.task_compute_scope(isolated=True, cpu_threads=3):
+        backend = RapidOcrBackend(spec, tmp_path)
+    assert (seen["intra_op_num_threads"], seen["inter_op_num_threads"]) == (3, 1)
+    assert backend.used.device == "cpu"
 
 
 def test_all_subtitle_bands_include_simultaneous_caption_and_side_label():
@@ -383,3 +581,237 @@ def test_all_subtitle_bands_include_simultaneous_caption_and_side_label():
     )
     assert {b.text for b in bands} == {"Name card", "Dialogue here", "Poster"}
     assert all(b.rect.width > 0 and b.glyph_height > 0 for b in bands)
+
+
+@pytest.fixture
+def rapidocr(monkeypatch, tmp_path):
+    """A fake RapidOCR whose sessions report the provider ONNX Runtime would put first."""
+    from types import SimpleNamespace
+
+    from frameflow.media import compute, gpu_runtime
+    from frameflow.media.extraction.backends import rapidocr as module
+
+    state = SimpleNamespace(
+        module=module, providers=["CPUExecutionProvider"], builds=[], fail_build_on=set(),
+        fail_run_on=set(), session_falls_back=False, rec_falls_back=False, runs=[], guard=True,
+    )
+    inflight = tmp_path / gpu_runtime.DML_INFLIGHT
+
+    class RapidOCR:
+        def __init__(self, **kwargs):
+            device = "dml" if kwargs["det_use_dml"] else "cuda" if kwargs["det_use_cuda"] else "cpu"
+            assert not state.guard or inflight.exists() == (device == "dml")
+            state.builds.append((device, kwargs["intra_op_num_threads"], kwargs["inter_op_num_threads"]))
+            if device in state.fail_build_on:
+                raise RuntimeError("D3D12 device could not be created")
+            first = "CPUExecutionProvider" if device == "cpu" or state.session_falls_back else {
+                "dml": "DmlExecutionProvider", "cuda": "CUDAExecutionProvider"}[device]
+            session = SimpleNamespace(get_providers=lambda: [first, "CPUExecutionProvider"])
+            self.text_det = SimpleNamespace(infer=SimpleNamespace(session=session))
+            rec_session = SimpleNamespace(
+                get_providers=lambda: ["CPUExecutionProvider" if state.rec_falls_back else first]
+            )
+            self.text_rec = SimpleNamespace(session=SimpleNamespace(session=rec_session))
+            self.device = device
+
+        def __call__(self, image):
+            assert not state.guard or inflight.exists() == (self.device == "dml")
+            state.runs.append(self.device)
+            if self.device in state.fail_run_on:
+                raise RuntimeError("DirectML device removed")
+            return [[[[0, 0], [10, 0], [10, 5], [0, 5]], "字幕", 0.9]], None
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(get_available_providers=lambda: state.providers))
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=RapidOCR))
+    monkeypatch.setattr(module, "_gpu_failed", {})
+    monkeypatch.setattr(gpu_runtime, "_app_root", lambda: tmp_path)
+    monkeypatch.setattr(gpu_runtime, "_dml_checked", False)
+    monkeypatch.setattr(gpu_runtime, "_dml_previous_failure", None)
+    monkeypatch.setattr(gpu_runtime, "_dml_clean", False)
+    monkeypatch.setattr(gpu_runtime, "_dml_attempts", 0)
+    monkeypatch.setattr(gpu_runtime, "_dml_stopping", False)
+    monkeypatch.delenv(gpu_runtime.FORCE_CPU_OCR_ENV, raising=False)
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: True)
+    monkeypatch.setattr(gpu_runtime, "nvidia_gpu_name", lambda: "NVIDIA GeForce RTX 3060, 6 GB")
+    monkeypatch.setattr("frameflow.jobs.priority.physical_cores", lambda: 8)
+    state.spec = SimpleNamespace(
+        files=[SimpleNamespace(rel_path="det.onnx"), SimpleNamespace(rel_path="rec.onnx")],
+        backend="rapidocr", model_id="m", version="1",
+    )
+    state.dir = tmp_path
+    return state
+
+
+def test_rapidocr_uses_directml_on_windows_when_onnxruntime_has_it(rapidocr, monkeypatch, caplog):
+    from frameflow.media import compute
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    monkeypatch.setattr(compute, "nvidia_has_headroom", lambda: False)
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    with caplog.at_level("INFO"), compute.task_compute_scope(isolated=True, cpu_threads=3):
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        # DirectML has its own budget: Whisper's single inference slot stays free.
+        assert compute._inference.acquire(blocking=False)
+        compute._inference.release()
+    assert rapidocr.builds == [("dml", 3, 1)]  # the job's CPU thread share still reaches the sessions
+    assert backend.used.device == "dml"
+    assert "OCR: DirectML (high-performance adapter)" in caplog.text
+
+
+def test_rapidocr_respects_the_windows_force_cpu_switch(rapidocr, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    monkeypatch.setenv(gpu_runtime.FORCE_CPU_OCR_ENV, "1")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    assert RapidOcrBackend(rapidocr.spec, rapidocr.dir).used.device == "cpu"
+    assert [build[0] for build in rapidocr.builds] == ["cpu"]
+
+
+def test_rapidocr_uses_cpu_after_a_native_directml_crash(rapidocr, monkeypatch):
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    marker = rapidocr.dir / gpu_runtime.DML_INFLIGHT
+    marker.write_text("pid 1234")
+    (rapidocr.dir / gpu_runtime.DML_STRIKES).write_text("1\n")  # the previous startup found one too
+    assert RapidOcrBackend(rapidocr.spec, rapidocr.dir).used.device == "cpu"
+    assert not marker.exists()
+    assert (rapidocr.dir / gpu_runtime.DML_DISABLED).is_file()
+
+
+def test_rapidocr_keeps_directml_after_one_unexplained_stop_and_forgets_it_after_a_clean_run(rapidocr, monkeypatch):
+    import numpy as np
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    (rapidocr.dir / gpu_runtime.DML_INFLIGHT).write_text("pid 1234")  # a power cut, say
+    backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+    assert backend.used.device == "dml"
+    assert (rapidocr.dir / gpu_runtime.DML_STRIKES).read_text().strip() == "1"
+    backend.recognize(np.zeros((5, 10), dtype=np.uint8))
+    assert not (rapidocr.dir / gpu_runtime.DML_STRIKES).exists()  # a clean DirectML call resets it
+    assert not (rapidocr.dir / gpu_runtime.DML_INFLIGHT).exists()
+
+
+def test_rapidocr_releases_failed_directml_sessions_inside_the_crash_guard(rapidocr, monkeypatch):
+    import numpy as np
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    rapidocr.fail_run_on = {"dml"}
+    backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+    marker = rapidocr.dir / gpu_runtime.DML_INFLIGHT
+    seen = []
+
+    class Engine:
+        def __call__(self, image):
+            raise RuntimeError("DirectML device removed")
+
+        def __del__(self):
+            seen.append(marker.exists())
+
+    backend._engine = Engine()
+    backend.recognize(np.zeros((5, 10), dtype=np.uint8))
+    assert seen == [True] and backend.used.device == "cpu" and not marker.exists()
+
+
+def test_a_directml_guard_that_cannot_be_written_does_not_block_directml(rapidocr, monkeypatch, caplog):
+    import numpy as np
+    from frameflow.media import gpu_runtime
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    rapidocr.guard = False  # no marker can be written in this test
+    monkeypatch.setattr(gpu_runtime, "_app_root", lambda: rapidocr.dir / "missing" / "file.txt")
+    (rapidocr.dir / "missing").write_text("a file where the folder should be")
+    with caplog.at_level("WARNING"):
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        assert backend.recognize(np.zeros((5, 10), dtype=np.uint8)).text == "字幕"
+    assert backend.used.device == "dml" and "dml" not in rapidocr.module._gpu_failed
+    assert "crash guard not written" in caplog.text
+
+
+def test_rapidocr_stays_on_the_cpu_on_windows_without_the_directml_build(rapidocr, monkeypatch, caplog):
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    with caplog.at_level("INFO"):
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+    assert (rapidocr.builds, backend.used.device) == ([("cpu", 8, 1)], "cpu")
+    assert "OCR: CPU (DmlExecutionProvider not available" in caplog.text
+
+
+def test_rapidocr_on_macos_ignores_gpu_providers(rapidocr, monkeypatch, caplog):
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "darwin")
+    rapidocr.providers = ["CoreMLExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"]
+    with caplog.at_level("INFO"):
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+    assert (rapidocr.builds, backend.used.device) == ([("cpu", 8, 1)], "cpu")
+    assert "OCR: CPU (macOS: OCR runs on the CPU)" in caplog.text
+
+
+def test_rapidocr_falls_back_to_the_cpu_when_the_directml_session_fails(rapidocr, monkeypatch, caplog):
+    from frameflow.media import compute
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    rapidocr.fail_build_on = {"dml"}
+    with caplog.at_level("INFO"), compute.task_compute_scope(isolated=True) as task:
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        assert "dml" not in task.holders  # the DirectML slot went back
+    assert [b[0] for b in rapidocr.builds] == ["dml", "cpu"] and backend.used.device == "cpu"
+    assert "D3D12 device could not be created" in caplog.text
+    # Later videos in this process do not try DirectML again.
+    rapidocr.builds.clear()
+    assert RapidOcrBackend(rapidocr.spec, rapidocr.dir).used.device == "cpu"
+    assert [b[0] for b in rapidocr.builds] == ["cpu"]
+    assert all(compute._dml.acquire(blocking=False) for _ in range(compute.DML_SLOTS))
+    for _ in range(compute.DML_SLOTS):
+        compute._dml.release()
+
+
+@pytest.mark.parametrize("stage", ["detection", "recognition"])
+def test_rapidocr_notices_onnxruntime_silently_putting_the_session_on_the_cpu(rapidocr, monkeypatch, stage):
+    from frameflow.media import compute
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    rapidocr.session_falls_back = stage == "detection"
+    rapidocr.rec_falls_back = stage == "recognition"
+    with compute.task_compute_scope(isolated=True) as task:
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        assert "dml" not in task.holders
+    assert backend.used.device == "cpu" and "dml" in rapidocr.module._gpu_failed
+    assert [build[0] for build in rapidocr.builds] == ["dml", "cpu"]
+
+
+def test_rapidocr_restarts_on_the_cpu_when_directml_fails_while_recognizing(rapidocr, monkeypatch):
+    import numpy as np
+    from frameflow.media import compute
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    rapidocr.fail_run_on = {"dml"}
+    with compute.task_compute_scope(isolated=True) as task:
+        backend = RapidOcrBackend(rapidocr.spec, rapidocr.dir)
+        result = backend.recognize(np.zeros((5, 10), dtype=np.uint8))
+        assert "dml" not in task.holders
+    assert result.text == "字幕"
+    assert rapidocr.runs == ["dml", "cpu"] and backend.used.device == "cpu"
+
+
+def test_parallel_videos_share_at_most_two_directml_ocr_slots(rapidocr, monkeypatch):
+    from contextlib import ExitStack
+
+    from frameflow.media import compute
+
+    monkeypatch.setattr(rapidocr.module.sys, "platform", "win32")
+    rapidocr.providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    devices = []
+    with ExitStack() as jobs:
+        for _ in range(compute.DML_SLOTS + 1):
+            jobs.enter_context(compute.task_compute_scope(isolated=True))
+            devices.append(RapidOcrBackend(rapidocr.spec, rapidocr.dir).used.device)
+    assert devices == ["dml"] * compute.DML_SLOTS + ["cpu"]

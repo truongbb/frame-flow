@@ -22,7 +22,6 @@ from typing import Any, Literal
 
 from frameflow.domain.render import (
     CaptionLookup,
-    MaskKeyframe,
     OutputSettings,
     RenderSnapshotBody,
     followed_captions,
@@ -31,6 +30,14 @@ from frameflow.domain.render import (
 from frameflow.domain.types import NormalizedRect
 from frameflow.errors import MediaProbeFailed
 from frameflow.media.probe import MediaProbe
+from frameflow.media.render.caption_cover import (
+    CAPTION_SAMPLE_STEP_MS,
+    caption_windows,
+    cover_pad,
+    glyph_of,
+    has_own_rect,
+    region_glyph,
+)
 from frameflow.media.render.encoder import EncoderChoice, encoder_args
 from frameflow.media.render.geometry import (
     PixelRect,
@@ -39,7 +46,13 @@ from frameflow.media.render.geometry import (
     rect_to_pixels,
     resolve_render_geometry,
 )
-from frameflow.media.render.subtitles import expanded_subtitle_rect, to_output_ms
+from frameflow.media.render.subtitles import (
+    drawn_line_rect,
+    drawn_lines,
+    line_rect,
+    to_output_ms,
+    unplaced_covers,
+)
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 SAMPLE_RATE = 48_000
@@ -194,8 +207,15 @@ def _seconds(ms: int) -> str:
 
 
 def build_render_plan(
-    body: RenderSnapshotBody, *, probe: MediaProbe, inputs: RenderInputs, preview: bool
+    body: RenderSnapshotBody,
+    *,
+    probe: MediaProbe,
+    inputs: RenderInputs,
+    preview: bool,
+    subtitle_font_path: Path | None = None,
 ) -> RenderPlan:
+    """``subtitle_font_path``: the uploaded subtitle font, if any, which the covers measure the
+    Vietnamese lines with, as ``place_subtitles`` does when it places them."""
     if probe.video is None or probe.display_width is None or probe.display_height is None:
         raise MediaProbeFailed("The source has no video stream")
     spec = body.render_spec
@@ -271,67 +291,137 @@ def build_render_plan(
     ]
     geometry = resolve_render_geometry(display_w, display_h, transform, preview=False)
     region_by_mask = {r.mask_id: r for r in spec.subtitle_regions if r.mask_id}
+    style = spec.subtitle_style
+    main_segments = [s for s in body.segments if getattr(s, "region_id", None) is None]
+    translated = [s for s in main_segments if (s.translated_text or "").strip()]
+    aspect = display_h / display_w if display_w else 1.0
+    font_path = subtitle_font_path
+    # A line with a background: its box is grown to hold the caption it replaces (see
+    # ``place_subtitles``), so the cover under it stays on the caption's own glyphs and never
+    # shows around the box. Bare text has no box: its cover is as wide as the text as well.
+    boxed = style.background_rgba is not None
+
+    def lines_in(
+        placement: NormalizedRect, start: int | None, end: int | None, line_style: Any = style,
+        segments: Sequence[Any] = translated,
+    ) -> list[NormalizedRect]:
+        """Where the Vietnamese lines shown during [start, end) are drawn in ``placement``."""
+        drawn = (
+            drawn_line_rect(placement, s.translated_text, line_style, geometry, font_path)
+            for s in segments
+            if s.translated_text and (start is None or end is None or (s.end_ms > start and s.start_ms < end))
+        )
+        return [r for r in drawn if r is not None]
+
     for mask in spec.masks:
         if not mask.enabled:
             continue
         region = region_by_mask.get(mask.id)
         if region is not None and not region.enabled:
             continue
-        region_segments = [s for s in body.segments if getattr(s, "region_id", None) == (region.id if region else None)] if region else []
-        if region is not None:
-            windows = _merged([(s.start_ms, min(s.end_ms, probe.duration_ms)) for s in region_segments])
-        else:
-            windows = _caption_windows(mask.keyframes, body.segments, probe.duration_ms)
         areas: list[tuple[NormalizedRect, int | None, int | None]]
         if region is not None:
-            areas = []
-            for start, end in windows:
-                rect = region.rect
-                for s in region_segments:
-                    if s.translated_text and s.end_ms > start and s.start_ms < end:
-                        rect = expanded_subtitle_rect(rect, s.translated_text, region.style or spec.subtitle_style, geometry)
-                areas.append((rect, start, end))
+            region_segments = [s for s in body.segments if getattr(s, "region_id", None) == region.id]
+            windows = _merged([(s.start_ms, min(s.end_ms, probe.duration_ms)) for s in region_segments])
+            region_style = region.style or style
+            if region_style.background_rgba is not None:
+                region_segments = []  # as below: the line's own box holds this cover
+            glyph = region_glyph(region, mask)
+            areas = [
+                (
+                    _cover_rect(
+                        region.rect,
+                        glyph,
+                        lines_in(region.rect, start, end, region_style, region_segments),
+                        aspect=aspect,
+                    ),
+                    start,
+                    end,
+                )
+                for start, end in windows
+            ]
             if not areas:
                 continue
         elif mask.id == spec.subtitle_box_mask_id:
-            # The one subtitle region: its own rect, on while a caption or line is shown there.
-            areas = [(mask.rect, start, end) for start, end in _merged(windows)]
+            placement = spec.subtitle_box or mask.rect
+            unplaced: list[tuple[NormalizedRect, int | None, int | None]] = [
+                (c.rect, c.start_ms, c.end_ms)
+                for c in unplaced_covers(
+                    spec, body.segments, geometry, font_path=font_path,
+                    duration_ms=probe.duration_ms, aspect=aspect,
+                )
+            ]
             if captions := followed_captions(spec):
-                times = _caption_windows(captions, body.segments, probe.duration_ms)
+                # Each caption is covered where it is; its Vietnamese line is drawn on it.
+                times = caption_windows(captions, probe.duration_ms)
+                lookup = CaptionLookup(captions)
+                placed: dict[int, list[Any]] = {}
+                for s in () if boxed else translated:
+                    best = lookup.longest_overlap(s.start_ms, s.end_ms)
+                    if best is not None:
+                        placed.setdefault(best, []).append(s)
                 areas = []
-                for k, (start, end) in zip(captions, times, strict=True):
-                    rect = _line_rect(k.rect)
-                    for s in body.segments:
-                        if s.translated_text and min(s.end_ms, k.end_ms) > max(s.start_ms, k.start_ms):
-                            rect = expanded_subtitle_rect(rect, s.translated_text, spec.subtitle_style, geometry)
-                    areas.append((_caption_margin(rect), start, end))
-            else:
-                # The translated cue is rendered in the fixed box.  Expand the blur to the
-                # measured line width when its Vietnamese text is wider than the OCR box.
-                expanded: list[tuple[NormalizedRect, int | None, int | None]] = []
-                for area, area_start, area_end in areas:
-                    texts = [
-                        s.translated_text for s in body.segments
-                        if s.translated_text and (area_start is None or area_end is None or (s.end_ms > area_start and s.start_ms < area_end))
+                for index, (k, (start, end)) in enumerate(zip(captions, times, strict=True)):
+                    lines = [
+                        r
+                        for s in placed.get(index, [])
+                        if (
+                            r := drawn_line_rect(
+                                line_rect(k.rect), s.translated_text, style, geometry, font_path
+                            )
+                        )
+                        is not None
                     ]
-                    rect = area
-                    for text in texts:
-                        rect = expanded_subtitle_rect(rect, text, spec.subtitle_style, geometry)
-                    expanded.append((rect, area_start, area_end))
-                areas = expanded
+                    areas.append((_cover_rect(k.rect, glyph_of(k), lines, aspect=aspect), start, end))
+            elif mask.keyframes:
+                # Each caption at its own place: as tall as its glyphs; under bare text as wide
+                # as the line over it too. Under a background, the line's box holds it, and a
+                # caption whose place is unknown is covered only where a box is drawn over it.
+                windows = caption_windows(mask.keyframes, probe.duration_ms)
+                drawn = drawn_lines(placement, translated, style, geometry, font_path)
+                areas = []
+                for k, (start, end) in zip(mask.keyframes, windows, strict=True):
+                    if has_own_rect(k, spec, mask):
+                        lines = [] if boxed else drawn.during(start, end)
+                        areas.append((_cover_rect(k.rect, glyph_of(k), lines, aspect=aspect), start, end))
+                    elif not boxed:
+                        areas.append((_cover_rect(k.rect, 0.0, drawn.during(start, end)), start, end))
+                areas += unplaced
+            elif boxed and translated:
+                # A box without caption positions under a line with a background (automatic or
+                # drawn by the user): only where, and as long as, a line's box is drawn over it.
+                areas = list(unplaced)
+            elif spec.subtitle_box_user_set or not main_segments:
+                # A box the user drew on purpose, or no subtitle timing to go by: always on.
+                areas = [(_cover_rect(mask.rect, 0.0, lines_in(placement, None, None)), None, None)]
+            else:
+                # An automatic box without caption positions: on around each subtitle line.
+                spans = _merged(
+                    [
+                        (
+                            max(0, s.start_ms - CAPTION_SAMPLE_STEP_MS),
+                            min(s.end_ms + LINE_TAIL_MS, probe.duration_ms),
+                        )
+                        for s in main_segments
+                    ]
+                )
+                areas = [
+                    (_cover_rect(mask.rect, 0.0, lines_in(placement, start, end)), start, end)
+                    for start, end in spans
+                ]
+            # Under a background, the box is on exactly when each cover is: no joining across
+            # a gap the box does not bridge.
+            areas = _merged_areas(areas, touch_ms=0 if boxed else WINDOW_TOUCH_MS)
+            if not areas:
+                continue
         else:
+            windows = caption_windows(mask.keyframes, probe.duration_ms)
             areas = [
-                (_caption_margin(k.rect), start, end)
+                (cover_pad(k.rect, glyph_of(k), aspect), start, end)
                 for k, (start, end) in zip(mask.keyframes, windows, strict=True)
             ]
         if not areas:
             areas = [(mask.rect, None, None)]
-            if mask.id == spec.subtitle_box_mask_id and not followed_captions(spec):
-                for i, (area, area_start, area_end) in enumerate(areas):
-                    rect = area
-                    for text in (s.translated_text for s in body.segments if s.translated_text):
-                        rect = expanded_subtitle_rect(rect, text, spec.subtitle_style, geometry)
-                    areas[i] = (rect, area_start, area_end)
         for area, area_start, area_end in areas:
             px = rect_to_pixels(area, display_w, display_h)
             if px is None:
@@ -420,58 +510,74 @@ def _drawbox_color(rgba: str | None) -> str:
     return f"0x{value[:6].upper()}@{alpha:.4f}"
 
 
-CAPTION_SAMPLE_SLACK_MS = 500  # OCR samples at 2 fps: a caption may show 0.5 s either side
-
-
-def _caption_windows(
-    keyframes: Sequence[MaskKeyframe], segments: Sequence[Any], duration_ms: int | None
-) -> list[tuple[int, int]]:
-    """When each caption blur is on: its keyframe widened by the sampling slack and by the
-    span of every translated line placed on it (the line it overlaps most)."""
-    windows = [
-        [max(0, k.start_ms - CAPTION_SAMPLE_SLACK_MS), k.end_ms + CAPTION_SAMPLE_SLACK_MS]
-        for k in keyframes
-    ]
-    lookup = CaptionLookup(keyframes)
-    for seg in segments:
-        if not (seg.translated_text or "").strip():
-            continue
-        best = lookup.longest_overlap(seg.start_ms, seg.end_ms)
-        if best is not None:
-            windows[best][0] = min(windows[best][0], seg.start_ms)
-            windows[best][1] = max(windows[best][1], seg.end_ms)
-    if duration_ms:
-        for w in windows:
-            w[1] = min(w[1], duration_ms)
-    return [(a, b) for a, b in windows]
+# Without caption positions, a subtitle line's burned-in caption may outlast its timing.
+LINE_TAIL_MS = 500
+# Windows this close are one: an end and a start rounded to different milliseconds.
+WINDOW_TOUCH_MS = 40
 
 
 def _merged(windows: list[tuple[int, int]]) -> list[tuple[int, int]]:
     merged: list[list[int]] = []
     for start, end in sorted(windows):
-        if merged and start <= merged[-1][1]:
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1] + WINDOW_TOUCH_MS:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])
     return [(a, b) for a, b in merged]
 
 
-def _caption_margin(rect: NormalizedRect) -> NormalizedRect:
-    """Grow an OCR caption box (it hugs the glyphs) so the blur also hides stroke edges."""
-    pad_y = rect.height * 0.35
-    pad_x = rect.height * 0.25 + 0.01
-    left, top = max(0.0, rect.x - pad_x), max(0.0, rect.y - pad_y)
-    right = min(1.0, rect.x + rect.width + pad_x)
-    bottom = min(1.0, rect.y + rect.height + pad_y)
-    return NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+def _merged_areas(
+    areas: list[tuple[NormalizedRect, int | None, int | None]],
+    *,
+    touch_ms: int = WINDOW_TOUCH_MS,
+) -> list[tuple[NormalizedRect, int | None, int | None]]:
+    """Join timed areas with the same rect whose windows overlap or touch; drop empty ones.
+    An area on the whole time (no window) is kept as it is."""
+    out: list[tuple[NormalizedRect, int | None, int | None]] = [
+        a for a in areas if a[1] is None or a[2] is None
+    ]
+    timed = sorted(
+        (a for a in areas if a[1] is not None and a[2] is not None and a[2] > a[1]),
+        key=lambda a: (a[1] or 0, a[2] or 0),
+    )
+    first_timed = len(out)
+    for rect, start, end in timed:
+        assert start is not None and end is not None
+        joined = False
+        for i in range(len(out) - 1, first_timed - 1, -1):
+            prior_rect, prior_start, prior_end = out[i]
+            assert prior_start is not None and prior_end is not None
+            if prior_end + touch_ms < start:
+                break
+            if prior_rect == rect:
+                out[i] = (rect, prior_start, max(prior_end, end))
+                joined = True
+                break
+        if not joined:
+            out.append((rect, start, end))
+    return out
 
 
-def _line_rect(rect: NormalizedRect) -> NormalizedRect:
-    """Horizontal room reserved for a Vietnamese line replacing an OCR caption."""
-    centre = rect.x + rect.width / 2
-    half = max(rect.width / 2, min(0.45, centre, 1 - centre))
-    left, right = max(0.0, centre - half), min(1.0, centre + half)
-    return NormalizedRect(x=left, y=rect.y, width=right - left, height=rect.height)
+def _cover_rect(
+    caption: NormalizedRect,
+    glyph: float,
+    lines: Sequence[NormalizedRect],
+    *,
+    aspect: float = 1.0,
+) -> NormalizedRect:
+    """The blur for one caption: exactly as tall as its glyphs (padded a little), and as wide
+    as the caption or the bare Vietnamese line drawn over it, whichever reaches further. A line
+    drawn elsewhere (no vertical overlap) keeps its own outline and needs no blur."""
+    rect = cover_pad(caption, glyph, aspect)
+    left, right = rect.x, rect.x + rect.width
+    for line in lines:
+        if line.y < rect.y + rect.height and line.y + line.height > rect.y:
+            left, right = min(left, line.x), max(right, line.x + line.width)
+    if (left, right) == (rect.x, rect.x + rect.width):
+        return rect
+    return rect.model_copy(update={"x": left, "width": right - left})
 
 
 def _even_aligned(r: PixelRect, frame_w: int, frame_h: int) -> PixelRect:

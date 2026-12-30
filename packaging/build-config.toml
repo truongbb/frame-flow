@@ -11,3 +11,6 @@ uv_extra_args = []
 
 [targets.x86_64-pc-windows-msvc]
 uv_extra_args = []
+# Shipped as a hashed lock only; installed when the user asks (Diagnostics → GPU acceleration) on a
+# PC with an NVIDIA GPU: the cuBLAS 12 DLLs Whisper (CTranslate2) needs on CUDA.
+on_demand_extras = ["gpu-cuda"]

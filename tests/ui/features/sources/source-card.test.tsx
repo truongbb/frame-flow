@@ -10,7 +10,8 @@ import type { SourceSummaryModel } from "@/lib/api/types";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
-import { createMockApi } from "../../support/mock-api";
+import { apiError, createMockApi } from "../../support/mock-api";
+import { ToastViewport } from "@/lib/ui/notifications";
 import { renderWithApi } from "../../support/render-with-api";
 import { fx } from "../../support/fixtures";
 
@@ -289,6 +290,32 @@ describe("deleting a video from its card", () => {
     expect(api.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
     pending.resolve({ deleted: true, cleanup_pending: false });
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+  it("lets the delete continue in the background and still refreshes when it finishes", async () => {
+    const api = createMockApi();
+    const pending = api.defer("DELETE", PATH);
+    const { user, dialog, onChanged } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "projects.delete.continueInBackground") }));
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(onChanged).not.toHaveBeenCalled();
+    pending.resolve({ deleted: true, cleanup_pending: false });
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(api.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+  });
+  it("tells the user once when a delete left to run in the background fails", async () => {
+    const api = createMockApi();
+    const pending = api.defer("DELETE", PATH);
+    const onChanged = vi.fn();
+    const { user } = renderWithApi(<><SourceCard projectId="p1" summary={aiSummary()} onChanged={onChanged} /><ToastViewport /></>, api);
+    await user.click(screen.getByRole("button", { name: /^delete video/i }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "projects.delete.continueInBackground") }));
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    pending.reject(apiError({ status: 409, code: "PROJECT_BUSY", message: "Cancel running and queued jobs first." }));
+    expect(await screen.findAllByText(/Cancel running and queued jobs first\./)).toHaveLength(1);
+    expect(onChanged).not.toHaveBeenCalled();
   });
   it("closes the dialog and refreshes the batch on success", async () => {
     const api = createMockApi().on("DELETE", PATH, { deleted: true, cleanup_pending: false });

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   DraftError,
   completeRenderSpec,
@@ -363,18 +363,59 @@ it("withServerReference replaces only the reference fields", () => {
   expect(withServerReference(null, server)).toBeNull();
 });
 
-it("times followed captions on the stage as the export does", () => {
-  const { segments, render_spec } = draftFromState(state);
-  const rect = { x: 0.3, y: 0.2, width: 0.4, height: 0.04 };
-  const mask = { id: "cover", rect, mode: "blur" as const, blur_radius: 20, enabled: true,
-    captions: [{ start_ms: 1200, end_ms: 1400, rect }, { start_ms: 6000, end_ms: 7000, rect }] };
-  const spec = { ...render_spec, masks: [mask], subtitle_box: rect, subtitle_box_mask_id: "cover", subtitle_cover: "follow" as const };
-  const lines = segments.map((s) => ({ ...s, translated_text: "Xin chào" }));
-  const times = (cover: "main" | "follow") =>
-    stageMasks({ ...spec, subtitle_cover: cover }, lines)[0]!.captions!.map((k) => [k.start_ms, k.end_ms]);
-  // The first is covered for the whole of its line (1000–2000), the second has only the slack.
-  expect(times("follow")).toEqual([[700, 2000], [5500, 7500]]);
-  expect(times("main")).toEqual([]);
+describe("stage mask windows match the export (tests/engine/test_render_plan.py)", () => {
+  const rect = { x: 0.3, y: 0.82, width: 0.4, height: 0.04 };
+  const BOX = { id: "cover", rect, mode: "blur" as const, blur_radius: 20, enabled: true };
+  const specWith = (mask: Record<string, unknown>, over: Record<string, unknown> = {}) => {
+    const { render_spec } = draftFromState(state);
+    return { ...render_spec, masks: [{ ...BOX, ...mask }], subtitle_box: rect, subtitle_box_mask_id: "cover", ...over };
+  };
+  const seg = (start_ms: number, end_ms: number, region_id: string | null = null) =>
+    ({ start_ms, end_ms, region_id, translated_text: "Xin chào" }) as never;
+  const windows = (m: { keyframes?: { start_ms: number; end_ms: number }[] }) => (m.keyframes ?? []).map((k) => [k.start_ms, k.end_ms]);
+  const frame = (start_ms: number, end_ms: number, glyph_height?: number) => ({ start_ms, end_ms, rect, ...(glyph_height === undefined ? {} : { glyph_height }) });
+
+  it("a caption window is its keyframe: measured ones exactly, unmeasured ones up to 0.5 s longer, never into a neighbour", () => {
+    const [m] = stageMasks(specWith({ keyframes: [frame(1000, 2000, 0.04), frame(5000, 6000), frame(100, 300)] }), []);
+    expect(windows(m!)).toEqual([[1000, 2000], [4500, 6500], [0, 800]]);
+    const [close] = stageMasks(specWith({ keyframes: [frame(1000, 2000), frame(2600, 3000)] }), []);
+    expect(windows(close!)).toEqual([[500, 2100], [2100, 3500]]);
+  });
+  it("each keyframe keeps its own window (the overlay draws identical covers once)", () => {
+    const [m] = stageMasks(specWith({ keyframes: [frame(500, 2000, 0.04), frame(2000, 3000, 0.04), frame(3500, 5000, 0.04)] }), []);
+    expect(windows(m!)).toEqual([[500, 2000], [2000, 3000], [3500, 5000]]);
+  });
+  it("different rects never join, even when their windows overlap", () => {
+    const other = { ...frame(1500, 3000, 0.04), rect: { ...rect, y: 0.7 } };
+    const [m] = stageMasks(specWith({ keyframes: [frame(500, 2000, 0.04), other] }), []);
+    expect(windows(m!)).toEqual([[500, 2000], [1500, 3000]]);
+  });
+  it("a box without keyframes: automatic around each line, the whole video when drawn or without timing", () => {
+    const lines = [seg(1000, 2000), seg(5000, 6000)];
+    const [auto] = stageMasks(specWith({}), lines);
+    expect(windows(auto!)).toEqual([[500, 2500], [4500, 6500]]);
+    expect(auto!.keyframes!.every((k) => k.rect === rect)).toBe(true);
+    expect(stageMasks(specWith({}, { subtitle_box_user_set: true }), lines)[0]!.keyframes ?? []).toEqual([]);
+    expect(stageMasks(specWith({}), [])[0]!.keyframes ?? []).toEqual([]);
+    expect(windows(stageMasks(specWith({}), [seg(1000, 2000), seg(2400, 3000)])[0]!)).toEqual([[500, 3500]]);
+  });
+  it("followed captions are not stretched to their lines", () => {
+    const spec = specWith({ captions: [frame(1200, 1400), frame(6000, 7000, 0.04)] }, { subtitle_cover: "follow" });
+    const lines = [seg(1000, 2000), seg(5000, 8000)];
+    const times = (cover: "main" | "follow") => (stageMasks({ ...spec, subtitle_cover: cover }, lines)[0]!.captions ?? []).map((k) => [k.start_ms, k.end_ms]);
+    expect(times("follow")).toEqual([[700, 1900], [6000, 7000]]);
+    expect(times("main")).toEqual([]);
+  });
+  it("a region mask is on exactly while its lines are", () => {
+    const region = { id: "r1", mask_id: "cover", enabled: true, rect, kind: "label" as const, voice: false };
+    const spec = specWith({}, { subtitle_box_mask_id: null, subtitle_regions: [region] });
+    const lines = [seg(1000, 2000, "r1"), seg(2020, 3000, "r1"), seg(8000, 9000, "r1"), seg(0, 500)];
+    const [m] = stageMasks(spec, lines);
+    expect(windows(m!)).toEqual([[1000, 3000], [8000, 9000]]);
+    expect(m!.keyframes![0]!.glyph_height).toBe(rect.height);
+    expect(stageMasks(spec, [seg(0, 500)])).toEqual([]);
+    expect(stageMasks({ ...spec, subtitle_regions: [{ ...region, enabled: false }] }, lines)).toEqual([]);
+  });
 });
 
 it("a draft kept from a version without zoom, trim and added music opens unchanged", () => {
