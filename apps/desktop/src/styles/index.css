@@ -110,6 +110,16 @@
   scrollbar-gutter: stable;
 }
 
+/* A tall dialog (the library editors) scrolls inside the window instead of past it. */
+@utility max-h-dialog {
+  max-height: 92vh;
+}
+
+/* A subtitle sample's line keeps the same side margin as the export, a share of the frame's width. */
+@utility sample-inset {
+  padding-inline: 3%;
+}
+
 @layer base {
   :root {
     color-scheme: light;

@@ -42,6 +42,8 @@ const BatchReviewPage = page(async () => (await import("@/features/jobs/BatchRev
 const PresetsPage = page(async () => (await import("@/features/presets/PresetsPage")).PresetsPage);
 const PresetEditor = page(async () => (await import("@/features/presets/PresetEditor")).PresetEditor);
 const VoicesPage = page(async () => (await import("@/features/voices/VoicesPage")).VoicesPage);
+const WatermarkLibraryPage = page(async () => (await import("@/features/watermark-library/WatermarkLibraryPage")).WatermarkLibraryPage);
+const SubtitleStyleLibraryPage = page(async () => (await import("@/features/subtitle-style-library/SubtitleStyleLibraryPage")).SubtitleStyleLibraryPage);
 const SettingsPage = page(async () => (await import("@/features/settings/SettingsPage")).SettingsPage);
 const RecapRoute = page(async () => (await import("@/features/recap/RecapRoute")).RecapRoute);
 const RecapLanding = page(async () => (await import("@/features/recap/RecapLanding")).RecapLanding);
@@ -169,6 +171,8 @@ function appRoutes(onLocationChange?: (path: string) => void): RouteObject[] {
           { path: "presets", element: <PresetsPage /> },
           { path: "presets/:presetId", element: <PresetEditor /> },
           { path: "voices", element: <VoicesPage /> },
+          { path: "watermarks", element: <WatermarkLibraryPage /> },
+          { path: "subtitle-styles", element: <SubtitleStyleLibraryPage /> },
           { path: "settings", element: <SettingsPage /> },
           { path: "*", element: <NotBuilt /> },
         ],

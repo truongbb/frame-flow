@@ -1,11 +1,12 @@
 // Pure model of the per-video setup page (plan B §B2.3): boxes drawn on the video map onto the
 // stored RenderSpec, and the draft maps onto the single PUT /sources/{id}/setup save.
 import type {
-  EditorState, ExtractionMode, LocalizationSettings, Mask, PresetValue, SetupPut,
-  SetupStatus, SourceDetail, Watermark,
+  EditorState, ExtractionMode, LocalizationSettings, Mask, MaterializePresetResponse, NormalizedRect, PresetValue, SetupPut,
+  SetupStatus, SourceDetail, SubtitleStyle, Watermark,
 } from "@/lib/api/types";
 import type { EditableRect } from "@/lib/ui/RegionEditor";
-import { completeRenderSpec, type DraftRenderSpec } from "@/features/editor/model";
+import { completeRenderSpec, stripSpecUi, type DraftRenderSpec } from "@/features/editor/model";
+import { DEFAULT_TEXT_OUTLINE_PX, rectChanged, resolveWatermarkRect, TEXT_PAD_FACTOR } from "@/features/editor/preview/watermark-placement";
 import { translate, type MessageKey } from "@/i18n";
 import type { ExtractionFormValue } from "./extraction-form";
 
@@ -31,6 +32,8 @@ export interface SetupDraft {
   render_spec: DraftRenderSpec;
   localization_settings: LocalizationSettings | null;
   extraction_mode: ExtractionMode;
+  /** Style fields a library style or an applied preset set and the user did not edit since: not the user's (design 7.6). Sent on save. Absent: none. */
+  library_style_fields?: string[];
 }
 
 export const OCR_MODES: ReadonlySet<ExtractionMode> = new Set(["ocr", "hybrid"]);
@@ -46,7 +49,7 @@ export function newId(): string {
 export function draftFromServer(editor: EditorState, detail: SourceDetail): SetupDraft {
   // A new video defaults to reading its burned-in subtitles: the box drawn over them is the OCR region.
   const mode = detail.extraction_config?.mode ?? "ocr";
-  return { render_spec: completeRenderSpec(editor.render_spec), localization_settings: editor.localization_settings ?? null, extraction_mode: mode };
+  return { render_spec: completeRenderSpec(editor.render_spec), localization_settings: editor.localization_settings ?? null, extraction_mode: mode, library_style_fields: [] };
 }
 
 export function boxesFromSpec(spec: DraftRenderSpec): SetupBox[] {
@@ -81,8 +84,13 @@ export function linkSubtitleMask(spec: DraftRenderSpec, makeId: () => string = n
   return { ...spec, subtitle_box_mask_id: mask.id, masks: [...masks, mask] };
 }
 
-/** Writes the edited boxes back into the spec; untouched fields of existing masks/watermarks are kept. */
-export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () => string = newId): DraftRenderSpec {
+/** Writes the edited boxes back into the spec; untouched fields of existing masks/watermarks are kept. A watermark whose box
+ *  really moved (more than `rectChanged`'s tolerance) leaves its `placement` (set to null): the rect is then the user's; one that
+ *  did not move keeps its placement and its stored rect. `resolveRect`: the rect the stage showed for a watermark (its placement
+ *  resolved), when that is not its stored rect. */
+export function applyBoxes(
+  spec: DraftRenderSpec, boxes: SetupBox[], makeId: () => string = newId, resolveRect: (w: Watermark) => NormalizedRect = (w) => w.rect,
+): DraftRenderSpec {
   const subtitle = boxes.find((b) => b.id === SUBTITLE_BOX_ID);
   const linked = spec.subtitle_box_mask_id ?? null;
   const oldMasks = new Map((spec.masks ?? []).map((m) => [m.id, m]));
@@ -93,7 +101,14 @@ export function applyBoxes(spec: DraftRenderSpec, boxes: SetupBox[], makeId: () 
   });
   const marks: Watermark[] = boxes.filter((b) => b.kind === "watermark").map((b) => {
     const old = oldMarks.get(b.id);
-    return old ? { ...old, rect: b.rect } : { id: b.id, kind: "text", text: "Watermark", image_artifact_id: null, rect: b.rect, opacity: 0.8, enabled: true,
+    if (old) {
+      if (!old.placement) return { ...old, rect: b.rect };
+      // A placed watermark shown at its resolved rect that comes back there has not moved: it keeps its stored rect.
+      if (!rectChanged(resolveRect(old), b.rect)) return old;
+      // Moved by hand: the rect is the user's now (null like the canvas and the fields, so a merged patch clears it too).
+      return { ...old, rect: b.rect, placement: null };
+    }
+    return { id: b.id, kind: "text", text: "Watermark", image_artifact_id: null, rect: b.rect, opacity: 0.8, enabled: true,
       font_size_px: 48, font_color: "#FFFFFFFF", outline_color: "#000000FF", outline_px: 2 };
   });
   const linkedMask = linked ? oldMasks.get(linked) : undefined;
@@ -129,14 +144,34 @@ export function subtitleCover(spec: DraftRenderSpec): Mask | null {
   return (spec.masks ?? []).find((m) => m.id === spec.subtitle_box_mask_id) ?? null;
 }
 
+/** The engine computes the rect of a watermark it copies for a 1080x1920 frame. This gives the rect for the real `outW`x`outH`
+ *  frame from the watermark's `placement`: the image's aspect and the text box are read back from the placeholder (font size and
+ *  box are absolute pixels, so they do not depend on the frame). A watermark without a placement is returned as it is. */
+export function resolvePlacedForSize(w: Watermark, outW: number, outH: number, placeholder = { width: 1080, height: 1920 }): Watermark {
+  if (!w.placement || outW <= 0 || outH <= 0) return w;
+  const boxW = w.rect.width * placeholder.width;
+  const boxH = w.rect.height * placeholder.height;
+  let rect: NormalizedRect;
+  if (w.kind === "image") rect = resolveWatermarkRect(w, outW, outH, { imageSize: { width: boxW, height: boxH } });
+  else {
+    const outline = w.outline_px ?? DEFAULT_TEXT_OUTLINE_PX;
+    rect = resolveWatermarkRect(w, outW, outH, {
+      metrics: { advance: boxW - 2 * outline - TEXT_PAD_FACTOR * (w.font_size_px ?? 0), top: 0, bottom: boxH - 2 * outline },
+    });
+  }
+  return { ...w, rect };
+}
+
 /** Key-order-independent JSON so drafts compare equal however the objects were built. */
 export function stableJson(value: unknown): string {
   return JSON.stringify(value, (_k, v: unknown) => (v && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) => a.localeCompare(b)))
     : v));
 }
+/** What counts when two drafts are compared: the UI-only library ids of the watermarks do not, an old draft has no applied fields. */
+const comparable = (d: SetupDraft) => ({ ...d, render_spec: stripSpecUi(d.render_spec), library_style_fields: d.library_style_fields ?? [] });
 export function sameDraft(a: SetupDraft | null, b: SetupDraft | null): boolean {
-  return !!a && !!b && stableJson(a) === stableJson(b);
+  return !!a && !!b && stableJson(comparable(a)) === stableJson(comparable(b));
 }
 
 /** Message keys; callers translate them. */
@@ -153,9 +188,10 @@ export function setupPayload(draft: SetupDraft, editor: EditorState, detail: Sou
     expected_editor_revision: editor.editor_revision,
     expected_active_extraction_id: editor.active_extraction_id ?? null,
     expected_extraction_config_revision: detail.extraction_config?.revision ?? null,
-    render_spec: draft.render_spec,
+    render_spec: stripSpecUi(draft.render_spec),
     extraction_mode: draft.extraction_mode,
     localization_settings: draft.localization_settings,
+    ...(draft.library_style_fields?.length ? { library_style_fields: [...draft.library_style_fields] } : {}),
   };
 }
 
@@ -165,23 +201,38 @@ export function canStartFrom(status: SetupStatus): boolean {
 }
 
 
-/**
- * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older
- * preset, its OCR region —, its logo masks, its text watermarks). The source keeps its own frozen reference voice here: the
- * preset's library voice reaches the source as a pending reference clip (the studio store sets it), and the capture
- * settings (fps, merge gap, models) go onto the extraction form, which is not part of a SetupDraft.
- */
 /** Added music is a project file, so a preset holds none. */
 export const NO_ADDED_MUSIC = { music_artifact_id: null, music_name: null, music_volume: 0.3 };
 
-export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () => string = newId): SetupDraft {
+/** The fields of `after` that differ from `before`, plus those `owned` by the user: the ones a library style or preset releases. */
+export function releasedStyleFields(before: SubtitleStyle, after: SubtitleStyle, owned: readonly string[], fields: readonly string[] = Object.keys(after)): string[] {
+  const b = before as unknown as Record<string, unknown>;
+  const a = after as unknown as Record<string, unknown>;
+  return fields.filter((f) => stableJson(a[f]) !== stableJson(b[f]) || owned.includes(f));
+}
+
+/**
+ * Apply preset: everything except the boxes, and each kind of box the preset has (its subtitle box — or, for an older
+ * preset, its OCR region —, its logo masks, its watermarks). The source keeps its own frozen reference voice here: the
+ * preset's library voice reaches the source as a pending reference clip (the studio store sets it), and the capture
+ * settings (fps, merge gap, models) go onto the extraction form, which is not part of a SetupDraft.
+ *
+ * `materialized`: the preset's watermarks and subtitle style as the engine copied them into this project
+ * (`POST /sources/{id}/materialize-preset`), library items and the preset's own files included, with new ids. Without it, the
+ * preset's own watermarks and style are used as stored, which cannot carry a file: image watermarks and fonts are dropped.
+ * The subtitle fields the preset changes (or that the user owned) are put into `library_style_fields`, so Save does not count them
+ * as the user's.
+ */
+export function applyPreset(
+  draft: SetupDraft, preset: PresetValue, makeId: () => string = newId, materialized: MaterializePresetResponse | null = null,
+): SetupDraft {
   const p = completeRenderSpec(preset.render_spec_defaults ?? {});
   const cur = draft.render_spec;
-  // Preset fonts and image watermarks are preset-library assets, not project artifacts: keep the source's own font.
-  const style = { ...p.subtitle_style, font_artifact_id: cur.subtitle_style.font_artifact_id ?? null };
+  // Without a materialized copy, preset fonts and image watermarks are preset-library assets, not project artifacts: keep the source's own font.
+  const style = materialized ? materialized.subtitle_style : { ...p.subtitle_style, font_artifact_id: cur.subtitle_style.font_artifact_id ?? null };
   const presetBox = p.subtitle_box ?? preset.extraction_defaults?.region ?? null;
   const presetLogos = p.masks.filter((m) => m.id !== p.subtitle_box_mask_id);
-  const presetMarks = p.watermarks.filter((w) => w.kind === "text").map((w) => w.font_artifact_id
+  const presetMarks = materialized ? materialized.watermarks : p.watermarks.filter((w) => w.kind === "text").map((w) => w.font_artifact_id
     ? { ...w, font_artifact_id: null } : w);
   const curLinked = cur.masks.find((m) => m.id === cur.subtitle_box_mask_id);
   const presetLinked = p.masks.find((m) => m.id === p.subtitle_box_mask_id);
@@ -211,14 +262,18 @@ export function applyPreset(draft: SetupDraft, preset: PresetValue, makeId: () =
   const settings: LocalizationSettings | null = preset.voice && preset.translation_profile && preset.fitting
     ? { voice: { ...preset.voice, ...reference }, translation_profile: preset.translation_profile, fitting: preset.fitting }
     : current;
+  // The font stays the source's own without a materialized copy: the preset did not set it.
+  const fields = Object.keys(style).filter((f) => materialized || f !== "font_artifact_id");
+  const applied = releasedStyleFields(cur.subtitle_style, style, cur.user_style_fields, fields);
   return {
     render_spec: linkSubtitleMask(spec, makeId),
     localization_settings: settings,
     extraction_mode: preset.extraction_defaults?.mode ?? draft.extraction_mode,
+    library_style_fields: [...new Set([...(draft.library_style_fields ?? []), ...applied])],
   };
 }
 
-/** Save as preset: stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults.
+/** Save as preset: the value `POST /presets/from-source` takes (it creates the library items). Stores the boxes too, so videos of one channel only need a check each. Omitted fields use engine defaults.
  *  `libraryVoiceId`: the library voice that is this video's reference voice, if it has one there; the preset then uses it.
  *  `capture`: the extraction form as edited, like the rest of the draft. */
 export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<ExtractionFormValue, "mode" | "region">, libraryVoiceId: string | null = null): PresetValue {
@@ -234,14 +289,12 @@ export function presetFromDraft(name: string, draft: SetupDraft, capture: Omit<E
       asr_model_id: capture.asr_model_id,
       ocr_model_id: capture.ocr_model_id,
     },
-    // Project fonts and image watermarks are project artifacts: they cannot move into the preset library.
+    // Image watermarks and own fonts stay in the value: `POST /presets/from-source` moves them into the library. The UI-only
+    // library ids do not travel.
     render_spec_defaults: {
-      ...spec,
+      ...stripSpecUi(spec),
       // What this video's user set belongs to the video, not to the preset.
       user_style_fields: [], subtitle_box_user_set: false,
-      subtitle_style: { ...spec.subtitle_style, font_artifact_id: null },
-      watermarks: (spec.watermarks ?? []).filter((w) => w.kind === "text").map((w) => w.font_artifact_id
-        ? { ...w, font_artifact_id: null } : w),
       transform: { ...spec.transform, trim_start_ms: 0, trim_end_ms: null },
       audio: { ...spec.audio, ...NO_ADDED_MUSIC },
     },

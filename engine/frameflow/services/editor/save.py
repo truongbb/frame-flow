@@ -49,31 +49,51 @@ from frameflow.services.editor.invalidation import plan_invalidations
 from frameflow.services.editor.state import load_editor_state
 
 
+def _add_it_again(what: str) -> str:
+    return f"{what} is no longer in this video. Add it again from the library."
+
+
 def validate_render_spec_assets(
     conn: sqlite3.Connection, *, project_id: str, spec: RenderSpecValue
 ) -> None:
-    errors = {}
+    errors: dict[str, list[str]] = {}
+    # A copy made for a library watermark or style can be cleaned up while a draft still names
+    # it. The row is then gone: say which watermark or font it was, so the user can add it again.
+    missing: list[str] = []
+
+    def gone(key: str, what: str) -> None:
+        message = _add_it_again(what)
+        errors[key] = [message]
+        missing.append(message)
+
     for field, overlays in (("masks", spec.masks), ("watermarks", spec.watermarks)):
         if len({v.id for v in overlays}) != len(overlays):
             errors[f"render_spec.{field}"] = ["Duplicate overlay id"]
     for i, w in enumerate(spec.watermarks):
+        name = f"Watermark {i + 1}"
         if w.font_artifact_id is not None:
             font = get_artifact_for_project(conn, w.font_artifact_id, project_id)
-            if font is None or font.kind != ArtifactKind.font or font.status != ArtifactStatus.ready:
+            if font is None:
+                gone(f"render_spec.watermarks[{i}].font_artifact_id", f"The font of {name}")
+            elif font.kind != ArtifactKind.font or font.status != ArtifactStatus.ready:
                 errors[f"render_spec.watermarks[{i}].font_artifact_id"] = [
                     "Font artifact is missing or not ready"
                 ]
         if w.kind != "image" or w.image_artifact_id is None:
             continue
         a = get_artifact_for_project(conn, w.image_artifact_id, project_id)
-        if a is None or a.kind != ArtifactKind.watermark or a.status != ArtifactStatus.ready:
+        if a is None:
+            gone(f"render_spec.watermarks[{i}].image_artifact_id", f"The image of {name}")
+        elif a.kind != ArtifactKind.watermark or a.status != ArtifactStatus.ready:
             errors[f"render_spec.watermarks[{i}].image_artifact_id"] = [
                 "Watermark artifact is missing or not ready"
             ]
     fid = spec.subtitle_style.font_artifact_id
     if fid:
         a = get_artifact_for_project(conn, fid, project_id)
-        if a is None or a.kind != ArtifactKind.font or a.status != ArtifactStatus.ready:
+        if a is None:
+            gone("render_spec.subtitle_style.font_artifact_id", "The subtitle style font")
+        elif a.kind != ArtifactKind.font or a.status != ArtifactStatus.ready:
             errors["render_spec.subtitle_style.font_artifact_id"] = [
                 "Font artifact is missing or not ready"
             ]
@@ -84,7 +104,9 @@ def validate_render_spec_assets(
                 "Music artifact is missing or not ready"
             ]
     if errors:
-        raise ValidationFailed("Invalid render assets", field_errors=errors)
+        raise ValidationFailed(
+            " ".join(missing) if missing else "Invalid render assets", field_errors=errors
+        )
 
 
 def _frozen_references(conn: sqlite3.Connection, project_id: str) -> set[tuple[str, str, str]]:
@@ -301,7 +323,11 @@ def save_editor_draft(
         # user changed in the style or the box is theirs from now on: an AI run keeps it.
         render_spec = apply_cover_scope(
             normalize_subtitle_box_masks(
-                carry_user_ownership(old_spec.value if old_spec else None, request.render_spec)
+                carry_user_ownership(
+                    old_spec.value if old_spec else None,
+                    request.render_spec,
+                    request.library_style_fields,
+                )
             ),
             source_keyframes(tx.conn, source.active_extraction_id),
         )

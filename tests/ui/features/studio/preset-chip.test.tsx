@@ -4,7 +4,7 @@ import type { UserEvent } from "@testing-library/user-event";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
 import { useSyncStore } from "@/features/jobs/sync-store";
-import type { Preset, PresetValue } from "@/lib/api/types";
+import type { Preset, PresetValue, SubtitleStyleLibraryItem } from "@/lib/api/types";
 import type { MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState } from "../editor/fixtures";
@@ -33,7 +33,9 @@ function matching(over: Partial<Preset> = {}): Preset {
 }
 
 function api(preset: Preset | null, source: { preset_id: string | null; preset_revision: number | null } = { preset_id: "pr1", preset_revision: 2 }): MockApi {
-  return studioApi({ detail: { source } }).on("GET", "/models", { models: MODELS }).on("GET", "/presets", preset ? [preset] : []);
+  return studioApi({ detail: { source } }).on("GET", "/models", { models: MODELS }).on("GET", "/presets", preset ? [preset] : [])
+    // Applying a preset first copies its watermarks and style into the project; these presets have none of their own to copy.
+    .on("POST", "/sources/s1/materialize-preset", { watermarks: [], subtitle_style: editor.render_spec.subtitle_style });
 }
 
 const chip = (name: string | RegExp) => screen.findByRole("button", { name });
@@ -182,7 +184,7 @@ describe("preset chip", () => {
   it("Save as preset takes the capture settings as edited, not as last saved", async () => {
     const preset = matching({ extraction_defaults: { mode: "ocr", region: null, sample_fps: 4, ocr_merge_gap_ms: 750, ocr_model_id: null, asr_model_id: null } });
     const a = api(preset).on("GET", "/presets/pr1", preset)
-      .on("POST", "/presets", (b) => ({ ...(b as PresetValue), id: "pr2", revision: 1, created_at: "", updated_at: "" }));
+      .on("POST", "/presets/from-source", (b) => ({ preset: { ...(b as { preset: PresetValue }).preset, id: "pr2", revision: 1, created_at: "", updated_at: "" }, created_library_items: [] }));
     const { user } = renderStudio({ api: a });
     await user.click((await open(user, /^Preset: Kênh A · 1 item differs/)).getByRole("button", { name: "Re-apply preset" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -190,15 +192,15 @@ describe("preset chip", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));
     await user.type(dialog.getByRole("textbox", { name: "Preset name" }), "Mới");
     await user.click(dialog.getByRole("button", { name: "Save as preset" }));
-    await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
-    expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue).extraction_defaults?.sample_fps).toBe(4);
+    await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets/from-source")).toBe(true));
+    expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets/from-source")!.body as { preset: PresetValue }).preset.extraction_defaults?.sample_fps).toBe(4);
   });
 
   describe("Save as preset and the voice library", () => {
     const video = { ...editor.localization_settings!, voice: { ...editor.localization_settings!.voice, reference_artifact_id: "art-1", reference_sha256: "sha-1", reference_text: "xin chào" } };
     const libraryVoice = { id: "lib-1", name: "Giọng A", transcript: "xin chào", sha256: "sha-1", duration_ms: 5000, needs_replacement: false, used_by: [], created_at: "", updated_at: "" };
     const saveApi = (voices: unknown[]) => studioApi({ editor: { localization_settings: video } }).on("GET", "/voices", voices)
-      .on("POST", "/presets", (b) => ({ ...(b as PresetValue), id: "pr2", revision: 1, created_at: "", updated_at: "" }));
+      .on("POST", "/presets/from-source", (b) => ({ preset: { ...(b as { preset: PresetValue }).preset, id: "pr2", revision: 1, created_at: "", updated_at: "" }, created_library_items: [] }));
     async function saveAs(user: UserEvent) {
       await user.click((await open(user, "No preset")).getByRole("button", { name: "Save as preset…" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));
@@ -213,8 +215,8 @@ describe("preset chip", () => {
       expect(dialog.queryByText(/not in the library/)).toBeNull();
       await waitFor(() => expect(dialog.getByRole("button", { name: "Save as preset" })).toBeEnabled());
       await user.click(dialog.getByRole("button", { name: "Save as preset" }));
-      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
-      const body = a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue;
+      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets/from-source")).toBe(true));
+      const body = (a.calls.find((c) => c.method === "POST" && c.path === "/presets/from-source")!.body as { preset: PresetValue }).preset;
       expect(body.voice?.reference_asset_id).toBe("lib-1");
     });
 
@@ -229,8 +231,8 @@ describe("preset chip", () => {
       await waitFor(() => expect(dialog.getByRole("button", { name: "Save as preset" })).toBeEnabled());
       expect(dialog.queryByText(/not in the library/)).toBeNull();
       await user.click(dialog.getByRole("button", { name: "Save as preset" }));
-      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
-      expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets")!.body as PresetValue).voice?.reference_asset_id).toBe(expected);
+      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets/from-source")).toBe(true));
+      expect((a.calls.find((c) => c.method === "POST" && c.path === "/presets/from-source")!.body as { preset: PresetValue }).preset.voice?.reference_asset_id).toBe(expected);
     });
 
     it("says the video's voice is not in the library, and saves the preset without a voice", async () => {
@@ -239,8 +241,34 @@ describe("preset chip", () => {
       const dialog = await saveAs(user);
       expect(await dialog.findByText("This video's voice is not in the library, so the preset will have no voice.")).toBeInTheDocument();
       await user.click(dialog.getByRole("button", { name: "Save as preset" }));
-      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets")).toBe(true));
-      expect((a.calls.find((c) => c.path === "/presets" && c.method === "POST")!.body as PresetValue).voice?.reference_asset_id).toBeNull();
+      await waitFor(() => expect(a.calls.some((c) => c.method === "POST" && c.path === "/presets/from-source")).toBe(true));
+      expect((a.calls.find((c) => c.path === "/presets/from-source" && c.method === "POST")!.body as { preset: PresetValue }).preset.voice?.reference_asset_id).toBeNull();
+    });
+  });
+
+  describe("with a library subtitle style", () => {
+    /** The library style sets presentation fields the preset's own style does not have, as a video made from this preset holds them. */
+    function styled(): { preset: Preset; item: SubtitleStyleLibraryItem } {
+      const own = editor.render_spec.subtitle_style!;
+      const preset = matching({ subtitle_style_id: "st1" });
+      preset.render_spec_defaults = { ...editor.render_spec, subtitle_style: { ...own, font_family: "Preset Own Font", primary_color: "#123456FF" } as typeof own };
+      const { font_artifact_id: _font, alignment: _a, margin_left_px: _l, margin_right_px: _r, margin_vertical_px: _v, ...presentation } = own;
+      return { preset, item: { id: "st1", name: "Vàng", font_sha256: null, revision: 1, created_at: "", updated_at: "", created_by_preset_id: null, used_by: [], style: presentation as SubtitleStyleLibraryItem["style"] } };
+    }
+
+    it("compares the video with the resolved style: the library style wins over the one stored in the preset", async () => {
+      const { preset, item } = styled();
+      renderStudio({ api: api(preset).on("GET", "/subtitle-style-library/st1", item) });
+      await chip("Preset: Kênh A");
+      await waitFor(() => expect(screen.queryByText(/differ/)).toBeNull());
+      expect(screen.getByRole("button", { name: /^Preset: Kênh A$/ })).toBeInTheDocument();
+    });
+
+    it("leaves the style row open when the library style cannot be read, and counts nothing for it", async () => {
+      const { preset } = styled();
+      const { user } = renderStudio({ api: api(preset).fail("GET", "/subtitle-style-library/st1", { status: 404, code: "NOT_FOUND" }) });
+      const popover = await open(user, /^Preset: Kênh A/);
+      expect(popover.queryByText("Differs from preset")).toBeNull();
     });
   });
 });

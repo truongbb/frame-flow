@@ -5,7 +5,9 @@ import { readTimelineSide, type TimelineSide } from "./timeline-side";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ApiLike } from "@/lib/api/api-like";
 import { isRevisionConflict, type ApiError } from "@/lib/api/errors";
-import type { EditorState, LocalizationSettings, ModelState, Preset, SourceDetail, SourceStartResponse, VoiceReferenceResponse } from "@/lib/api/types";
+import type {
+  EditorState, LocalizationSettings, MaterializePresetResponse, ModelState, Preset, SourceDetail, SourceStartResponse, SubtitleStyle, VoiceReferenceResponse, Watermark,
+} from "@/lib/api/types";
 import type { NormRect } from "@/lib/geometry";
 import { toApiError } from "@/lib/use-resource";
 import { notify } from "@/lib/ui/notifications";
@@ -18,12 +20,15 @@ import {
   uploadSourceVoiceReference, type VoiceEngine, activateExtraction, startExtraction, clearSourceVoiceReference,
 } from "@/features/sources/api";
 import {
-  applyPreset, draftFromServer, OCR_MODES, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
+  applyPreset, draftFromServer, OCR_MODES, releasedStyleFields, resolvePlacedForSize, sameDraft, setupErrors, setupPayload, stableJson, type SetupBoxKind, type SetupDraft,
 } from "@/features/sources/video-setup-model";
 import {
   formFromConfig, needsAsr, needsOcr, sameForm, validateExtractionForm, withDefaultModels, type ExtractionFormValue,
 } from "@/features/sources/extraction-form";
-import { completeRenderSpec, deepEqual, isDirty, setLocalization, withServerReference, type DraftRenderSpec } from "@/features/editor/model";
+import {
+  completeRenderSpec, deepEqual, isDirty, libraryIdOf, missingLibraryCopies, pruneLibraryStyleFields, setLocalization, specDirty, stripWatermarkUi,
+  withLibraryId, withServerReference, type DraftRenderSpec,
+} from "@/features/editor/model";
 import { EditorConflictError, type EditorStoreState } from "@/features/editor/store";
 import type { StageMode } from "@/features/editor/preview/geometry";
 import { exportFullVideo, generateAllVoices, rebuildVoiceTrack, renderPreview } from "@/features/editor/actions";
@@ -31,6 +36,9 @@ import { rebaseValue, specOwner, type SaveAllResult, type SaveNotice, type SaveP
 import { putAppliedPreset, type AppliedPreset } from "./api";
 import { isInstalled, resolvedModel } from "./preset-status";
 import { createVoice } from "@/features/voices/api";
+import { watermarkFromSource } from "@/features/watermark-library/api";
+import { styleFromSource } from "@/features/subtitle-style-library/api";
+import * as libraryApi from "./library-api";
 
 /** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
  *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library.
@@ -80,7 +88,22 @@ export interface StudioState {
   setEngine(e: VoiceEngine | null): Promise<void>; setNote(n: string | null): void; setReference(r: PendingReferenceInput): void; setSaveToLibrary(v: SaveToLibrary | null): void;
   /** Fills the drafts from the preset (and `voice`, its library voice already fetched, as the pending reference) and marks
    *  the preset to be recorded by the next Save. False when nothing was applied, because the drafts cannot be edited now. */
-  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null): boolean;
+  applyPresetValue(p: Preset, voice?: PendingReferenceInput | null, materialized?: MaterializePresetResponse | null): boolean;
+  /** Asks the engine to copy the preset's watermarks and style into the project (writes no spec). Refused while the studio cannot be
+   *  edited, so no copy is made for an apply that would be turned down. */
+  materializePreset(presetId: string): Promise<MaterializePresetResponse>;
+  /** Adds a copy of a library watermark (its files copied into the project, a new id) to the draft that owns the spec. */
+  addLibraryWatermark(libraryId: string): Promise<void>;
+  /** Merges a library style into the draft: not the fields the user edited (unless `overwriteAll`), never the box or the position
+   *  fields. The applied fields wait in the draft's set until Save. Resolves to how many of the user's edits were kept. */
+  applyLibraryStyle(libraryId: string, opts: { overwriteAll: boolean }): Promise<{ kept: number }>;
+  /** Saves a draft watermark into the watermark library under `name`. */
+  saveWatermarkToLibrary(watermarkId: string, name: string): Promise<void>;
+  /** Saves the draft's subtitle style (and its font) into the subtitle style library under `name`. */
+  saveStyleToLibrary(name: string): Promise<void>;
+  /** Copies again, from the library, each draft watermark whose copy in the project is gone (the editor draft restored from a
+   *  backup). One whose library item is gone stays as it is: Save then says what to add again. Resolves to how many were copied. */
+  restoreLibraryCopies(): Promise<number>;
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
@@ -98,6 +121,8 @@ export interface StudioState {
   dispose(): void;
 }
 
+/** The subtitle style fields that place the text: a library style never sets them (design 7.3). */
+const STYLE_POSITION_FIELDS = ["alignment", "margin_left_px", "margin_right_px", "margin_vertical_px"];
 const NO_REFERENCE: PendingReference = { file: null, transcript: "", libraryVoiceId: null };
 /** The states editor/store.ts:384 refreshes on. */
 const ENDED = new Set(["completed", "failed", "cancelled", "waiting_review"]);
@@ -108,7 +133,7 @@ const pendingSetup = (s: StudioState) => !!s.setup.draft && !!s.setup.baseline &
 /** The editor draft has unsaved spec or localization changes (a restored stash can have them without a playable preview). */
 function pendingEditorSpec(e: EditorStoreState): boolean {
   const d = e.history?.present;
-  return !!d && (d.localization_dirty || !deepEqual(d.render_spec, completeRenderSpec(d.base.render_spec)));
+  return !!d && (d.localization_dirty || specDirty(d));
 }
 /** specOwner, except that a draft with unsaved spec changes keeps the spec until it is saved or discarded, even if the
  *  preview starts or stops playing meanwhile: its edits would otherwise be neither shown nor saved as shown. */
@@ -141,6 +166,7 @@ function rebaseSetup(draft: SetupDraft, oldBase: SetupDraft, newBase: SetupDraft
     render_spec: rebaseValue(draft.render_spec, oldBase.render_spec, newBase.render_spec),
     localization_settings: withServerReference(localization, next),
     extraction_mode: newBase.extraction_mode,
+    library_style_fields: draft.library_style_fields ?? [],
   };
 }
 const noteChanged = (s: StudioState) => s.noteEdit !== null && s.noteEdit !== (s.detail?.workflow_note ?? "");
@@ -335,7 +361,9 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           const draft = { ...st.setup.draft, extraction_mode: st.extraction.form?.mode ?? st.setup.draft.extraction_mode };
           try {
             const saved = await saveSetup(api, p, s, setupPayload(draft, server, st.detail));
-            const next: SetupDraft = { ...get().setup.draft!, render_spec: completeRenderSpec(saved.render_spec), localization_settings: saved.localization_settings ?? null };
+            const next: SetupDraft = {
+              ...get().setup.draft!, render_spec: completeRenderSpec(saved.render_spec), localization_settings: saved.localization_settings ?? null, library_style_fields: [],
+            };
             patchSetup({ draft: next, baseline: next });
             sent = server.editor_revision;
             wrote = saved.editor_revision;
@@ -472,7 +500,7 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
           const server = await getEditorState(api, p, s);
           const draft = ed().history?.present;
           const base = draft && completeRenderSpec(draft.base.render_spec);
-          const specEdited = !!draft && !deepEqual(draft.render_spec, base);
+          const specEdited = !!draft && specDirty(draft);
           // Edits made on another revision or layout than the one just written over must not be moved on silently.
           const diverged = !!draft && isDirty(draft) && (draft.expected_editor_revision !== sent || server.editor_revision !== wrote
             || (specEdited && !deepEqual(completeRenderSpec(server.render_spec), base)));
@@ -506,6 +534,59 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       } catch (e) {
         patchVideo({ error: e instanceof Error ? failureText(e) : translate(fallback) });
       } finally { patchVideo({ busy: null }); }
+    }
+
+    /** The moments an edit of the drafts is turned down: it would race a write, and a half-applied library item is worse than none. */
+    function editBlocked(): boolean {
+      const st = get(); const e = ed();
+      return st.saving || st.busy || !!st.video.busy || e.saving || e.locked || !!e.unsupportedStash || st.detail?.workflow_status === "ai_running";
+    }
+    /** The size of the output frame, as far as it is known: the playing preview's, else the target size, else the source's. */
+    function outputSize(): { width: number; height: number } | null {
+      const g = ed().derivedResources?.preview.geometry;
+      if (g) return { width: g.output_width, height: g.output_height };
+      const t = get().spec().transform;
+      if (t.target_width && t.target_height) return { width: t.target_width, height: t.target_height };
+      const e = latestServer(ed());
+      return e?.width && e.height ? { width: e.width, height: e.height } : null;
+    }
+    /** Watermarks the engine copied, with each placed one's rect worked out for this video's frame (the engine used 1080x1920). */
+    function fitToFrame(marks: readonly Watermark[]): Watermark[] {
+      const size = outputSize();
+      return size ? marks.map((w) => resolvePlacedForSize(w, size.width, size.height)) : [...marks];
+    }
+    const busyError = () => new Error(translate("studio.presetChip.busySaving"));
+    /** The style fields waiting to leave the user's ownership, in the draft that owns the spec. */
+    const appliedFields = (): string[] =>
+      (get().owner() === "editor" ? ed().history?.present.library_style_fields : get().setup.draft?.library_style_fields) ?? [];
+    /** Writes the spec of the draft that owns it, and that draft's applied style fields with it (one undo step in the editor). */
+    function writeSpec(change: (spec: DraftRenderSpec, applied: string[]) => { spec: DraftRenderSpec; applied: string[] }, key?: string) {
+      if (get().owner() === "editor") {
+        ed().apply((d) => { const r = change(d.render_spec, d.library_style_fields); return { ...d, render_spec: r.spec, library_style_fields: r.applied }; }, key);
+        return;
+      }
+      const { draft } = get().setup;
+      if (draft) { const r = change(draft.render_spec, draft.library_style_fields ?? []); patchSetup({ draft: { ...draft, render_spec: r.spec, library_style_fields: r.applied } }); }
+    }
+    let restoring: Promise<number> | null = null;
+    /** Artifacts copied from the library by a restore: the editor state read before does not list them. */
+    const restored = new Set<string>();
+    /** Re-copies, from the library, the draft watermarks whose project copy was cleaned up. */
+    async function restoreCopies(): Promise<number> {
+      const draft = ed().history?.present;
+      const assets = latestServer(ed())?.assets;
+      if (!draft || !assets) return 0;
+      let copied = 0;
+      const have = new Set([...assets.map((a) => a.artifact_id), ...restored]);
+      for (const w of missingLibraryCopies(draft.render_spec, have)) {
+        try {
+          const fresh = await libraryApi.addLibraryWatermark(api, p, s, libraryIdOf(w)!);
+          for (const id of [fresh.image_artifact_id, fresh.font_artifact_id]) if (id) restored.add(id);
+          ed().swapWatermarkArtifacts(w.id, { image_artifact_id: fresh.image_artifact_id ?? null, font_artifact_id: fresh.font_artifact_id ?? null });
+          copied++;
+        } catch { /* The library item is gone (or cannot be read): the draft stays, and Save names what to add again. */ }
+      }
+      return copied;
     }
 
     return {
@@ -544,9 +625,11 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
       // While a save runs, the box it is writing (and the OCR area derived from it) must not move under it.
       editSpec(fn, key) {
         if (get().saving) return;
-        if (get().owner() === "editor") { ed().apply((d) => ({ ...d, render_spec: fn(d.render_spec) }), key); return; }
-        const { draft } = get().setup;
-        if (draft) patchSetup({ draft: { ...draft, render_spec: fn(draft.render_spec) } });
+        // A field the user edits is theirs again: it leaves the applied set.
+        writeSpec((spec, applied) => {
+          const next = fn(spec);
+          return { spec: next, applied: pruneLibraryStyleFields(applied, spec.subtitle_style, next.subtitle_style) };
+        }, key);
       },
       editLocalization(value) {
         if (get().saving) return;
@@ -575,15 +658,18 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         set({ reference: { ...clip, libraryVoiceId, ...(fromPreset && libraryVoiceId ? { fromPreset } : {}) }, ...(!r.file || libraryVoiceId ? { saveToLibrary: null } : {}) });
       },
       setSaveToLibrary(v) { if (!get().saving) set({ saveToLibrary: v }); },
-      applyPresetValue(preset, voice = null) {
+      applyPresetValue(preset, voice = null, materialized = null) {
         const st = get();
         const form = st.extraction.form;
         // The same moments the editor store refuses an edit, or an edit would race a write: applying half of a preset is worse than none.
-        const e = ed();
-        if (!form || st.saving || st.busy || st.video.busy || e.saving || e.locked || e.unsupportedStash || st.detail?.workflow_status === "ai_running") return false;
-        const next = applyPreset({ render_spec: st.spec(), localization_settings: st.localization(), extraction_mode: form.mode }, preset);
+        if (!form || editBlocked()) return false;
+        const spec = st.spec();
+        const next = applyPreset({ render_spec: spec, localization_settings: st.localization(), extraction_mode: form.mode, library_style_fields: appliedFields() }, preset, undefined,
+          materialized && { ...materialized, watermarks: fitToFrame(materialized.watermarks) });
         // A value that is already the video's is not an edit: a preset the video already matches changes nothing but the record.
-        if (!deepEqual(next.render_spec, st.spec())) st.editSpec(() => next.render_spec);
+        if (!deepEqual(next.render_spec, spec) || !deepEqual(next.library_style_fields ?? [], appliedFields())) {
+          writeSpec(() => ({ spec: next.render_spec, applied: next.library_style_fields ?? [] }));
+        }
         if (next.localization_settings && !sameSettings(next.localization_settings, st.localization())) st.editLocalization(next.localization_settings);
         patchExtraction({ form: formWithPreset(form, preset, st.models), serverErrors: {} });
         if (voice) st.setReference({ ...voice, fromPreset: true });
@@ -592,6 +678,49 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         // The revision as of now, not as of Save: a later edit of the preset still shows as "edited since applied".
         set({ appliedPresetPending: { preset_id: preset.id, preset_revision: preset.revision } });
         return true;
+      },
+      async materializePreset(presetId) {
+        if (editBlocked()) throw busyError();
+        return libraryApi.materializePreset(api, p, s, presetId);
+      },
+      async addLibraryWatermark(libraryId) {
+        if (editBlocked()) throw busyError();
+        const copy = await libraryApi.addLibraryWatermark(api, p, s, libraryId);
+        if (editBlocked()) throw busyError();
+        writeSpec((spec, applied) => ({ spec: { ...spec, watermarks: [...spec.watermarks, withLibraryId(fitToFrame([copy])[0]!, libraryId)] }, applied }));
+      },
+      async applyLibraryStyle(libraryId, { overwriteAll }) {
+        if (editBlocked()) throw busyError();
+        const r = await libraryApi.applyLibraryStyle(api, p, s, libraryId, overwriteAll);
+        if (editBlocked()) throw busyError();
+        // The style as the engine merged it holds the saved position too: only the fields it says it sets are taken.
+        const fields = r.applied_fields.filter((f) => !STYLE_POSITION_FIELDS.includes(f));
+        const incoming = r.style as unknown as Record<string, unknown>;
+        const before = get().spec();
+        const current = before.subtitle_style as unknown as Record<string, unknown>;
+        const owned = overwriteAll ? [] : before.user_style_fields ?? [];
+        const taken = fields.filter((f) => !owned.includes(f));
+        const kept = fields.filter((f) => owned.includes(f) && !deepEqual(incoming[f], current[f])).length;
+        const style = { ...before.subtitle_style, ...Object.fromEntries(taken.map((f) => [f, incoming[f]])) } as SubtitleStyle;
+        // Fields the user owned and now gives up are released too, even where the value is the same.
+        const released = releasedStyleFields(before.subtitle_style, style, overwriteAll ? before.user_style_fields ?? [] : [], taken);
+        writeSpec((spec, applied) => ({
+          spec: { ...spec, subtitle_style: style, ...(overwriteAll ? { user_style_fields: [] } : {}) },
+          applied: [...new Set([...applied, ...released])],
+        }));
+        return { kept };
+      },
+      async saveWatermarkToLibrary(watermarkId, name) {
+        const mark = get().spec().watermarks.find((w) => w.id === watermarkId);
+        if (!mark) throw new Error(translate("studio.save.notLoaded"));
+        await watermarkFromSource(api, p, { sourceId: s, watermark: stripWatermarkUi(mark), name });
+      },
+      async saveStyleToLibrary(name) {
+        await styleFromSource(api, p, { sourceId: s, style: get().spec().subtitle_style, name });
+      },
+      restoreLibraryCopies() {
+        restoring ??= restoreCopies().finally(() => { restoring = null; });
+        return restoring;
       },
       setUi(patch) { set({ ui: { ...get().ui, ...patch } }); },
 
@@ -734,6 +863,8 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
 
   const unsubscribeEditor = editor.subscribe((e, prev) => {
     if (e.derivedResources?.editor !== prev.derivedResources?.editor) adoptServer();
+    // A draft restored from its backup may point at library copies the cleanup removed since.
+    if (e.status === "ready" && e.restoredFromStash && !(prev.status === "ready" && prev.restoredFromStash)) void store.getState().restoreLibraryCopies();
   });
   // When a job a video action queued ends, the editor resources show its result.
   const unsubscribeJobs = useSyncStore.subscribe((sync) => {

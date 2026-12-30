@@ -1,4 +1,5 @@
 import type { ApiLike } from "@/lib/api/api-like";
+import { stripSpecUi } from "@/features/editor/model";
 import type { ApplyLibraryStyleResponse, MaterializePresetResponse, PresetFromSourceResponse, PresetValue, Watermark } from "@/lib/api/types";
 
 const enc = encodeURIComponent;
@@ -20,5 +21,8 @@ export function applyLibraryStyle(api: ApiLike, projectId: string, sourceId: str
 
 /** Create a preset from a video draft; its files become library items, listed in `created_library_items`. */
 export function presetFromSource(api: ApiLike, projectId: string, input: { sourceId: string; preset: PresetValue; name: string }): Promise<PresetFromSourceResponse> {
-  return api.post<PresetFromSourceResponse>("/presets/from-source", { source_id: input.sourceId, preset: input.preset, name: input.name.trim() }, { projectId });
+  // The UI-only library id of a draft watermark is not the engine's to see.
+  const defaults = input.preset.render_spec_defaults;
+  const preset: PresetValue = { ...input.preset, ...(defaults ? { render_spec_defaults: stripSpecUi(defaults) } : {}) };
+  return api.post<PresetFromSourceResponse>("/presets/from-source", { source_id: input.sourceId, preset, name: input.name.trim() }, { projectId });
 }

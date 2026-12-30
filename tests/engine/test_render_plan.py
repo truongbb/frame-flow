@@ -29,11 +29,13 @@ from frameflow.media.render.plan import (
     RenderInputs,
     ScalePadStep,
     SubtitleStep,
+    WatermarkImageStep,
     WatermarkTextStep,
     build_render_plan,
     compile_ffmpeg_argv,
     plan_step_names,
 )
+from frameflow.media.render.watermark_placement import TextMetrics
 from media_helpers import plain_run
 
 OUT = OutputSettings()
@@ -1749,3 +1751,317 @@ def test_zoom_trim_speed_and_music_render_with_real_ffmpeg(
     )
     level = float(peak.stderr.decode().split("max_volume:")[1].split("dB")[0])
     assert level > -40  # the looped music is still there past its own length
+
+
+
+# --- anchor placement (design 7.6/7.7) ---
+
+LEGACY_IMAGE_GRAPH = (
+    "[0:0]setpts=PTS-STARTPTS[v1];[v1]scale=320:240,pad=320:240:0:0:black,setsar=1[v2];"
+    "[2:v:0]scale=96:24,format=rgba,colorchannelmixer=aa=0.7[v3];"
+    "[v2][v3]overlay=x=16:y=12:eof_action=pass:shortest=1[vout];"
+)
+LEGACY_TEXT_GRAPH = (
+    "[0:0]setpts=PTS-STARTPTS[v1];[v1]scale=320:240,pad=320:240:0:0:black,setsar=1[v2];"
+    "[v2]format=yuv444p,split=2[v3][v4];"
+    "[v4]crop=256:20:32:204:exact=1,drawtext=textfile=wm-text-0.txt:fontfile=fonts/font-0.ttf"
+    ":expansion=none:fontsize=40:x=0:y=0:fontcolor=0xFFFFFF@0.5:borderw=3:bordercolor=0x000000@0.5[v5];"
+    "[v3][v5]overlay=x=32:y=204:format=auto:eof_action=pass:shortest=1[vout];"
+)
+BOTTOM_RIGHT = {"mode": "anchor", "anchor": "bottom_right", "margin_x_pct": 3, "margin_y_pct": 3}
+TEXT_METRICS = TextMetrics(advance=100.0, top=-30.0, bottom=10.0)  # box 114x46 at size 40, outline 3
+
+
+def _image_wm(wm_id=IMAGE_WM, **update):
+    values = {
+        "id": wm_id,
+        "kind": "image",
+        "image_artifact_id": new_id(),
+        "rect": NormalizedRect(x=0.05, y=0.05, width=0.3, height=0.1),
+        "opacity": 0.7,
+    }
+    return Watermark(**{**values, **update})
+
+
+def _text_wm(wm_id=TEXT_WM, **update):
+    values = {
+        "id": wm_id,
+        "kind": "text",
+        "text": "brand",
+        "rect": NormalizedRect(x=0.1, y=0.85, width=0.8, height=0.08),
+        "opacity": 0.5,
+        "font_size_px": 40,
+        "outline_px": 3,
+    }
+    return Watermark(**{**values, **update})
+
+
+def _plan(make_snapshot_body, probe, watermarks, *, target=None, preview=False, **inputs):
+    update = {"watermarks": watermarks}
+    if target:
+        update["transform"] = transform(target_width=target[0], target_height=target[1])
+    body = make_snapshot_body(
+        render_spec=default_render_spec_value().model_copy(update=update)
+    )
+    return build_render_plan(
+        body, probe=probe, inputs=make_inputs(**inputs), preview=preview
+    )
+
+
+def _wm_steps(plan):
+    return [s for s in plan.video_steps if isinstance(s, (WatermarkImageStep, WatermarkTextStep))]
+
+
+def _near(rect, x, y, w, h, tol=1):
+    return all(abs(a - b) <= tol for a, b in zip(rect, (x, y, w, h), strict=True))
+
+
+def test_legacy_rect_only_image_argv_is_byte_identical(make_snapshot_body, probe_320x240):
+    plan = _plan(make_snapshot_body, probe_320x240, [_image_wm()])
+    assert graph_of(compile_plan(plan)).startswith(LEGACY_IMAGE_GRAPH)
+    # Sizes handed to the plan do not change a watermark that has no placement.
+    sized = _plan(
+        make_snapshot_body, probe_320x240, [_image_wm()], watermark_image_sizes={IMAGE_WM: (400, 200)}
+    )
+    assert graph_of(compile_plan(sized)) == graph_of(compile_plan(plan))
+
+
+def test_legacy_rect_only_text_argv_is_byte_identical(make_snapshot_body, probe_320x240):
+    plan = _plan(make_snapshot_body, probe_320x240, [_text_wm()])
+    assert graph_of(compile_plan(plan)).startswith(LEGACY_TEXT_GRAPH)
+    measured = _plan(
+        make_snapshot_body,
+        probe_320x240,
+        [_text_wm()],
+        watermark_text_metrics={TEXT_WM: TEXT_METRICS},
+    )
+    assert graph_of(compile_plan(measured)) == graph_of(compile_plan(plan))
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        # width 15% of 1080 = 162, height = 162/2; margin 3% of the frame on each axis
+        ((1080, 1920), (885.6, 1781.4, 162.0, 81.0)),
+        ((1920, 1080), (1920 - 57.6 - 288.0, 1080 - 32.4 - 144.0, 288.0, 144.0)),
+    ],
+)
+def test_image_placement_lands_at_the_corner_in_both_frames(
+    make_snapshot_body, probe_320x240, target, expected
+):
+    wm = _image_wm(placement={**BOTTOM_RIGHT, "width_pct": 15})
+    plan = _plan(
+        make_snapshot_body,
+        probe_320x240,
+        [wm],
+        target=target,
+        watermark_image_sizes={IMAGE_WM: (400, 200)},
+    )
+    (step,) = _wm_steps(plan)
+    r = step.rect
+    assert _near((r.x, r.y, r.w, r.h), *expected)
+    assert r.x + r.w <= target[0] and r.y + r.h <= target[1]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ((1080, 1920), (933.6, 1816.4, 114.0, 46.0)),
+        ((1920, 1080), (1748.4, 1001.6, 114.0, 46.0)),
+    ],
+)
+def test_text_placement_lands_at_the_corner_in_both_frames(
+    make_snapshot_body, probe_320x240, target, expected
+):
+    wm = _text_wm(placement={**BOTTOM_RIGHT, "width_pct": 15})
+    plan = _plan(
+        make_snapshot_body,
+        probe_320x240,
+        [wm],
+        target=target,
+        watermark_text_metrics={TEXT_WM: TEXT_METRICS},
+    )
+    (step,) = _wm_steps(plan)
+    r = step.rect
+    assert _near((r.x, r.y, r.w, r.h), *expected)
+    # drawtext starts at the inset: outline + 0.1 * size, outline.
+    assert (step.text_x, step.text_y) == (7, 3)
+    assert ":fontsize=40:x=7:y=3:" in graph_of(compile_plan(plan))
+
+
+def test_same_spec_resolves_different_pixels_per_frame(make_snapshot_body, probe_320x240):
+    wm = _text_wm(placement={**BOTTOM_RIGHT, "width_pct": 15})
+    kw = {"watermark_text_metrics": {TEXT_WM: TEXT_METRICS}}
+    portrait = _wm_steps(_plan(make_snapshot_body, probe_320x240, [wm], target=(1080, 1920), **kw))
+    landscape = _wm_steps(_plan(make_snapshot_body, probe_320x240, [wm], target=(1920, 1080), **kw))
+    assert portrait[0].rect != landscape[0].rect
+
+
+def test_image_with_placement_fits_inside_the_rect_and_is_centered(
+    make_snapshot_body, probe_320x240
+):
+    wm = _image_wm(placement={**BOTTOM_RIGHT, "width_pct": 15})
+    plan = _plan(
+        make_snapshot_body,
+        probe_320x240,
+        [wm],
+        target=(1080, 1920),
+        watermark_image_sizes={IMAGE_WM: (400, 200)},
+    )
+    (step,) = _wm_steps(plan)
+    r = step.rect
+    g = graph_of(compile_plan(plan))
+    assert f"scale={r.w}:{r.h}:force_original_aspect_ratio=decrease,format=rgba," in g
+    assert f"overlay=x={r.x}+floor(({r.w}-w)/2):y={r.y}+floor(({r.h}-h)/2):eof_action=pass" in g
+
+
+def test_image_without_placement_never_uses_aspect_fit(make_snapshot_body, probe_320x240):
+    g = graph_of(compile_plan(_plan(make_snapshot_body, probe_320x240, [_image_wm()])))
+    assert "force_original_aspect_ratio" not in g and "floor(" not in g
+
+
+def test_placement_without_known_size_falls_back_to_the_stored_rect(
+    make_snapshot_body, probe_320x240
+):
+    wm = _image_wm(placement={**BOTTOM_RIGHT, "width_pct": 15})
+    stored = _plan(make_snapshot_body, probe_320x240, [_image_wm()])
+    plan = _plan(make_snapshot_body, probe_320x240, [wm])
+    assert _wm_steps(plan)[0].rect == _wm_steps(stored)[0].rect
+    text = _plan(make_snapshot_body, probe_320x240, [_text_wm(placement=BOTTOM_RIGHT)])
+    assert _wm_steps(text)[0].rect == _wm_steps(
+        _plan(make_snapshot_body, probe_320x240, [_text_wm()])
+    )[0].rect
+
+
+def test_placed_watermarks_skip_disabled_and_keep_order(make_snapshot_body, probe_320x240):
+    other = new_id()
+    marks = [
+        _text_wm(placement={**BOTTOM_RIGHT, "anchor": "top_left"}),
+        _image_wm(placement={**BOTTOM_RIGHT, "width_pct": 15}),
+        _text_wm(other, text="off", enabled=False, placement=BOTTOM_RIGHT),
+    ]
+    plan = _plan(
+        make_snapshot_body,
+        probe_320x240,
+        marks,
+        target=(1080, 1920),
+        watermark_image_sizes={IMAGE_WM: (400, 200)},
+        watermark_text_metrics={TEXT_WM: TEXT_METRICS, other: TEXT_METRICS},
+    )
+    kinds = [type(s) for s in _wm_steps(plan)]
+    assert kinds == [WatermarkTextStep, WatermarkImageStep]
+    assert len(plan.input_args) == 3  # source, voice, the one enabled image
+
+
+def test_preview_places_in_final_geometry_then_downscales(make_snapshot_body, probe_320x240):
+    marks = [
+        _text_wm(placement={**BOTTOM_RIGHT, "width_pct": 15}),
+        _image_wm(placement={**BOTTOM_RIGHT, "width_pct": 15}),
+    ]
+    kw = {
+        "target": (1080, 1920),
+        "watermark_image_sizes": {IMAGE_WM: (400, 200)},
+        "watermark_text_metrics": {TEXT_WM: TEXT_METRICS},
+    }
+    final = _plan(make_snapshot_body, probe_320x240, marks, preview=False, **kw)
+    preview = _plan(make_snapshot_body, probe_320x240, marks, preview=True, **kw)
+    assert [s.rect for s in _wm_steps(preview)] == [s.rect for s in _wm_steps(final)]
+    assert _wm_steps(preview)[0].rect.x > 900  # final 1080-wide geometry, not the 360-wide preview
+    g = graph_of(compile_plan(preview))
+    assert g.index("drawtext=") < g.index("force_original_aspect_ratio") < g.index("scale=360:640")
+
+
+@pytest.mark.requires_ffmpeg
+@pytest.mark.parametrize(
+    ("text", "size", "outline", "anchor"),
+    [
+        ("FrameFlow", 24, None, "top_left"),
+        ("Xin chào, Việt Nam!", 48, 3, "bottom_right"),
+        ("0123456789 2026", 96, 2, "center"),
+        ("Ướ Ệ ẳ gjpqy", 96, 4, "bottom_center"),
+        ("Một đoạn văn bản watermark rất dài để thử", 48, 0, "top_right"),
+    ],
+)
+def test_placed_text_lands_inside_its_box_with_real_ffmpeg(
+    ffmpeg_tools, make_media, make_snapshot_body, tmp_path, text, size, outline, anchor
+):
+    """The drawtext metric (design 7.7) against real FFmpeg: the ink sits inside the resolved box."""
+    from frameflow.media.render import missing_render_filters
+    from frameflow.media.render.fonts import bundled_font_path
+    from frameflow.media.render.watermark_measure import measure_drawtext
+    from media_helpers import generate
+    from PIL import Image
+
+    if "drawtext" in missing_render_filters(ffmpeg_tools):
+        pytest.skip("This FFmpeg build lacks drawtext (libfreetype)")
+    ffmpeg, ffprobe = ffmpeg_tools.require()
+    font = bundled_font_path("Noto Sans")
+    (tmp_path / "fonts").mkdir()
+    shutil.copyfile(font, tmp_path / "fonts" / "font-0.ttf")
+    (tmp_path / "wm-text-0.txt").write_text(text, encoding="utf-8")
+    (tmp_path / "voice.wav").write_bytes(make_media("tone", seconds=1.0))
+    generate(
+        str(ffmpeg), tmp_path / "source.mp4", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=1",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+    )  # fmt: skip
+    wm = _text_wm(
+        text=text,
+        font_size_px=size,
+        outline_px=outline,
+        font_color="#FFFFFFFF",
+        outline_color="#FF0000FF",
+        opacity=1.0,
+        placement={**BOTTOM_RIGHT, "anchor": anchor, "width_pct": 15},
+    )
+    metrics = measure_drawtext(font, text, size)
+    probe = probe_media(ffprobe, tmp_path / "source.mp4", plain_run)
+    body = make_snapshot_body(
+        render_spec=default_render_spec_value().model_copy(
+            update={
+                "watermarks": [wm],
+                "transform": transform(target_width=1080, target_height=1920),
+            }
+        ),
+        segments=[],
+    )
+    plan = build_render_plan(
+        body,
+        probe=probe,
+        inputs=make_inputs(watermark_text_metrics={TEXT_WM: metrics}),
+        preview=False,
+    )
+    argv = compile_ffmpeg_argv(
+        plan,
+        ffmpeg=ffmpeg,
+        encoder=X264,
+        output=OUT,
+        output_name="render.partial.mp4",
+        progress_name="progress.txt",
+    )
+    from frameflow.jobs.handlers import CancelToken
+    from frameflow.jobs.subprocess_runner import run_cancellable_subprocess
+
+    cp = run_cancellable_subprocess(argv, cancel=CancelToken(), timeout_s=50, cwd=tmp_path)
+    assert cp.returncode == 0, cp.stderr.decode("utf-8", "replace")[-2000:]
+    generate(
+        str(ffmpeg), tmp_path / "frame.png", "-i", str(tmp_path / "render.partial.mp4"),
+        "-ss", "0.2", "-frames:v", "1",
+    )  # fmt: skip
+    frame = Image.open(tmp_path / "frame.png").convert("L").point(lambda v: 255 if v > 48 else 0)
+    ink = frame.getbbox()
+    assert ink is not None, "no text drawn"
+    (step,) = _wm_steps(plan)
+    r = step.rect
+    tol = 2
+    left, top, right, bottom = ink
+    # Inside the resolved box, on every side.
+    assert left >= r.x - tol and top >= r.y - tol, (ink, r)
+    assert right <= r.x + r.w + tol and bottom <= r.y + r.h + tol, (ink, r)
+    # drawtext puts the tallest glyph's top at y=0 and the border reaches ``outline`` above/below
+    # the glyphs, so the ink spans the box vertically; sideways it keeps the 0.1*size padding.
+    assert abs(top - r.y) <= tol, (ink, r)
+    assert abs(bottom - (r.y + r.h)) <= tol + 1, (ink, r)
+    side = 0.2 * size + tol
+    assert left - r.x <= side and (r.x + r.w) - right <= side, (ink, r)
+    assert (right - left) >= metrics.advance * 0.8

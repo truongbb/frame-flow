@@ -37,6 +37,13 @@ def list_watermark_items(conn: Connection) -> list[WatermarkLibraryItem]:
     return select(conn, TABLE, WatermarkLibraryItem, order="name, created_at, rowid")
 
 
+def watermark_name_taken(conn: Connection, name: str, *, exclude_id: str | None = None) -> bool:
+    row = conn.execute(
+        f"SELECT 1 FROM {TABLE} WHERE name=? AND id<>? LIMIT 1", (name, exclude_id or "")
+    ).fetchone()
+    return row is not None
+
+
 def update_watermark_item(
     tx: Transaction, item: WatermarkLibraryItem, *, expected_revision: int
 ) -> WatermarkLibraryItem:

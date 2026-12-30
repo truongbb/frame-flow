@@ -51,6 +51,22 @@ describe("sidebar submenu disclosure", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Voices" })).toBeInTheDocument();
   });
 
+  it("lists Watermarks and Subtitle styles right under Voices and opens their libraries", async () => {
+    const api = createMockApi().on("GET", "/projects", []).on("GET", "/watermark-library", []).on("GET", "/subtitle-style-library", []);
+    const app = renderApp({ route: "/", api });
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const names = nav.getAllByRole("link").map((l) => l.textContent);
+    expect(names.indexOf("Watermarks")).toBe(names.indexOf("Voices") + 1);
+    expect(names.indexOf("Subtitle styles")).toBe(names.indexOf("Voices") + 2);
+    await app.user.click(nav.getByRole("link", { name: "Watermarks" }));
+    expect(app.location()).toBe("/watermarks");
+    expect(await screen.findByRole("heading", { level: 1, name: "Watermarks" })).toBeInTheDocument();
+    await app.user.click(nav.getByRole("link", { name: "Subtitle styles" }));
+    expect(app.location()).toBe("/subtitle-styles");
+    expect(await screen.findByRole("heading", { level: 1, name: "Subtitle styles" })).toBeInTheDocument();
+    expect(nav.getByRole("link", { name: "Subtitle styles" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("shows the engine state once, at the foot of the sidebar", () => {
     renderApp({ route: "/", api: createMockApi().on("GET", "/projects", []) });
     const states = screen.getAllByRole("status", { name: /^Live updates:/ });

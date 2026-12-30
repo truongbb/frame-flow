@@ -52,9 +52,21 @@ export const STYLE_ALLOWLIST: Readonly<Record<string, { keys: readonly string[];
     keys: ["opacity"],
     reason: "preview of the user's watermark opacity",
   },
+  "features/presets/PresetWatermarkSlots.tsx": {
+    keys: ["left", "top", "width", "height", "visibility", "aspectRatio"],
+    reason: "preset watermark preview: each box is the watermark's resolved rect (placement resolved against the frame and the measured text or image), hidden until it has a size; the sample frame's shape is the frame's width / height data",
+  },
   "features/studio/StageRegionEditor.tsx": {
     keys: ["fontFamily", "fontWeight", "fontSize", "color", "background", "borderRadius", "padding", "WebkitTextStroke"],
     reason: "sample line in the user's subtitle style (font weight, box corners and padding included), sized against its box; FittedFrame passes the measured height as --region-max-height; `style={spec.subtitle_style}` is SubtitleSample's own prop, not a CSS style",
+  },
+  "features/subtitle-style-library/SubtitleSample.tsx": {
+    keys: ["aspectRatio", "backgroundColor", "bottom"],
+    reason: "library subtitle sample: the frame's shape is its width / height data on the shared FRAME_COLOUR, the line sits at the export margin over the frame height, and the opaque line style is computed from the style being edited (font, size and outline in cqh, colours, background)",
+  },
+  "features/watermark-library/WatermarkPreview.tsx": {
+    keys: ["aspectRatio", "backgroundColor", "left", "top", "width", "height"],
+    reason: "library watermark preview: the frame's shape is its width / height data on the shared FRAME_COLOUR, and the box is the watermark's rect resolved from its anchor, margins and measured size",
   },
   "lib/ui/RegionEditor.tsx": {
     keys: ["aspectRatio", "left", "top", "width", "height"],

@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Icons } from "@/components/app/icons";
 import { cn } from "@/lib/utils";
 import { getPreset, listPresets } from "@/features/presets/api";
+import { getStyleItem, type SubtitleStyleLibraryItem } from "@/features/subtitle-style-library/api";
 import { listVoices, type Voice } from "@/features/voices/api";
 import { applyLibraryPreset } from "./apply-library-preset";
 import { PresetDialog, type PresetDialogProps } from "./PresetDialog";
@@ -50,19 +51,26 @@ function usePresetStatus() {
   const voices = useResource<Voice[] | null>(() => (voiceId ? listVoices(api) : Promise.resolve(null)), [api, voiceId]);
   // Reading the library again keeps the rows as they are; a library that cannot be read leaves only the voice row open.
   const voicesReady = !voiceId || !!voices.data || !!voices.error;
+  // The library style the preset points to wins over the style stored in the preset, so the style row compares against it.
+  const styleId = preset && preset !== "missing" ? preset.subtitle_style_id ?? null : null;
+  // The result carries its id: while another preset's style loads, the previous one is not the answer.
+  const libraryStyle = useResource<{ id: string | null; item: SubtitleStyleLibraryItem | null }>(
+    () => (styleId ? getStyleItem(api, styleId).then((item) => ({ id: styleId, item }), () => ({ id: styleId, item: null })) : Promise.resolve({ id: null, item: null })), [api, styleId]);
+  const styleReady = !styleId || libraryStyle.data?.id === styleId;
 
   const groups: PresetGroups | null = useMemo(() => {
-    if (!preset || preset === "missing" || !extraction || !voicesReady) return null;
+    if (!preset || preset === "missing" || !extraction || !voicesReady || !styleReady) return null;
     return presetGroups({
       preset, spec, localization, extraction, models,
       voiceSha256: localization?.voice.reference_sha256 ?? null,
       hasPendingReference: reference.file !== null,
       pendingLibraryVoiceId: reference.libraryVoiceId,
       presetVoiceSha256: voices.data ? voices.data.find((v) => v.id === voiceId)?.sha256 ?? null : undefined,
+      ...(styleId ? { libraryStyle: libraryStyle.data?.item ?? null } : {}),
     });
-  }, [preset, spec, localization, extraction, models, reference, voices.data, voiceId, voicesReady]);
+  }, [preset, spec, localization, extraction, models, reference, voices.data, voiceId, voicesReady, styleId, styleReady, libraryStyle.data]);
   const state = chipState({ preset_id: presetId, preset_revision: revision }, preset, groups);
-  const reload = () => { void presets.reload(); if (voiceId) void voices.reload(); };
+  const reload = () => { void presets.reload(); if (voiceId) void voices.reload(); if (styleId) void libraryStyle.reload(); };
   return { presetId, preset: preset === "missing" ? null : preset, state, groups, error: presets.data ? null : presets.error, reload };
 }
 

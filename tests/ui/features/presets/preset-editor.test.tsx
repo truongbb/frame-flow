@@ -6,7 +6,7 @@ import { fx } from "../../support/fixtures";
 import { stubRect } from "../../setup";
 import { useConnectionStore } from "@/lib/connection-store";
 import { useProjectStore } from "@/features/projects/project-store";
-import type { PresetUpdate, PresetValue } from "@/lib/api/types";
+import type { PresetUpdate, PresetValue, SubtitleStyleLibraryItem, WatermarkLibraryItem, WatermarkSlot } from "@/lib/api/types";
 import type { Voice } from "@/features/voices/api";
 import { translateIn } from "@/i18n";
 
@@ -18,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function presetApi(preset = fx.preset({ revision: 3 })): MockApi {
   return createMockApi().on("GET", `/presets/${preset.id}`, preset).on("GET", "/settings/providers", fx.providers())
-    .on("GET", "/models", { models: [fx.model()] });
+    .on("GET", "/models", { models: [fx.model()] }).on("GET", "/watermark-library", []).on("GET", "/subtitle-style-library", []);
 }
 
 const voice = (o: Partial<Voice> = {}): Voice => ({ id: "v1", name: "Giọng nữ", transcript: "xin chào", sha256: "a".repeat(64), duration_ms: 5000, needs_replacement: false, used_by: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...o });
@@ -32,7 +32,7 @@ function drag(el: Element, from: [number, number], to: [number, number]) {
 
 describe("preset editor", () => {
   it("creates a preset and enables asset upload after the first save", async () => {
-    const api = createMockApi().on("GET", "/settings/providers", fx.providers()).on("GET", "/models", { models: [] })
+    const api = createMockApi().on("GET", "/settings/providers", fx.providers()).on("GET", "/models", { models: [] }).on("GET", "/watermark-library", []).on("GET", "/subtitle-style-library", [])
       .on("POST", "/presets", (body: unknown) => ({ ...(body as PresetValue), id: "pr1", revision: 1, created_at: "", updated_at: "" }))
       .on("GET", "/presets/pr1", (_b: unknown) => ({ ...fx.preset(), name: "Douyin 9:16" }));
     const { user, location } = renderApp({ route: "/presets/new", api });
@@ -124,7 +124,9 @@ describe("preset editor", () => {
     await waitFor(() => expect(screen.getByText("Uploaded file in use")).toBeVisible());
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(lastPut(api)).toBeDefined());
-    expect(lastPut(api).value.render_spec_defaults!.watermarks![0]).toMatchObject({ kind: "image", image_artifact_id: "pa1", text: null });
+    // The preset saves its watermarks as slots and no longer in the inline list.
+    expect(lastPut(api).value.render_spec_defaults!.watermarks).toEqual([]);
+    expect(lastPut(api).value.watermark_slots![0]).toMatchObject({ source: "inline", inline: { kind: "image", image_artifact_id: "pa1", text: null } });
   });
   it("edits glossary terms and sends them as a mapping", async () => {
     const preset = fx.preset({ revision: 3 });
@@ -207,7 +209,7 @@ describe("preset editor", () => {
 
 const f5Providers = { providers: [fx.providerView({ provider_id: "f5", role: "tts", adapter: "f5_local", capabilities: { local: true, requires_key: false, requires_reference: true } })] };
 function newPresetApi(): MockApi {
-  return createMockApi().on("GET", "/settings/providers", f5Providers).on("GET", "/models", { models: [] })
+  return createMockApi().on("GET", "/settings/providers", f5Providers).on("GET", "/models", { models: [] }).on("GET", "/watermark-library", []).on("GET", "/subtitle-style-library", [])
     .on("POST", "/presets", (body: unknown) => ({ ...(body as PresetValue), id: "pr1", revision: 1, created_at: "", updated_at: "" }))
     .on("GET", "/presets/pr1", fx.preset({ revision: 1, voice: { provider: "f5" } })).on("GET", "/voices", [])
     .on("PUT", "/presets/pr1", (body: unknown) => ({ ...fx.preset(), ...(body as PresetUpdate).value, id: "pr1", revision: (body as PresetUpdate).expected_revision + 1 }));
@@ -311,5 +313,132 @@ describe("preset editor layout", () => {
     const bar = await screen.findByTestId("preset-editor-bar");
     expect(within(bar).getByRole("button", { name: "Save" })).toBeVisible();
     expect(screen.getByTestId("preset-editor-grid")).toBeInTheDocument();
+  });
+});
+
+const libItem = (over: Partial<WatermarkLibraryItem> = {}): WatermarkLibraryItem => ({
+  id: "lib1", name: "Logo kênh", kind: "image", text: null, font_size_px: null, font_color: null, outline_color: null, outline_px: null, opacity: 0.9,
+  placement: { mode: "anchor", anchor: "bottom_right", margin_x_pct: 3, margin_y_pct: 3, width_pct: 15 },
+  image_sha256: "a".repeat(64), font_sha256: null, revision: 1, created_at: "", updated_at: "", created_by_preset_id: null, used_by: [], ...over,
+});
+const styleItem = (over: Partial<SubtitleStyleLibraryItem> = {}): SubtitleStyleLibraryItem => ({
+  id: "st1", name: "Vàng đậm", font_sha256: null, revision: 1, created_at: "", updated_at: "", created_by_preset_id: null, used_by: [],
+  style: { font_family: "Noto Sans", font_size_px: 52, font_weight: 700, primary_color: "#FFD400FF", outline_color: "#000000FF", outline_px: 3, background_direction: "horizontal",
+    background_shape: "square", background_radius_px: 12, shadow_px: 0, background_rgba: null, background_end_rgba: null }, ...over,
+});
+const slotsOf = (api: MockApi) => lastPut(api).value.watermark_slots as WatermarkSlot[];
+
+describe("preset editor: watermark slots and library style", () => {
+  it("saves a legacy preset's watermarks as inline slots, in order, with the inline list cleared", async () => {
+    const legacy = fx.preset({ revision: 3, render_spec_defaults: { watermarks: [
+      { id: "wa", kind: "text", text: "A", image_artifact_id: null, opacity: 1, enabled: true, rect: { x: 0.1, y: 0.1, width: 0.2, height: 0.1 } },
+      { id: "wb", kind: "text", text: "B", image_artifact_id: null, opacity: 1, enabled: true, rect: { x: 0.5, y: 0.5, width: 0.2, height: 0.1 } },
+    ] } });
+    const api = presetApi(legacy).on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const list = await screen.findByRole("list", { name: "Preset watermarks" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getAllByText("preset's own")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();               // the conversion alone is not a change
+    await user.click(screen.getByRole("checkbox", { name: "Enable Watermark 2" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api)).toBeDefined());
+    expect(lastPut(api).value.render_spec_defaults!.watermarks).toEqual([]);
+    expect(slotsOf(api).map((s) => [s.slot_id, s.source, s.enabled, s.inline?.text, s.inline?.enabled])).toEqual([["wa", "inline", true, "A", true], ["wb", "inline", false, "B", false]]);
+  });
+  it("adds library items (one twice), reorders and switches slots, and saves them as library slots", async () => {
+    const api = presetApi(fx.preset({ revision: 3, render_spec_defaults: { watermarks: [] } }))
+      .on("GET", "/watermark-library", [libItem(), libItem({ id: "lib2", name: "Tên kênh", kind: "text", text: "@kenh", font_size_px: 40, image_sha256: null })])
+      .on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByText("This preset has no watermarks.")).toBeVisible();
+    for (const names of [["Logo kênh", "Tên kênh"], ["Logo kênh"]]) {
+      await user.click(screen.getByRole("button", { name: "Add from library" }));
+      for (const n of names) await user.click(await screen.findByRole("checkbox", { name: `Pick ${n}` }));
+      await user.click(screen.getByRole("button", { name: "Add selected" }));
+    }
+    const list = screen.getByRole("list", { name: "Preset watermarks" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("Logo kênh"), expect.stringContaining("Tên kênh"), expect.stringContaining("Logo kênh")]);
+    await user.click(screen.getAllByRole("button", { name: "Move Logo kênh up" })[1]);       // the second Logo moves above Tên kênh
+    await user.click(screen.getByRole("checkbox", { name: "Enable Tên kênh" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api)).toBeDefined());
+    const saved = slotsOf(api);
+    expect(saved.map((s) => [s.source, s.library_id, s.enabled])).toEqual([["library", "lib1", true], ["library", "lib1", true], ["library", "lib2", false]]);
+    expect(new Set(saved.map((s) => s.slot_id)).size).toBe(3);
+    expect(saved.every((s) => s.inline == null)).toBe(true);
+  });
+  it("draws a library slot on the sample frames at the rect the placement formula gives, from the library content", async () => {
+    const slots: WatermarkSlot[] = [{ slot_id: "s1", source: "library", library_id: "lib1", enabled: true }];
+    const api = presetApi(fx.preset({ revision: 3, watermark_slots: slots, render_spec_defaults: { watermarks: [] } }))
+      .on("GET", "/watermark-library", [libItem()])
+      .on("GET", "/watermark-library/lib1/content?part=image", new Blob(["png"], { type: "image/png" }));
+    renderApp({ route: "/presets/pr1", api });
+    const portrait = await screen.findByTestId("preview-s1-1080");
+    const landscape = await screen.findByTestId("preview-s1-1920");
+    await waitFor(() => expect(portrait.querySelector("img")).toHaveAttribute("src", "blob:preview-1"));
+    expect(api.calls.some((c) => c.path === "/watermark-library/lib1/content?part=image" && c.projectId === undefined)).toBe(true);
+    // The image is 200×100: it has no rect until its size is known.
+    expect(portrait).toHaveStyle({ visibility: "hidden" });
+    for (const box of [portrait, landscape]) {
+      const img = box.querySelector("img")!;
+      Object.defineProperty(img, "naturalWidth", { value: 200 });
+      Object.defineProperty(img, "naturalHeight", { value: 100 });
+      fireEvent.load(img);
+    }
+    // 1080×1920: width 15% = 162, height 81, margins 3% = 32.4 and 57.6, anchored bottom right.
+    await waitFor(() => expect(portrait).toHaveStyle({ visibility: "visible" }));
+    const pct = (el: HTMLElement, k: "left" | "top" | "width" | "height") => parseFloat(el.style[k]);
+    expect(pct(portrait, "left")).toBeCloseTo(((1080 - 32.4 - 162) / 1080) * 100, 3);
+    expect(pct(portrait, "top")).toBeCloseTo(((1920 - 57.6 - 81) / 1920) * 100, 3);
+    expect(pct(portrait, "width")).toBeCloseTo(15, 3);
+    expect(pct(portrait, "height")).toBeCloseTo((81 / 1920) * 100, 3);
+    // 1920×1080: width 288, height 144, margins 57.6 and 32.4.
+    await waitFor(() => expect(landscape).toHaveStyle({ visibility: "visible" }));
+    expect(pct(landscape, "left")).toBeCloseTo(((1920 - 57.6 - 288) / 1920) * 100, 3);
+    expect(pct(landscape, "top")).toBeCloseTo(((1080 - 32.4 - 144) / 1080) * 100, 3);
+  });
+  it("draws neither a disabled slot nor a library item that is gone, and says so", async () => {
+    const slots: WatermarkSlot[] = [
+      { slot_id: "off", source: "library", library_id: "lib1", enabled: false },
+      { slot_id: "gone", source: "library", library_id: "nope", enabled: true },
+    ];
+    const api = presetApi(fx.preset({ revision: 3, watermark_slots: slots, render_spec_defaults: { watermarks: [] } })).on("GET", "/watermark-library", [libItem()]);
+    renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByText("This library item was deleted. Remove it from the preset or add another one.")).toBeVisible();
+    expect(screen.queryByTestId("preview-off-1080")).toBeNull();
+    expect(screen.queryByTestId("preview-gone-1080")).toBeNull();
+  });
+  it("picks one library subtitle style or none; a chosen one hides the font file and leaves only the position fields", async () => {
+    const api = presetApi(fx.preset({ revision: 3 })).on("GET", "/subtitle-style-library", [styleItem()]).on("PUT", "/presets/pr1", fx.preset({ revision: 4 }));
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const pick = await screen.findByLabelText("Subtitle style from the library");
+    expect(screen.getByLabelText("Font file")).toBeVisible();
+    expect(screen.queryByLabelText("Left margin (px)")).toBeNull();
+    await user.selectOptions(pick, "st1");
+    expect(screen.queryByLabelText("Font file")).toBeNull();
+    expect(screen.getByText("Noto Sans, 52px")).toBeVisible();
+    await user.selectOptions(screen.getByLabelText("Subtitle alignment"), "8");
+    await user.clear(screen.getByLabelText("Vertical margin (px)")); await user.type(screen.getByLabelText("Vertical margin (px)"), "90");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api)).toBeDefined());
+    expect(lastPut(api).value.subtitle_style_id).toBe("st1");
+    expect(lastPut(api).value.render_spec_defaults!.subtitle_style).toMatchObject({ alignment: 8, margin_vertical_px: 90 });
+    await user.selectOptions(pick, "");
+    expect(screen.getByLabelText("Font file")).toBeVisible();
+  });
+  it("keeps a subtitle style the library no longer holds visible, with a warning", async () => {
+    const api = presetApi(fx.preset({ revision: 3, subtitle_style_id: "gone" }));
+    renderApp({ route: "/presets/pr1", api });
+    expect(await screen.findByText("This subtitle style is no longer in the library. Pick another one or “None”.")).toBeVisible();
+  });
+  it("shows the engine's field errors of an inline slot in the watermark section", async () => {
+    const api = presetApi().fail("PUT", "/presets/pr1", { status: 422, code: "VALIDATION_FAILED", message: "Invalid preset", field_errors: { "body.value.watermark_slots.0.inline.image_artifact_id": ["image is not in this preset"] } });
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const speed = await screen.findByLabelText("Max speed");
+    await user.clear(speed); await user.type(speed, "1.3");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const section = screen.getByRole("region", { name: "Watermarks" });
+    expect(await within(section).findByText("image is not in this preset")).toBeVisible();
   });
 });

@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import { notify } from "@/lib/ui/notifications";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/app/Field";
 import { IconButton } from "@/components/app/IconButton";
@@ -17,7 +18,9 @@ import {
 } from "@/features/sources/video-setup-model";
 import { cn } from "@/lib/utils";
 import { hasPlayablePreview, specOf } from "../save-model";
-import { removeBox, selectBox, selectLayer } from "../setup-boxes";
+import { drawnWatermarkRect, outputSize, removeBox, selectBox, selectLayer } from "../setup-boxes";
+import { usePlacementVersion } from "@/features/editor/preview/watermark-measure";
+import { LibraryNameDialog, LibraryPickerDialog } from "../LibraryPickerDialog";
 import { useEditorState, useStudio, useStudioContext } from "../StudioContext";
 import { useStudioSelector, useStudioSpec } from "../use-studio-spec";
 
@@ -50,7 +53,12 @@ function RegionsForm() {
   const watermarks = spec.watermarks ?? [];
   const mask = masks.find((m) => m.id === layerId);
   const watermark = watermarks.find((w) => w.id === layerId);
+  const [libraryDialog, setLibraryDialog] = useState<"pick" | "save" | null>(null);
   const fontAssets = useEditorState((e) => e.history?.present.base.assets ?? []);
+  const source = useStudio((s) => s.detail?.source);
+  // A placed watermark's fields show where it is drawn; that moves when its text or image is measured.
+  usePlacementVersion();
+  const resolvedRect = watermark ? drawnWatermarkRect(watermark, outputSize(spec, source)) : undefined;
 
   return <div className="flex flex-col gap-3">
     <Section icon={Icons.region} title={t("studio.regions.boxes")}>
@@ -75,7 +83,7 @@ function RegionsForm() {
       <DrawButtons kinds={["watermark"]} />
       <BoxList boxes={boxes.filter((b) => b.kind === "watermark")} label={t("studio.regions.watermarkList")} selectedBoxId={selectedBoxId} spec={spec} />
       {watermark
-        ? <WatermarkFields key={watermark.id} watermark={watermark} disabled={blocked} api={api} projectId={projectId}
+        ? <WatermarkFields key={watermark.id} watermark={watermark} resolvedRect={resolvedRect} disabled={blocked} api={api} projectId={projectId}
           fonts={fontAssets.filter((asset) => asset.kind === "font").map((asset) => ({ id: asset.artifact_id, name: asset.file_name }))}
           onChange={(patch) => edit((d) => {
             const current = d.render_spec.watermarks.find((w) => w.id === watermark.id);
@@ -83,6 +91,14 @@ function RegionsForm() {
           })} onRemove={() => removeBox(ctx, watermark.id)} />
         : <p className="text-sm text-muted">{t("studio.regions.watermarkHint")}</p>}
       <AddWatermarkButtons api={api} projectId={projectId} onAdd={(w) => { edit((d) => upsertWatermark(d, w)); selectBox(ctx, w.id); }} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={blocked} onClick={() => setLibraryDialog("pick")}>{t("studioLibrary.fromLibrary")}</Button>
+        {watermark && <Button type="button" size="sm" variant="outline" disabled={blocked} onClick={() => setLibraryDialog("save")}>{t("studioLibrary.saveToLibrary")}</Button>}
+      </div>
+      {libraryDialog === "pick" && <LibraryPickerDialog kind="watermark" onClose={() => setLibraryDialog(null)}
+        onPick={(id) => studio.getState().addLibraryWatermark(id)} />}
+      {libraryDialog === "save" && watermark && <LibraryNameDialog kind="watermark" onClose={() => setLibraryDialog(null)}
+        onSave={async (name) => { await studio.getState().saveWatermarkToLibrary(watermark.id, name); notify(t("studioLibrary.saved", { name })); }} />}
     </Section>
     <Section icon={Icons.mask} title={t("studio.regions.masks")}>
       <AddMaskButton onAdd={(m) => { edit((d) => upsertMask(d, m)); selectBox(ctx, m.id); }} />

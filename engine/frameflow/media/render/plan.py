@@ -53,6 +53,12 @@ from frameflow.media.render.subtitles import (
     to_output_ms,
     unplaced_covers,
 )
+from frameflow.media.render.watermark_placement import (
+    ImageSize,
+    TextMetrics,
+    resolve_watermark_rect,
+    text_inset,
+)
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 SAMPLE_RATE = 48_000
@@ -102,6 +108,9 @@ class WatermarkImageStep:
     input_index: int
     rect: PixelRect
     opacity: float
+    # A placed image's rect already has the image's aspect: fit inside it and center. A rect-only
+    # image keeps the stretch-to-rect scale.
+    fit: bool = False
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,9 @@ class WatermarkTextStep:
     outline_color: str = "#000000FF"
     outline_px: float = 2.0
     font_size_px: int | None = None
+    # Where drawtext's origin sits inside the rect: (0, 0) unless the watermark has a placement.
+    text_x: int = 0
+    text_y: int = 0
 
 
 @dataclass(frozen=True)
@@ -181,6 +193,10 @@ class RenderInputs:
     watermark_text_files: Mapping[str, str]  # watermark id -> file name
     music: str | None = None
     watermark_font_files: Mapping[str, str] | None = None
+    # Measured by ``execute`` materialize so the plan stays pure; read only for watermarks that
+    # have a ``placement``.
+    watermark_image_sizes: Mapping[str, tuple[int, int]] | None = None  # id -> (width, height)
+    watermark_text_metrics: Mapping[str, TextMetrics] | None = None
 
 
 @dataclass(frozen=True)
@@ -444,14 +460,29 @@ def build_render_plan(
     steps.append(ScalePadStep(geometry))
     if any(s.translated_text and s.translated_text.strip() for s in body.segments):
         steps.append(SubtitleStep(inputs.ass_name, inputs.fonts_dir))
+    image_sizes = inputs.watermark_image_sizes or {}
+    text_metrics = inputs.watermark_text_metrics or {}
     for wm in spec.watermarks:
         if not wm.enabled:
             continue
-        watermark_rect = output_rect_to_pixels(wm.rect, geometry.output_width, geometry.output_height)
+        # Placement resolves against the full output frame (final geometry, also for a preview,
+        # whose downscale comes after the watermarks). No placement: the stored rect.
+        size = image_sizes.get(wm.id)
+        resolved = resolve_watermark_rect(
+            wm,
+            geometry.output_width,
+            geometry.output_height,
+            image_size=ImageSize(*size) if size else None,
+            measure=lambda w: text_metrics.get(w.id),
+        )
+        watermark_rect = output_rect_to_pixels(resolved, geometry.output_width, geometry.output_height)
         if str(wm.kind) == "image":
             index = add_input(["-loop", "1", "-i", inputs.watermark_images[wm.id]])
-            steps.append(WatermarkImageStep(index, watermark_rect, wm.opacity))
+            steps.append(
+                WatermarkImageStep(index, watermark_rect, wm.opacity, fit=wm.placement is not None)
+            )
         else:
+            inset_x, inset_y = text_inset(wm)
             steps.append(
                 WatermarkTextStep(
                     inputs.watermark_text_files[wm.id],
@@ -459,6 +490,8 @@ def build_render_plan(
                     wm.font_color or "#FFFFFFFF", wm.outline_color or "#000000FF",
                     wm.outline_px if wm.outline_px is not None else 2.0,
                     wm.font_size_px,
+                    round(inset_x),
+                    round(inset_y),
                 )
             )
     encoded_w, encoded_h = geometry.output_width, geometry.output_height
@@ -679,11 +712,18 @@ def _video_graph(plan: RenderPlan) -> list[str]:
         elif isinstance(step, WatermarkImageStep):
             r = step.rect
             mark, out = label(), label()
+            fitted = ":force_original_aspect_ratio=decrease" if step.fit else ""
             chains.append(
-                f"[{step.input_index}:v:0]scale={r.w}:{r.h},format=rgba,"
+                f"[{step.input_index}:v:0]scale={r.w}:{r.h}{fitted},format=rgba,"
                 f"colorchannelmixer=aa={_num(step.opacity)}{mark}"
             )
-            chains.append(f"{current}{mark}overlay=x={r.x}:y={r.y}:eof_action=pass:shortest=1{out}")
+            # ``w``/``h`` are the overlay's own size, so a fitted image sits centered in its rect.
+            at = (
+                f"x={r.x}+floor(({r.w}-w)/2):y={r.y}+floor(({r.h}-h)/2)"
+                if step.fit
+                else f"x={r.x}:y={r.y}"
+            )
+            chains.append(f"{current}{mark}overlay={at}:eof_action=pass:shortest=1{out}")
             current = out
         elif isinstance(step, WatermarkTextStep):
             r = step.rect
@@ -698,7 +738,7 @@ def _video_graph(plan: RenderPlan) -> list[str]:
             chains.append(
                 f"{patch}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
                 f"drawtext=textfile={_safe(step.text_file)}:fontfile={_safe(step.font_file)}"
-                f":expansion=none:fontsize={step.font_size_px or max(1, round(r.h * 0.8))}:x=0:y=0"
+                f":expansion=none:fontsize={step.font_size_px or max(1, round(r.h * 0.8))}:x={step.text_x}:y={step.text_y}"
                 f":fontcolor={draw_color(step.font_color, step.opacity)}"
                 f":borderw={max(0, round(step.outline_px))}:bordercolor={draw_color(step.outline_color, step.opacity)}{marked}"
             )

@@ -9,9 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import { Field } from "@/components/app/Field";
-import { createPreset, listPresets } from "@/features/presets/api";
+import { listPresets } from "@/features/presets/api";
 import { presetFromDraft } from "@/features/sources/video-setup-model";
 import { listVoices, type Voice } from "@/features/voices/api";
+import { presetFromSource } from "./library-api";
 import { applyLibraryPreset } from "./apply-library-preset";
 import { missingPresetModels, voiceByContent } from "./preset-status";
 import type { StudioState } from "./studio-store";
@@ -97,7 +98,7 @@ function videoLibraryVoice(s: StudioState, voices: Voice[]): Voice | null {
 function SaveAsPreset({ pending, onPending, onClose }: { pending: boolean; onPending(pending: boolean): void; onClose(): void }) {
   const t = useT();
   const id = useId();
-  const { api, studio } = useStudioContext();
+  const { api, studio, projectId, sourceId } = useStudioContext();
   const ready = useStudio((s) => !!s.detail && !!s.extraction.form);
   // The library is read only when the video has a voice that the preset could point to.
   const hasVideoVoice = useStudioSelector((s) => !!s.reference.file || !!s.localization()?.voice.reference_sha256);
@@ -114,8 +115,13 @@ function SaveAsPreset({ pending, onPending, onClose }: { pending: boolean; onPen
     try {
       const draft = { render_spec: s.spec(), localization_settings: s.localization(), extraction_mode: form.mode };
       const voice = hasVideoVoice ? videoLibraryVoice(s, voices.data ?? []) : null;
-      const created = await createPreset(api, presetFromDraft(name.trim(), draft, form, voice?.id ?? null));
-      notify(t("studio.menu.presetSaved", { name: created.name }));
+      const created = await presetFromSource(api, projectId, {
+        sourceId, name: name.trim(), preset: presetFromDraft(name.trim(), draft, form, voice?.id ?? null),
+      });
+      const items = created.created_library_items.map((i) => i.name);
+      notify(items.length
+        ? `${t("studio.menu.presetSaved", { name: created.preset.name })} ${t("studioLibrary.createdItems", { names: items.join(", ") })}`
+        : t("studio.menu.presetSaved", { name: created.preset.name }));
       onPending(false);
       onClose();
     } catch (e) { setError(toApiError(e)); onPending(false); }

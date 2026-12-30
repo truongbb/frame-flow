@@ -3,6 +3,7 @@ from frameflow.api.schemas.editor import EditorSaveRequest
 from frameflow.db.repositories.segments import get_segment, list_active_segments
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.domain.render import default_render_spec_value
+from frameflow.domain.types import new_id
 from frameflow.errors import RevisionConflict, ValidationFailed
 from frameflow.services.editor.save import save_editor_draft
 
@@ -99,3 +100,64 @@ def test_added_music_must_be_a_music_file_of_the_project(
     state = save(song.id).state
     assert get_render_spec(app_db.connection(), s.source.id).value.audio.music_artifact_id == song.id
     assert (song.id, "music") in {(a.artifact_id, a.kind) for a in state.assets}
+
+
+def _save_with(app_db, project, s, *, rev=1, style=None, library_style_fields=None, **spec):
+    request = req(s, rev=rev).model_dump(mode="json")
+    request["render_spec"]["subtitle_style"].update(style or {})
+    request["render_spec"].update(spec)
+    if library_style_fields is not None:
+        request["library_style_fields"] = library_style_fields
+    return save_editor_draft(
+        app_db,
+        project=project,
+        source_id=s.source.id,
+        request=EditorSaveRequest.model_validate(request),
+    )
+
+
+def test_editor_save_does_not_own_the_fields_a_library_style_set(app_db, project, make_active_set):
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    s = make_active_set()
+    _save_with(
+        app_db,
+        project,
+        s,
+        style={"outline_px": 5.0, "font_size_px": 60},
+        library_style_fields=["outline_px"],
+    )
+    saved = get_render_spec(app_db.connection(), s.source.id).value
+    assert saved.subtitle_style.outline_px == 5.0 and saved.subtitle_style.font_size_px == 60
+    assert saved.user_style_fields == ["font_size_px"]
+
+
+def test_editor_save_releases_a_field_the_library_sets_again(app_db, project, make_active_set):
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    s = make_active_set()
+    _save_with(app_db, project, s, style={"outline_px": 5.0})
+    assert get_render_spec(app_db.connection(), s.source.id).value.user_style_fields == [
+        "outline_px"
+    ]
+    _save_with(app_db, project, s, rev=2, style={"outline_px": 2.0}, library_style_fields=["outline_px"])
+    assert get_render_spec(app_db.connection(), s.source.id).value.user_style_fields == []
+
+
+def test_editor_save_refuses_a_missing_library_copy_with_a_clear_message(
+    app_db, project, make_active_set
+):
+    s = make_active_set()
+    with pytest.raises(ValidationFailed) as e:
+        _save_with(app_db, project, s, style={"font_artifact_id": new_id()})
+    assert "subtitle style font" in str(e.value).lower()
+    assert "add it again" in str(e.value).lower()
+    watermark = {
+        "id": new_id(),
+        "kind": "image",
+        "image_artifact_id": new_id(),
+        "rect": {"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1},
+    }
+    with pytest.raises(ValidationFailed) as e:
+        _save_with(app_db, project, s, watermarks=[watermark])
+    assert "Watermark 1" in str(e.value) and "add it again" in str(e.value).lower()

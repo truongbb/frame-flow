@@ -14,6 +14,7 @@ def require[T](value: T | None) -> T:
     return value
 
 
+from frameflow.domain.library import effective_watermark_slots
 from frameflow.domain.preset import Preset, PresetAsset, PresetValue
 
 
@@ -45,13 +46,18 @@ def update_preset(
     return update(tx, "presets", result)
 
 
-def _refs(preset: Preset) -> set[str]:
-    v = preset.render_spec_defaults
+def preset_asset_refs(preset: Preset) -> set[str]:
+    """Preset asset ids the preset points at: its subtitle font and every inline watermark.
+
+    Inline watermarks are the legacy list or, for a preset saved with slots, the inline slots
+    (``effective_watermark_slots``); library slots point at library rows, not preset assets.
+    """
+    marks = [s.inline for s in effective_watermark_slots(preset) if s.inline is not None]
     return {
         x
-        for x in [v.subtitle_style.font_artifact_id]
-        + [w.image_artifact_id for w in v.watermarks]
-        + [w.font_artifact_id for w in v.watermarks]
+        for x in [preset.render_spec_defaults.subtitle_style.font_artifact_id]
+        + [w.image_artifact_id for w in marks]
+        + [w.font_artifact_id for w in marks]
         if x
     }
 
@@ -59,14 +65,18 @@ def _refs(preset: Preset) -> set[str]:
 def preset_asset_referenced(
     conn: Connection, asset_id: str, *, excluding_preset_id: str | None = None
 ) -> bool:
-    return any(p.id != excluding_preset_id and asset_id in _refs(p) for p in list_presets(conn))
+    return any(
+        p.id != excluding_preset_id and asset_id in preset_asset_refs(p) for p in list_presets(conn)
+    )
 
 
 def delete_preset(tx: Transaction, preset_id: str) -> list[PresetAsset]:
     preset = require(get_preset(tx.conn, preset_id))
     assets = select(tx.conn, "preset_assets", PresetAsset)
     candidates = {
-        a.id: a for a in assets if a.owner_preset_id == preset_id or a.id in _refs(preset)
+        a.id: a
+        for a in assets
+        if a.owner_preset_id == preset_id or a.id in preset_asset_refs(preset)
     }
     freed = [
         a

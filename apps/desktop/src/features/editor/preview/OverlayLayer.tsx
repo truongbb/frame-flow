@@ -20,6 +20,8 @@ import {
 } from "./geometry";
 import { cn } from "@/lib/utils";
 import { WatermarkContent } from "./WatermarkContent";
+import { usePlacementInputs } from "./watermark-measure";
+import { rectChanged, resolveWatermarkRect } from "./watermark-placement";
 import type { SubtitleStyle } from "@/lib/api/types";
 import { ResizeHandles } from "@/lib/ui/ResizeHandles";
 import {
@@ -307,7 +309,6 @@ export function OutputOverlay({
   geometry,
   subtitleStyle,
 }: OverlayLayerProps) {
-  const t = useT();
   if (l.mode !== "output") return null;
   return (
     <div
@@ -316,36 +317,42 @@ export function OutputOverlay({
       style={{ left: l.stage.x, top: l.stage.y, width: l.stage.width, height: l.stage.height }}
     >
       {watermarks.map((w) => (
-        <RectBox
-          label={t("studio.stage.watermarkBox", { id: w.id })}
-          key={w.id}
-          box={{
-            x: w.rect.x * l.stage.width,
-            y: w.rect.y * l.stage.height,
-            width: w.rect.width * l.stage.width,
-            height: w.rect.height * l.stage.height,
-          }}
-          selected={w.id === selectedId}
-          enabled={w.enabled}
-          onSelect={() => onSelect(w.id)}
-          onDelta={(dx, dy, key, handle) => {
-            const d = key.startsWith("keyboard:")
-              ? { dx, dy }
-              : displayDeltaToOutputNorm(l, dx, dy);
-            onWatermarkChange(
-              {
-                ...w,
-                rect: handle
-                  ? resizeRect(w.rect, handle, d.dx, d.dy)
-                  : moveRect(w.rect, d.dx, d.dy),
-              },
-              key,
-            );
-          }}
-        >
-          <WatermarkContent projectId={projectId} watermark={w} outputHeight={geometry.output_height} subtitleStyle={subtitleStyle} />
-        </RectBox>
+        <PlacedWatermarkBox key={w.id} w={w} l={l} geometry={geometry} projectId={projectId} selected={w.id === selectedId}
+          subtitleStyle={subtitleStyle} onSelect={onSelect} onWatermarkChange={onWatermarkChange} />
       ))}
     </div>
+  );
+}
+
+/** One watermark box: its rect is the resolved one (anchor placement), and only a real move or resize drops the placement. */
+function PlacedWatermarkBox({ w, l, geometry, projectId, selected, subtitleStyle, onSelect, onWatermarkChange }: {
+  w: S["Watermark"]; l: StageLayout; geometry: PreviewGeometry; projectId: string; selected: boolean; subtitleStyle?: SubtitleStyle;
+  onSelect(id: string | null): void; onWatermarkChange(w: S["Watermark"], key: string): void;
+}) {
+  const t = useT();
+  const inputs = usePlacementInputs(w.id);
+  const rect = resolveWatermarkRect(w, geometry.output_width, geometry.output_height, inputs);
+  return (
+    <RectBox
+      label={t("studio.stage.watermarkBox", { id: w.id })}
+      box={{
+        x: rect.x * l.stage.width,
+        y: rect.y * l.stage.height,
+        width: rect.width * l.stage.width,
+        height: rect.height * l.stage.height,
+      }}
+      selected={selected}
+      enabled={w.enabled}
+      onSelect={() => onSelect(w.id)}
+      onDelta={(dx, dy, key, handle) => {
+        const d = key.startsWith("keyboard:")
+          ? { dx, dy }
+          : displayDeltaToOutputNorm(l, dx, dy);
+        const next = handle ? resizeRect(rect, handle, d.dx, d.dy) : moveRect(rect, d.dx, d.dy);
+        onWatermarkChange(rectChanged(rect, next) ? { ...w, rect: next, placement: null } : w, key);
+      }}
+    >
+      <WatermarkContent projectId={projectId} watermark={{ ...w, rect }} outputHeight={geometry.output_height} subtitleStyle={subtitleStyle} />
+    </RectBox>
   );
 }

@@ -15,6 +15,13 @@ describe("createAppRouter", () => {
     const ids = createAppRouter({ memory: { initialEntries: ["/projects/p1/sources/s1/logs"] } }).state.matches.map((m) => m.route.path ?? "(layout)");
     expect(ids).toEqual(expect.arrayContaining(["projects/:projectId", "sources/:sourceId", "logs"]));
   });
+  it("routes the library pages (lazy) inside the engine gate, not in focus mode", () => {
+    for (const path of ["/watermarks", "/subtitle-styles"]) {
+      const router = createAppRouter({ memory: { initialEntries: [path] } });
+      expect(router.state.matches.map((m) => m.route.path)).toContain(path.slice(1));
+      expect(focus(path)).toBe(false);
+    }
+  });
   it("renders the translated not-found screen", async () => {
     renderApp({ route: "/nope", api: createMockApi() });
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();

@@ -5,10 +5,25 @@ import {
   applyBoxes, boxesFromSpec, DEFAULT_FONT_SIZE_PX, fontSizeForBox, REGION_BOX_PREFIX, SUBTITLE_BOX_ID, type SetupBox,
 } from "@/features/sources/video-setup-model";
 import type { EditorStoreState } from "@/features/editor/store";
+import { getPlacementInputs } from "@/features/editor/preview/watermark-measure";
+import { resolveWatermarkRect } from "@/features/editor/preview/watermark-placement";
+import type { NormalizedRect, Watermark } from "@/lib/api/types";
 import type { StudioState } from "./studio-store";
 
 /** The two stores a box edit touches (a StudioContextValue fits). */
 export interface BoxStores { studio: StoreApi<StudioState>; editor: StoreApi<EditorStoreState> }
+
+/** The output frame a placed watermark is resolved in: the target size, or the source's own where none is set. */
+export function outputSize(spec: DraftRenderSpec, source: { width?: number | null; height?: number | null } | null | undefined): { width: number; height: number } | null {
+  const width = spec.transform.target_width ?? source?.width;
+  const height = spec.transform.target_height ?? source?.height;
+  return width && height ? { width, height } : null;
+}
+
+/** Where a watermark is drawn: its placement resolved, or its own rect when it has none or the frame is unknown. */
+export function drawnWatermarkRect(w: Watermark, size: { width: number; height: number } | null): NormalizedRect {
+  return size ? resolveWatermarkRect(w, size.width, size.height, getPlacementInputs(w.id)) : w.rect;
+}
 
 /** The canvas layer of a box: the same id, except the subtitle box, whose layer is its cover mask. */
 function layerOf(spec: DraftRenderSpec, boxId: string | null): string | null {
@@ -54,8 +69,12 @@ export function writeBoxes(stores: BoxStores, rects: EditableRect[], frameHeight
       const k = known.get(r.id) ?? kind;
       return { ...r, kind: k, id: k === "subtitle" && !r.id.startsWith(REGION_BOX_PREFIX) ? SUBTITLE_BOX_ID : r.id };
     });
+  const source = st.detail?.source;
   st.editSpec((s) => {
-    const nextSpec = applyBoxes(s, next);
+    // A placed watermark is shown at its resolved rect, so a box that comes back there has not moved: it keeps its
+    // placement and stored rect. One that comes back elsewhere was moved or resized by hand and becomes a free rect.
+    const size = outputSize(s, source);
+    const nextSpec = applyBoxes(s, next, undefined, (w) => drawnWatermarkRect(w, size));
     const firstBox = !s.subtitle_box && nextSpec.subtitle_box;
     // Plan B §4.1: an untouched size follows the first box drawn (two lines fit in the box).
     if (!firstBox || nextSpec.subtitle_style.font_size_px !== DEFAULT_FONT_SIZE_PX) return nextSpec;

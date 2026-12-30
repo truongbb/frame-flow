@@ -7,6 +7,10 @@ import {
   draftFromState,
   insertLineBreak,
   isDirty,
+  libraryIdOf,
+  missingLibraryCopies,
+  pruneLibraryStyleFields,
+  swapWatermarkArtifacts,
   mergeSegments,
   migrateDraft,
   trimWindow,
@@ -27,6 +31,8 @@ import {
   validateDraft,
   withServerReference,
 } from "@/features/editor/model";
+import { createHistory, record, redo, undo } from "@/features/editor/history";
+import type { Watermark } from "@/lib/api/types";
 import { fixtureEditorState } from "./fixtures";
 
 const state = fixtureEditorState(); // 3 segments a(0-1000) b(1000-2000) c(2500-3500), editor_revision 4
@@ -433,4 +439,105 @@ it("clamps a trim to the video like the engine", () => {
   expect(trimWindow({ trim_start_ms: 0, trim_end_ms: null }, 10_000)).toEqual({ startMs: 0, endMs: 10_000 });
   expect(trimWindow({ trim_start_ms: 2_000, trim_end_ms: 6_000 }, 10_000)).toEqual({ startMs: 2_000, endMs: 6_000 });
   expect(trimWindow({ trim_start_ms: 50_000, trim_end_ms: 60_000 }, 10_000)).toEqual({ startMs: 9_500, endMs: 10_000 });
+});
+
+// --- library placement, applied style fields and library copies (F1) ---------------------------
+
+const PLACEMENT = { mode: "anchor" as const, anchor: "bottom_right" as const, margin_x_pct: 3, margin_y_pct: 3, width_pct: 15 };
+const MARK: Watermark = {
+  id: "w1", kind: "image", text: null, image_artifact_id: "img-1", rect: { x: 0.8, y: 0.9, width: 0.15, height: 0.08 },
+  opacity: 1, enabled: true, placement: PLACEMENT,
+};
+const withMarks = (marks: Watermark[]) => fixtureEditorState({ render_spec: { ...fixtureEditorState().render_spec, watermarks: marks } });
+
+describe("placement", () => {
+  it("a watermark with a placement round-trips from server state to draft and back without being dirty", () => {
+    const s = withMarks([MARK]);
+    const d = draftFromState(s);
+    expect(d.render_spec.watermarks[0]!.placement).toEqual(PLACEMENT);
+    expect(isDirty(d)).toBe(false);
+    expect(toSaveRequest(d).render_spec!.watermarks![0]!.placement).toEqual(PLACEMENT);
+    expect(isDirty(migrateDraft(JSON.parse(serializeDraft(d)))!)).toBe(false);
+  });
+});
+
+describe("pending applied style fields", () => {
+  const withApplied = (fields: string[]) => ({ ...draftFromState(state), library_style_fields: fields });
+
+  it("starts empty, and a non-empty set alone is an unsaved change", () => {
+    expect(draftFromState(state).library_style_fields).toEqual([]);
+    expect(isDirty(draftFromState(state))).toBe(false);
+    expect(isDirty(withApplied(["font_size_px"]))).toBe(true);
+  });
+  it("editing an applied field removes it from the set, other edits keep it", () => {
+    const d = withApplied(["font_size_px", "primary_color"]);
+    expect(updateSubtitleStyle(d, { font_size_px: 77 }).library_style_fields).toEqual(["primary_color"]);
+    expect(updateSubtitleStyle(d, { font_size_px: d.render_spec.subtitle_style.font_size_px }).library_style_fields)
+      .toEqual(["font_size_px", "primary_color"]);
+    expect(updateTransform(d, { mirror: true }).library_style_fields).toEqual(["font_size_px", "primary_color"]);
+  });
+  it("pruneLibraryStyleFields drops exactly the fields whose value changed", () => {
+    const a = state.render_spec.subtitle_style!;
+    expect(pruneLibraryStyleFields(["font_size_px", "outline_px"], a, { ...a, outline_px: a.outline_px + 1 })).toEqual(["font_size_px"]);
+    const same = ["font_size_px"];
+    expect(pruneLibraryStyleFields(same, a, { ...a })).toBe(same);
+  });
+  it("undo and redo restore the set", () => {
+    let h = createHistory(draftFromState(state));
+    h = record(h, { ...h.present, library_style_fields: ["font_size_px"] });
+    h = record(h, updateSubtitleStyle(h.present, { font_size_px: 70 }));
+    expect(h.present.library_style_fields).toEqual([]);
+    h = undo(h);
+    expect(h.present.library_style_fields).toEqual(["font_size_px"]);
+    h = undo(h);
+    expect(h.present.library_style_fields).toEqual([]);
+    h = redo(h);
+    expect(h.present.library_style_fields).toEqual(["font_size_px"]);
+  });
+  it("is kept by serialize/migrate; a draft stored before it existed gets an empty set", () => {
+    const d = withApplied(["font_size_px"]);
+    expect(migrateDraft(JSON.parse(serializeDraft(d)))!.library_style_fields).toEqual(["font_size_px"]);
+    const old = JSON.parse(serializeDraft(draftFromState(state)));
+    delete old.library_style_fields;
+    expect(migrateDraft(old)!.library_style_fields).toEqual([]);
+    expect(migrateDraft({ ...old, library_style_fields: "x" })!.library_style_fields).toEqual([]);
+  });
+  it("is sent on the save request only when it holds fields", () => {
+    expect(toSaveRequest(withApplied(["font_size_px"])).library_style_fields).toEqual(["font_size_px"]);
+    expect("library_style_fields" in toSaveRequest(draftFromState(state))).toBe(false);
+  });
+  it("a rebase that takes the server's spec drops the set, one that keeps the spec keeps it", () => {
+    const d = withApplied(["font_size_px"]);
+    const server = { ...state, editor_revision: 5 };
+    expect(rebaseDraft(d, server, { spec: true, localization: false }).library_style_fields).toEqual(["font_size_px"]);
+    expect(rebaseDraft(d, server, { spec: false, localization: false }).library_style_fields).toEqual([]);
+  });
+});
+
+describe("library copies of a draft watermark", () => {
+  const FROM_LIB = { ...MARK, library_id: "lib-1", font_artifact_id: "font-1" } as Watermark;
+  const draftWith = (marks: Watermark[]) => draftFromState(withMarks(marks));
+
+  it("library_id is UI-only: it is not a change, and it never reaches a save request", () => {
+    const base = withMarks([MARK]);
+    const d = { ...draftFromState(base), render_spec: { ...draftFromState(base).render_spec, watermarks: [{ ...MARK, library_id: "lib-1" } as Watermark] } };
+    expect(libraryIdOf(d.render_spec.watermarks[0]!)).toBe("lib-1");
+    expect(isDirty(d)).toBe(false);
+    expect(JSON.stringify(toSaveRequest(d))).not.toContain("library_id");
+    expect(libraryIdOf(migrateDraft(JSON.parse(serializeDraft(d)))!.render_spec.watermarks[0]!)).toBe("lib-1");
+  });
+  it("finds the library watermarks whose image or font is no longer a project asset", () => {
+    const spec = draftWith([FROM_LIB, { ...MARK, id: "w2" }]).render_spec;
+    expect(missingLibraryCopies(spec, new Set()).map((w) => w.id)).toEqual(["w1"]);
+    expect(missingLibraryCopies(spec, new Set(["img-1"])).map((w) => w.id)).toEqual(["w1"]);
+    expect(missingLibraryCopies(spec, new Set(["img-1", "font-1"]))).toEqual([]);
+    // A watermark that did not come from the library is never re-copied.
+    expect(missingLibraryCopies(draftWith([MARK]).render_spec, new Set())).toEqual([]);
+  });
+  it("swaps in the new artifact ids and keeps the watermark's id and edits", () => {
+    const d = draftWith([{ ...FROM_LIB, opacity: 0.4 } as Watermark]);
+    const next = swapWatermarkArtifacts(d, "w1", { image_artifact_id: "img-2", font_artifact_id: "font-2" });
+    expect(next.render_spec.watermarks[0]).toMatchObject({ id: "w1", opacity: 0.4, image_artifact_id: "img-2", font_artifact_id: "font-2", library_id: "lib-1" });
+    expect(swapWatermarkArtifacts(d, "nope", { image_artifact_id: "img-2" })).toBe(d);
+  });
 });

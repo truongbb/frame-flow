@@ -58,6 +58,8 @@ from frameflow.media.render.plan import (
     compile_ffmpeg_argv,
 )
 from frameflow.media.render.subtitles import place_subtitles, serialize_srt, serialize_vtt
+from frameflow.media.render.watermark_measure import measure_drawtext
+from frameflow.media.render.watermark_placement import TextMetrics
 from frameflow.media.tools import FfmpegTools
 from frameflow.security.paths import resolve_existing_project_file, resolve_project_path
 from frameflow.services.render import BUNDLED_FONT_STEP, RenderPurpose
@@ -312,6 +314,10 @@ def _materialize(
 
     watermark_images: dict[str, str] = {}
     watermark_texts: dict[str, str] = {}
+    # Measured only for watermarks with a placement, so a legacy rect-only watermark never
+    # depends on reading its image or font here.
+    watermark_sizes: dict[str, tuple[int, int]] = {}
+    watermark_metrics: dict[str, TextMetrics] = {}
     for wm in spec.watermarks:
         ctx.cancel.raise_if_cancelled()
         if not wm.enabled:
@@ -321,10 +327,16 @@ def _materialize(
             name = f"wm-{wm.id}.{_ext(p.artifact.path, 'png')}"
             _place(p.path, wd / name)
             watermark_images[wm.id] = name
+            if wm.placement is not None:
+                watermark_sizes[wm.id] = _image_size(wd / name)
         elif wm.text is not None:
             name = f"wm-{wm.id}.txt"
             (wd / name).write_text(wm.text, encoding="utf-8")
             watermark_texts[wm.id] = name
+            if wm.placement is not None and wm.font_size_px is not None:
+                # The same font file drawtext is given, so the box matches what it draws.
+                wm_font = font_names[wm.font_artifact_id] if wm.font_artifact_id else font_file
+                watermark_metrics[wm.id] = _measure_text(wd / wm_font, wm.text, wm.font_size_px)
 
     voice_track = None
     if body.voice_track is not None:
@@ -373,10 +385,29 @@ def _materialize(
                 for wm in spec.watermarks if wm.enabled and wm.kind == "text"
             },
             music=music,
+            watermark_image_sizes=watermark_sizes,
+            watermark_text_metrics=watermark_metrics,
         ),
         probe,
         subtitle_font,
     )
+
+
+def _image_size(path: Path) -> tuple[int, int]:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as image:
+            return image.size
+    except (OSError, ValueError) as exc:
+        raise RenderFailed("A watermark image could not be read") from exc
+
+
+def _measure_text(font: Path, text: str, size: int) -> TextMetrics:
+    try:
+        return measure_drawtext(font, text, size)
+    except (OSError, ValueError) as exc:
+        raise RenderFailed("A watermark font could not be read") from exc
 
 
 def _required_filters(plan: RenderPlan) -> set[str]:

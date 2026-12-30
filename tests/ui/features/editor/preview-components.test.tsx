@@ -12,7 +12,8 @@ import { VideoCanvas } from "@/features/editor/preview/VideoCanvas";
 import { draftFromState, stageMasks, type DraftRenderSpec } from "@/features/editor/model";
 import { drawnLineRect } from "@/features/editor/preview/cover";
 import { DEFAULT_RENDER_SPEC } from "@/features/presets/preset-form";
-import type { Mask } from "@/lib/api/types";
+import { WatermarkFields } from "@/features/editor/OverlayFields";
+import type { Mask, Watermark } from "@/lib/api/types";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
 
 function rendererFactory() {
@@ -436,5 +437,39 @@ describe("the cover matches the export", () => {
     const [step] = covers(old, [seg(1000, 2000, "Xin chào các bạn")], 1500);
     expect(step!.w).toBeCloseTo(line.width * 1000, 0);
     expect(step!.w).toBeLessThan(600);
+  });
+});
+
+describe("WatermarkFields rect inputs", () => {
+  const anchored = { mode: "anchor", anchor: "bottom_right", margin_x_pct: 3, margin_y_pct: 3, width_pct: 20 } as const;
+  const base: Watermark = {
+    id: "pic", kind: "image", text: null, image_artifact_id: null, rect: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, opacity: 1, enabled: true,
+  };
+  const resolved = { x: 0.77, y: 0.862, width: 0.2, height: 0.108 };
+  const field = (c: HTMLElement, edge: "width" | "height") => c.querySelector<HTMLInputElement>(`input[id$="-${edge}"]`)!;
+  const setup = (watermark: Watermark, resolvedRect?: typeof resolved) => {
+    const onChange = vi.fn();
+    const view = render(<WatermarkFields watermark={watermark} resolvedRect={resolvedRect} onChange={onChange} onRemove={vi.fn()} />);
+    return { ...view, onChange };
+  };
+
+  it("shows the resolved size of a placed watermark", () => {
+    const { container } = setup({ ...base, placement: anchored }, resolved);
+    expect(field(container, "width").value).toBe("20");
+    expect(field(container, "height").value).toBe("10.8");
+  });
+
+  it("keeps the placement when the typed size is the resolved one and drops it when it differs", () => {
+    const { container, onChange } = setup({ ...base, placement: anchored }, resolved);
+    fireEvent.change(field(container, "width"), { target: { value: "20.0" } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(field(container, "height"), { target: { value: "5" } });
+    expect(onChange).toHaveBeenCalledWith({ rect: { ...resolved, height: 0.05 }, placement: null });
+  });
+
+  it("leaves a free rect's patch as it was", () => {
+    const { container, onChange } = setup(base);
+    fireEvent.change(field(container, "height"), { target: { value: "5" } });
+    expect(onChange).toHaveBeenCalledWith({ rect: { ...base.rect, height: 0.05 } });
   });
 });

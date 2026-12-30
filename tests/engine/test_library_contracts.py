@@ -28,6 +28,7 @@ from frameflow.db.repositories.watermark_library import (
     update_watermark_item,
 )
 from frameflow.db.rows import encode
+from frameflow.domain.hashing import sha256_bytes
 from frameflow.domain.library import (
     LIBRARY_STYLE_FIELDS,
     STYLE_POSITION_FIELDS,
@@ -347,6 +348,33 @@ def test_library_item_in_use_error():
 # --- files -------------------------------------------------------------------------------
 
 
+def test_unique_library_name_stays_within_the_name_limit():
+    from frameflow.services.library_files import NAME_MAX, unique_library_name
+
+    base = "x" * NAME_MAX
+    taken = {base, base[: NAME_MAX - 4] + " (2)"}
+    name = unique_library_name(base, lambda n: n in taken)
+    assert len(name) == NAME_MAX and name.endswith(" (3)")
+    assert unique_library_name("Free", lambda n: False) == "Free"
+
+
+def test_copy_into_library_checks_the_hash_and_leaves_nothing_on_failure(app_data_dir, tmp_path):
+    from frameflow.errors import ArtifactMissing
+    from frameflow.services.library_files import copy_into_library
+
+    src = tmp_path / "a.PNG"
+    src.write_bytes(b"data")
+    stored = copy_into_library(
+        app_data_dir, src, "watermarks", "item", sha256=sha256_bytes(b"data")
+    )
+    assert stored.path.read_bytes() == b"data" and stored.path.suffix == ".png"
+    assert stored.rel_path == f"library/watermarks/{stored.path.name}"
+    folder = app_data_dir / "library/watermarks"
+    with pytest.raises(ArtifactMissing):
+        copy_into_library(app_data_dir, src, "watermarks", "item", sha256="b" * 64)
+    assert [p.name for p in folder.iterdir()] == [stored.path.name]
+
+
 def test_safe_library_file(app_data_dir, tmp_path):
     for root, folder in LIBRARY_ROOTS.items():
         (app_data_dir / folder).mkdir(parents=True)
@@ -367,7 +395,8 @@ def test_safe_library_file(app_data_dir, tmp_path):
 
 
 def test_from_source_paths_reach_their_own_handlers(api_client, project_headers):
-    # 501 is the Phase 0 stub; a /presets/{id} or /…-library/{id} route would give 405 or 404.
+    # The handlers check the source first: an unknown video is a domain 404. A /presets/{id} or
+    # /…-library/{id} route would give 405, and an unknown path a bare 404 without the envelope.
     for path in (
         "/presets/from-source",
         "/watermark-library/from-source",
@@ -381,7 +410,9 @@ def test_from_source_paths_reach_their_own_handlers(api_client, project_headers)
         else:
             body["style"] = SubtitleStyle().model_dump(mode="json")
         response = api_client.post(path, json=body, headers=project_headers)
-        assert response.status_code == 501, (path, response.text)
+        assert response.status_code == 404, (path, response.text)
+        assert response.json()["code"] == "NOT_FOUND", (path, response.text)
+        assert response.json()["message"] == "Video not found", (path, response.text)
 
 
 def test_preset_routes_validate_library_refs(api_client):

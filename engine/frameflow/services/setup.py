@@ -155,7 +155,11 @@ def save_setup(db: Database, *, project_id: str, source_id: str, request: SetupP
         settings_changed = settings is not None and settings != source.localization_settings
         render_spec = apply_cover_scope(
             normalize_subtitle_box_masks(
-                carry_user_ownership(old_spec.value if old_spec else None, request.render_spec)
+                carry_user_ownership(
+                    old_spec.value if old_spec else None,
+                    request.render_spec,
+                    request.library_style_fields,
+                )
             ),
             source_keyframes(tx.conn, source.active_extraction_id),
         )

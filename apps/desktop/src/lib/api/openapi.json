@@ -22694,6 +22694,7 @@
     },
     "/sources/{source_id}/library/subtitle-style": {
       "post": {
+        "description": "The style to merge into the draft (the font is copied into the project) and its fields.\n\n``overwrite_all`` is part of the contract only: the response is the same either way and the\nclient decides which fields to keep. Nothing is saved.",
         "operationId": "apply_library_style_sources__source_id__library_subtitle_style_post",
         "parameters": [
           {
@@ -23069,6 +23070,7 @@
     },
     "/sources/{source_id}/materialize-preset": {
       "post": {
+        "description": "A preset's watermarks (slot order, new ids for library slots) and style as project values.",
         "operationId": "materialize_preset_sources__source_id__materialize_preset_post",
         "parameters": [
           {

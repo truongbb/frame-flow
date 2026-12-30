@@ -20,6 +20,8 @@ export const paths = {
   logs: (projectId: string, sourceId: string) => `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/logs`,
   recap: (projectId: string, recapId?: string) => `/projects/${encodeURIComponent(projectId)}/recap${recapId ? `/${encodeURIComponent(recapId)}` : ""}`,
   voices: "/voices" as const,
+  watermarks: "/watermarks" as const,
+  subtitleStyles: "/subtitle-styles" as const,
   presets: "/presets" as const,
   preset: (id: string) => `/presets/${encodeURIComponent(id)}`,
   settings: "/settings" as const,

@@ -20,6 +20,7 @@ from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.snapshots import list_render_snapshots
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.voice_tracks import get_voice_track
+from frameflow.domain.artifact import Artifact
 from frameflow.domain.enums import JobKind
 from frameflow.domain.hashing import sha256_json
 from frameflow.domain.job import Job
@@ -34,6 +35,9 @@ from frameflow.services.render import get_render_job_input
 
 log = logging.getLogger(__name__)
 CLEANUP_RETENTION_DAYS = 7
+# Copies made by "apply preset" and "add from library" wait this long: a draft that was left
+# unsaved may still point at them (design 7.7).
+LIBRARY_COPY_GRACE_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,11 @@ def pinned_artifact_ids(conn: sqlite3.Connection, project_id: str) -> set[str]:
         if spec:
             if spec.value.subtitle_style.font_artifact_id:
                 pinned.add(spec.value.subtitle_style.font_artifact_id)
+            pinned.update(
+                r.style.font_artifact_id
+                for r in spec.value.subtitle_regions
+                if r.style is not None and r.style.font_artifact_id
+            )
             pinned.update(w.image_artifact_id for w in spec.value.watermarks if w.image_artifact_id)
             pinned.update(w.font_artifact_id for w in spec.value.watermarks if w.font_artifact_id)
             if spec.value.audio.music_artifact_id:
@@ -208,6 +217,31 @@ def _valid_scanned_scratch(
     return valid
 
 
+def _expired_library_copy(artifact: Artifact, cutoff: str) -> bool:
+    """A project copy of a library file or preset asset that is past its grace period.
+
+    Only ``library_materialize`` copies under ``assets/`` qualify: batch-freeze copies
+    (``preset_freeze``) and every other ``assets/`` file stay.
+    """
+    return (
+        artifact.producer_step == "library_materialize"
+        and artifact.kind in ("watermark", "font")
+        and artifact.path.split("/", 1)[0] == "assets"
+        and artifact.created_at < cutoff
+    )
+
+
+def _expired_work(artifact: Artifact, cutoff: str) -> bool:
+    return (
+        artifact.created_at < cutoff
+        and (
+            artifact.kind == "voice_track"
+            or (artifact.kind == "render" and artifact.producer_step == "preview_render")
+        )
+        and artifact.path.split("/", 1)[0] not in ("sources", "outputs", "assets", "snapshots")
+    )
+
+
 def plan_cleanup(
     tx: Transaction,
     project: Project,
@@ -222,22 +256,25 @@ def plan_cleanup(
     cutoff = format_utc(now - timedelta(days=CLEANUP_RETENTION_DAYS))
     artifacts = list_artifacts(tx.conn, project.id)
     pinned = pinned_artifact_ids(tx.conn, project.id)
+    library_cutoff = format_utc(now - timedelta(days=LIBRARY_COPY_GRACE_DAYS))
     candidates = [
         a
         for a in artifacts
         if a.id not in pinned
-        and a.created_at < cutoff
-        and (
-            a.kind == "voice_track" or (a.kind == "render" and a.producer_step == "preview_render")
-        )
-        and a.path.split("/", 1)[0] not in ("sources", "outputs", "assets", "snapshots")
+        and (_expired_library_copy(a, library_cutoff) or _expired_work(a, cutoff))
     ]
     registered = {a.path for a in artifacts}
     # The filesystem scan is deliberately performed by cleanup_handler before
     # opening this write transaction.  Recheck all DB references here because
     # artifacts/jobs may have been added while the scan was in progress.
     scratch = _valid_scanned_scratch(tx.conn, project, cutoff, scanned_scratch or [], registered)
-    mark_artifacts_stale(tx, [a.id for a in candidates])
+    # A library copy's row is deleted, not marked stale: the editor then answers a draft that still
+    # names it with "add it again" (the copy is a throwaway of the library file). The eligibility
+    # check above and this delete share the cleanup write transaction, so a save that references
+    # the copy at the same moment either committed first (and pinned it) or finds it gone.
+    library_copies = [a.id for a in candidates if _expired_library_copy(a, library_cutoff)]
+    tx.conn.executemany("DELETE FROM artifacts WHERE id=?", [(i,) for i in library_copies])
+    mark_artifacts_stale(tx, [a.id for a in candidates if a.id not in library_copies])
     return CleanupPlan([a.id for a in candidates], [a.path for a in candidates] + scratch)
 
 

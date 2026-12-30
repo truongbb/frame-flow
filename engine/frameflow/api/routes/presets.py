@@ -19,6 +19,7 @@ from frameflow.db.repositories.presets import (
     insert_preset_asset,
     list_preset_assets,
     list_presets,
+    preset_asset_refs,
     update_preset,
 )
 from frameflow.domain.enums import PresetAssetKind
@@ -40,15 +41,6 @@ MEDIA_TYPES = {
     ".ttc": "font/collection",
     ".wav": "audio/wav",
 }
-
-
-def _referenced(preset: Preset) -> set[str]:
-    spec = preset.render_spec_defaults
-    refs = {w.image_artifact_id for w in spec.watermarks if w.image_artifact_id}
-    refs.update(w.font_artifact_id for w in spec.watermarks if w.font_artifact_id)
-    if spec.subtitle_style.font_artifact_id:
-        refs.add(spec.subtitle_style.font_artifact_id)
-    return refs
 
 
 @router.get("/presets", response_model=list[Preset], responses=ERROR_RESPONSES)
@@ -192,7 +184,7 @@ def preset_asset_content(preset_id: str, asset_id: str, ctx: ContextDep) -> File
     if (
         owner is None
         or asset is None
-        or (asset.owner_preset_id != preset_id and asset_id not in _referenced(owner))
+        or (asset.owner_preset_id != preset_id and asset_id not in preset_asset_refs(owner))
     ):
         raise NotFound("Preset asset not found")
     root = (ctx.settings.app_data_dir / "presets").resolve()

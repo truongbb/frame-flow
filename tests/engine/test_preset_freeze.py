@@ -358,3 +358,244 @@ def test_freeze_override_none_drops_and_override_id_swaps_the_voice(
     assert frozen(VoiceOverride(voice_id=None)).reference_asset_id is None
     assert frozen(VoiceOverride(voice_id=other.id)).reference_text == "giọng khác"
     assert frozen(None).reference_text == "của preset"
+
+
+# --- library slots and library styles (watermark / subtitle style library) -------------------------
+
+
+def _freeze(app_db, project, app_data_dir, preset):
+    with (
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+        app_db.transaction() as tx,
+    ):
+        batch = create_batch(tx, project=project, input_count=1, prepared=prepared)
+    return get_batch(app_db.connection(), batch.id).applied_preset
+
+
+def test_freeze_expands_mixed_slots_in_order_without_library_ids(
+    app_db, project, app_data_dir, make_preset_asset
+):
+    from test_source_library import (
+        inline_slot,
+        insert_slot_preset,
+        library_slot,
+        make_library_style,
+        make_library_watermark,
+    )
+
+    asset = make_preset_asset(kind="watermark", content=b"synthetic-png", ext=".png")
+    lib = make_library_watermark(app_db, app_data_dir, font=b"OTTO" + b"\0" * 8)
+    style = make_library_style(app_db, app_data_dir)
+    slots = [inline_slot(asset.id), library_slot(lib), inline_slot()]
+    preset = insert_slot_preset(app_db, slots=slots, subtitle_style_id=style.id)
+    frozen = _freeze(app_db, project, app_data_dir, preset)
+    marks = frozen.render_spec_defaults.watermarks
+    assert [m.kind for m in marks] == ["image", "image", "text"]
+    assert marks[0].id == slots[0].inline.id and marks[2].id == slots[2].inline.id
+    assert marks[1].id not in {s.slot_id for s in slots}
+    assert frozen.watermark_slots is None and frozen.subtitle_style_id is None
+    artifacts = [
+        get_artifact_for_project(app_db.connection(), aid, project.id)
+        for aid in (
+            marks[0].image_artifact_id,
+            marks[1].image_artifact_id,
+            marks[1].font_artifact_id,
+            frozen.render_spec_defaults.subtitle_style.font_artifact_id,
+        )
+    ]
+    assert {a.producer_step for a in artifacts} == {"preset_freeze"}
+    assert [a.kind for a in artifacts] == ["watermark", "watermark", "font", "font"]
+    assert all((Path(project.root_path) / a.path).is_file() for a in artifacts)
+    assert marks[1].placement is not None and marks[1].placement.anchor == "bottom_right"
+
+
+def test_same_library_item_in_two_slots_gets_distinct_ids(app_db, project, app_data_dir):
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib), library_slot(lib)])
+    marks = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
+    assert len(marks) == 2 and marks[0].id != marks[1].id
+    assert len({m.id for m in marks}) == 2
+
+
+def test_disabled_slots_are_kept_at_their_position(app_db, project, app_data_dir):
+    from test_source_library import (
+        inline_slot,
+        insert_slot_preset,
+        library_slot,
+        make_library_watermark,
+    )
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    off_inline = inline_slot(mark_enabled=False)
+    preset = insert_slot_preset(
+        app_db,
+        slots=[
+            inline_slot(enabled=False),
+            library_slot(lib, enabled=False),
+            off_inline,  # slot on, watermark off
+            library_slot(lib),
+        ],
+    )
+    marks = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
+    assert [m.enabled for m in marks] == [False, False, False, True]
+    assert [m.kind for m in marks] == ["text", "image", "text", "image"]
+
+
+def test_a_legacy_preset_freezes_as_before(
+    app_db, project, app_data_dir, make_preset, make_preset_asset
+):
+    asset = make_preset_asset(kind="watermark", content=b"synthetic-png", ext=".png")
+    preset = make_preset(watermark_asset_id=asset.id)
+    marks = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
+    assert len(marks) == 1 and marks[0].id == preset.render_spec_defaults.watermarks[0].id
+    assert marks[0].enabled and marks[0].placement is None
+
+
+def test_image_placeholder_rect_has_the_images_aspect_at_1080x1920(app_db, project, app_data_dir):
+    from conftest import png_bytes
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir, image=png_bytes(size=(60, 20)))
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    (mark,) = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
+    width_px, height_px = mark.rect.width * 1080, mark.rect.height * 1920
+    assert width_px == pytest.approx(0.2 * 1080)
+    assert width_px / height_px == pytest.approx(3.0)
+
+
+def test_free_placement_keeps_its_rect_and_has_no_placement(app_db, project, app_data_dir):
+    from frameflow.domain.library import FreePlacement
+    from frameflow.domain.types import NormalizedRect
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    rect = NormalizedRect(x=0.3, y=0.4, width=0.2, height=0.1)
+    lib = make_library_watermark(app_db, app_data_dir, placement=FreePlacement(rect=rect))
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    (mark,) = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.watermarks
+    assert mark.placement is None and mark.rect == rect
+
+
+def test_library_style_keeps_the_presets_position_fields(app_db, project, app_data_dir):
+    from frameflow.domain.render import RenderSpecValue, SubtitleStyle
+    from test_source_library import insert_slot_preset, make_library_style
+
+    style = make_library_style(app_db, app_data_dir, font=None)
+    preset = insert_slot_preset(
+        app_db,
+        subtitle_style_id=style.id,
+        render_spec_defaults=RenderSpecValue(
+            subtitle_style=SubtitleStyle(
+                alignment=8, margin_left_px=11, margin_right_px=12, margin_vertical_px=13
+            )
+        ),
+    )
+    merged = _freeze(app_db, project, app_data_dir, preset).render_spec_defaults.subtitle_style
+    assert merged.font_size_px == 64 and merged.primary_color == "#FFFF00FF"
+    assert (merged.alignment, merged.margin_left_px, merged.margin_right_px) == (8, 11, 12)
+    assert merged.margin_vertical_px == 13 and merged.font_artifact_id is None
+
+
+def test_library_revision_bump_between_prepare_and_commit_is_a_conflict(
+    app_db, project, app_data_dir
+):
+    from frameflow.db.repositories.watermark_library import update_watermark_item
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+    ):
+        files = list(prepared.files)
+        assert files and prepared.library_reads[0].revision == 1
+        with app_db.transaction() as tx:
+            update_watermark_item(tx, lib, expected_revision=1)
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+    assert not any(f.exists() for f in files)
+
+
+def test_library_style_revision_bump_is_a_conflict(app_db, project, app_data_dir):
+    from frameflow.db.repositories.subtitle_style_library import update_style_item
+    from test_source_library import insert_slot_preset, make_library_style
+
+    style = make_library_style(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, subtitle_style_id=style.id)
+    with (
+        pytest.raises(RevisionConflict),
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        ) as prepared,
+    ):
+        with app_db.transaction() as tx:
+            update_style_item(tx, style, expected_revision=1)
+        with app_db.transaction() as tx:
+            create_batch(tx, project=project, input_count=1, prepared=prepared)
+
+
+def test_library_row_deleted_mid_copy_is_a_conflict(app_db, project, app_data_dir, monkeypatch):
+    from frameflow.db.repositories.watermark_library import delete_watermark_item
+    from frameflow.services import presets as presets_module
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    real = presets_module.copy_library_file
+
+    def delete_then_copy(*args, **kwargs):
+        with app_db.transaction() as tx:
+            delete_watermark_item(tx, lib.id)
+        (app_data_dir / lib.image_rel_path).unlink()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(presets_module, "copy_library_file", delete_then_copy)
+    with pytest.raises(RevisionConflict) as caught:
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        )
+    assert caught.value.details["current_revision"] == preset.revision
+    assert not (Path(project.root_path) / "assets").exists() or not list(
+        (Path(project.root_path) / "assets").iterdir()
+    )
+
+
+def test_a_file_error_with_the_same_revision_keeps_the_original_error(
+    app_db, project, app_data_dir
+):
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    (app_data_dir / lib.image_rel_path).write_bytes(b"changed on disk")
+    with pytest.raises(PresetAssetCorrupt):
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        )
+
+
+def test_a_library_file_path_outside_the_library_is_corrupt(app_db, project, app_data_dir):
+    from frameflow.domain.hashing import sha256_bytes
+    from test_source_library import insert_slot_preset, library_slot, make_library_watermark
+
+    content = b"png-bytes"
+    outside = app_data_dir / "presets" / "stolen.png"
+    outside.write_bytes(content)
+    lib = make_library_watermark(
+        app_db,
+        app_data_dir,
+        image_rel_path="presets/stolen.png",
+        image_sha256=sha256_bytes(content),
+        image_size_bytes=len(content),
+    )
+    preset = insert_slot_preset(app_db, slots=[library_slot(lib)])
+    with pytest.raises(PresetAssetCorrupt):
+        prepare_preset_freeze(
+            app_db, preset_id=preset.id, project=project, app_data_dir=app_data_dir
+        )

@@ -1,4 +1,22 @@
 /** The `studioLibrary` namespace (English). */
 export const studioLibraryEn = {
   title: "Library",
+  fromLibrary: "From library",
+  saveToLibrary: "Save to library",
+  pickWatermarkTitle: "Pick a watermark from the library",
+  pickStyleTitle: "Pick a subtitle style from the library",
+  pickHelp: "Choose an item to use for this video.",
+  pickLoading: "Loading the library…",
+  pickEmpty: "The library has no items yet.",
+  pick: "Choose",
+  nameWatermarkTitle: "Save watermark to the library",
+  nameStyleTitle: "Save subtitle style to the library",
+  nameLabel: "Name",
+  save: "Save",
+  saved: "Saved \"{name}\" to the library.",
+  applyStyle: "Apply style from library",
+  saveStyle: "Save this style to the library",
+  kept: "Kept {n} of your edits",
+  overwriteAll: "Overwrite all",
+  createdItems: "Added to the library: {names}.",
 };

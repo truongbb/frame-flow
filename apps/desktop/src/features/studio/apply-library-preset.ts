@@ -8,7 +8,7 @@ import type { PendingReferenceInput, StudioState } from "./studio-store";
 
 /**
  * Applies a library preset to the studio: its drafts, and its library voice as the clip waiting for Save. The voice is
- * fetched first, so a failure changes nothing. A voice that is gone or needs replacing is skipped, with a warning. When
+ * fetched and the preset's watermarks and style are copied into the project first, so a failure changes nothing. A voice that is gone or needs replacing is skipped, with a warning. When
  * the video already has the voice, a clip picked before is dropped, or Save would replace the voice with it.
  */
 export async function applyLibraryPreset(api: ApiLike, studio: StoreApi<StudioState>, preset: Preset, t: T): Promise<void> {
@@ -26,5 +26,8 @@ export async function applyLibraryPreset(api: ApiLike, studio: StoreApi<StudioSt
     }
   }
   if (!studio.getState().extraction.form) throw new Error(t("studio.save.notLoaded"));
-  if (!studio.getState().applyPresetValue(preset, voice)) throw new Error(t("studio.presetChip.busySaving"));
+  // The engine copies the preset's watermarks (image ones too), its library items and its font into the project; a failure here
+  // changes nothing, and a copy no draft keeps is cleaned up later.
+  const materialized = await studio.getState().materializePreset(preset.id);
+  if (!studio.getState().applyPresetValue(preset, voice, materialized)) throw new Error(t("studio.presetChip.busySaving"));
 }

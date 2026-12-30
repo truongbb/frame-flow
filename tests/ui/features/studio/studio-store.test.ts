@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { createEditorStore } from "@/features/editor/store";
 import { createEditorPersistence, draftStorageKey } from "@/features/editor/project-persistence";
-import { patchSegment } from "@/features/editor/model";
+import { completeRenderSpec, patchSegment, serializeDraft, draftFromState, libraryIdOf } from "@/features/editor/model";
 import { formFromConfig, validateExtractionForm } from "@/features/sources/extraction-form";
 import {
   createStudioStore, extractionValue, selectCanSave, selectDirty, selectUnsaved,
@@ -10,7 +10,12 @@ import {
 import { applyLibraryPreset } from "@/features/studio/apply-library-preset";
 import { presetGroups } from "@/features/studio/preset-status";
 import { translate, type T } from "@/i18n";
-import type { EditorSaveRequest, EditorState, ExtractionConfig, ModelState, Preset, PreviewManifest, SetupPut, SourceDetail } from "@/lib/api/types";
+import type {
+  ApplyLibraryStyleResponse, EditorSaveRequest, EditorState, ExtractionConfig, MaterializePresetResponse, ModelState, Preset, PreviewManifest, SetupPut,
+  SourceDetail, SubtitleStyle, Watermark,
+} from "@/lib/api/types";
+import { presetFromSource } from "@/features/studio/library-api";
+import { presetFromDraft } from "@/features/sources/video-setup-model";
 import { createMockApi, type MockApi } from "../../support/mock-api";
 import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
@@ -643,6 +648,8 @@ describe("studio store: applying a preset and recording it", () => {
       detail: fx.sourceDetail({ extraction_config: extractionConfig({ revision: 1, mode: "ocr", region: BOX, ocr_model_id: "rapidocr-v1" }) }) })
       .on("PUT", "/sources/s1/extraction-config", (b) => extractionConfig({ ...(b as object), revision: 2 }))
       .on("PUT", "/sources/s1/applied-preset", (b) => b)
+      // The engine's copy of the preset: no watermarks of its own here, and the preset's style as it stands.
+      .on("POST", "/sources/s1/materialize-preset", () => ({ watermarks: [], subtitle_style: preset.render_spec_defaults!.subtitle_style }))
       .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }));
     return { api, preset, ...(await loadStudio(api)) };
   }
@@ -836,6 +843,262 @@ describe("studio store: applying a preset and recording it", () => {
       api.fail("GET", "/voices", { status: 500, code: "INTERNAL_ERROR", message: "down" });
       await expect(applyLibraryPreset(api, studio, withVoice(preset), T0)).rejects.toThrow();
       expect(studio.getState().appliedPresetPending).toBeNull();
+    });
+  });
+});
+
+describe("studio store: watermark and subtitle style library", () => {
+  const T0: T = Object.assign((key: Parameters<T>[0], params?: Parameters<T>[1]) => translate(key, params), { plural: () => "" });
+  const MARK: Watermark = {
+    id: "w1", kind: "image", text: null, image_artifact_id: "img-1", font_artifact_id: null, rect: { x: 0.8, y: 0.9, width: 0.15, height: 0.08 },
+    opacity: 1, enabled: true, placement: { mode: "anchor", anchor: "bottom_right", margin_x_pct: 3, margin_y_pct: 3, width_pct: 15 },
+  };
+  const asset = (artifact_id: string, kind: "watermark" | "font") => ({ artifact_id, kind, sha256: "x", size_bytes: 1, file_name: "f", created_at: "" });
+  /** What the saves wrote: a request that names a library item (`{library_id}`) is not a save. */
+  const saved = (api: MockApi) => api.calls.filter((c) => c.method === "PUT").map((c) => JSON.stringify(c.body ?? null)).join("\n");
+
+  async function setup({ playable = true, spec = {}, assets = [], storage }: {
+    playable?: boolean; spec?: Partial<EditorState["render_spec"]>; assets?: EditorState["assets"]; storage?: Storage;
+  } = {}) {
+    const base = fixtureEditorState({ project_id: "p1", source_id: "s1", assets });
+    const state: EditorState = { ...base, render_spec: { ...base.render_spec, ...spec } };
+    const api = baseApi({ editor: state, preview: playable ? fixturePlayablePreview(state) : fixturePreview(state) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }))
+      .on("PUT", "/sources/s1/setup", (b) => {
+        const body = b as SetupPut;
+        api.on("GET", "/sources/s1/editor", { ...state, editor_revision: 5, render_spec: body.render_spec });
+        return { editor_revision: 5, extraction_config_revision: 1, render_spec_revision: 5, render_spec: body.render_spec, localization_settings: body.localization_settings };
+      });
+    return { api, state, ...(await loadStudio(api, storage ? { storage } : {})) };
+  }
+  const libStyle = (over: Partial<SubtitleStyle> = {}): ApplyLibraryStyleResponse => {
+    const style = { ...completeRenderSpecOf().subtitle_style, font_size_px: 90, primary_color: "#FF0000FF", font_artifact_id: "proj-font", ...over };
+    return { style, applied_fields: ["font_size_px", "primary_color", "font_artifact_id"] };
+  };
+  function completeRenderSpecOf() { return completeRenderSpec(fixtureEditorState().render_spec); }
+
+  describe("applyLibraryStyle", () => {
+    it("keeps the fields the user owns, merges the rest without moving the box, and sets the pending set", async () => {
+      const own = completeRenderSpecOf();
+      const { api, studio, editor } = await setup({ spec: { subtitle_box: BOX, user_style_fields: ["primary_color"], subtitle_style: { ...own.subtitle_style, alignment: 8 } } });
+      api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      await expect(studio.getState().applyLibraryStyle("ls1", { overwriteAll: false })).resolves.toEqual({ kept: 1 });
+      expect(api.calls.find((c) => c.path === "/sources/s1/library/subtitle-style")).toMatchObject({ projectId: "p1", body: { library_id: "ls1", overwrite_all: false } });
+      const spec = studio.getState().spec();
+      expect(spec.subtitle_style).toMatchObject({ font_size_px: 90, font_artifact_id: "proj-font", primary_color: own.subtitle_style.primary_color, alignment: 8 });
+      expect(spec.subtitle_box).toEqual(BOX);
+      expect(editor.getState().history!.present.library_style_fields).toEqual(["font_size_px", "font_artifact_id"]);
+      expect(selectDirty(studio.getState(), editor.getState())).toBe(true);
+      expect(api.calls.filter((c) => c.method !== "GET" && c.path !== "/sources/s1/library/subtitle-style")).toEqual([]);
+    });
+    it("Ghi đè tất cả: applies every field, clears the user's fields and sends every applied field on Save", async () => {
+      const { api, studio, editor } = await setup({ spec: { user_style_fields: ["primary_color"] } });
+      api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      await expect(studio.getState().applyLibraryStyle("ls1", { overwriteAll: true })).resolves.toEqual({ kept: 0 });
+      expect(studio.getState().spec()).toMatchObject({ user_style_fields: [], subtitle_style: { primary_color: "#FF0000FF" } });
+      await expect(studio.getState().saveAll()).resolves.toMatchObject({ ok: true });
+      const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/editor")!.body as EditorSaveRequest;
+      expect([...put.library_style_fields!].sort()).toEqual(["font_artifact_id", "font_size_px", "primary_color"]);
+      expect(editor.getState().history!.present.library_style_fields).toEqual([]);
+    });
+    it("editing an applied field takes it out of the set, and undo and redo bring it back", async () => {
+      const { api, studio, editor } = await setup();
+      api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      await studio.getState().applyLibraryStyle("ls1", { overwriteAll: false });
+      const pending = () => editor.getState().history!.present.library_style_fields;
+      expect(pending()).toEqual(["font_size_px", "primary_color", "font_artifact_id"]);
+      studio.getState().editSpec((s) => ({ ...s, subtitle_style: { ...s.subtitle_style, font_size_px: 55 } }), "style:font_size");
+      expect(pending()).toEqual(["primary_color", "font_artifact_id"]);
+      editor.getState().undo();
+      expect(pending()).toEqual(["font_size_px", "primary_color", "font_artifact_id"]);
+      editor.getState().redo();
+      expect(pending()).toEqual(["primary_color", "font_artifact_id"]);
+    });
+    it("a style that changes nothing leaves nothing unsaved", async () => {
+      const { api, studio, editor } = await setup();
+      const same = completeRenderSpecOf().subtitle_style;
+      api.on("POST", "/sources/s1/library/subtitle-style", { style: same, applied_fields: ["font_size_px", "primary_color"] });
+      await expect(studio.getState().applyLibraryStyle("ls1", { overwriteAll: false })).resolves.toEqual({ kept: 0 });
+      expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+    });
+    it("before the preview plays, the setup draft holds the set, drops edited fields, and the setup PUT sends it", async () => {
+      const { api, studio, editor } = await setup({ playable: false });
+      expect(studio.getState().owner()).toBe("setup");
+      api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      await studio.getState().applyLibraryStyle("ls1", { overwriteAll: false });
+      expect(studio.getState().setup.draft!.library_style_fields).toEqual(["font_size_px", "primary_color", "font_artifact_id"]);
+      expect(selectDirty(studio.getState(), editor.getState())).toBe(true);
+      studio.getState().editSpec((s) => ({ ...s, subtitle_style: { ...s.subtitle_style, primary_color: "#00FF00FF" } }));
+      expect(studio.getState().setup.draft!.library_style_fields).toEqual(["font_size_px", "font_artifact_id"]);
+      await studio.getState().saveAll();
+      const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/setup")!.body as SetupPut;
+      expect(put.library_style_fields).toEqual(["font_size_px", "font_artifact_id"]);
+      expect(studio.getState().setup.draft!.library_style_fields).toEqual([]);
+    });
+    it("changes nothing when the call fails", async () => {
+      const { api, studio, editor } = await setup();
+      api.fail("POST", "/sources/s1/library/subtitle-style", { status: 404, code: "NOT_FOUND" });
+      await expect(studio.getState().applyLibraryStyle("ls1", { overwriteAll: false })).rejects.toBeTruthy();
+      expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+    });
+    it("is refused while the editor saves", async () => {
+      const { api, studio, editor } = await setup();
+      api.on("POST", "/sources/s1/library/subtitle-style", libStyle());
+      editor.setState({ saving: true });
+      await expect(studio.getState().applyLibraryStyle("ls1", { overwriteAll: false })).rejects.toThrow("Saving. Try again in a moment.");
+      expect(api.calls.some((c) => c.path === "/sources/s1/library/subtitle-style")).toBe(false);
+    });
+  });
+
+  describe("addLibraryWatermark", () => {
+    const fresh = (id: string): Watermark => ({ ...MARK, id, image_artifact_id: `img-${id}` });
+    it("appends the copy to the draft that owns the spec, once per call, and sends no library id on Save", async () => {
+      const { api, studio, editor } = await setup();
+      let n = 0;
+      api.on("POST", "/sources/s1/library/watermarks", () => fresh(`n${++n}`));
+      await studio.getState().addLibraryWatermark("lib-1");
+      await studio.getState().addLibraryWatermark("lib-1");
+      expect(api.calls.find((c) => c.path === "/sources/s1/library/watermarks")).toMatchObject({ projectId: "p1", body: { library_id: "lib-1" } });
+      const marks = studio.getState().spec().watermarks;
+      expect(marks.map((w) => w.id)).toEqual(["n1", "n2"]);
+      expect(marks.map(libraryIdOf)).toEqual(["lib-1", "lib-1"]);
+      await studio.getState().saveAll();
+      const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/editor")!.body as EditorSaveRequest;
+      expect(put.render_spec.watermarks!.map((w) => w.id)).toEqual(["n1", "n2"]);
+      expect(saved(api)).not.toContain("library_id");
+      expect(editor.getState().history!.present.render_spec.watermarks).toHaveLength(2);
+    });
+    it("adds to the setup draft before the preview plays", async () => {
+      const { api, studio } = await setup({ playable: false });
+      api.on("POST", "/sources/s1/library/watermarks", fresh("n1"));
+      await studio.getState().addLibraryWatermark("lib-1");
+      expect(studio.getState().setup.draft!.render_spec.watermarks.map((w) => w.id)).toEqual(["n1"]);
+      await studio.getState().saveAll();
+      const put = api.calls.find((c) => c.method === "PUT" && c.path === "/sources/s1/setup")!.body as SetupPut;
+      expect(JSON.stringify(put)).not.toContain("library_id");
+    });
+  });
+
+  describe("saving to the library", () => {
+    it("saveWatermarkToLibrary sends the draft watermark without its library id", async () => {
+      const { api, studio } = await setup({ spec: { watermarks: [MARK] } });
+      studio.getState().editSpec((s) => ({ ...s, watermarks: s.watermarks.map((w) => ({ ...w, library_id: "lib-9" }) as Watermark) }));
+      api.on("POST", "/watermark-library/from-source", { id: "lib-new" });
+      await studio.getState().saveWatermarkToLibrary("w1", "  Logo kênh ");
+      const call = api.calls.find((c) => c.path === "/watermark-library/from-source")!;
+      expect(call.projectId).toBe("p1");
+      expect(call.body).toEqual({ source_id: "s1", watermark: expect.objectContaining({ id: "w1", image_artifact_id: "img-1" }), name: "Logo kênh" });
+      expect(JSON.stringify(call.body)).not.toContain("library_id");
+      await expect(studio.getState().saveWatermarkToLibrary("missing", "x")).rejects.toThrow();
+    });
+    it("saveStyleToLibrary sends the draft's subtitle style", async () => {
+      const { api, studio } = await setup();
+      api.on("POST", "/subtitle-style-library/from-source", { id: "st-new" });
+      await studio.getState().saveStyleToLibrary("Kiểu A");
+      expect(api.calls.find((c) => c.path === "/subtitle-style-library/from-source")).toMatchObject({
+        projectId: "p1", body: { source_id: "s1", style: studio.getState().spec().subtitle_style, name: "Kiểu A" },
+      });
+    });
+    it("presetFromSource strips the library id from the watermarks, and posts to the one endpoint", async () => {
+      const api = createMockApi().on("POST", "/presets/from-source", { preset: {}, created_library_items: [] });
+      const draft = { ...draftFromState(fixtureEditorState()), render_spec: { ...completeRenderSpecOf(), watermarks: [{ ...MARK, library_id: "lib-1" } as Watermark] } };
+      const value = presetFromDraft("P", { render_spec: draft.render_spec, localization_settings: null, extraction_mode: "ocr", library_style_fields: [] }, { sample_fps: 2, ocr_merge_gap_ms: 750, asr_model_id: null, ocr_model_id: null });
+      value.render_spec_defaults!.watermarks = [{ ...MARK, library_id: "lib-1" } as Watermark];
+      await presetFromSource(api, "p1", { sourceId: "s1", preset: value, name: " Kênh A " });
+      expect(api.calls[0]).toMatchObject({ path: "/presets/from-source", projectId: "p1", body: { source_id: "s1", name: "Kênh A" } });
+      expect(JSON.stringify(api.calls[0]!.body)).not.toContain("library_id");
+    });
+  });
+
+  describe("applying a preset", () => {
+    const materialized = (): MaterializePresetResponse => ({
+      watermarks: [{ ...MARK, id: "m1", image_artifact_id: "proj-img" }],
+      subtitle_style: { ...completeRenderSpecOf().subtitle_style, font_size_px: 77, font_artifact_id: "proj-font" },
+    });
+    async function presetSetup() {
+      const ctx = await setup();
+      const preset = fx.preset({ id: "pr1", revision: 3 });
+      preset.render_spec_defaults = ctx.state.render_spec;
+      ctx.api.on("PUT", "/sources/s1/applied-preset", (b) => b);
+      return { ...ctx, preset };
+    }
+
+    it("asks the engine to materialize the preset first, and keeps image watermarks and the font it returns", async () => {
+      const { api, studio, editor, preset } = await presetSetup();
+      api.on("POST", "/sources/s1/materialize-preset", materialized());
+      await applyLibraryPreset(api, studio, preset, T0);
+      expect(api.calls.find((c) => c.path === "/sources/s1/materialize-preset")).toMatchObject({ projectId: "p1", body: { preset_id: "pr1" } });
+      const spec = studio.getState().spec();
+      expect(spec.watermarks).toEqual([expect.objectContaining({ id: "m1", image_artifact_id: "proj-img" })]);
+      expect(spec.subtitle_style).toMatchObject({ font_size_px: 77, font_artifact_id: "proj-font" });
+      expect([...editor.getState().history!.present.library_style_fields].sort()).toEqual(["font_artifact_id", "font_size_px"]);
+      expect(studio.getState().appliedPresetPending).toEqual({ preset_id: "pr1", preset_revision: 3 });
+    });
+    it("works out each placed watermark's rect for this video's frame (the engine used 1080x1920)", async () => {
+      const { api, studio, preset } = await presetSetup();
+      // A 2:1 image at width 15%: 162x81 px on 1080x1920.
+      const placeholder = { ...MARK, id: "m1", rect: { x: 0.82, y: 0.95, width: 0.15, height: 81 / 1920 } };
+      api.on("POST", "/sources/s1/materialize-preset", { ...materialized(), watermarks: [placeholder] });
+      await applyLibraryPreset(api, studio, preset, T0);
+      // The playing preview is 1920x1080: 288x144 px.
+      const rect = studio.getState().spec().watermarks[0]!.rect;
+      expect(rect.width).toBeCloseTo(0.15, 6);
+      expect(rect.height).toBeCloseTo(144 / 1080, 6);
+      expect(rect.x).toBeCloseTo((1920 - 0.03 * 1920 - 288) / 1920, 6);
+      expect(rect.y).toBeCloseTo((1080 - 0.03 * 1080 - 144) / 1080, 6);
+    });
+    it("changes nothing when materializing fails", async () => {
+      const { api, studio, editor, preset } = await presetSetup();
+      api.fail("POST", "/sources/s1/materialize-preset", { status: 409, code: "REVISION_CONFLICT" });
+      await expect(applyLibraryPreset(api, studio, preset, T0)).rejects.toBeTruthy();
+      expect(studio.getState().appliedPresetPending).toBeNull();
+      expect(studio.getState().spec().watermarks).toEqual([]);
+      expect(selectDirty(studio.getState(), editor.getState())).toBe(false);
+    });
+  });
+
+  describe("restoring a stored draft whose library copy was cleaned up", () => {
+    const stored = (state: EditorState, marks: Watermark[]) => {
+      const storage = memoryStorage();
+      const d = draftFromState(state);
+      storage.setItem(draftStorageKey("s1"), serializeDraft({ ...d, render_spec: { ...d.render_spec, watermarks: marks, subtitle_box: BOX } }));
+      return storage;
+    };
+    const fromLibrary = { ...MARK, id: "mine", library_id: "lib-1", opacity: 0.4, font_artifact_id: null } as Watermark;
+
+    it("copies it from the library again, swaps in the new artifacts and keeps the watermark's id and edits", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1", assets: [] });
+      const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+        .on("POST", "/sources/s1/library/watermarks", { ...MARK, id: "other", image_artifact_id: "img-new", opacity: 1 });
+      const { studio, editor } = await loadStudio(api, { storage: stored(state, [fromLibrary]) });
+      expect(editor.getState().restoredFromStash).toBe(true);
+      await studio.getState().restoreLibraryCopies();
+      expect(api.calls.filter((c) => c.path === "/sources/s1/library/watermarks")).toHaveLength(1);
+      expect(editor.getState().history!.present.render_spec.watermarks).toEqual([
+        expect.objectContaining({ id: "mine", opacity: 0.4, image_artifact_id: "img-new", library_id: "lib-1" }),
+      ]);
+      expect(editor.getState().history!.past).toHaveLength(0);
+    });
+    it("leaves the draft alone when the library item is gone, and a copy that is still there is not copied again", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1", assets: [asset("img-1", "watermark")] });
+      const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) });
+      const { studio, editor } = await loadStudio(api, { storage: stored(state, [fromLibrary]) });
+      await studio.getState().restoreLibraryCopies();
+      expect(api.calls.some((c) => c.path.includes("/library/"))).toBe(false);
+      // The copy is gone and so is the library item: nothing changes, the save error tells the user.
+      const gone = fixtureEditorState({ project_id: "p1", source_id: "s1", assets: [] });
+      const api2 = baseApi({ editor: gone, preview: fixturePlayablePreview(gone) }).fail("POST", "/sources/s1/library/watermarks", { status: 404, code: "NOT_FOUND" });
+      const second = await loadStudio(api2, { storage: stored(gone, [fromLibrary]) });
+      await expect(second.studio.getState().restoreLibraryCopies()).resolves.toBe(0);
+      expect(second.editor.getState().history!.present.render_spec.watermarks).toEqual([fromLibrary]);
+      expect(editor.getState().history!.present.render_spec.watermarks).toEqual([fromLibrary]);
+    });
+    it("runs by itself once the stored draft is restored", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1", assets: [] });
+      const api = baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+        .on("POST", "/sources/s1/library/watermarks", { ...MARK, id: "other", image_artifact_id: "img-new" });
+      const { editor } = await loadStudio(api, { storage: stored(state, [fromLibrary]) });
+      await waitFor(() => expect(editor.getState().history!.present.render_spec.watermarks[0]!.image_artifact_id).toBe("img-new"));
     });
   });
 });

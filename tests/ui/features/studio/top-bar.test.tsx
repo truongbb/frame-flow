@@ -216,7 +216,9 @@ describe("more menu and preset chip", () => {
       })
       .on("PUT", "/sources/s1/extraction-config", (b) => ({ ...(b as object), revision: 1, source_hash: null, source_video_id: "s1", updated_at: "2026-12-11T08:00:00.000Z" }))
       .on("PUT", "/sources/s1/applied-preset", (b) => b)
-      .on("POST", "/presets", (b) => ({ ...(b as PresetValue), id: "pr2", revision: 1, created_at: "", updated_at: "" }));
+      // Applying copies the preset's watermarks and style into the project first; this preset has no watermarks.
+      .on("POST", "/sources/s1/materialize-preset", { watermarks: [], subtitle_style: preset.render_spec_defaults.subtitle_style })
+      .on("POST", "/presets/from-source", (b) => ({ preset: { ...(b as { preset: PresetValue }).preset, id: "pr2", revision: 1, created_at: "", updated_at: "" }, created_library_items: [] }));
     const { user } = renderStudio({ api });
     await user.click((await openChip(user)).getByRole("button", { name: "Apply preset…" }));
     const apply = within(await screen.findByRole("dialog", { name: "Apply a preset" }));
@@ -232,8 +234,8 @@ describe("more menu and preset chip", () => {
     expect(saveAs.getByRole("button", { name: "Save as preset" })).toBeDisabled();
     await user.type(saveAs.getByRole("textbox", { name: "Preset name" }), "  Của tôi ");
     await user.click(saveAs.getByRole("button", { name: "Save as preset" }));
-    await waitFor(() => expect(posts(api, "/presets")).toHaveLength(1));
-    const value = posts(api, "/presets")[0].body as PresetValue;
+    await waitFor(() => expect(posts(api, "/presets/from-source")).toHaveLength(1));
+    const value = (posts(api, "/presets/from-source")[0].body as { preset: PresetValue; name: string }).preset;
     expect(value.name).toBe("Của tôi");
     expect(value.render_spec_defaults?.subtitle_style?.font_size_px).toBe(77);
     expect(value.extraction_defaults?.region).toEqual(BOX);
@@ -248,7 +250,7 @@ describe("more menu and preset chip", () => {
     expect(api.calls.find((c) => c.path === "/sources/s1/applied-preset")!.body).toEqual({ preset_id: "pr1", preset_revision: 1 });
   });
   it("keeps the preset dialog open and shows the error when saving a preset fails", async () => {
-    const api = studioApi().fail("POST", "/presets", { status: 500, code: "INTERNAL_ERROR", message: "Disk full" });
+    const api = studioApi().fail("POST", "/presets/from-source", { status: 500, code: "INTERNAL_ERROR", message: "Disk full" });
     const { user } = renderStudio({ api });
     await user.click((await openChip(user)).getByRole("button", { name: "Save as preset…" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Save this setup as a preset" }));

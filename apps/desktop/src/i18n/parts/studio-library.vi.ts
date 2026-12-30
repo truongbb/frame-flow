@@ -1,4 +1,22 @@
 /** The `studioLibrary` namespace (Vietnamese). Owned by its feature unit; plain object literal so `Messages` stays derivable. */
 export const studioLibraryVi = {
   title: "Thư viện",
-} as const;
+  fromLibrary: "Từ thư viện",
+  saveToLibrary: "Lưu vào thư viện",
+  pickWatermarkTitle: "Chọn watermark từ thư viện",
+  pickStyleTitle: "Chọn kiểu phụ đề từ thư viện",
+  pickHelp: "Chọn một mục để dùng cho video này.",
+  pickLoading: "Đang tải thư viện…",
+  pickEmpty: "Thư viện chưa có mục nào.",
+  pick: "Chọn",
+  nameWatermarkTitle: "Lưu watermark vào thư viện",
+  nameStyleTitle: "Lưu kiểu phụ đề vào thư viện",
+  nameLabel: "Tên",
+  save: "Lưu",
+  saved: "Đã lưu \"{name}\" vào thư viện.",
+  applyStyle: "Áp dụng kiểu từ thư viện",
+  saveStyle: "Lưu kiểu này vào thư viện",
+  kept: "Đã giữ {n} chỉnh sửa của bạn",
+  overwriteAll: "Ghi đè tất cả",
+  createdItems: "Đã thêm vào thư viện: {names}.",
+};

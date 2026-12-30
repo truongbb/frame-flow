@@ -301,3 +301,144 @@ def test_delete_unknown_preset_404(api_client):
 @pytest.mark.parametrize("path", ["/presets/not-a-uuid", "/presets/not-a-uuid/assets/x/content"])
 def test_malformed_ids_are_not_found(api_client, path):
     assert api_client.get(path).status_code == 404
+
+
+# --- watermark slots and library references (watermark / subtitle style library) ----------------
+
+
+def _inline_slot(**mark):
+    return {
+        "slot_id": new_id(),
+        "source": "inline",
+        "enabled": True,
+        "inline": {
+            "id": new_id(),
+            "kind": "image",
+            "rect": {"x": 0.0, "y": 0.0, "width": 0.2, "height": 0.2},
+            **mark,
+        },
+    }
+
+
+def test_legacy_preset_without_slots_still_validates(api_client):
+    r = api_client.post("/presets", json=preset_value_json())
+    assert r.status_code == 201 and r.json()["watermark_slots"] is None
+
+
+def test_unknown_library_ids_are_422(api_client):
+    value = preset_value_json(
+        watermark_slots=[{"slot_id": new_id(), "source": "library", "library_id": new_id()}],
+        subtitle_style_id=new_id(),
+    )
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_FAILED"
+    fields = r.json()["field_errors"]
+    assert "body.watermark_slots.0.library_id" in fields
+    assert "body.subtitle_style_id" in fields
+
+
+def test_inline_slot_assets_are_checked_like_inline_watermarks(api_client, make_preset_asset):
+    font_asset = make_preset_asset(kind="font", content=b"OTTO" + b"\0" * 10, ext=".otf")
+    value = preset_value_json(
+        watermark_slots=[
+            _inline_slot(image_artifact_id=font_asset.id),  # wrong kind
+            _inline_slot(kind="text", text="Hi", font_artifact_id=new_id()),  # unknown
+        ]
+    )
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 422
+    fields = r.json()["field_errors"]
+    assert "body.watermark_slots.0.inline.image_artifact_id" in fields
+    assert "body.watermark_slots.1.inline.font_artifact_id" in fields
+
+
+def test_preset_with_slots_round_trips_and_put_validates(api_client, make_preset_asset):
+    asset = make_preset_asset(kind="watermark", content=PNG, ext=".png")
+    slots = [_inline_slot(image_artifact_id=asset.id)]
+    created = api_client.post("/presets", json=preset_value_json(watermark_slots=slots))
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["watermark_slots"][0]["inline"]["image_artifact_id"] == asset.id
+    bad = api_client.put(
+        f"/presets/{body['id']}",
+        json={
+            "expected_revision": 1,
+            "value": preset_value_json(
+                watermark_slots=[{"slot_id": new_id(), "source": "library", "library_id": new_id()}]
+            ),
+        },
+    )
+    assert bad.status_code == 422
+
+
+def test_preset_asset_content_is_served_for_an_inline_slot_reference(
+    api_client, make_preset_asset, make_preset
+):
+    owner = make_preset()
+    asset = make_preset_asset(kind="watermark", content=PNG, ext=".png", preset=owner)
+    other = api_client.post(
+        "/presets",
+        json=preset_value_json(watermark_slots=[_inline_slot(image_artifact_id=asset.id)]),
+    ).json()
+    r = api_client.get(f"/presets/{other['id']}/assets/{asset.id}/content")
+    assert r.status_code == 200 and r.content == PNG
+
+
+def test_deleting_a_preset_keeps_assets_an_inline_slot_of_another_preset_uses(
+    app_db, app_data_dir, make_preset, make_preset_asset
+):
+    from frameflow.db.repositories.presets import (
+        delete_preset,
+        get_preset_asset,
+        insert_preset,
+        preset_asset_referenced,
+    )
+    from frameflow.domain.library import WatermarkSlot
+    from frameflow.domain.preset import Preset, default_preset_value
+    from frameflow.domain.render import Watermark
+    from frameflow.domain.types import NormalizedRect
+
+    owner = make_preset()
+    asset = make_preset_asset(kind="watermark", content=PNG, ext=".png", preset=owner)
+    mark = Watermark(
+        id=new_id(),
+        kind="image",
+        image_artifact_id=asset.id,
+        rect=NormalizedRect(x=0, y=0, width=0.2, height=0.2),
+    )
+    value = default_preset_value().model_copy(
+        update={"watermark_slots": [WatermarkSlot(slot_id=new_id(), source="inline", inline=mark)]}
+    )
+    with app_db.transaction() as tx:
+        user = insert_preset(
+            tx,
+            Preset(
+                **value.model_dump(),
+                id=new_id(),
+                revision=1,
+                created_at=tx.now_iso,
+                updated_at=tx.now_iso,
+            ),
+        )
+    assert preset_asset_referenced(app_db.connection(), asset.id, excluding_preset_id=owner.id)
+    with app_db.transaction() as tx:
+        assert delete_preset(tx, owner.id) == []
+    assert get_preset_asset(app_db.connection(), asset.id) is not None
+    with app_db.transaction() as tx:
+        # Last user gone: the now unreferenced asset is freed through the slot's reference.
+        assert [a.id for a in delete_preset(tx, user.id)] == [asset.id]
+
+
+def test_preset_with_existing_library_items_is_created(api_client, app_db, app_data_dir):
+    from test_source_library import make_library_style, make_library_watermark
+
+    lib = make_library_watermark(app_db, app_data_dir)
+    style = make_library_style(app_db, app_data_dir)
+    value = preset_value_json(
+        watermark_slots=[{"slot_id": new_id(), "source": "library", "library_id": lib.id}],
+        subtitle_style_id=style.id,
+    )
+    r = api_client.post("/presets", json=value)
+    assert r.status_code == 201, r.text
+    assert r.json()["subtitle_style_id"] == style.id
+    assert r.json()["watermark_slots"][0]["library_id"] == lib.id

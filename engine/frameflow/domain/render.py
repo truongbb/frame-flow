@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from itertools import accumulate
 from typing import Annotated, Literal, Self
 
@@ -248,15 +248,21 @@ class RenderSpecValue(DomainModel):
 
 
 def carry_user_ownership(
-    stored: RenderSpecValue | None, incoming: RenderSpecValue
+    stored: RenderSpecValue | None,
+    incoming: RenderSpecValue,
+    library_style_fields: Iterable[str] = (),
 ) -> RenderSpecValue:
     """The spec to save for a user's edit: ownership markers of the stored spec plus this edit.
 
     The incoming markers are ignored (the client cannot clear or forge them). Every style field
     that differs from the stored value (the defaults for a first save) becomes user-owned, and a
     subtitle box that differs from the stored one is user-owned; removing the box releases it.
+
+    ``library_style_fields`` names the fields this save set from a library style or a preset.
+    They are not counted as changed, and a field the user owned before is released (design 7.6).
     """
     baseline = stored if stored is not None else RenderSpecValue()
+    from_library = set(library_style_fields)
     changed = {
         name
         for name in SubtitleStyle.model_fields
@@ -265,7 +271,7 @@ def carry_user_ownership(
     owned = [
         name
         for name in SubtitleStyle.model_fields
-        if name in changed or name in baseline.user_style_fields
+        if name not in from_library and (name in changed or name in baseline.user_style_fields)
     ]
     if incoming.subtitle_box is None:
         box_user_set = False

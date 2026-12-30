@@ -1479,7 +1479,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply Library Style */
+        /**
+         * Apply Library Style
+         * @description The style to merge into the draft (the font is copied into the project) and its fields.
+         *
+         *     ``overwrite_all`` is part of the contract only: the response is the same either way and the
+         *     client decides which fields to keep. Nothing is saved.
+         */
         post: operations["apply_library_style_sources__source_id__library_subtitle_style_post"];
         delete?: never;
         options?: never;
@@ -1533,7 +1539,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Materialize Preset */
+        /**
+         * Materialize Preset
+         * @description A preset's watermarks (slot order, new ids for library slots) and style as project values.
+         */
         post: operations["materialize_preset_sources__source_id__materialize_preset_post"];
         delete?: never;
         options?: never;

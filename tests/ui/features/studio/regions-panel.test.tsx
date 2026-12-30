@@ -81,6 +81,45 @@ describe("regions panel", () => {
     expect(spec().watermarks![0].rect).toEqual({ x: 0.5, y: 0.8, width: 0.4, height: 0.15 });
   });
 
+  describe("watermark library", () => {
+    const item = { id: "wl1", name: "Logo kênh" };
+
+    it("picks a watermark from the library and adds it through the store", async () => {
+      const panel = await renderPanel(studioApi().on("GET", "/watermark-library", [item]));
+      const addLibraryWatermark = vi.fn().mockResolvedValue(undefined);
+      panel.studio.setState({ addLibraryWatermark } as never);
+      await panel.user.click(screen.getByRole("button", { name: "From library" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      await panel.user.click(await dialog.findByRole("button", { name: "Choose Logo kênh" }));
+      await waitFor(() => expect(addLibraryWatermark).toHaveBeenCalledWith("wl1"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("keeps the picker open and shows the error when adding fails", async () => {
+      const panel = await renderPanel(studioApi().on("GET", "/watermark-library", [item]));
+      panel.studio.setState({ addLibraryWatermark: vi.fn().mockRejectedValue(new Error("boom")) } as never);
+      await panel.user.click(screen.getByRole("button", { name: "From library" }));
+      await panel.user.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Choose Logo kênh" }));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("offers Save to library only for a selected watermark, and asks for a name", async () => {
+      const panel = await renderPanel(studioApi());
+      const saveWatermarkToLibrary = vi.fn().mockResolvedValue(undefined);
+      panel.studio.setState({ saveWatermarkToLibrary } as never);
+      expect(screen.queryByRole("button", { name: "Save to library" })).toBeNull();
+      await panel.user.click(screen.getByRole("button", { name: "Draw watermark" }));
+      drag(await surface(), [500, 400], [900, 450]);
+      await panel.user.click(screen.getByRole("button", { name: "Save to library" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      await panel.user.type(dialog.getByRole("textbox", { name: "Name" }), "  Logo mới ");
+      await panel.user.click(dialog.getByRole("button", { name: "Save" }));
+      const id = panel.spec().watermarks![0].id;
+      await waitFor(() => expect(saveWatermarkToLibrary).toHaveBeenCalledWith(id, "Logo mới"));
+    });
+  });
+
   it("saves the drawn box with the expected revisions in one request", async () => {
     // Save is enabled only while the OCR settings are valid, which needs an installed OCR model.
     const api = studioApi().on("GET", "/models", { models: [fx.model()] }).on("PUT", "/sources/s1/setup", (b: unknown) => {

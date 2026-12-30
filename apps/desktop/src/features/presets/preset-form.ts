@@ -1,5 +1,5 @@
 import { isValidNormRect } from "@/lib/geometry";
-import type { PresetValue, RenderSpecValue } from "@/lib/api/types";
+import type { NormalizedRect, PresetValue, RenderSpecValue, Watermark, WatermarkLibraryItem, WatermarkSlot } from "@/lib/api/types";
 import { translate } from "@/i18n";
 
 /** The form edits a deep copy of PresetValue; there is no lossy view model. */
@@ -21,6 +21,44 @@ export const DEFAULT_RENDER_SPEC: Required<RenderSpecValue> = {
   subtitle_box_user_set: false,
 };
 
+const newSlotId = () => crypto.randomUUID();
+
+/** A legacy inline watermark as one slot: `slot_id` is the watermark's id, as the engine's `effective_watermark_slots` does it. */
+export function inlineSlot(w: Watermark): WatermarkSlot {
+  return { slot_id: w.id, source: "inline", inline: w, library_id: null, enabled: true };
+}
+/** The preset's ordered slots. A preset with no slots (`null`: a legacy one) gets one inline slot per watermark. */
+export function effectiveSlots(v: PresetValue): WatermarkSlot[] {
+  return v.watermark_slots ?? (v.render_spec_defaults?.watermarks ?? []).map(inlineSlot);
+}
+/** `ids` as new library slots after `slots`; one item may be added more than once, each slot has its own id. */
+export function libraryAdded(slots: WatermarkSlot[], ids: string[]): WatermarkSlot[] {
+  return [...slots, ...ids.map((library_id): WatermarkSlot => ({ slot_id: newSlotId(), source: "library", inline: null, library_id, enabled: true }))];
+}
+/** `slots` with the slot at `from` moved to `to`; the same array when `to` is off the ends. */
+export function moveSlot(slots: WatermarkSlot[], from: number, to: number): WatermarkSlot[] {
+  if (to < 0 || to >= slots.length || from < 0 || from >= slots.length || from === to) return slots;
+  const next = [...slots];
+  const [slot] = next.splice(from, 1);
+  next.splice(to, 0, slot);
+  return next;
+}
+/** Whether the slot draws: an inline one needs the slot and its watermark on (engine decision 8); a library one needs the slot. */
+export function slotEnabled(slot: WatermarkSlot): boolean {
+  return slot.source === "inline" ? slot.enabled && (slot.inline?.enabled ?? true) : slot.enabled;
+}
+const UNRESOLVED_RECT: NormalizedRect = { x: 0, y: 0, width: 0, height: 0 };
+/** A library item as the watermark a slot draws. An anchor item keeps its placement and has no rect until `resolveWatermarkRect` has
+ *  the image size or text metrics; a free item is just its rect. */
+export function libraryWatermark(item: WatermarkLibraryItem, id: string, enabled: boolean): Watermark {
+  return {
+    id, kind: item.kind, text: item.text, image_artifact_id: null, font_artifact_id: null, font_size_px: item.font_size_px, font_color: item.font_color,
+    outline_color: item.outline_color, outline_px: item.outline_px, opacity: item.opacity, enabled,
+    placement: item.placement.mode === "anchor" ? item.placement : null,
+    rect: item.placement.mode === "free" ? item.placement.rect : UNRESOLVED_RECT,
+  };
+}
+
 export function newPresetValue(): PresetValue {
   return {
     name: "",
@@ -31,16 +69,21 @@ export function newPresetValue(): PresetValue {
     render_spec_defaults: structuredClone(DEFAULT_RENDER_SPEC),
     voice: { provider: "f5", model: "default", voice_id: "default" },
     translation_profile: { provider: "ollama", model: "default", prompt_revision: 1, glossary: {}, speaking_rate_sps: 4.5 },
+    watermark_slots: [],
+    subtitle_style_id: null,
   };
 }
 
-type Full = Required<Pick<PresetValue, "extraction_defaults" | "fitting" | "render_spec_defaults" | "voice" | "translation_profile">> & PresetValue;
+type Full = Required<Pick<PresetValue, "extraction_defaults" | "fitting" | "render_spec_defaults" | "voice" | "translation_profile">> & PresetValue & { watermark_slots: WatermarkSlot[] };
 /** Fills sections the server omitted with canonical defaults (the server normally returns every section). */
 export function completePresetValue(v: PresetValue): Full {
   const d = newPresetValue();
   const spec = { ...structuredClone(DEFAULT_RENDER_SPEC), ...(v.render_spec_defaults ?? {}) };
   spec.transform = { ...DEFAULT_RENDER_SPEC.transform, ...spec.transform };
   spec.audio = { ...DEFAULT_RENDER_SPEC.audio, ...spec.audio };
+  // The form holds the watermarks as slots only; saving sends them as `watermark_slots` and an empty inline list (engine decision 2).
+  const watermark_slots = structuredClone(effectiveSlots(v));
+  spec.watermarks = [];
   return {
     name: v.name, separation: v.separation, auto_run_until: v.auto_run_until,
     extraction_defaults: v.extraction_defaults ?? d.extraction_defaults!,
@@ -48,12 +91,15 @@ export function completePresetValue(v: PresetValue): Full {
     render_spec_defaults: spec,
     voice: v.voice ?? d.voice!,
     translation_profile: v.translation_profile ?? d.translation_profile!,
+    watermark_slots,
+    subtitle_style_id: v.subtitle_style_id ?? null,
   };
 }
 /** Extracts the PresetValue fields from a Preset (drops id/revision/timestamps). */
 export function valueOf(p: PresetValue & { id?: string }): Full {
   return completePresetValue({ name: p.name, extraction_defaults: p.extraction_defaults, fitting: p.fitting, render_spec_defaults: p.render_spec_defaults,
-    voice: p.voice, translation_profile: p.translation_profile, separation: p.separation, auto_run_until: p.auto_run_until });
+    voice: p.voice, translation_profile: p.translation_profile, separation: p.separation, auto_run_until: p.auto_run_until,
+    watermark_slots: p.watermark_slots, subtitle_style_id: p.subtitle_style_id });
 }
 
 /** Immutable deep set along a dotted path (numeric segments index arrays). */
@@ -97,6 +143,15 @@ export function validatePresetValue(v: PresetValue): Record<string, string[]> {
     if (w.kind === "image" && !w.image_artifact_id) add(e, `render_spec_defaults.watermarks.${i}.image_artifact_id`, translate("presets.validation.watermarkImage"));
     if (w.kind === "text" && !w.text?.trim()) add(e, `render_spec_defaults.watermarks.${i}.text`, translate("presets.validation.watermarkText"));
     if (!(w.opacity >= 0 && w.opacity <= 1)) add(e, `render_spec_defaults.watermarks.${i}.opacity`, translate("presets.validation.opacity"));
+  });
+  (v.watermark_slots ?? []).forEach((slot, i) => {
+    const w = slot.inline;
+    if (slot.source !== "inline" || !w) return;
+    const at = `watermark_slots.${i}.inline`;
+    if (!isValidNormRect(w.rect)) add(e, `${at}.rect`, translate("presets.validation.watermarkRect"));
+    if (w.kind === "image" && !w.image_artifact_id) add(e, `${at}.image_artifact_id`, translate("presets.validation.watermarkImage"));
+    if (w.kind === "text" && !w.text?.trim()) add(e, `${at}.text`, translate("presets.validation.watermarkText"));
+    if (!(w.opacity >= 0 && w.opacity <= 1)) add(e, `${at}.opacity`, translate("presets.validation.opacity"));
   });
   const audio = spec?.audio;
   if (audio) {

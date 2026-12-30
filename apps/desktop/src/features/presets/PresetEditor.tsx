@@ -20,7 +20,8 @@ import { translate, useLocale, useT } from "@/i18n";
 import { engineText, errorMessage } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import type { ApiError } from "@/lib/api/errors";
-import type { CropPreset, Mask, ModelState, Preset, PresetValue, ProviderSettingsView, SourceDetail, Watermark } from "@/lib/api/types";
+import type { CropPreset, Mask, ModelState, Preset, PresetValue, ProviderSettingsView, SourceDetail, Watermark, WatermarkSlot } from "@/lib/api/types";
+import { rectChanged } from "@/features/editor/preview/watermark-placement";
 import { useResource, toApiError } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
@@ -34,8 +35,10 @@ import { createPreset, deletePreset, getPreset, updatePreset, usePresetAssetUrl 
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary, type GlossaryRow } from "./GlossaryEditor";
 import { AUTO_RUN_VALUES, autoRunLabel } from "./labels";
 import { PresetAssetField } from "./PresetAssetField";
+import { PresetSubtitleStyleField } from "./PresetSubtitleStyleField";
 import { PresetVoiceField } from "./PresetVoiceField";
-import { completePresetValue, newPresetValue, serverFieldErrors, setIn, validatePresetValue, valueOf } from "./preset-form";
+import { PresetWatermarkSlots } from "./PresetWatermarkSlots";
+import { completePresetValue, inlineSlot, newPresetValue, serverFieldErrors, setIn, validatePresetValue, valueOf } from "./preset-form";
 
 type Draft = ReturnType<typeof completePresetValue>;
 /** Short cards stacked beside a tall one; the last card grows so both columns end together. */
@@ -169,7 +172,10 @@ export function PresetEditor() {
   const ex = draft.extraction_defaults;
   const spec = draft.render_spec_defaults;
   const masks = spec.masks ?? [];
-  const watermarks = spec.watermarks ?? [];
+  const slots = draft.watermark_slots;
+  // The preset's own watermarks are the ones drawn and edited on the region editor; library slots are only listed.
+  const inlineIndexes = slots.flatMap((s, i) => (s.source === "inline" && s.inline ? [i] : []));
+  const watermarks = inlineIndexes.map((i) => slots[i].inline!);
   const transform = spec.transform!;
   const audio = spec.audio!;
 
@@ -228,7 +234,7 @@ export function PresetEditor() {
   const maskRects: EditableRect[] = masks.map((m, i) => ({ id: m.id, rect: m.rect, label: t("presets.fields.maskNumber", { n: i + 1 }), tone: "mask" }));
   const wmRects: EditableRect[] = watermarks.map((w, i) => ({ id: w.id, rect: w.rect, label: t("presets.fields.watermarkNumber", { n: i + 1 }), tone: "watermark" }));
   const selMaskIndex = masks.findIndex((m) => m.id === maskSel);
-  const selWmIndex = watermarks.findIndex((w) => w.id === wmSel);
+  const selWmIndex = inlineIndexes.find((i) => slots[i].inline?.id === wmSel) ?? -1;
   const outW = transform.target_width ?? sampleDetail?.source.width ?? 1920;
   const outH = transform.target_height ?? sampleDetail?.source.height ?? 1080;
   const translators = providers.data?.filter((p) => p.role === "translation") ?? [];
@@ -242,7 +248,19 @@ export function PresetEditor() {
   }
   function updateWatermarks(rects: EditableRect[]) {
     const byId = new Map(watermarks.map((w) => [w.id, w]));
-    set("render_spec_defaults.watermarks", rects.map((r): Watermark => ({ ...(byId.get(r.id) ?? { id: r.id, kind: "text", text: "", image_artifact_id: null, opacity: 1, enabled: true }), rect: r.rect })));
+    const next = new Map(rects.map((r): [string, Watermark] => {
+      const old = byId.get(r.id);
+      // Moving or resizing the box makes it a free rect; a no-op change keeps the placement.
+      const placement = old?.placement && !rectChanged(old.rect, r.rect) ? old.placement : null;
+      return [r.id, { ...(old ?? { id: r.id, kind: "text", text: "", image_artifact_id: null, opacity: 1, enabled: true }), rect: r.rect, placement }];
+    }));
+    const kept = slots.flatMap((s): WatermarkSlot[] => {
+      if (s.source !== "inline" || !s.inline) return [s];
+      const w = next.get(s.inline.id);
+      return w ? [{ ...s, inline: w }] : [];
+    });
+    const added = rects.filter((r) => !byId.has(r.id)).map((r) => inlineSlot(next.get(r.id)!));
+    set("watermark_slots", [...kept, ...added]);
   }
 
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
@@ -358,6 +376,7 @@ export function PresetEditor() {
       <SectionErrors errors={errors} paths={["render_spec_defaults.masks"]} />
     </Section>
     <Section icon={Icons.watermark} title={t("presets.sections.watermarks")}>
+      <PresetWatermarkSlots presetId={savedId} slots={slots} onChange={(next) => set("watermark_slots", next)} selectedId={wmSel} onSelect={setWmSel} />
       <p className="text-sm text-muted">{t("presets.fields.watermarksHelp", { width: outW, height: outH })}</p>
       <RegionEditor label={t("presets.fields.watermark")} frame={{ src: null, kind: "image", width: outW, height: outH }} rects={wmRects} selectedId={wmSel} onSelect={setWmSel}
         onChange={updateWatermarks} maxRects={8} createId={newId} renderRect={(r) => { const wm = watermarks.find((w) => w.id === r.id); return wm ? <WatermarkPreview presetId={savedId} wm={wm} /> : null; }} />
@@ -366,25 +385,28 @@ export function PresetEditor() {
           <Field label={t("presets.fields.watermarkType")} htmlFor={fid("wm-kind")}>
             <NativeSelect id={fid("wm-kind")} value={selWm.kind} onChange={(e) => {
               const kind = e.target.value as Watermark["kind"];
-              set(`render_spec_defaults.watermarks.${selWmIndex}`, { ...selWm, kind, text: kind === "text" ? selWm.text ?? "" : null, image_artifact_id: kind === "image" ? selWm.image_artifact_id ?? null : null });
+              set(`watermark_slots.${selWmIndex}.inline`, { ...selWm, kind, text: kind === "text" ? selWm.text ?? "" : null, image_artifact_id: kind === "image" ? selWm.image_artifact_id ?? null : null });
             }}>{WATERMARK_KINDS.map((k) => <option key={k} value={k}>{t(`presets.options.watermark.${k}`)}</option>)}</NativeSelect>
           </Field>
           <Field label={t("presets.fields.opacity")} htmlFor={fid("wm-opacity")}>
-            <Input id={fid("wm-opacity")} type="number" min={0} max={1} step={0.05} value={selWm.opacity} onChange={(e) => set(`render_spec_defaults.watermarks.${selWmIndex}.opacity`, Number(e.target.value))} />
+            <Input id={fid("wm-opacity")} type="number" min={0} max={1} step={0.05} value={selWm.opacity} onChange={(e) => set(`watermark_slots.${selWmIndex}.inline.opacity`, Number(e.target.value))} />
           </Field>
         </FieldPair>
         {selWm.kind === "text" && <Field label={t("presets.fields.text")} htmlFor={fid("wm-text")}>
-          <Input id={fid("wm-text")} value={selWm.text ?? ""} onChange={(e) => set(`render_spec_defaults.watermarks.${selWmIndex}.text`, e.target.value)} />
+          <Input id={fid("wm-text")} value={selWm.text ?? ""} onChange={(e) => set(`watermark_slots.${selWmIndex}.inline.text`, e.target.value)} />
         </Field>}
         {selWm.kind === "image" && <PresetAssetField presetId={savedId} kind="watermark" label={t("presets.fields.image")} assetId={selWm.image_artifact_id}
-          onUploaded={(assetId) => set(`render_spec_defaults.watermarks.${selWmIndex}.image_artifact_id`, assetId)} />}
+          onUploaded={(assetId) => set(`watermark_slots.${selWmIndex}.inline.image_artifact_id`, assetId)} />}
       </>}
-      <SectionErrors errors={errors} paths={["render_spec_defaults.watermarks"]} />
+      <SectionErrors errors={errors} paths={["render_spec_defaults.watermarks", "watermark_slots"]} />
     </Section>
     <div className={STACK}>
     <Section icon={Icons.textStyle} title={t("presets.sections.subtitleFont")}>
-      <PresetAssetField presetId={savedId} kind="font" label={t("presets.fields.fontFile")} assetId={spec.subtitle_style?.font_artifact_id} onUploaded={(assetId) => set("render_spec_defaults.subtitle_style.font_artifact_id", assetId)} />
-      <SectionErrors errors={errors} paths={["render_spec_defaults.subtitle_style"]} />
+      <PresetSubtitleStyleField value={draft.subtitle_style_id} onChange={(id) => set("subtitle_style_id", id)} style={spec.subtitle_style}
+        onPosition={(field, value) => set(`render_spec_defaults.subtitle_style.${field}`, value)} />
+      {/* A library style brings its own font; the preset's own font file only counts while there is none. */}
+      {!draft.subtitle_style_id && <PresetAssetField presetId={savedId} kind="font" label={t("presets.fields.fontFile")} assetId={spec.subtitle_style?.font_artifact_id} onUploaded={(assetId) => set("render_spec_defaults.subtitle_style.font_artifact_id", assetId)} />}
+      <SectionErrors errors={errors} paths={["render_spec_defaults.subtitle_style", "subtitle_style_id"]} />
     </Section>
     <Section icon={Icons.crop} title={t("presets.sections.crop")}>
       <Field label={t("presets.fields.crop")} htmlFor={fid("crop")}>

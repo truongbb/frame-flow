@@ -9,7 +9,7 @@ import { attentionLabel } from "@/features/jobs/states";
 
 /** The headline for an error: the translated `errors.<CODE>` when known, else the engine's own text. */
 function headlineFor(t: T, error: ApiError, known: boolean): string {
-  if (known) return errorMessage(t, error.code, error.message);
+  if (known) return errorMessage(t, error.code, error.message, error.details);
   if (error.message === error.code) return attentionLabel(error.code);
   return error.message ? engineText(t, error.message) : t("common.screens.errorUnknown");
 }

@@ -33,6 +33,7 @@ from frameflow.media.probe import probe_media
 from frameflow.media.render import execute as execute_module
 from frameflow.media.render.execute import RenderRuntime
 from frameflow.media.render.handlers import make_preview_render_handler
+from frameflow.media.render.plan import WatermarkTextStep
 from frameflow.services.render import create_render_snapshot_and_job, prepare_render_inputs
 from media_helpers import plain_run
 from render_fixtures import RENDERER, build_render_ready_source, build_voices, stale_voice
@@ -907,3 +908,104 @@ def test_heavier_weight_draws_more_ink_in_a_real_render(
         ink[weight] = _ink(frame, (left + 6, top + 6, left + width - 6, top + height - 6))
     assert ink[300] < ink[400] < ink[800]
     assert ink[800] > ink[400] * 1.15
+
+
+def test_placed_watermarks_are_measured_and_land_in_a_real_render(
+    app_db,
+    worker_with_render,
+    project,
+    project_root,
+    render_ready_source,
+    make_artifact,
+    bundled_test_font,
+    full_render,
+    monkeypatch,
+):
+    from frameflow.domain.render import WatermarkPlacement
+    from frameflow.media.render.plan import WatermarkImageStep
+
+    r = render_ready_source
+    image = make_artifact(
+        kind="watermark", rel_path="assets/halves.png", content=png((40, 10), halves=True)
+    )
+    image_id, text_id = new_id(), new_id()
+    stale = NormalizedRect(x=0.4, y=0.4, width=0.2, height=0.1)  # a placement wins over the rect
+    edit_spec(
+        app_db,
+        r.source.id,
+        transform=Transform(target_width=240, target_height=320),
+        watermarks=[
+            Watermark(
+                id=image_id,
+                kind="image",
+                image_artifact_id=image.id,
+                rect=stale,
+                placement=WatermarkPlacement(
+                    anchor="bottom_right", margin_x_pct=3, margin_y_pct=3, width_pct=25
+                ),
+            ),
+            Watermark(
+                id=text_id,
+                kind="text",
+                text="Hi!",
+                rect=stale,
+                font_size_px=24,
+                placement=WatermarkPlacement(anchor="top_left", margin_x_pct=3, margin_y_pct=3),
+            ),
+        ],
+    )
+    captured = {}
+    original = execute_module.build_render_plan
+
+    def spy(*a, **kw):
+        captured["inputs"] = kw["inputs"]
+        captured["plan"] = original(*a, **kw)
+        return captured["plan"]
+
+    monkeypatch.setattr(execute_module, "build_render_plan", spy)
+    snap, job = enqueue_and_run(app_db, worker_with_render, project, r.source)
+    assert job.state == "completed", job.error_detail
+    inputs = captured["inputs"]
+    assert inputs.watermark_image_sizes == {image_id: (40, 10)}
+    assert set(inputs.watermark_text_metrics) == {text_id}
+    assert inputs.watermark_text_metrics[text_id].advance > 0
+    image_step = next(s for s in captured["plan"].video_steps if isinstance(s, WatermarkImageStep))
+    text_step = next(s for s in captured["plan"].video_steps if isinstance(s, WatermarkTextStep))
+    assert image_step.fit and image_step.rect.x + image_step.rect.w <= 240
+    video = out_dir(project_root, r.source.id, snap.id) / "video.mp4"
+    frame = frame_rgb(full_render.tools, video, 0.5, (240, 320))
+    # image: 60x15 at the bottom right corner (x 172.8, y 295.4); only its right half is bright
+    assert dark(pixel(frame, 190, 302)) and bright(pixel(frame, 222, 302))
+    assert dark(pixel(frame, 160, 302)) and dark(pixel(frame, 238, 302))
+    # text: white ink near the top left, inside its resolved box
+    t = text_step.rect
+    ink = [(x, y) for y in range(70) for x in range(120) if bright(pixel(frame, x, y))]
+    assert ink, "text was not drawn"
+    xs, ys = [p[0] for p in ink], [p[1] for p in ink]
+    assert min(xs) >= t.x - 2 and max(xs) <= t.x + t.w + 2
+    assert min(ys) >= t.y - 2 and max(ys) <= t.y + t.h + 2
+
+
+def test_unreadable_placed_watermark_image_fails_the_render_clearly(
+    app_db, worker_with_render, project, render_ready_source, make_artifact, full_render
+):
+    from frameflow.domain.render import WatermarkPlacement
+
+    r = render_ready_source
+    image = make_artifact(kind="watermark", rel_path="assets/bad.png", content=b"not an image")
+    edit_spec(
+        app_db,
+        r.source.id,
+        watermarks=[
+            Watermark(
+                id=new_id(),
+                kind="image",
+                image_artifact_id=image.id,
+                rect=NormalizedRect(x=0, y=0, width=0.2, height=0.1),
+                placement=WatermarkPlacement(anchor="center"),
+            )
+        ],
+    )
+    _snap, job = enqueue_and_run(app_db, worker_with_render, project, r.source)
+    assert job.state == "failed"
+    assert "watermark image could not be read" in str(job.error_detail)

@@ -52,6 +52,8 @@ const NAV: ReadonlyArray<{ to: string; icon: LucideIcon; label: MessageKey; grou
   { to: "/", icon: Icons.projects, label: "nav.projects", group: "projects" },
   { to: "/presets", icon: Icons.preset, label: "nav.presets", group: null },
   { to: "/voices", icon: Icons.audio, label: "nav.voices", group: null },
+  { to: "/watermarks", icon: Icons.watermark, label: "nav.watermarks", group: null },
+  { to: "/subtitle-styles", icon: Icons.textStyle, label: "nav.subtitleStyles", group: null },
   { to: "/settings", icon: Icons.settings, label: "nav.settings", group: null },
 ];
 const PROJECT_VIEWS: ReadonlyArray<[string, MessageKey]> = [["recent", "nav.recents"], ["downloading", "nav.downloading"], ["rendering", "nav.rendering"]];
@@ -138,6 +140,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     : pathname.startsWith("/settings") ? t("nav.settings")
     : pathname.startsWith("/presets") ? t("nav.presets")
     : pathname.startsWith("/voices") ? t("nav.voices")
+    : pathname.startsWith("/watermarks") ? t("nav.watermarks")
+    : pathname.startsWith("/subtitle-styles") ? t("nav.subtitleStyles")
     : t("nav.projects");
   const spinner = <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />;
   /** `compact` is the collapsed sidebar: a dot or spinner, with the text for screen readers and as the native tooltip. */

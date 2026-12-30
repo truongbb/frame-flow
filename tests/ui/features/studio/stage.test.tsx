@@ -17,7 +17,10 @@ import { Stage } from "@/features/studio/Stage";
 import { StageStatus } from "@/features/studio/StageStatus";
 import { ExportMenu } from "@/features/studio/ExportMenu";
 import { readTimelineSide } from "@/features/studio/timeline-side";
-import { SAMPLE_LINE } from "@/features/sources/video-setup-model";
+import { boxesFromSpec, SAMPLE_LINE } from "@/features/sources/video-setup-model";
+import { writeBoxes } from "@/features/studio/setup-boxes";
+import { clearPlacementInputs, reportImageSize } from "@/features/editor/preview/watermark-measure";
+import type { Watermark } from "@/lib/api/types";
 import type { MockApi } from "../../support/mock-api";
 import { createFakeNative } from "../../support/fake-native";
 import { fx } from "../../support/fixtures";
@@ -297,6 +300,44 @@ describe("studio stage", () => {
     fireEvent.keyDown(field, { key: "Escape" });
     expect(studio.getState().ui.draw).toBe("boxes");
     field.remove();
+    studio.getState().dispose();
+  });
+});
+
+describe("anchor-placed watermarks on the stage", () => {
+  const placed: Watermark = {
+    id: "pic", kind: "image", text: null, image_artifact_id: null, rect: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 }, opacity: 1, enabled: true,
+    placement: { mode: "anchor", anchor: "bottom_right", margin_x_pct: 3, margin_y_pct: 3, width_pct: 20 },
+  };
+  // The frame is 1920 x 1080: 20% is 384 wide, 192 high for a 2:1 image; the 3% margins are 57.6 and 32.4.
+  const resolved = { x: 1478.4 / 1920, y: 855.6 / 1080, width: 0.2, height: 192 / 1080 };
+  async function seeded() {
+    clearPlacementInputs();
+    const view = await renderStage(studioApi({ preview: "none" }));
+    act(() => { view.studio.getState().editSpec((s) => ({ ...s, watermarks: [placed] })); reportImageSize("pic", { width: 200, height: 100 }); });
+    return view;
+  }
+
+  it("draws the box at the resolved rect", async () => {
+    const { studio } = await seeded();
+    const surface = await screen.findByTestId("region-surface");
+    stubRect(surface, { left: 0, top: 0, width: 1000, height: 500 });
+    const box = await screen.findByRole("group", { name: /Watermark/ });
+    expect(parseFloat(box.style.left)).toBeCloseTo(resolved.x * 100, 4);
+    expect(parseFloat(box.style.top)).toBeCloseTo(resolved.y * 100, 4);
+    studio.getState().dispose();
+  });
+
+  it("keeps the placement when the boxes come back unmoved and drops it when one is moved", async () => {
+    const { studio, editor } = await seeded();
+    const stores = { studio, editor };
+    const boxes = () => boxesFromSpec(studio.getState().spec()).map((b) => (b.id === "pic" ? { ...b, rect: resolved } : b));
+    writeBoxes(stores, boxes(), 1080, "stage:boxes");
+    expect(studio.getState().spec().watermarks[0]).toEqual(placed);
+    writeBoxes(stores, boxes().map((b) => (b.id === "pic" ? { ...b, rect: { ...resolved, y: 0.5 } } : b)), 1080, "stage:boxes");
+    const after = studio.getState().spec().watermarks[0];
+    expect(after.placement).toBeNull();
+    expect(after.rect).toEqual({ ...resolved, y: 0.5 });
     studio.getState().dispose();
   });
 });

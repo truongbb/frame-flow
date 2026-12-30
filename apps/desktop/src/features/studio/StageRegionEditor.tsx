@@ -3,6 +3,7 @@ import { useT, type MessageKey } from "@/i18n";
 import type { SubtitleStyle } from "@/lib/api/types";
 import { ensureSubtitleSampleFaces, SUBTITLE_SAMPLE_FAMILY } from "@/features/editor/preview/bundled-fonts";
 import { WatermarkContent } from "@/features/editor/preview/WatermarkContent";
+import { usePlacementVersion } from "@/features/editor/preview/watermark-measure";
 import type { NormRect } from "@/lib/geometry";
 import { FramePicker } from "@/lib/ui/FramePicker";
 import { RegionEditor, type EditableRect } from "@/lib/ui/RegionEditor";
@@ -11,7 +12,7 @@ import {
   boxesFromSpec, newId, REGION_BOX_PREFIX, SAMPLE_LINE, SUBTITLE_BOX_ID, type SetupBoxKind,
 } from "@/features/sources/video-setup-model";
 import type { DrawTarget } from "./studio-store";
-import { selectBox, writeBoxes } from "./setup-boxes";
+import { drawnWatermarkRect, outputSize, selectBox, writeBoxes } from "./setup-boxes";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { useStudioSpec } from "./use-studio-spec";
 
@@ -89,8 +90,15 @@ export function StageRegionEditor({ target }: { target: DrawTarget }) {
   const editorSaving = useEditorState((e) => e.saving);
   const blocked = studioBlocked || editorSaving;
   const spec = useStudioSpec();
+  // A placed watermark's rect depends on its image size or text metrics, which its content reports once loaded.
+  usePlacementVersion();
   if (!detail) return null;
-  const boxes = target === "boxes" ? boxesFromSpec(spec) : [];
+  const size = outputSize(spec, detail.source);
+  const marks = new Map((spec.watermarks ?? []).map((w) => [w.id, w]));
+  // Watermark boxes are drawn where the export puts them; `writeBoxes` tells a moved box from an untouched one.
+  const boxes = target === "boxes"
+    ? boxesFromSpec(spec).map((b) => { const w = marks.get(b.id); return b.kind === "watermark" && w?.placement ? { ...b, rect: drawnWatermarkRect(w, size) } : b; })
+    : [];
 
   // RegionEditor reports once per finished draw or move, arrow key or Delete (which removes the selected box; the
   // panel's remove buttons share writeBoxes). The key is not a "gesture:" one, so only edits within the 1 s window

@@ -15,7 +15,7 @@ let n = 0;
 const ids = () => `id-${++n}`;
 const baseSpec = () => structuredClone(DEFAULT_RENDER_SPEC);
 const draftWith = (o: Partial<SetupDraft> = {}): SetupDraft => ({
-  render_spec: baseSpec(), localization_settings: fixtureEditorState().localization_settings ?? null, extraction_mode: "ocr", ...o,
+  render_spec: baseSpec(), localization_settings: fixtureEditorState().localization_settings ?? null, extraction_mode: "ocr", library_style_fields: [], ...o,
 });
 
 describe("video setup model", () => {

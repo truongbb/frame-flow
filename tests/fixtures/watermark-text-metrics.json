@@ -1,4 +1,111 @@
 {
+  "description": "drawtext-compatible text metrics (output pixels, bundled Noto Sans Regular) from watermark_measure.measure_drawtext: PIL basic layout, advance = getlength, top/bottom = getbbox(anchor='ls'). Both engine and UI check against it.",
   "font": "NotoSans-Regular.ttf",
-  "cases": []
+  "cases": [
+    {
+      "text": "FrameFlow",
+      "font_size_px": 24,
+      "advance": 123.0,
+      "top": -18.0,
+      "bottom": 0.0
+    },
+    {
+      "text": "FrameFlow",
+      "font_size_px": 48,
+      "advance": 248.0,
+      "top": -36.0,
+      "bottom": 0.0
+    },
+    {
+      "text": "FrameFlow",
+      "font_size_px": 96,
+      "advance": 496.0,
+      "top": -74.0,
+      "bottom": 1.0
+    },
+    {
+      "text": "Xin chào, Việt Nam!",
+      "font_size_px": 24,
+      "advance": 216.0,
+      "top": -18.0,
+      "bottom": 4.0
+    },
+    {
+      "text": "Xin chào, Việt Nam!",
+      "font_size_px": 48,
+      "advance": 434.0,
+      "top": -37.0,
+      "bottom": 8.0
+    },
+    {
+      "text": "Xin chào, Việt Nam!",
+      "font_size_px": 96,
+      "advance": 873.0,
+      "top": -75.0,
+      "bottom": 17.0
+    },
+    {
+      "text": "Ướ Ệ ẳ gjpqy",
+      "font_size_px": 24,
+      "advance": 141.0,
+      "top": -22.0,
+      "bottom": 6.0
+    },
+    {
+      "text": "Ướ Ệ ẳ gjpqy",
+      "font_size_px": 48,
+      "advance": 283.0,
+      "top": -46.0,
+      "bottom": 11.0
+    },
+    {
+      "text": "Ướ Ệ ẳ gjpqy",
+      "font_size_px": 96,
+      "advance": 567.0,
+      "top": -92.0,
+      "bottom": 23.0
+    },
+    {
+      "text": "0123456789 2026",
+      "font_size_px": 24,
+      "advance": 202.0,
+      "top": -17.0,
+      "bottom": 0.0
+    },
+    {
+      "text": "0123456789 2026",
+      "font_size_px": 48,
+      "advance": 390.0,
+      "top": -35.0,
+      "bottom": 0.0
+    },
+    {
+      "text": "0123456789 2026",
+      "font_size_px": 96,
+      "advance": 795.0,
+      "top": -70.0,
+      "bottom": 1.0
+    },
+    {
+      "text": "Một đoạn văn bản watermark rất dài để thử độ rộng của hộp chữ",
+      "font_size_px": 24,
+      "advance": 736.0,
+      "top": -21.0,
+      "bottom": 6.0
+    },
+    {
+      "text": "Một đoạn văn bản watermark rất dài để thử độ rộng của hộp chữ",
+      "font_size_px": 48,
+      "advance": 1468.0,
+      "top": -42.0,
+      "bottom": 11.0
+    },
+    {
+      "text": "Một đoạn văn bản watermark rất dài để thử độ rộng của hộp chữ",
+      "font_size_px": 96,
+      "advance": 2939.0,
+      "top": -84.0,
+      "bottom": 23.0
+    }
+  ]
 }

@@ -38,20 +38,25 @@ def _validate_asset_refs(
             errors["body.render_spec_defaults.subtitle_style.font_artifact_id"] = [
                 "Unknown font asset"
             ]
-    for i, mark in enumerate(spec.watermarks):
+    # Inline watermarks: the legacy list, and the inline slots of a preset saved with slots.
+    inline_marks = [
+        (f"body.render_spec_defaults.watermarks.{i}", mark)
+        for i, mark in enumerate(spec.watermarks)
+    ] + [
+        (f"body.watermark_slots.{i}.inline", slot.inline)
+        for i, slot in enumerate(value.watermark_slots or [])
+        if slot.inline is not None
+    ]
+    for prefix, mark in inline_marks:
         if mark.font_artifact_id is not None:
             asset = get_preset_asset(conn, mark.font_artifact_id)
             if asset is None or asset.kind != "font":
-                errors[f"body.render_spec_defaults.watermarks.{i}.font_artifact_id"] = [
-                    "Unknown font asset"
-                ]
+                errors[f"{prefix}.font_artifact_id"] = ["Unknown font asset"]
         if mark.image_artifact_id is None:
             continue
         asset = get_preset_asset(conn, mark.image_artifact_id)
         if asset is None or asset.kind != "watermark":
-            errors[f"body.render_spec_defaults.watermarks.{i}.image_artifact_id"] = [
-                "Unknown watermark image"
-            ]
+            errors[f"{prefix}.image_artifact_id"] = ["Unknown watermark image"]
     if spec.audio.music_artifact_id is not None:
         # Added music is a project file, and a trim belongs to one video.
         errors["body.render_spec_defaults.audio.music_artifact_id"] = [

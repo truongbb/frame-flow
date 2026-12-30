@@ -12,7 +12,7 @@ from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.artifacts import insert_artifact
 from frameflow.db.repositories.batches import insert_batch
 from frameflow.db.repositories.extractions import upsert_extraction_config
-from frameflow.db.repositories.presets import get_preset, get_preset_asset
+from frameflow.db.repositories.presets import get_preset
 from frameflow.db.repositories.render_specs import upsert_render_spec
 from frameflow.db.repositories.sources import set_localization_settings, update_source_video
 from frameflow.db.repositories.voices import get_voice
@@ -39,6 +39,13 @@ from frameflow.security.paths import (
     normalize_rel_path,
     resolve_existing_project_file,
     resolve_project_path,
+)
+from frameflow.services.library_materialize import (
+    LibraryCopier,
+    LibraryRead,
+    expand_preset,
+    load_preset_sources,
+    verify_library_reads,
 )
 
 if TYPE_CHECKING:
@@ -113,6 +120,7 @@ class PreparedFreeze:
         voice_id: str | None = None,
         voice_sha256: str | None = None,
         voice_updated_at: str | None = None,
+        library_reads: list[LibraryRead] | None = None,
     ) -> None:
         self.preset_id = preset_id
         self.preset_revision = preset_revision
@@ -123,6 +131,8 @@ class PreparedFreeze:
         self.voice_id = voice_id
         self.voice_sha256 = voice_sha256
         self.voice_updated_at = voice_updated_at
+        # The library watermarks and subtitle style this freeze copied, as read at prepare time.
+        self.library_reads = library_reads or []
         self.committed = False
 
     def mark_committed(self) -> None:
@@ -153,7 +163,11 @@ def prepare_preset_freeze(
     app_data_dir: Path,
     voice_override: VoiceOverride | None = None,
 ) -> PreparedFreeze:
-    """Copy the preset's files (and its library voice) into the project.
+    """Copy the preset's files (and its library items and voice) into the project.
+
+    The frozen preset is a plain render spec: every watermark slot becomes a ``Watermark`` in
+    ``render_spec_defaults.watermarks`` (slot order, disabled ones kept), the library style is
+    merged into ``subtitle_style``, and ``watermark_slots`` and ``subtitle_style_id`` are cleared.
 
     ``voice_override`` replaces the preset's voice: ``None`` keeps it, ``voice_id=None`` drops
     it, and an id picks that voice from the library.
@@ -162,26 +176,7 @@ def prepare_preset_freeze(
         preset = get_preset(conn, preset_id)
         if preset is None:
             raise NotFound("Preset not found")
-        value = preset.render_spec_defaults
-        refs: list[tuple[str, str]] = []
-        if value.subtitle_style.font_artifact_id:
-            refs.append((value.subtitle_style.font_artifact_id, "font"))
-        refs.extend(
-            (w.image_artifact_id, "watermark") for w in value.watermarks if w.image_artifact_id
-        )
-        refs.extend((w.font_artifact_id, "font") for w in value.watermarks if w.font_artifact_id)
-        assets = []
-        seen = set()
-        for aid, kind in refs:
-            asset = get_preset_asset(conn, aid)
-            if asset is None or asset.kind != kind:
-                raise ValidationFailed(
-                    "Unknown or incorrect preset asset",
-                    field_errors={"render_spec_defaults": ["unknown preset asset or wrong kind"]},
-                )
-            if aid not in seen:
-                assets.append(asset)
-                seen.add(aid)
+        sources = load_preset_sources(conn, preset)
         voice_id = (
             preset.voice.reference_asset_id if voice_override is None else voice_override.voice_id
         )
@@ -197,45 +192,19 @@ def prepare_preset_freeze(
                         ]
                     },
                 )
-    files: list[Path] = []
-    artifacts: list[Artifact] = []
-    remap: dict[str, str] = {}
+    copier = LibraryCopier(
+        db,
+        app_data_dir,
+        project,
+        producer_step="preset_freeze",
+        config={"preset_id": preset_id, "preset_revision": preset.revision},
+        conflict_revision=preset.revision,
+    )
+    files = copier.files
+    artifacts = copier.artifacts
     try:
-        for asset in assets:
-            aid, rel, dest = copy_preset_asset(app_data_dir, project, asset)
-            files.append(dest)
-            remap[asset.id] = aid
-            artifacts.append(
-                Artifact(
-                    id=aid,
-                    project_id=project.id,
-                    source_video_id=None,
-                    kind=ArtifactKind(asset.kind.value),
-                    path=rel,
-                    sha256=asset.sha256,
-                    size_bytes=asset.size_bytes,
-                    producer_step="preset_freeze",
-                    producer_config_hash=sha256_json(
-                        {
-                            "preset_id": preset_id,
-                            "preset_revision": preset.revision,
-                            "preset_asset_id": asset.id,
-                        }
-                    ),
-                    created_at=format_utc(db.clock.now()),
-                )
-            )
+        watermarks, style = expand_preset(preset, copier, sources)
         spec = preset.render_spec_defaults
-        style = spec.subtitle_style
-        if style.font_artifact_id is not None:
-            style = style.model_copy(update={"font_artifact_id": remap[style.font_artifact_id]})
-        watermarks = [
-            w.model_copy(update={
-                "image_artifact_id": remap[w.image_artifact_id] if w.image_artifact_id else None,
-                "font_artifact_id": remap[w.font_artifact_id] if w.font_artifact_id else None,
-            })
-            for w in spec.watermarks
-        ]
         voice = preset.voice
         if library_voice is None:
             voice = voice.model_copy(update={"reference_asset_id": None})
@@ -278,6 +247,8 @@ def prepare_preset_freeze(
                     update={"subtitle_style": style, "watermarks": watermarks}
                 ),
                 "voice": voice,
+                "watermark_slots": None,
+                "subtitle_style_id": None,
             },
             deep=True,
         )
@@ -290,6 +261,7 @@ def prepare_preset_freeze(
             voice_id=library_voice.id if library_voice else None,
             voice_sha256=library_voice.sha256 if library_voice else None,
             voice_updated_at=library_voice.updated_at if library_voice else None,
+            library_reads=copier.reads,
         )
     except BaseException:
         for file in files:
@@ -326,6 +298,7 @@ def commit_preset_freeze(tx: Transaction, prepared: PreparedFreeze) -> Preset:
             or voice.updated_at != prepared.voice_updated_at
         ):
             raise RevisionConflict(current_revision=current.revision)
+    verify_library_reads(tx.conn, prepared.library_reads, conflict_revision=current.revision)
     for artifact in prepared.artifacts:
         insert_artifact(tx, artifact)
     return prepared.frozen

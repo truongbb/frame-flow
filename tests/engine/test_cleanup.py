@@ -229,3 +229,126 @@ def test_cleanup_abandons_scan_if_project_root_changed(
     monkeypatch.setattr(cleanup_module, "_scan_scratch_files", scan_and_relocate)
     cleanup_handler(SimpleNamespace(db=app_db, job=SimpleNamespace(project_id=project.id)))
     assert scratch.exists()
+
+
+# --- copies made by "apply preset" / "add from library" (producer_step library_materialize) --------
+
+
+def _asset_copy(app_db, project, *, step, kind="watermark", source_id=None):
+    from frameflow.db.repositories.artifacts import insert_artifact
+    from frameflow.domain.artifact import Artifact
+    from frameflow.domain.hashing import sha256_bytes, sha256_json
+    from frameflow.domain.types import new_id
+
+    aid = new_id()
+    rel = f"assets/{aid}.png"
+    path = Path(project.root_path) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"png")
+    with app_db.transaction() as tx:
+        return insert_artifact(
+            tx,
+            Artifact(
+                id=aid,
+                project_id=project.id,
+                source_video_id=source_id,
+                kind=kind,
+                path=rel,
+                sha256=sha256_bytes(b"png"),
+                size_bytes=3,
+                producer_step=step,
+                producer_config_hash=sha256_json({}),
+                created_at=tx.now_iso,
+            ),
+        )
+
+
+def _plan_after(app_db, project, days):
+    from datetime import timedelta
+
+    with app_db.transaction() as tx:
+        return plan_cleanup(tx, project, now=tx.now + timedelta(days=days))
+
+
+def _save_spec_with(app_db, source, **value):
+    from frameflow.db.repositories.render_specs import upsert_render_spec
+    from frameflow.domain.render import RenderSpec, RenderSpecValue
+    from frameflow.domain.types import new_id
+
+    with app_db.transaction() as tx:
+        upsert_render_spec(
+            tx,
+            RenderSpec(
+                id=new_id(),
+                source_video_id=source.id,
+                revision=source.editor_revision,
+                value=RenderSpecValue(**value),
+                updated_at=tx.now_iso,
+            ),
+        )
+
+
+def test_library_materialize_copies_wait_30_days_and_are_deleted_when_unreferenced(app_db, project):
+    from frameflow.db.repositories.artifacts import get_artifact
+
+    copy = _asset_copy(app_db, project, step="library_materialize")
+    young = _plan_after(app_db, project, 29)
+    assert copy.id not in young.artifact_ids and copy.path not in young.files
+    assert get_artifact(app_db.connection(), copy.id).status == "ready"
+    old = _plan_after(app_db, project, 31)
+    assert copy.id in old.artifact_ids and copy.path in old.files
+    assert get_artifact(app_db.connection(), copy.id) is None  # the editor then says "add it again"
+
+
+def test_library_materialize_copies_still_referenced_by_a_spec_are_kept(
+    app_db, project, make_source_video
+):
+    from frameflow.domain.render import SubtitleRegion, SubtitleStyle, Watermark
+    from frameflow.domain.types import NormalizedRect, new_id
+
+    source = make_source_video()
+    rect = NormalizedRect(x=0, y=0, width=0.2, height=0.2)
+    image = _asset_copy(app_db, project, step="library_materialize")
+    font = _asset_copy(app_db, project, step="library_materialize", kind="font")
+    region_font = _asset_copy(app_db, project, step="library_materialize", kind="font")
+    wm_font = _asset_copy(app_db, project, step="library_materialize", kind="font")
+    unused = _asset_copy(app_db, project, step="library_materialize")
+    _save_spec_with(
+        app_db,
+        source,
+        subtitle_style=SubtitleStyle(font_artifact_id=font.id),
+        subtitle_regions=[
+            SubtitleRegion(
+                id="r1",
+                kind="label",
+                rect=rect,
+                style=SubtitleStyle(font_artifact_id=region_font.id),
+            )
+        ],
+        watermarks=[
+            Watermark(id=new_id(), kind="image", image_artifact_id=image.id, rect=rect),
+            Watermark(id=new_id(), kind="text", text="x", font_artifact_id=wm_font.id, rect=rect),
+        ],
+    )
+    plan = _plan_after(app_db, project, 400)
+    assert plan.artifact_ids == [unused.id]
+
+
+def test_preset_freeze_assets_and_other_asset_files_are_never_cleaned(app_db, project):
+    frozen = _asset_copy(app_db, project, step="preset_freeze")
+    other = _asset_copy(app_db, project, step="synthetic")
+    plan = _plan_after(app_db, project, 400)
+    assert frozen.id not in plan.artifact_ids and other.id not in plan.artifact_ids
+    assert frozen.path not in plan.files and other.path not in plan.files
+
+
+def test_library_materialize_cleanup_files_are_deleted_after_commit(app_db, project):
+    copy = _asset_copy(app_db, project, step="library_materialize")
+    path = Path(project.root_path) / copy.path
+    with app_db.transaction() as tx:
+        from datetime import timedelta
+
+        plan = plan_cleanup(tx, project, now=tx.now + timedelta(days=31))
+        assert path.exists()  # still there inside the write transaction
+        tx.after_commit(lambda: cleanup_module._delete(project, plan.files))
+    assert not path.exists()

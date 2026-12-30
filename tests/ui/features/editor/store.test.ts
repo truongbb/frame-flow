@@ -3,7 +3,7 @@ import {
   createEditorStore,
   EditorConflictError,
 } from "@/features/editor/store";
-import { draftFromState, isDirty, patchSegment } from "@/features/editor/model";
+import { draftFromState, isDirty, patchSegment, updateSubtitleStyle } from "@/features/editor/model";
 import type { EditorPersistence } from "@/features/editor/project-persistence";
 import type { JobEvent } from "@/lib/api/types";
 import { fixtureEditorState, fixturePreview } from "./fixtures";
@@ -299,5 +299,59 @@ describe("editor store lock", () => {
     store.getState().setLocked(false);
     store.getState().redo();
     expect(store.getState().history!.present.segments.find((s) => s.id === "a")?.translated_text).toBe("x");
+  });
+});
+
+describe("applied style fields and library copies in the editor draft", () => {
+  const MARK = {
+    id: "w1", kind: "image" as const, text: null, image_artifact_id: "old-img", font_artifact_id: null, library_id: "lib-1",
+    rect: { x: 0.8, y: 0.9, width: 0.15, height: 0.08 }, opacity: 1, enabled: true,
+  };
+
+  it("undo and redo restore the pending set, and a save starts the next draft with none", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => ({ ...d, library_style_fields: ["font_size_px"] }));
+    store.getState().apply((d) => updateSubtitleStyle(d, { font_size_px: 61 }));
+    expect(store.getState().history?.present.library_style_fields).toEqual([]);
+    store.getState().undo();
+    expect(store.getState().history?.present.library_style_fields).toEqual(["font_size_px"]);
+    store.getState().redo();
+    expect(store.getState().history?.present.library_style_fields).toEqual([]);
+    store.getState().undo();
+    expect(isDirty(store.getState().history!.present)).toBe(true);
+    await store.getState().save();
+    expect(store.getState().history?.present.library_style_fields).toEqual([]);
+    store.getState().dispose();
+  });
+  it("an ownership-only change is stashed like any unsaved edit, and taking the server's layout drops it", async () => {
+    vi.useFakeTimers();
+    const { store, p, update } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => ({ ...d, library_style_fields: ["primary_color"] }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(p.stash).toHaveBeenCalledWith(expect.objectContaining({ library_style_fields: ["primary_color"] }));
+    const server = fixtureEditorState();
+    update({ ...server, render_spec: { ...server.render_spec, subtitle_box: { x: 0.1, y: 0.8, width: 0.8, height: 0.1 } } });
+    store.getState().refreshResources();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.getState().layoutConflict).not.toBeNull();
+    store.getState().resolveLayoutConflict("take_server");
+    expect(store.getState().history?.present.library_style_fields).toEqual([]);
+    store.getState().dispose();
+  });
+  it("swaps a watermark's artifacts in every step of the history, without a new undo step", async () => {
+    const { store } = fixture();
+    await store.getState().load();
+    store.getState().apply((d) => ({ ...d, render_spec: { ...d.render_spec, watermarks: [MARK] } }));
+    store.getState().apply((d) => ({ ...d, render_spec: { ...d.render_spec, watermarks: [{ ...MARK, opacity: 0.5 }] } }));
+    store.getState().undo();
+    store.getState().swapWatermarkArtifacts("w1", { image_artifact_id: "new-img", font_artifact_id: null });
+    const h = store.getState().history!;
+    expect(h.present.render_spec.watermarks[0]).toMatchObject({ image_artifact_id: "new-img", opacity: 1 });
+    expect(h.future[0]!.render_spec.watermarks[0]).toMatchObject({ image_artifact_id: "new-img", opacity: 0.5 });
+    expect(h.past).toHaveLength(1);
+    expect(h.past[0]!.render_spec.watermarks).toEqual([]);
+    store.getState().dispose();
   });
 });

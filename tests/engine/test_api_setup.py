@@ -147,6 +147,69 @@ def test_setup_save_seeds_settings_writes_region_and_links_blur_mask(
     assert mask["id"] == linked and mask["rect"]["y"] == 0.05
 
 
+def _saved_spec(app_db, source_id):
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    return get_render_spec(app_db.connection(), source_id).value
+
+
+def test_setup_save_does_not_own_the_fields_a_library_style_set(
+    client, project_headers, make_downloaded, app_db
+):
+    src = make_downloaded()
+    spec = _spec()
+    spec["subtitle_style"] = {**spec["subtitle_style"], "outline_px": 5.0, "font_size_px": 60}
+    r = _put(
+        client, project_headers, src.id, render_spec=spec, library_style_fields=["outline_px"]
+    )
+    assert r.status_code == 200, r.text
+    saved = _saved_spec(app_db, src.id)
+    assert saved.subtitle_style.outline_px == 5.0
+    assert saved.user_style_fields == ["font_size_px"]
+
+    # The library sets a user-owned field again: it is released.
+    again = {**r.json()["render_spec"]}
+    again["subtitle_style"] = {**again["subtitle_style"], "font_size_px": 48}
+    r2 = _put(
+        client,
+        project_headers,
+        src.id,
+        render_spec=again,
+        cfg_rev=r.json()["extraction_config_revision"],
+        library_style_fields=["font_size_px"],
+    )
+    assert r2.status_code == 200, r2.text
+    assert _saved_spec(app_db, src.id).user_style_fields == []
+
+
+def test_setup_save_rejects_unknown_library_style_fields(client, project_headers, make_downloaded):
+    src = make_downloaded()
+    r = _put(
+        client, project_headers, src.id, render_spec=_spec(), library_style_fields=["nope"]
+    )
+    assert r.status_code == 422
+
+
+def test_setup_save_refuses_a_missing_library_copy_with_a_clear_message(
+    client, project_headers, make_downloaded
+):
+    src = make_downloaded()
+    spec = _spec()
+    spec["subtitle_style"] = {**spec["subtitle_style"], "font_artifact_id": new_id()}
+    r = _put(client, project_headers, src.id, render_spec=spec)
+    assert r.status_code == 422
+    assert "subtitle style font" in r.text.lower() and "add it again" in r.text.lower()
+    watermark = {
+        "id": new_id(),
+        "kind": "image",
+        "image_artifact_id": new_id(),
+        "rect": {"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1},
+    }
+    r = _put(client, project_headers, src.id, render_spec=_spec(watermarks=[watermark]))
+    assert r.status_code == 422
+    assert "Watermark 1" in r.text and "add it again" in r.text.lower()
+
+
 def test_setup_save_rejects_stale_revisions_mismatched_region_and_tiny_box(
     client, project_headers, make_downloaded
 ):

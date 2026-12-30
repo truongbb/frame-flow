@@ -10,7 +10,8 @@ import { Icons } from "@/components/app/icons";
 import { paths } from "@/app/paths";
 import { useT } from "@/i18n";
 import type { ApiLike } from "@/lib/api/api-like";
-import type { CropPreset, Mask, Transform, Watermark } from "@/lib/api/types";
+import type { CropPreset, Mask, NormalizedRect, Transform, Watermark } from "@/lib/api/types";
+import { rectChanged } from "./preview/watermark-placement";
 import type { components } from "@/lib/api/schema";
 import { isApiError } from "@/lib/api/errors";
 import { NativeSelect } from "@/components/app/NativeSelect";
@@ -97,14 +98,19 @@ function WatermarkNumber({ id, value, min, max, step, placeholder, allowAuto = f
     }} />;
 }
 
-/** One watermark: its text (or a note for an image), opacity, style and on/off. */
-export function WatermarkFields({ watermark, disabled = false, api, projectId, fonts = [], onChange, onRemove }: {
-  watermark: Watermark; disabled?: boolean; api?: ApiLike; projectId?: string;
+/**
+ * One watermark: its text (or a note for an image), opacity, style and on/off. `resolvedRect` is where the watermark
+ * really is (its placement resolved); the size fields show it, and a typed size that differs from it frees the
+ * watermark from its placement. Without it the stored rect is shown.
+ */
+export function WatermarkFields({ watermark, resolvedRect, disabled = false, api, projectId, fonts = [], onChange, onRemove }: {
+  watermark: Watermark; resolvedRect?: NormalizedRect; disabled?: boolean; api?: ApiLike; projectId?: string;
   fonts?: { id: string; name: string }[];
   onChange(patch: Partial<Watermark>): void; onRemove(): void;
 }) {
   const t = useT();
   const id = useId();
+  const shown = resolvedRect ?? watermark.rect;
   const fontFile = useRef<HTMLInputElement>(null);
   const [uploadingFont, setUploadingFont] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
@@ -163,12 +169,14 @@ export function WatermarkFields({ watermark, disabled = false, api, projectId, f
     </>}
     <FieldPair>
       {(["width", "height"] as const).map((edge) => <Field key={edge} label={edge === "width" ? t("studio.regions.watermarkWidth") : t("studio.regions.watermarkHeight")} htmlFor={`${id}-${edge}`}>
-        <WatermarkNumber id={`${id}-${edge}`} min={1} max={100} step={0.5} value={Math.round(watermark.rect[edge] * 10000) / 100}
+        <WatermarkNumber id={`${id}-${edge}`} min={1} max={100} step={0.5} value={Math.round(shown[edge] * 10000) / 100}
           onValue={(percent) => {
             if (percent === null) return;
             const value = percent / 100;
-            const rect = { ...watermark.rect, [edge]: Math.round(Math.min(value, 1 - watermark.rect[edge === "width" ? "x" : "y"]) * 1e6) / 1e6 };
-            onChange({ rect });
+            const rect = { ...shown, [edge]: Math.round(Math.min(value, 1 - shown[edge === "width" ? "x" : "y"]) * 1e6) / 1e6 };
+            if (!watermark.placement) { onChange({ rect }); return; }
+            // A placed watermark follows its anchor until the typed size really differs from the resolved one.
+            if (rectChanged(shown, rect)) onChange({ rect, placement: null });
           }} />
       </Field>)}
     </FieldPair>

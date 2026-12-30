@@ -178,6 +178,18 @@ describe("text style panel", () => {
     studio.getState().dispose();
   });
 
+  it("shows the library actions in the panel header, next to the shared style fields", async () => {
+    const { studio } = await renderPanel(studioApi());
+    const section = screen.getByRole("region", { name: "Subtitle text" });
+    const header = section.querySelector("header")!;
+    expect(within(header).getByRole("button", { name: "Apply style from library" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Save this style to the library" })).toBeInTheDocument();
+    // The fields stay in the body, and none of them is a position field.
+    expect(within(section).getByLabelText("Subtitle size (px)")).toBeInTheDocument();
+    expect(within(section).queryByLabelText(/margin|alignment|position/i)).toBeNull();
+    studio.getState().dispose();
+  });
+
   it("is translated into Vietnamese", async () => {
     renderStudio({ api: studioApi({ preview: "playable" }), panel: "text", locale: "vi" });
     expect(await screen.findByLabelText("Cỡ chữ phụ đề (px)")).toBeInTheDocument();

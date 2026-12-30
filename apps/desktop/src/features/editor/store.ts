@@ -7,6 +7,7 @@ import {
   draftFromState,
   isDirty,
   rebaseDraft,
+  swapWatermarkArtifacts,
   validateDraft,
   type EditorDraft,
   type RebaseKeep,
@@ -26,6 +27,8 @@ function rebaseLayout(h: History<EditorDraft>, server: EditorState, takeServer: 
     ...d,
     base: { ...d.base, render_spec: server.render_spec, render_spec_revision: server.render_spec_revision },
     render_spec: takeServer ? completeRenderSpec(server.render_spec) : d.render_spec,
+    // Fields a library style set belong to the layout that was dropped.
+    library_style_fields: takeServer ? [] : d.library_style_fields,
   });
   return { ...h, past: h.past.map(move), present: move(h.present), future: h.future.map(move) };
 }
@@ -65,6 +68,9 @@ export interface EditorStoreState {
   resolveLayoutConflict(choice: "keep_mine" | "take_server"): void;
   /** Move the draft and its undo history onto a newer server revision of the same active extraction. */
   rebaseOnto(server: EditorState, keep: RebaseKeep): "rebased" | "conflict";
+  /** Points a draft watermark at new artifacts (a library copy made again) in every step of the history: no undo step, so undo
+   *  cannot bring back an artifact that is gone. */
+  swapWatermarkArtifacts(id: string, artifacts: Parameters<typeof swapWatermarkArtifacts>[2]): void;
   /** Flag a revision conflict and stash the current draft so it survives a reload. */
   markConflict(currentRevision: number): void;
   /** Drop the draft for good: clear both stashes and restart from the loaded server state. */
@@ -352,6 +358,13 @@ export function createEditorStore({
         });
         schedule();
         return "rebased";
+      },
+      swapWatermarkArtifacts(id, artifacts) {
+        const h = get().history;
+        if (!h) return;
+        const swap = (d: EditorDraft) => swapWatermarkArtifacts(d, id, artifacts);
+        set({ history: { ...h, past: h.past.map(swap), present: swap(h.present), future: h.future.map(swap) } });
+        schedule();
       },
       markConflict(currentRevision) {
         set({ conflict: { currentRevision } });

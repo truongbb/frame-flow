@@ -24,6 +24,13 @@ def list_style_items(conn: Connection) -> list[SubtitleStyleLibraryItem]:
     return select(conn, TABLE, SubtitleStyleLibraryItem, order="name, created_at, rowid")
 
 
+def style_name_taken(conn: Connection, name: str, *, exclude_id: str | None = None) -> bool:
+    row = conn.execute(
+        f"SELECT 1 FROM {TABLE} WHERE name=? AND id<>? LIMIT 1", (name, exclude_id or "")
+    ).fetchone()
+    return row is not None
+
+
 def update_style_item(
     tx: Transaction, item: SubtitleStyleLibraryItem, *, expected_revision: int
 ) -> SubtitleStyleLibraryItem:

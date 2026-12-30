@@ -1,6 +1,6 @@
 // What the studio's preset chip says: which parts of a video still match the preset it was set up from. Pure: the
 // chip component reads the stores and the library, then asks these functions. Spec §6.3.
-import type { ExtractionMode, LocalizationSettings, ModelState, Preset } from "@/lib/api/types";
+import type { ExtractionMode, LocalizationSettings, ModelState, Preset, SubtitleStyleLibraryItem } from "@/lib/api/types";
 import { completeRenderSpec, deepEqual, type DraftRenderSpec } from "@/features/editor/model";
 import { needsAsr, needsOcr, type ExtractionFormValue } from "@/features/sources/extraction-form";
 import { NO_ADDED_MUSIC } from "@/features/sources/video-setup-model";
@@ -35,6 +35,10 @@ export interface PresetGroupsInput {
   /** `sha256` of the library voice the preset points to; null when the library has no such voice, undefined when it could not be read. */
   presetVoiceSha256: string | null | undefined;
   models: ModelState[];
+  /** The library style the preset points to (`subtitle_style_id`), which wins over the style stored in the preset for every presentation
+   *  field. Null: the preset points to one but it could not be read, so the style row is `unknown`. Left out: the old comparison, with the
+   *  style stored in the preset. A preset without `subtitle_style_id` ignores it. */
+  libraryStyle?: SubtitleStyleLibraryItem | null;
 }
 
 const defaultModel = (models: ModelState[], area: "ocr" | "asr") => models.find((m) => m.area === area && m.default)?.model_id ?? null;
@@ -58,11 +62,17 @@ export function missingPresetModels(preset: Preset, models: ModelState[]): { are
   return out;
 }
 
-function styleStatus(preset: Preset, spec: DraftRenderSpec): GroupResult {
+function styleStatus(preset: Preset, spec: DraftRenderSpec, libraryStyle: PresetGroupsInput["libraryStyle"]): GroupResult {
   if (!preset.render_spec_defaults) return { status: "same" };
   const strip = (s: DraftRenderSpec["subtitle_style"]) => ({ ...s, font_artifact_id: null, font_size_px: 0 });
   const p = completeRenderSpec(preset.render_spec_defaults);
-  return { status: deepEqual(strip(p.subtitle_style), strip(spec.subtitle_style)) ? "same" : "differs" };
+  let wanted = p.subtitle_style;
+  if (preset.subtitle_style_id && libraryStyle !== undefined) {
+    if (libraryStyle === null) return { status: "unknown" };
+    // The library style replaces every presentation field; the position fields stay the preset's (engine `merge_library_style`).
+    wanted = { ...wanted, ...libraryStyle.style };
+  }
+  return { status: deepEqual(strip(wanted), strip(spec.subtitle_style)) ? "same" : "differs" };
 }
 
 function extractionStatus(preset: Preset, form: ExtractionFormValue, models: ModelState[]): GroupResult {
@@ -122,7 +132,7 @@ export function voiceByContent<V extends { sha256: string; transcript: string }>
 /** How each stable group of the video compares with the preset's current value. */
 export function presetGroups(i: PresetGroupsInput): PresetGroups {
   return {
-    style: styleStatus(i.preset, i.spec),
+    style: styleStatus(i.preset, i.spec, i.libraryStyle),
     extraction: extractionStatus(i.preset, i.extraction, i.models),
     voice: voiceStatus(i),
     fitting: fittingStatus(i.preset, i.localization),

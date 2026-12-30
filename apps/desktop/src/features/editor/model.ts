@@ -49,6 +49,27 @@ export interface EditorDraft {
   localization_settings: LocalizationSettings | null;
   localization_dirty: boolean;
   next_draft_seq: number;
+  /** Subtitle style fields a library style or an applied preset set and that were not edited since: the engine does not count
+   *  them as the user's (design 7.6). Edited fields leave the set. Sent on save; it makes an ownership-only change unsaved. */
+  library_style_fields: string[];
+}
+
+/** A watermark of a draft. `library_id` is UI-only: the library item the user took it from, so a draft whose copy was cleaned
+ *  up can copy it again. The engine never sees it (see `stripSpecUi`). */
+export type DraftWatermark = Watermark & { library_id?: string | null };
+export const libraryIdOf = (w: Watermark): string | null => (w as DraftWatermark).library_id ?? null;
+export const withLibraryId = (w: Watermark, libraryId: string): DraftWatermark => ({ ...w, library_id: libraryId });
+/** The watermark as the engine knows it. */
+export function stripWatermarkUi(w: Watermark): Watermark {
+  if (!("library_id" in w)) return w;
+  const rest = { ...w } as DraftWatermark;
+  delete rest.library_id;
+  return rest;
+}
+/** The spec as the engine knows it: no UI-only field on any watermark. The same object when there is none. */
+export function stripSpecUi<S extends { watermarks?: readonly Watermark[] | null }>(spec: S): S {
+  if (!spec.watermarks?.some((w) => "library_id" in w)) return spec;
+  return { ...spec, watermarks: spec.watermarks.map(stripWatermarkUi) };
 }
 
 /** A draft operation the server would reject; `field` is the server's field name (e.g. `at_ms`, `ids`). */
@@ -151,15 +172,28 @@ export function draftFromState(state: EditorState): EditorDraft {
     localization_settings: state.localization_settings,
     localization_dirty: false,
     next_draft_seq: 1,
+    library_style_fields: [],
   };
 }
 
-export function isDirty(d: EditorDraft): boolean {
+/** The spec part of a draft differs from its base, or style fields wait to be released from the user's ownership. */
+export function specDirty(d: EditorDraft): boolean {
   return (
-    d.commands.length > 0 ||
-    d.localization_dirty ||
-    !deepEqual(d.render_spec, completeRenderSpec(d.base.render_spec))
+    d.library_style_fields.length > 0 ||
+    !deepEqual(stripSpecUi(d.render_spec), completeRenderSpec(d.base.render_spec))
   );
+}
+
+export function isDirty(d: EditorDraft): boolean {
+  return d.commands.length > 0 || d.localization_dirty || specDirty(d);
+}
+
+/** `fields` without those whose value differs between two styles: the user (or a later apply) changed them. The same array when none did. */
+export function pruneLibraryStyleFields(fields: readonly string[], before: SubtitleStyle, after: SubtitleStyle): string[] {
+  const b = before as unknown as Record<string, unknown>;
+  const a = after as unknown as Record<string, unknown>;
+  const kept = fields.filter((f) => deepEqual(b[f], a[f]));
+  return kept.length === fields.length ? (fields as string[]) : kept;
 }
 
 function findSegment(d: EditorDraft, id: string, field = "id"): DraftSegment {
@@ -510,10 +544,16 @@ export function updateSubtitleStyle(
   d: EditorDraft,
   patch: Partial<SubtitleStyle>,
 ): EditorDraft {
-  return withSpec(d, "subtitle_style", {
+  const next = withSpec(d, "subtitle_style", {
     ...d.render_spec.subtitle_style,
     ...patch,
   });
+  if (next === d) return d;
+  // A field the user edits is theirs again.
+  return {
+    ...next,
+    library_style_fields: pruneLibraryStyleFields(d.library_style_fields, d.render_spec.subtitle_style, next.render_spec.subtitle_style),
+  };
 }
 function upsertById<T extends { id: string }>(
   list: readonly T[],
@@ -627,6 +667,28 @@ export function removeWatermark(d: EditorDraft, id: string): EditorDraft {
     d.render_spec.watermarks.filter((w) => w.id !== id),
   );
 }
+/** The draft watermarks that came from the library and whose image or font is no longer one of the project's assets (`have`: their artifact ids)
+ *  (the cleanup removed the copy): they must be copied again before the draft can be saved. */
+export function missingLibraryCopies(spec: DraftRenderSpec, have: ReadonlySet<string>): Watermark[] {
+  return spec.watermarks.filter(
+    (w) => libraryIdOf(w) !== null && ((w.image_artifact_id && !have.has(w.image_artifact_id)) || (w.font_artifact_id && !have.has(w.font_artifact_id))),
+  );
+}
+/** Points one watermark at new artifacts, keeping its own id and every other edit. The same draft when it has no such watermark. */
+export function swapWatermarkArtifacts(
+  d: EditorDraft,
+  id: string,
+  artifacts: Pick<Watermark, "image_artifact_id" | "font_artifact_id">,
+): EditorDraft {
+  if (!d.render_spec.watermarks.some((w) => w.id === id)) return d;
+  return {
+    ...d,
+    render_spec: {
+      ...d.render_spec,
+      watermarks: d.render_spec.watermarks.map((w) => (w.id === id ? { ...w, ...artifacts } : w)),
+    },
+  };
+}
 /** The shortest part a trim may keep; the engine refuses less. */
 export const MIN_TRIM_MS = 500;
 /** The kept source time, as the engine clamps it (domain/render.py `trim_window`). */
@@ -700,6 +762,8 @@ export function rebaseDraft(
     expected_editor_revision: server.editor_revision,
     expected_active_extraction_id: server.active_extraction_id,
     render_spec: keep.spec ? d.render_spec : completeRenderSpec(server.render_spec),
+    // Fields set from a library style belong to the spec the draft keeps.
+    library_style_fields: keep.spec ? d.library_style_fields : [],
     localization_settings,
     localization_dirty: !deepEqual(localization_settings, server.localization_settings),
   };
@@ -737,10 +801,11 @@ export function toSaveRequest(d: EditorDraft): EditorSaveRequest {
     expected_editor_revision: d.expected_editor_revision,
     expected_active_extraction_id: d.expected_active_extraction_id,
     commands: [...d.commands],
-    render_spec: d.render_spec,
+    render_spec: stripSpecUi(d.render_spec),
   };
   if (d.localization_dirty && d.localization_settings)
     req.localization_settings = d.localization_settings;
+  if (d.library_style_fields.length) req.library_style_fields = [...d.library_style_fields];
   return req;
 }
 
@@ -1023,7 +1088,13 @@ export function migrateDraft(raw: unknown): EditorDraft | null {
     Number(raw.next_draft_seq) >= 1;
   if (!ok) return null;
   const draft = raw as unknown as EditorDraft;
-  return { ...draft, render_spec: completeRenderSpec(draft.render_spec) };
+  // A draft stored before the set existed has none.
+  const applied = Array.isArray(raw.library_style_fields) && raw.library_style_fields.every((f) => typeof f === "string");
+  return {
+    ...draft,
+    render_spec: completeRenderSpec(draft.render_spec),
+    library_style_fields: applied ? (raw.library_style_fields as string[]) : [],
+  };
 }
 
 export function remapId(id: string, idMap: Record<string, string>): string {

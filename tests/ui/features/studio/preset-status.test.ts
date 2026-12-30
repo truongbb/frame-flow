@@ -4,7 +4,7 @@ import { formFromConfig, type ExtractionFormValue } from "@/features/sources/ext
 import {
   chipState, differingCount, missingPresetModels, presetGroups, type PresetGroupsInput,
 } from "@/features/studio/preset-status";
-import type { LocalizationSettings, ModelState, Preset } from "@/lib/api/types";
+import type { LocalizationSettings, ModelState, Preset, SubtitleStyleLibraryItem } from "@/lib/api/types";
 import { fx } from "../../support/fixtures";
 
 const VOICE_SHA = "sha-lib-1";
@@ -41,6 +41,12 @@ function freshFrom(preset: Preset, models = MODELS): PresetGroupsInput {
 }
 const statuses = (i: PresetGroupsInput) => Object.fromEntries(Object.entries(presetGroups(i)).map(([g, r]) => [g, r.status]));
 const ALL_SAME = { style: "same", extraction: "same", voice: "same", fitting: "same", audio: "same" };
+
+const libraryStyle = (over: Partial<SubtitleStyleLibraryItem["style"]> = {}): SubtitleStyleLibraryItem => ({
+  id: "st1", name: "Vàng đậm", font_sha256: null, revision: 1, created_at: "", updated_at: "", created_by_preset_id: null, used_by: [],
+  style: { font_family: "Noto Serif", font_size_px: 52, font_weight: 700, primary_color: "#FFD400FF", outline_color: "#101010FF", outline_px: 4, background_direction: "vertical",
+    background_shape: "pill", background_radius_px: 20, shadow_px: 2, background_rgba: "#00000080", background_end_rgba: null, ...over },
+});
 
 describe("presetGroups", () => {
   it("fresh video from preset → all same", () => {
@@ -172,5 +178,47 @@ describe("chipState", () => {
     const groups = presetGroups({ ...freshFrom(preset), voiceSha256: "x", extraction: { ...freshFrom(preset).extraction, sample_fps: 4 } });
     expect(chipState({ preset_id: "pr1", preset_revision: 2 }, preset, groups)).toEqual({ name: "Kênh A", differs: 2, outdated: false });
     expect(chipState({ preset_id: "pr1", preset_revision: 1 }, preset)).toEqual({ name: "Kênh A", differs: 0, outdated: true });
+  });
+});
+
+describe("presetGroups with a library subtitle style", () => {
+  const withStyle = () => presetWith({ subtitle_style_id: "st1" });
+  /** The video as a preset with this library style sets it up: the library's presentation fields over the preset's, position from the preset. */
+  function setUpFrom(preset: Preset, lib: SubtitleStyleLibraryItem): PresetGroupsInput {
+    const i = freshFrom(preset);
+    return { ...i, spec: { ...i.spec, subtitle_style: { ...i.spec.subtitle_style, ...lib.style } } };
+  }
+
+  it("the library style wins: a video made from the preset is the same, not different from the preset's own style", () => {
+    const lib = libraryStyle();
+    const i = setUpFrom(withStyle(), lib);
+    expect(statuses({ ...i, libraryStyle: lib }).style).toBe("same");
+    // Without the resolved style the comparison is the old one, against the style stored in the preset.
+    expect(statuses(i).style).toBe("differs");
+  });
+
+  it("still differs when the video changed a presentation field of the library style", () => {
+    const lib = libraryStyle();
+    const i = setUpFrom(withStyle(), lib);
+    const changed = { ...i, spec: { ...i.spec, subtitle_style: { ...i.spec.subtitle_style, primary_color: "#FF0000FF" } }, libraryStyle: lib };
+    expect(statuses(changed).style).toBe("differs");
+  });
+
+  it("the preset's own position fields still count", () => {
+    const lib = libraryStyle();
+    const i = setUpFrom(withStyle(), lib);
+    const moved = { ...i, spec: { ...i.spec, subtitle_style: { ...i.spec.subtitle_style, margin_vertical_px: i.spec.subtitle_style.margin_vertical_px + 20 } }, libraryStyle: lib };
+    expect(statuses(moved).style).toBe("differs");
+  });
+
+  it("is unknown while the preset's library style cannot be read", () => {
+    const i = setUpFrom(withStyle(), libraryStyle());
+    expect(statuses({ ...i, libraryStyle: null }).style).toBe("unknown");
+    expect(differingCount(presetGroups({ ...i, libraryStyle: null }))).toBe(0);
+  });
+
+  it("is ignored by a preset without a library style", () => {
+    const i = freshFrom(presetWith());
+    expect(statuses({ ...i, libraryStyle: libraryStyle() }).style).toBe("same");
   });
 });

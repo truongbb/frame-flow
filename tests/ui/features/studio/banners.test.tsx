@@ -189,7 +189,9 @@ describe("conflicts and notices", () => {
   it("discarding an editor conflict also drops the applied preset that Save has yet to record", async () => {
     // No capture settings and no boxes, so Save writes only the editor draft.
     const preset = { ...fx.preset({ id: "pr1", name: "Kênh A", revision: 2 }), extraction_defaults: null, render_spec_defaults: null };
-    const { user, api, dialog } = await editorConflict((a) => a.on("GET", "/presets", [preset]), async (u) => {
+    const { user, api, dialog } = await editorConflict((a) => a.on("GET", "/presets", [preset])
+      // Applying copies the preset's watermarks and style into the project first; this preset has none.
+      .on("POST", "/sources/s1/materialize-preset", { watermarks: [], subtitle_style: fixtureEditorState().render_spec.subtitle_style }), async (u) => {
       await u.click(await screen.findByRole("button", { name: "No preset" }));
       await u.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Apply preset…" }));
       const apply = within(await screen.findByRole("dialog", { name: "Apply a preset" }));
