@@ -91,6 +91,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const [retryDialog, setRetryDialog] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState(false);
   const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState<ApiError | null>(null);
+  const deleteInFlight = useRef(false);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const { source, review, latest_render: render, current_job: currentJob } = summary;
   const summaryKey = `${source.editor_revision}:${review.job_id}:${review.job_revision}:${currentJob?.revision}:${render?.revision}`;
@@ -180,16 +182,20 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const downloadFailedHere = downloadRetryable && stages[0].state === "failed";
   const locked = pending || running || awaitingRefresh;
   async function removeSource() {
-    if (deletePending) return;
-    setDeletePending(true);
+    if (deleteInFlight.current) return;
+    deleteInFlight.current = true; setDeletePending(true); setDeleteError(null);
     try {
       const result = await deleteSource(api, projectId, source.id);
       notify(result.cleanup_pending ? t("batch.card.deleteCleanupPending") : t("batch.card.deleted"), result.cleanup_pending ? "warning" : "success");
       setDeleteDialog(false);
       await onChanged?.();
-    } catch (error) { setActionError(toApiError(error)); }
-    finally { setDeletePending(false); }
+    } catch (error) {
+      // The dialog is modal, so the error is shown inside it (and as a toast); the card banner would be hidden behind it.
+      const err = toApiError(error); setDeleteError(err); notify(err.message, "error");
+    }
+    finally { deleteInFlight.current = false; setDeletePending(false); }
   }
+  const openDeleteDialog = () => { setDeleteError(null); setDeleteDialog(true); };
   const platform = platformLabel(source.platform);
   /** The title link is the keyboard way in; a click anywhere on the card that is not a control of its own does the same. */
   function openCard(e: MouseEvent<HTMLElement>) {
@@ -214,7 +220,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       </Hint>
       </div>
       <div className="absolute right-2 bottom-2 rounded-md bg-surface">
-        <IconButton icon={Icons.delete} size="sm" variant="destructive" label={t("batch.card.deleteVideo", { title })} onClick={() => setDeleteDialog(true)} />
+        <IconButton icon={Icons.delete} size="sm" variant="destructive" label={t("batch.card.deleteVideo", { title })} onClick={openDeleteDialog} />
       </div>
       {issues.length > 0 && !reviewAction && <div className="absolute top-2 right-2 rounded-md bg-surface">
         <IconButton
@@ -289,7 +295,9 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
       <ConfirmDialog open={deleteDialog} pending={deletePending} title={t("batch.card.deleteVideoTitle")} message={t("batch.card.deleteVideoMessage", { title })}
-        confirmLabel={t("batch.card.deleteVideoConfirm")} onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)} />
+        confirmLabel={deletePending ? t("common.screens.deleting") : t("batch.card.deleteVideoConfirm")} onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)}>
+        <ErrorBanner error={deleteError} />
+      </ConfirmDialog>
       {render && renderState === "completed" && <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
       </div>}

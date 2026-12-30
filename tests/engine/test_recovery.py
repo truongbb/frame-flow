@@ -71,7 +71,7 @@ def test_sidecar_takes_over_when_previous_worker_releases_lock(app_context, monk
             started.set()
         def stop(self): pass
     monkeypatch.setattr(runtime, "JobWorker", Worker)
-    monkeypatch.setattr(runtime, "recover_on_startup", lambda db: recovered.set())
+    monkeypatch.setattr(runtime, "recover_on_startup", lambda db, **_: recovered.set())
     monkeypatch.setattr(runtime.handlers, "RECOVERY_HOOKS", [])
     try:
         runtime.acquire_worker_and_recover_hook(app_context)

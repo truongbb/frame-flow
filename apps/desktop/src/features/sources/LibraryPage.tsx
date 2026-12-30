@@ -18,7 +18,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale, useT } from "@/i18n";
 import { formatUtc } from "@/i18n/format";
-import { useCurrentProject } from "@/features/projects/project-store";
+import { useCurrentProject, useProjectStore } from "@/features/projects/project-store";
+import { MoveProjectDialog } from "@/features/projects/MoveProjectDialog";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { PHASES, phaseLabel, phaseTone } from "@/features/jobs/status-tones";
 import { usePageSize } from "@/lib/use-page-size";
@@ -44,6 +45,7 @@ export function LibraryPage() {
   const native = useNative();
   const engine = useSyncOptional();
   const [search, setSearch] = useState("");
+  const [moving, setMoving] = useState(false);
   const [query, setQuery] = useState("");
   const [phase, setPhase] = useState("");
   const [page, setPage] = useState(1);
@@ -89,9 +91,13 @@ export function LibraryPage() {
           <Button variant="soft" onClick={() => void native.revealInFolder(project.id, "").catch(() => notify(t("library.header.folderFailed"), "error"))}>
             <Icons.folder aria-hidden="true" />{t("library.header.folder")}
           </Button>
+          <Button variant="soft" disabled={project.moving === true} onClick={() => setMoving(true)}>
+            <Icons.moveFolder aria-hidden="true" />{t("projects.move.button")}
+          </Button>
           <DeleteWorkspaceButton kind="project" id={project.id} projectId={project.id} name={project.name} onDeleted={() => { forgetRecentProject(project.id); navigate(paths.projects); }} />
         </>}
       />
+    {moving && <MoveProjectDialog project={project} onClose={() => setMoving(false)} onMoved={(moved) => useProjectStore.getState().replace(moved)} />}
     <section className="flex flex-col gap-4" aria-label={t("library.table.title")}>
       <form className="flex flex-wrap items-end gap-3" role="search" aria-label={t("library.filters.find")} onSubmit={(e) => { e.preventDefault(); setQuery(search); setPage(1); }}>
         <div className="min-w-48 flex-1">

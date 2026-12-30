@@ -43,7 +43,11 @@ def list_jobs(
 
 
 def next_queued_job(
-    conn: sqlite3.Connection, *, blocked_sources: tuple[str, ...] = (), allow_maintenance: bool = True
+    conn: sqlite3.Connection,
+    *,
+    blocked_sources: tuple[str, ...] = (),
+    allow_maintenance: bool = True,
+    blocked_projects: tuple[str, ...] = (),
 ) -> Job | None:
     """The job the worker runs next: media prep, then other work, then downloads.
 
@@ -59,6 +63,8 @@ def next_queued_job(
             "WHERE active.source_video_id=candidate.source_video_id AND active.state='running') "
             "AND (candidate.source_video_id IS NULL OR candidate.source_video_id NOT IN "
             "(SELECT value FROM json_each(?))) "
+            "AND (candidate.project_id IS NULL OR candidate.project_id NOT IN "
+            "(SELECT value FROM json_each(?))) "
             "AND NOT EXISTS (SELECT 1 FROM jobs WHERE state='running' "
             "AND kind IN ('cleanup','model_install','tool_update')) "
             "AND (candidate.kind NOT IN ('cleanup','model_install','tool_update') OR "
@@ -66,7 +72,7 @@ def next_queued_job(
             "ORDER BY "
             "CASE kind WHEN 'proxy' THEN 0 WHEN 'download' THEN 2 ELSE 1 END, "
             "queue_position LIMIT 1",
-            (json.dumps(blocked_sources), allow_maintenance),
+            (json.dumps(blocked_sources), json.dumps(blocked_projects), allow_maintenance),
         ).fetchone(),
     )
 

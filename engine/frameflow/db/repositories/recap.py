@@ -1,3 +1,4 @@
+import json
 from sqlite3 import Connection
 
 from frameflow.db.connection import Transaction
@@ -216,13 +217,18 @@ def insert_recap_job(tx: Transaction, job: RecapJob) -> RecapJob:
     return result
 
 
-def claim_next_recap_job(tx: Transaction) -> RecapJob | None:
+def claim_next_recap_job(
+    tx: Transaction, *, blocked_projects: tuple[str, ...] = ()
+) -> RecapJob | None:
     return decode(
         RecapJob,
         tx.conn.execute(
             """UPDATE recap_jobs SET status='running' WHERE id=(
-            SELECT id FROM recap_jobs WHERE status='queued' ORDER BY created_at,id LIMIT 1
+            SELECT id FROM recap_jobs WHERE status='queued'
+            AND project_id NOT IN (SELECT value FROM json_each(?))
+            ORDER BY created_at,id LIMIT 1
         ) RETURNING *""",
+            (json.dumps(blocked_projects),),
         ).fetchone(),
     )
 

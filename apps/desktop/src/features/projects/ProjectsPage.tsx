@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
-import type { Project } from "@/lib/api/types";
 import { useResource } from "@/lib/use-resource";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { notify } from "@/lib/ui/notifications";
 import { WorkspaceIllustration } from "@/lib/ui/WorkspaceIllustration";
 import { paths } from "@/app/paths";
 import { PageHeader } from "@/components/app/PageHeader";
@@ -14,33 +14,43 @@ import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLocale, useT } from "@/i18n";
-import { listProjects } from "./api";
+import { listProjects, type ProjectView } from "./api";
 import { forgetRecentProject, recentProjectIds } from "./recent";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import { DeleteWorkspaceButton } from "./DeleteWorkspaceButton";
+import { IconButton } from "@/components/app/IconButton";
+import { MissingProjectCard } from "./MissingProjectCard";
+import { MoveProjectDialog } from "./MoveProjectDialog";
+import { useOpenProject } from "./use-open-project";
 import { ProjectCardSummary } from "./ProjectCardSummary";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 
-function ProjectRows({ projects, label, onDeleted }: { projects: Project[]; label: string; onDeleted(id: string): void }) {
+function ProjectRows({ projects, label, onDeleted, onMove, onLocated }: { projects: ProjectView[]; label: string; onDeleted(id: string): void; onMove(project: ProjectView): void; onLocated(project: ProjectView): void }) {
   const t = useT();
   return <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-label={label}>
-    {projects.map((p) => <li key={p.id} className="group relative">
+    {projects.map((p) => p.available === false
+      ? <li key={p.id} className="group relative"><MissingProjectCard project={p} onLocated={onLocated} onDeleted={() => onDeleted(p.id)} /></li>
+      : <li key={p.id} className="group relative">
       <Link
         className="flex h-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors outline-none hover:border-accent-border-strong hover:bg-accent-tint focus-visible:ring-2 focus-visible:ring-accent/40"
         to={paths.project(p.id)}
         aria-label={t("projects.list.open", { name: p.name })}
         aria-describedby={`project-summary-${p.id}`}
       >
-        <span className="flex min-w-0 items-center gap-3 pr-8">
+        <span className="flex min-w-0 items-center gap-3 pr-16">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-strong"><Icons.folder aria-hidden="true" className="size-4" /></span>
           <strong className="truncate text-md font-semibold text-text-strong">{p.name}</strong>
         </span>
         <span className="truncate text-sm text-muted" title={p.root_path}>{p.root_path}</span>
+        {p.moving && <span><StatusBadge tone="info">{t("projects.move.badge")}</StatusBadge></span>}
         <ProjectCardSummary projectId={p.id} id={`project-summary-${p.id}`} />
         <span className="mt-auto inline-flex items-center gap-1.5 text-sm font-medium text-accent-strong">{t("projects.list.openAction")}<Icons.open aria-hidden="true" className="size-4" /></span>
       </Link>
-      <div className="absolute top-3 right-3"><DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} /></div>
+      <div className="absolute top-3 right-3 flex items-center gap-1">
+        <IconButton icon={Icons.moveFolder} label={t("projects.move.label", { name: p.name })} size="sm" disabled={p.moving === true} disabledReason={p.moving ? t("projects.move.alreadyMoving") : null} onClick={() => onMove(p)} />
+        <DeleteWorkspaceButton kind="project" id={p.id} projectId={p.id} name={p.name} iconOnly onDeleted={() => onDeleted(p.id)} />
+      </div>
     </li>)}
   </ul>;
 }
@@ -58,6 +68,9 @@ export function ProjectsPage() {
   // A retained response belongs to its original filter until the replacement request resolves.
   const loaded = res.data?.activity === activity ? res.data : undefined;
   const [creating, setCreating] = useState(false);
+  const [moving, setMoving] = useState<ProjectView | null>(null);
+  const navigate = useNavigate();
+  const opener = useOpenProject();
   const [query, setQuery] = useState("");
   const projects = useMemo(() => loaded?.items ?? [], [loaded]);
   const recentIds = useMemo(() => {
@@ -84,19 +97,32 @@ export function ProjectsPage() {
     return () => { offEvents(); offStatus(); clearTimeout(timer); };
   }, [engine, activity, reload]);
   const byId = new Map(projects.map((p) => [p.id, p]));
-  const matches = (p: Project) => `${p.name} ${p.root_path}`.toLocaleLowerCase().includes(query.toLocaleLowerCase());
-  const recent = recentIds.map((id) => byId.get(id)).filter((p): p is Project => !!p && matches(p));
+  const matches = (p: ProjectView) => `${p.name} ${p.root_path}`.toLocaleLowerCase().includes(query.toLocaleLowerCase());
+  const recent = recentIds.map((id) => byId.get(id)).filter((p): p is ProjectView => !!p && matches(p));
   const recentSet = new Set(recent.map((p) => p.id));
   const rest = projects.filter((p) => view !== "recent" && !recentSet.has(p.id) && matches(p)).sort((a, b) => a.name.localeCompare(b.name));
   const onDeleted = (id: string) => { forgetRecentProject(id); void res.reload(); };
+  const openedProject = (project: ProjectView, messageKey: "projects.open.done" | "projects.open.located") => {
+    notify(t(messageKey, { name: project.name }), "success");
+    void reload();
+    navigate(paths.project(project.id));
+  };
+  async function openFolder() {
+    const project = await opener.run();
+    if (project) openedProject(project, "projects.open.done");
+  }
   const showEmpty = projects.length === 0 && !res.loading && !res.error;
   return <div className="flex flex-col gap-6">
     <PageHeader
       title={t("projects.list.title")}
       description={activity === "downloading" ? t("projects.list.activityDownloading") : activity === "rendering" ? t("projects.list.activityRendering") : t("projects.list.description")}
-      actions={<Button size="lg" onClick={() => setCreating(true)}><Icons.add aria-hidden="true" />{t("projects.list.new")}</Button>}
+      actions={<>
+        <Button size="lg" variant="outline" disabled={opener.pending} onClick={() => void openFolder()}><Icons.folder aria-hidden="true" />{opener.pending ? t("projects.open.opening") : t("projects.open.button")}</Button>
+        <Button size="lg" onClick={() => setCreating(true)}><Icons.add aria-hidden="true" />{t("projects.list.new")}</Button>
+      </>}
     />
     <ErrorBanner error={res.error} onRetry={() => void res.reload()} />
+    <ErrorBanner error={opener.error} onDismiss={opener.clearError} />
     {activity && showEmpty && (activity === "downloading"
       ? <EmptyState icon={Icons.download} title={t("projects.list.noDownloadsTitle")} description={t("projects.list.noDownloadsText")} />
       : <EmptyState icon={Icons.render} title={t("projects.list.noRendersTitle")} description={t("projects.list.noRendersText")} />)}
@@ -122,12 +148,13 @@ export function ProjectsPage() {
     {res.loading && projects.length === 0 && <LoadingState label={t("projects.list.loading")} />}
     {recent.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="recent-title">
       <h3 id="recent-title" className="text-md font-semibold text-text-strong">{t("projects.list.recent")}</h3>
-      <ProjectRows projects={recent} label={t("projects.list.recent")} onDeleted={onDeleted} />
+      <ProjectRows projects={recent} label={t("projects.list.recent")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
     </section>}
     {rest.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="all-title">
       <h3 id="all-title" className="text-md font-semibold text-text-strong">{t("projects.list.all")}</h3>
-      <ProjectRows projects={rest} label={t("projects.list.all")} onDeleted={onDeleted} />
+      <ProjectRows projects={rest} label={t("projects.list.all")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
     </section>}
     {creating && <CreateProjectDialog onClose={() => setCreating(false)} />}
+    {moving && <MoveProjectDialog project={moving} onClose={() => setMoving(null)} onMoved={() => void reload()} />}
   </div>;
 }

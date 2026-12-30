@@ -8,8 +8,8 @@ import { requestMediaUrl } from "./api/media";
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv", "webm", "flv", "m4v"] as const;
 
 export const defaultNative = {
-  async pickDirectory(): Promise<string | null> {
-    const path = await open({ directory: true, multiple: false, title: translate("common.chooseProjectFolder") });
+  async pickDirectory(title?: string): Promise<string | null> {
+    const path = await open({ directory: true, multiple: false, title: title ?? translate("common.chooseProjectFolder") });
     return typeof path === "string" ? path : null;
   },
   async pickVideoFiles(): Promise<string[]> {

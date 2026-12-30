@@ -14,6 +14,10 @@ from frameflow.services.deletion import (
 def delete_from_context(
     ctx: AppContext, project_id: str, *, batch_id: str | None = None, source_id: str | None = None
 ) -> DeletionResult:
+    from frameflow.services.project_folder import is_moving
+
+    if is_moving(project_id):
+        raise ProjectBusy("This project is being moved. Wait until the move finishes")
     temporary_lock = None
     if ctx.worker_lock is None:
         temporary_lock = WorkerLock(ctx.settings.app_data_dir)

@@ -18,7 +18,8 @@ export interface SidecarBridge {
 export type ApiFactory = (conn: Pick<SidecarConnection, "base_url" | "token">) => ApiLike;
 export type EventConnector = typeof connectEventStream;
 export interface NativeBridge {
-  pickDirectory(): Promise<string | null>;
+  /** `title` is the picker window title; defaults to the project-folder wording. */
+  pickDirectory(title?: string): Promise<string | null>;
   pickVideoFiles(): Promise<string[]>;
   revealInFolder(projectId: string, relPath: string): Promise<void>;
   requestMediaUrl(projectId: string, artifactId: string): Promise<string>;

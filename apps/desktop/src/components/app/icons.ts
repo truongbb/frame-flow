@@ -6,7 +6,7 @@ import {
   RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stamp, Stethoscope, Sun,
   Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, VolumeX, WandSparkles, Wrench, X,
   ArrowRight, AudioWaveform, BookA, CircleQuestionMark, Copy, Eye, FastForward, Gauge, HardDrive, MemoryStick, ScanText,
-  Tag, Terminal, Workflow,
+  Tag, Terminal, Workflow, FolderInput,
 } from "lucide-react";
 
 export type { LucideIcon } from "lucide-react";
@@ -48,6 +48,7 @@ export const Icons = {
   confirm: Check,
   approve: ListChecks,
   folder: FolderOpen,
+  moveFolder: FolderInput,
   video: Film,
   projects: LayoutGrid,
   library: Library,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { SourceCard } from "@/features/sources/SourceCard";
@@ -249,5 +249,53 @@ describe("opening a video from its card", () => {
     const before = screen.getByTestId("current-path").textContent;
     await user.click(document.querySelectorAll('[data-slot="stage"]')[4]);
     expect(screen.getByTestId("current-path").textContent).toBe(before);
+  });
+});
+
+describe("deleting a video from its card", () => {
+  const PATH = "/sources/s1?delete_files=true";
+  async function openDialog(api = createMockApi(), onChanged = vi.fn()) {
+    const view = renderWithApi(<SourceCard projectId="p1" summary={aiSummary()} onChanged={onChanged} />, api);
+    await view.user.click(screen.getByRole("button", { name: /^delete video/i }));
+    return { ...view, api, onChanged, dialog: await screen.findByRole("alertdialog") };
+  }
+  it("shows the failure inside the dialog and keeps it open", async () => {
+    const api = createMockApi().fail("DELETE", PATH, { status: 409, code: "PROJECT_BUSY", message: "Cancel running and queued jobs first." });
+    const { user, dialog, onChanged } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    expect(await within(dialog).findByText(/Cancel running and queued jobs first\./)).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Delete video" })).toBeEnabled();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+  it("clears the previous error when the dialog is opened again", async () => {
+    const api = createMockApi().fail("DELETE", PATH, { status: 409, code: "PROJECT_BUSY", message: "Cancel running and queued jobs first." });
+    const { user, dialog } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await within(dialog).findByText(/Cancel running and queued jobs first\./);
+    await user.click(within(dialog).getByRole("button", { name: /cancel/i }));
+    await user.click(screen.getByRole("button", { name: /^delete video/i }));
+    const again = await screen.findByRole("alertdialog");
+    expect(within(again).queryByText(/Cancel running and queued jobs first\./)).toBeNull();
+  });
+  it("shows a deleting label and ignores a second click while the request is in flight", async () => {
+    const api = createMockApi();
+    const pending = api.defer("DELETE", PATH);
+    const { user, dialog, onChanged } = await openDialog(api);
+    const confirm = within(dialog).getByRole("button", { name: "Delete video" });
+    await user.click(confirm);
+    expect(await within(dialog).findByRole("button", { name: translateIn("en", "common.screens.deleting") })).toBeDisabled();
+    confirm.click();
+    expect(api.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    pending.resolve({ deleted: true, cleanup_pending: false });
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+  it("closes the dialog and refreshes the batch on success", async () => {
+    const api = createMockApi().on("DELETE", PATH, { deleted: true, cleanup_pending: false });
+    const { user, dialog, onChanged } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(api.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([PATH]);
   });
 });

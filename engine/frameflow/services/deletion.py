@@ -286,10 +286,15 @@ def delete_workspace(
         project = get_project(conn, project_id)
         if project is None:
             raise NotFound("Project not found")
-        if not Path(project.root_path).is_dir():
+        # A whole project whose folder is gone can still be removed: only its records go.
+        offline = not Path(project.root_path).is_dir()
+        if (batch_id or source_id) and offline:
             raise ProjectRootInvalid(
                 "The project folder is unavailable. Reconnect it before deleting its files"
             )
+        # Queued work of a missing project never starts (it waits for the folder), and its
+        # cancel routes need the folder, so it goes with the project instead of blocking it.
+        busy_states = "('running')" if offline else "('queued','running')"
         source_rows = list(
             conn.execute(
                 "SELECT * FROM source_videos WHERE project_id=?"
@@ -321,18 +326,27 @@ def delete_workspace(
             "SELECT id FROM recap_projects WHERE project_id=?", (project_id,)
         )] if not batch_id and not source_id else []
         recap_job_ids = [r[0] for r in conn.execute(
-            "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) AND (status IN ('queued','running') OR EXISTS (SELECT 1 FROM recap_job_attempts a WHERE a.job_id=recap_jobs.id AND a.status='running'))",
+            "SELECT id FROM recap_jobs WHERE recap_project_id IN (SELECT value FROM json_each(?)) "
+            "AND (status IN " + busy_states + " OR EXISTS (SELECT 1 FROM recap_job_attempts a "
+            "WHERE a.job_id=recap_jobs.id AND a.status='running'))",
             (json.dumps(recap_ids),),
         )] if recap_ids else []
         if recap_job_ids or current_job_id() in recap_job_ids:
             raise ProjectBusy("Cancel running and queued recap jobs before deleting this project")
+        # A running AI run is still writing through its coordinator; its rows must not vanish.
+        if conn.execute(
+            "SELECT 1 FROM ai_runs WHERE project_id=? AND state='running'"
+            + (" AND source_id IN (SELECT value FROM json_each(?))" if batch_id or source_id else ""),
+            (project_id, json.dumps(sources)) if batch_id or source_id else (project_id,),
+        ).fetchone():
+            raise ProjectBusy("Stop the running AI run before deleting this project, batch or video")
         recap_files = _recap_files(conn, project_id) if not batch_id and not source_id else set()
         job_json = json.dumps(jobs)
         if (
             current_job_id() in jobs
             or conn.execute(
                 "SELECT 1 FROM jobs WHERE id IN (SELECT value FROM json_each(?)) "
-                "AND state IN ('queued','running')",
+                "AND state IN " + busy_states,
                 (job_json,),
             ).fetchone()
         ):
@@ -536,6 +550,18 @@ def _cleanup_pending(db: Database, cleanup_id: str) -> tuple[int, bool]:
         else:
             tx.conn.execute("DELETE FROM pending_file_deletions WHERE id=?", (cleanup_id,))
     return removed, bool(remaining)
+
+
+def retry_pending_deletions_under(db: Database, root: Path) -> bool:
+    """Retry committed clean-ups in ``root``; True when none is left."""
+    rows = db.connection().execute("SELECT id, root_path FROM pending_file_deletions").fetchall()
+    left = False
+    for cleanup_id, row_root in rows:
+        if not Path(row_root).resolve().is_relative_to(root):
+            continue
+        _, pending = _cleanup_pending(db, cleanup_id)
+        left = left or pending
+    return not left
 
 
 def resume_file_deletions(db: Database) -> None:

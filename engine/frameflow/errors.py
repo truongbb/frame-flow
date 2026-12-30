@@ -81,6 +81,7 @@ class ErrorCode(StrEnum):
     ENCODER_UNAVAILABLE = "ENCODER_UNAVAILABLE"
     WORKER_LOCKED = "WORKER_LOCKED"
     PROJECT_BUSY = "PROJECT_BUSY"
+    PROJECT_FOLDER_MISSING = "PROJECT_FOLDER_MISSING"
     RECAP_DISABLED = "RECAP_DISABLED"
     # Local providers: Ollama translation, F5-TTS voice
     LOCAL_PROVIDER_UNAVAILABLE = "LOCAL_PROVIDER_UNAVAILABLE"
@@ -183,6 +184,13 @@ class ProjectBusy(FrameFlowError):
         self, message: str = "Project has active jobs", **kwargs: Unpack[ErrorOptions]
     ) -> None:
         super().__init__(ErrorCode.PROJECT_BUSY, message, status_code=409, **kwargs)
+
+
+class ProjectFolderMissing(FrameFlowError):
+    def __init__(
+        self, message: str = "The project folder was not found", **kwargs: Unpack[ErrorOptions]
+    ) -> None:
+        super().__init__(ErrorCode.PROJECT_FOLDER_MISSING, message, status_code=409, **kwargs)
 
 
 class RecapDisabled(FrameFlowError):

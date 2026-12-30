@@ -75,7 +75,11 @@ class RecapWorker:
         try:
             # A retry must never observe a claimed job without its running attempt.
             with self.db.transaction() as tx:
-                job = claim_next_recap_job(tx)
+                from frameflow.services.project_folder import unavailable_project_ids
+
+                job = claim_next_recap_job(
+                    tx, blocked_projects=tuple(sorted(unavailable_project_ids(tx.conn)))
+                )
                 if job is None:
                     return False
                 number = tx.conn.execute(

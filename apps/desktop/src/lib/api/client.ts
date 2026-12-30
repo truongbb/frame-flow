@@ -1,6 +1,7 @@
 import type { SidecarConnection } from "../sidecar";
 import { ApiError, type ErrorCode } from "./errors";
 
+export const PROJECT_FOLDER_MISSING_EVENT = "frameflow:project-folder-missing";
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export interface RequestOptions { projectId?: string; body?: unknown; signal?: AbortSignal }
 
@@ -47,9 +48,14 @@ export class ApiClient {
       if (record(envelope.field_errors)) for (const [key, value] of Object.entries(envelope.field_errors)) {
         if (Array.isArray(value) && value.every((item) => typeof item === "string")) fieldErrors[key] = value;
       }
+      const code = (typeof envelope.code === "string" ? envelope.code : "INTERNAL_ERROR") as ErrorCode;
+      // A project folder can vanish while its pages are open; let the project route show its recovery state.
+      if (code === "PROJECT_FOLDER_MISSING" && opts.projectId && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(PROJECT_FOLDER_MISSING_EVENT, { detail: { projectId: opts.projectId } }));
+      }
       throw new ApiError(typeof envelope.message === "string" ? envelope.message : "The local engine returned an unexpected response.", {
         status: response.status,
-        code: (typeof envelope.code === "string" ? envelope.code : "INTERNAL_ERROR") as ErrorCode,
+        code,
         retryable: envelope.retryable === true,
         fieldErrors,
         diagnosticId: typeof envelope.diagnostic_id === "string" ? envelope.diagnostic_id : null,

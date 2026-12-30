@@ -37,6 +37,7 @@ from frameflow.logging.redaction import redact
 from frameflow.media.compute import task_compute_scope
 from frameflow.media.local_resources import job_resource_scope
 from frameflow.security.paths import resolve_project_path
+from frameflow.services.project_folder import unavailable_project_ids
 
 log = logging.getLogger(__name__)
 
@@ -242,7 +243,14 @@ class JobWorker:
                     return False
                 blocked = tuple(j.source_video_id for j in owned if j.source_video_id)
                 with self.db.transaction() as tx:
-                    queued = next_queued_job(tx.conn, blocked_sources=blocked, allow_maintenance=not owned)
+                    # Jobs of a project whose folder is missing or moving wait, untouched.
+                    offline = tuple(sorted(unavailable_project_ids(tx.conn)))
+                    queued = next_queued_job(
+                        tx.conn,
+                        blocked_sources=blocked,
+                        allow_maintenance=not owned,
+                        blocked_projects=offline,
+                    )
                     if queued is None or not self._has_capacity(queued):
                         return False
                     job, attempt = start_attempt(tx, queued.id)

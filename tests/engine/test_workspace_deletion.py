@@ -11,13 +11,23 @@ def test_missing_project_folder_does_not_claim_files_were_deleted(
     project_root,
     app_db,
 ):
+    # A project whose folder is gone can still be removed, but only its records go.
     project_root.rmdir()
     result = api_client.delete(f"/projects/{project.id}?delete_files=true")
-    assert result.status_code == 422, result.text
-    assert result.json()["code"] == "PROJECT_ROOT_INVALID"
-    assert (
+    assert result.status_code == 200, result.text
+    assert result.json() == {"deleted": True, "deleted_files": 0, "cleanup_pending": False}
+    assert not (
         app_db.connection().execute("SELECT 1 FROM projects WHERE id=?", (project.id,)).fetchone()
     )
+
+
+def test_missing_folder_still_refuses_batch_and_video_deletes(
+    api_client, project, project_root, make_batch, project_headers
+):
+    batch = make_batch()
+    project_root.rmdir()
+    result = api_client.delete(f"/batches/{batch.id}?delete_files=true", headers=project_headers)
+    assert result.status_code == 409 and result.json()["code"] == "PROJECT_FOLDER_MISSING"
 
 
 def test_project_delete_requires_confirmation_and_preserves_unrelated_files(

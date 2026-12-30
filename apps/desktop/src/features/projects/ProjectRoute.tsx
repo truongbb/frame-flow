@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { paths } from "@/app/paths";
@@ -8,6 +8,7 @@ import { LoadingState } from "@/components/app/LoadingState";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { MissingProjectState } from "./MissingProjectState";
 import { useProjectStore } from "./project-store";
 import { forgetRecentProject, recordRecentProject } from "./recent";
 
@@ -16,6 +17,7 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
   const t = useT();
   const { projectId = "" } = useParams();
   const api = useApi();
+  const navigate = useNavigate();
   const generation = useGeneration();
   const status = useProjectStore((s) => s.status);
   const current = useProjectStore((s) => s.current);
@@ -36,6 +38,14 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
       title={t("projects.route.notFound")}
       description={t("projects.route.notFoundHelp")}
       action={<Button asChild variant="outline"><Link to={paths.projects}><Icons.back aria-hidden="true" />{t("projects.route.back")}</Link></Button>}
+    />;
+  }
+  if (status === "unavailable") {
+    return <MissingProjectState
+      projectId={projectId}
+      project={current?.id === projectId ? current : null}
+      onLocated={(project) => { if (project.id !== projectId) navigate(paths.project(project.id)); else void useProjectStore.getState().open(api, projectId); }}
+      onDeleted={() => { forgetRecentProject(projectId); navigate(paths.projects); }}
     />;
   }
   if (status === "error") return <ErrorBanner error={error} onRetry={() => void useProjectStore.getState().open(api, projectId)} />;

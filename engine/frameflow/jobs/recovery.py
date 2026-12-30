@@ -24,7 +24,9 @@ class StartupRecovery:
     provider: RecoveryResult
 
 
-def recover_on_startup(db: Database) -> StartupRecovery:
+def recover_on_startup(
+    db: Database, *, offline_projects: frozenset[str] = frozenset()
+) -> StartupRecovery:
     interrupted = []
     requeued = []
     unknown = []
@@ -54,7 +56,9 @@ def recover_on_startup(db: Database) -> StartupRecovery:
                     message="Interrupted",
                 )
                 interrupted.append(job.id)
-                if job.attempts < job.max_attempts:
+                # A project whose folder is missing did not fail the job: it waits, requeued,
+                # without the interruption using up one of its attempts.
+                if job.attempts < job.max_attempts or job.project_id in offline_projects:
                     retry_job(tx, job.id, acknowledge_possible_charge=False)
                     requeued.append(job.id)
             refresh_source_batch(tx, job.source_video_id)

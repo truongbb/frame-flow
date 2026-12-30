@@ -2857,6 +2857,7 @@
           "ENCODER_UNAVAILABLE",
           "WORKER_LOCKED",
           "PROJECT_BUSY",
+          "PROJECT_FOLDER_MISSING",
           "RECAP_DISABLED",
           "LOCAL_PROVIDER_UNAVAILABLE",
           "LOCAL_MODEL_MISSING",
@@ -5782,9 +5783,50 @@
         "title": "ProbeResult",
         "type": "object"
       },
-      "Project": {
+      "ProjectCreate": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "root_path": {
+            "title": "Root Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "root_path"
+        ],
+        "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectMove": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination"
+        ],
+        "title": "ProjectMove",
+        "type": "object"
+      },
+      "ProjectMoved": {
+        "additionalProperties": false,
+        "description": "The moved project; ``old_folder_left`` names an old copy that could not be removed.",
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
           "created_at": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
             "title": "Created At",
@@ -5794,9 +5836,25 @@
             "title": "Id",
             "type": "string"
           },
+          "moving": {
+            "default": false,
+            "title": "Moving",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "old_folder_left": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Folder Left"
           },
           "root_path": {
             "title": "Root Path",
@@ -5821,17 +5879,22 @@
           "created_at",
           "updated_at"
         ],
-        "title": "Project",
+        "title": "ProjectMoved",
         "type": "object"
       },
-      "ProjectCreate": {
+      "ProjectOpen": {
         "additionalProperties": false,
         "properties": {
-          "name": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "root_path": {
             "title": "Root Path",
@@ -5839,10 +5902,9 @@
           }
         },
         "required": [
-          "name",
           "root_path"
         ],
-        "title": "ProjectCreate",
+        "title": "ProjectOpen",
         "type": "object"
       },
       "ProjectSummary": {
@@ -5889,6 +5951,59 @@
           "last_activity_at"
         ],
         "title": "ProjectSummary",
+        "type": "object"
+      },
+      "ProjectView": {
+        "additionalProperties": false,
+        "description": "A project as the app shows it: whether its folder is reachable right now.",
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "created_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "moving": {
+            "default": false,
+            "title": "Moving",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root_path": {
+            "title": "Root Path",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "updated_at": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "root_path",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProjectView",
         "type": "object"
       },
       "ProviderAvailability": {
@@ -13487,7 +13602,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/Project"
+                    "$ref": "#/components/schemas/ProjectView"
                   },
                   "title": "Response Projects Projects Get",
                   "type": "array"
@@ -13589,7 +13704,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Project"
+                  "$ref": "#/components/schemas/ProjectView"
                 }
               }
             },
@@ -13667,6 +13782,108 @@
           }
         },
         "summary": "Create Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/projects/open": {
+      "post": {
+        "description": "Reconnect a project to the folder it was moved to; its videos resume where they were.",
+        "operationId": "open_project_projects_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Open Project",
         "tags": [
           "projects"
         ]
@@ -13800,7 +14017,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Project"
+                  "$ref": "#/components/schemas/ProjectView"
                 }
               }
             },
@@ -14359,6 +14576,119 @@
         "summary": "Create Batch",
         "tags": [
           "batches"
+        ]
+      }
+    },
+    "/projects/{project_id}/move": {
+      "post": {
+        "description": "Move the project folder into ``destination`` (it keeps its folder name).",
+        "operationId": "move_project_projects__project_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Move Project",
+        "tags": [
+          "projects"
         ]
       }
     },

@@ -55,6 +55,10 @@ def require_project(
     project = get_project(ctx.db.connection(), project_id)
     if project is None:
         raise NotFound("Project not found")
+    from frameflow.services.project_folder import require_available
+
+    # A missing or moving folder leaves the project visible but unusable until reopened.
+    require_available(project)
     return project
 
 

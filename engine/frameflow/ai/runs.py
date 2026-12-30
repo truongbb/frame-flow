@@ -508,19 +508,24 @@ def _receipt_view(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def claim(db: Database) -> dict[str, Any] | None:
+    from frameflow.services.project_folder import unavailable_project_ids
+
     with db.transaction() as tx:
+        # AI runs of a project whose folder is missing or moving wait where they are.
+        offline = json.dumps(sorted(unavailable_project_ids(tx.conn)))
         now = time.time()
         # A committed content receipt proves the mutation happened before the interruption.
         tx.conn.execute(
             """UPDATE ai_runs SET state='queued', step='tool', lease_token=NULL,
                    lease_until=NULL, updated_at=?
                WHERE state='running' AND lease_until<=? AND step='tool_inflight'
+                 AND project_id NOT IN (SELECT value FROM json_each(?))
                  AND EXISTS (
                      SELECT 1 FROM ai_content_revisions r WHERE r.run_id=ai_runs.id
                        AND r.command_id=ai_runs.id || ':' || ai_runs.turn_count || ':'
                            || json_extract(ai_runs.checkpoint, '$.call_index')
                  )""",
-            (tx.now_iso, now),
+            (tx.now_iso, now, offline),
         )
         tx.conn.execute(
             """UPDATE ai_runs SET state='waiting_review',
@@ -528,20 +533,22 @@ def claim(db: Database) -> dict[str, Any] | None:
                error_detail='The previous operation was interrupted and its outcome is unknown.',
                lease_token=NULL, lease_until=NULL, updated_at=?
                WHERE state='running' AND lease_until<=?
-               AND step IN ('request_inflight','tool_inflight')""",
-            (tx.now_iso, now),
+               AND step IN ('request_inflight','tool_inflight')
+               AND project_id NOT IN (SELECT value FROM json_each(?))""",
+            (tx.now_iso, now, offline),
         )
         row = tx.conn.execute(
             """SELECT r.id FROM ai_runs r
                LEFT JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
                                    AND j.source_video_id=r.source_id
-               WHERE r.state='queued'
+               WHERE r.project_id NOT IN (SELECT value FROM json_each(?)) AND (
+                  r.state='queued'
                   OR (r.state='running' AND r.lease_until<=?)
                   OR (r.state='waiting_job' AND (
                     j.id IS NULL OR j.state IN ('completed','failed','cancelled','waiting_review')
-                  ))
+                  )))
                ORDER BY r.updated_at, r.rowid LIMIT 1""",
-            (now,),
+            (offline, now),
         ).fetchone()
         if row is None:
             return None

@@ -70,7 +70,7 @@ function sourceSummary(o?: DeepPartial<SourceSummaryModel>): SourceSummaryModel 
 }
 
 export const fx = {
-  project: (o?: DeepPartial<Project>): Project => merge<Project>({ id: "p1", name: "Alpha", root_path: "/Users/x/Alpha", schema_version: 1, created_at: T0, updated_at: T0 }, o),
+  project: (o?: DeepPartial<Project>): Project => merge<Project>({ id: "p1", name: "Alpha", root_path: "/Users/x/Alpha", available: true, moving: false, schema_version: 1, created_at: T0, updated_at: T0 }, o),
   job,
   jobView: (o?: DeepPartial<JobView>): JobView => merge<JobView>({
     id: "j1", project_id: "p1", source_video_id: "s1", kind: "download", state: "running", step: "downloading", revision: 1, attempts: 1,

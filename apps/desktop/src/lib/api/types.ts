@@ -5,7 +5,10 @@ type S = components["schemas"];
 
 export type HealthResponse = S["HealthResponse"];
 export type CapabilitiesResponse = S["CapabilitiesResponse"];
-export type Project = S["Project"];
+/** A project as the engine lists it: `available` is false when its folder is gone; `moving` while a move runs. */
+export type Project = S["ProjectView"];
+export type ProjectView = Project;
+export type ProjectMoved = S["ProjectMoved"];
 export type ProjectSummary = S["ProjectSummary"];
 export type ProjectCreate = S["ProjectCreate"];
 export type Preset = S["Preset"];

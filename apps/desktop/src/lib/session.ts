@@ -5,7 +5,7 @@ import type { SidecarConnection, SidecarState } from "./sidecar";
 import { open } from "@tauri-apps/plugin-dialog";
 import { translate } from "@/i18n";
 
-export type Project = components["schemas"]["Project"];
+export type Project = components["schemas"]["ProjectView"];
 export type Health = components["schemas"]["HealthResponse"];
 export type Capabilities = components["schemas"]["CapabilitiesResponse"];
 export interface DesktopBridge {

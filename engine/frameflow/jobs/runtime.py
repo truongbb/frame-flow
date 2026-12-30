@@ -18,6 +18,11 @@ from frameflow.jobs.recovery import recover_on_startup
 from frameflow.jobs.worker import JobWorker, default_job_concurrency
 from frameflow.security.paths import resolve_project_path
 from frameflow.services.deletion import resume_file_deletions
+from frameflow.services.project_folder import (
+    root_available,
+    unavailable_project_ids,
+    write_marker,
+)
 
 log = logging.getLogger(__name__)
 
@@ -41,9 +46,13 @@ def acquire_worker_and_recover_hook(ctx: AppContext) -> None:
                 hook(ctx)
             except Exception:
                 log.exception("Recovery hook failed diagnostic_id=%s", uuid4())
-        recover_on_startup(ctx.db)
+        with ctx.db.read() as conn:
+            offline = frozenset(unavailable_project_ids(conn))
+        recover_on_startup(ctx.db, offline_projects=offline)
         for job, attempts in interrupted:
             project = get_project(ctx.db.connection(), job.project_id) if job.project_id else None
+            if project is not None and not root_available(project):
+                continue
             root = Path(project.root_path) if project else ctx.settings.app_data_dir
             for attempt in attempts:
                 if attempt.id != job.active_attempt_id:
@@ -65,9 +74,18 @@ def acquire_worker_and_recover_hook(ctx: AppContext) -> None:
                 except (FrameFlowError, OSError):
                     log.warning("Could not remove interrupted partial output")
         for project in list_projects(ctx.db.connection()):
-            reconcile_project_artifacts(ctx.db, project)
-            with ctx.db.transaction() as tx:
-                enqueue_cleanup_if_due(tx, project.id)
+            # A missing folder (moved, or an unplugged disk) must not stop the engine or mark
+            # its files stale: the project waits until it is opened from its new place.
+            if not root_available(project):
+                log.warning("Project folder not found; its work waits until it is reopened")
+                continue
+            try:
+                write_marker(project)
+                reconcile_project_artifacts(ctx.db, project)
+                with ctx.db.transaction() as tx:
+                    enqueue_cleanup_if_due(tx, project.id)
+            except (FrameFlowError, OSError):
+                log.exception("Startup check of a project folder failed diagnostic_id=%s", uuid4())
     except BaseException:
         lock.release()
         ctx.worker_lock = None

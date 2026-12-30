@@ -81,11 +81,11 @@ describe("project batch library", () => {
     expect(table.getByRole("cell", { name: "2" })).toBeVisible();
     expect(table.queryByRole("cell", { name: "4" })).toBeNull();
   });
-  it("orders the header actions: new batch, project folder, delete", async () => {
+  it("orders the header actions: new batch, project folder, move, delete", async () => {
     renderApp({ route: "/projects/p1", api: createMockApi().on("GET", "/projects/p1", fx.project()).on("GET", BATCHES, { items: [], total: 0, next_cursor: null }) });
     const add = await screen.findByRole("link", { name: "New batch" });
     const names = [...add.parentElement!.children].map((el) => el.textContent);
-    expect(names).toEqual(["New batch", "Project folder", "Delete project"]);
+    expect(names).toEqual(["New batch", "Project folder", "Move", "Delete project"]);
   });
   it("shows the library in Vietnamese with localized dates", async () => {
     const batch = fx.batchRow();
