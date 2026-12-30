@@ -7,6 +7,8 @@ from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.domain.preset import FittingOptions
 from frameflow.errors import ValidationFailed
+from frameflow.jobs.recovery import recover_on_startup
+from frameflow.jobs.service import start_attempt
 from jobs_fakes import FakeJobContext
 from localization.fakes import canonical_wav
 
@@ -76,6 +78,11 @@ def test_spoken_text_repair_keeps_subtitles_and_reuses_unchanged_raw_audio(
     first = media_bridge.synthesize(ctx, run)
     assert first["status"] == "waiting_job"
     assert media_bridge.synthesize(ctx, run)["job_id"] == first["job_id"]
+    # The app restarts while the voice job runs: the job is queued again, the run keeps waiting.
+    with ctx.db.transaction() as tx:
+        start_attempt(tx, first["job_id"])
+    assert recover_on_startup(ctx.db).requeued_job_ids == [first["job_id"]]
+    assert media_bridge.synthesize(ctx, run) == first
     _complete_media(ctx, run, first, finish_like_worker)
     result = media_bridge.synthesize(ctx, run)
     assert result["status"] == "ok"

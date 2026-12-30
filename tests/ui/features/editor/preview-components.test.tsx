@@ -145,15 +145,16 @@ describe("video preview composition", () => {
       ...overrides,
     };
   }
-  it("keeps the source clock at the configured speed and caps voice volume at 100%", async () => {
+  it("keeps the source clock at the configured speed and the balance of levels above 100%", async () => {
     const { container } = render(bridge(<VideoCanvas {...props()} />));
     const video = container.querySelector("video") as HTMLVideoElement;
     await waitFor(() => expect(video.playbackRate).toBe(1.5));
-    expect(video.volume).toBeCloseTo(0.25);
     const voice = (await screen.findByLabelText(
       "Vietnamese voice",
     )) as HTMLAudioElement;
+    // The voice is at 180%, which a media element cannot play: both are turned down by 1.8.
     await waitFor(() => expect(voice.volume).toBe(1));
+    expect(video.volume).toBeCloseTo(0.25 / 1.8);
   });
   it("does not mount preview audio or subtitle overlays for a rendered artifact", async () => {
     const { container } = render(
@@ -198,6 +199,23 @@ describe("video preview composition", () => {
     render(bridge(<VideoCanvas {...separated(null, "background_plus_vocals")} />));
     expect(await screen.findByLabelText("Original vocals")).toBeInTheDocument();
   });
+  it("mixes background, original vocals and voice at their own levels", async () => {
+    const p = separated("voice", "background_plus_vocals");
+    p.draft.render_spec.audio = { ...p.draft.render_spec.audio, original_volume: 0.5, vocals_volume: 1, voice_volume: 2 };
+    render(bridge(<VideoCanvas {...p} />));
+    const level = async (name: string) => ((await screen.findByLabelText(name)) as HTMLAudioElement).volume;
+    await waitFor(async () => expect([await level("Background audio"), await level("Original vocals"), await level("Vietnamese voice")])
+      .toEqual([0.25, 0.5, 1]));
+  });
+  it("plays the original sound, and says so, while the audio is not separated", async () => {
+    const p = separated("voice", "background_plus_vocals");
+    p.manifest.separation = null;
+    const { container } = render(bridge(<VideoCanvas {...p} />));
+    const video = container.querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video).toHaveAttribute("src"));
+    expect(video.muted).toBe(false);
+    expect(screen.getByText("Original sound")).toBeVisible();
+  });
   const lineless = "[Script Info]\nPlayResX: 1920\n[Events]\nFormat: Layer, Start, End, Style, Text\n";
   it("puts no subtitle canvas over a video that has no lines yet", async () => {
     const { container, rerender } = render(bridge(<VideoCanvas {...props({ ass: lineless })} />));
@@ -232,7 +250,8 @@ describe("video preview composition", () => {
     const music = (await screen.findByLabelText("Added music")) as HTMLAudioElement;
     expect(music).toHaveAttribute("src", "asset://song");
     expect(music.loop).toBe(true);
-    await waitFor(() => expect(music.volume).toBeCloseTo(0.4));
+    // The fixture's voice is at 180%, so every track is turned down by 1.8.
+    await waitFor(() => expect(music.volume).toBeCloseTo(0.4 / 1.8));
     expect(music.playbackRate).toBe(1);
     rerender(bridge(<VideoCanvas {...p} mode="source" />));
     expect(screen.queryByLabelText("Added music")).toBeNull();

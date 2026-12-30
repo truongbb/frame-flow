@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AvSync,
   musicClock,
+  previewScale,
   previewVolume,
   type MediaLike,
 } from "@/features/editor/preview/sync";
@@ -139,6 +140,11 @@ describe("AvSync", () => {
     v.dispatch("playing");
     await Promise.resolve();
     s.dispose();
+  });
+  it("scales every level by the loudest one above 100%", () => {
+    const scale = previewScale([2, 0.5, 1]);
+    expect([2, 0.5, 1].map((v) => previewVolume(v, scale))).toEqual([1, 0.25, 0.5]);
+    expect(previewScale([0.3, 1])).toBe(1);
   });
   it("caps volume and floors at zero", () => {
     expect([previewVolume(1.6), previewVolume(-1), previewVolume(0.4)]).toEqual(

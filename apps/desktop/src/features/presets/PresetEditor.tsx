@@ -417,11 +417,11 @@ export function PresetEditor() {
       <SectionErrors errors={errors} paths={["render_spec_defaults.transform"]} />
     </Section>
     <Section icon={Icons.volume} title={t("presets.sections.audio")}>
-      <p className="text-sm text-muted">{t("presets.fields.audioHelp")}</p>
+      <p className="text-sm text-muted">{t(audio.music_mode === "original" ? "studio.audio.mixHelpOriginal" : audio.music_mode === "background_only" ? "studio.audio.mixHelpBackground" : "studio.audio.mixHelpBackgroundVocals")}</p>
       <FieldPair>
-        <Field label={t("presets.fields.originalVolume")}>
+        <Field label={t(audio.music_mode === "original" ? "presets.fields.originalVolume" : "studio.audio.backgroundVolume")}>
           <div className="flex items-center gap-3">
-            <Slider min={0} max={2} step={0.05} value={[audio.original_volume]} aria-label={t("presets.fields.originalVolume")} onValueChange={([v]) => set("render_spec_defaults.audio.original_volume", v)} />
+            <Slider min={0} max={2} step={0.05} value={[audio.original_volume]} aria-label={t(audio.music_mode === "original" ? "presets.fields.originalVolume" : "studio.audio.backgroundVolume")} onValueChange={([v]) => set("render_spec_defaults.audio.original_volume", v)} />
             <output className="w-12 shrink-0 text-right text-sm text-muted tabular-nums">{percent.format(audio.original_volume)}</output>
           </div>
         </Field>
@@ -432,6 +432,12 @@ export function PresetEditor() {
           </div>
         </Field>
       </FieldPair>
+      {audio.music_mode === "background_plus_vocals" && <Field label={t("studio.audio.originalVocalsVolume")}>
+        <div className="flex items-center gap-3">
+          <Slider min={0} max={1} step={0.05} value={[audio.vocals_volume]} aria-label={t("studio.audio.originalVocalsVolume")} onValueChange={([v]) => set("render_spec_defaults.audio.vocals_volume", v)} />
+          <output className="w-12 shrink-0 text-right text-sm text-muted tabular-nums">{percent.format(audio.vocals_volume)}</output>
+        </div>
+      </Field>}
       <SectionErrors errors={errors} paths={["render_spec_defaults.audio"]} />
     </Section>
     </div>

@@ -65,6 +65,60 @@ describe("workflow status pill", () => {
   });
 });
 
+describe("download retry exhaustion", () => {
+  it("explains the bounded automatic network retry count after exhaustion", () => {
+    const job = {
+      ...fx.job({ id: "download-1", kind: "download", state: "failed", error_code: "SOURCE_NETWORK_ERROR", attempts: 11, max_attempts: 4 }),
+    };
+    draw(fx.sourceSummary({ setup_status: "failed", source: { source_status: "failed" }, current_job: job,
+      review: { state: "failed", reasons: ["SOURCE_NETWORK_ERROR"], job_id: job.id, job_kind: "download", job_state: "failed" } }));
+    expect(screen.getByText("The download still failed after 11 attempts because of the network. Automatic retrying has stopped.")).toBeVisible();
+    expect(screen.getByRole("button", { name: /after 11 attempts/ })).toBeVisible();
+  });
+  it("still says so when the failed download is not the current job", () => {
+    const job = fx.job({ id: "download-1", revision: 7, kind: "download", state: "failed", error_code: "SOURCE_NETWORK_ERROR", attempts: 6, max_attempts: 11 });
+    useSyncStore.getState().applyJobSnapshot(job);
+    draw(fx.sourceSummary({ setup_status: "failed", source: { source_status: "failed" }, current_job: null,
+      review: { state: "failed", reasons: ["SOURCE_NETWORK_ERROR"], job_id: job.id, job_kind: "download", job_state: "failed", job_revision: 7 } }));
+    expect(screen.getByText(/failed after 6 attempts/)).toBeVisible();
+  });
+});
+
+describe("waiting for an automatic retry", () => {
+  const event = { sequence: 9, job_id: "download-1", project_id: "p1", source_video_id: "s1", job_revision: 4, batch_id: null, batch_revision: null,
+    event_type: "state_changed" as const, state: "queued" as const, step: "queued", progress: null, artifact_id: null,
+    created_at: "2026-12-30T07:00:00Z", message: "Network error, retrying in 300 s (5/10)" };
+  const queued = (attempts: number) => {
+    const job = fx.job({ id: "download-1", revision: 4, kind: "download", state: "queued", step: "queued", attempts, max_attempts: 11 });
+    return fx.sourceSummary({ setup_status: "downloading", source: { source_status: "queued" }, current_job: job,
+      review: { state: "processing", job_id: job.id, job_kind: "download", job_state: "queued", job_revision: 4 } });
+  };
+  it("says when a download is tried again, and out of how many", () => {
+    useSyncStore.getState().applyJobEvent(event);
+    draw(queued(5));
+    const at = new Date("2026-12-30T07:05:00Z").toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    expect(screen.getAllByText(`Network error. Retrying automatically at ${at} (5/10)`).length).toBeGreaterThan(0);
+    expect(screen.getByText("Waiting to retry")).toBeVisible();
+  });
+  it("still says it is a retry when the event was not seen", () => {
+    draw(queued(5));
+    expect(screen.getAllByText("Queued to try again — 5 attempts so far").length).toBeGreaterThan(0);
+  });
+  it("says when a queued AI run tries again, not that it needs the user", () => {
+    draw(aiSummary({ setup_status: "review", workflow_status: "ai_running", ai_run: run({ state: "queued", step: "request", detail: null,
+      retry_next_at: "2026-12-30T07:05:00Z", retry_attempt: 2, retry_limit: 5, retry_code: "MODEL_INVALID_RESPONSE" }) }));
+    expect(screen.getByText(/The model's answer could not be used\. Retrying at .+ \(2\/5\)/)).toBeVisible();
+    expect(screen.getByText("Waiting to retry")).toBeVisible();
+  });
+  it("says how many automatic retries a stopped AI run made", () => {
+    const stopped = { ...run({ state: "waiting_review", step: "review_required", detail: null,
+      error: "The model did not return text observations for this evidence batch. Pending media is kept; no requested tools were executed." }), auto_retries_used: 5 };
+    draw(aiSummary({ workflow_status: "ai_needs_you", ai_run: stopped }));
+    expect(screen.getByText("Stopped after 5 automatic retries.")).toBeVisible();
+    expect(screen.getByText(/^AI stopped/)).toHaveTextContent("The model did not describe the images and audio it was sent.");
+  });
+});
+
 describe("stage strip with an AI run", () => {
   it("running AI run: finished stages are done and the running stage shows ai_run.detail", () => {
     const summary = aiSummary({ workflow_status: "ai_running", ai_run: run() });

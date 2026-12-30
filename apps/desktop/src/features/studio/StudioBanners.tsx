@@ -20,6 +20,7 @@ import { draftBlock } from "./start-gate";
 import { useEditorState, useStudio, useStudioContext } from "./StudioContext";
 import { usePrimaryAction } from "./use-primary-action";
 import { useStudioSelector } from "./use-studio-spec";
+import { retriesUsedNotice, retryNotice } from "@/features/ai/retry-notice";
 
 const TONES = {
   info: "border-info-border bg-info-bg",
@@ -79,6 +80,7 @@ function AIStoppedBanner() {
   if (!run?.error) return null;
   const failed = run.state === "failed";
   const left = pendingChecks(t, run.pending);
+  const retriesUsed = retriesUsedNotice(t, run);
   if (failed && dismissed === run.id) return null;
   const paused = !failed && resumesAsIs(run);
   // Out of turns: the limit is raised in the AI panel.
@@ -109,6 +111,7 @@ function AIStoppedBanner() {
       {failed && <BannerButton onClick={() => setDismissed(run.id)}>{t("studio.banners.dismiss")}</BannerButton>}
     </>}>
       <strong>{t(failed ? "studio.banners.aiStopped" : "studio.banners.aiPaused")}</strong> <span>{engineText(t, run.error)}</span>
+      {retriesUsed && <> <span>{retriesUsed}</span></>}
       {left.length > 0 && <> <span>{t("studio.ai.pending.summary", { items: left.join("; ") })}</span></>}
       {outOfTurns ? <> <span>{t("studio.banners.aiOutOfTurns")}</span></> : run.step === "connection_failed" && <> <span>{t("studio.banners.aiNetworkHelp")}</span></>}
       {canResume && block && <> <span>{t(block === "studio.ai.blockedUnsaved" ? "studio.banners.aiSaveFirst" : block)}</span></>}
@@ -123,6 +126,7 @@ export function StudioBanners() {
   const { api, projectId, studio, editor } = useStudioContext();
   const aiRunning = useStudio((s) => s.detail?.workflow_status === "ai_running");
   const aiRunId = useStudio((s) => s.detail?.ai_run?.id ?? null);
+  const aiRetry = retryNotice(t, useStudio((s) => s.detail?.ai_run ?? null));
   const setupConflict = useStudio((s) => s.setup.conflict);
   const extractionConflict = useStudio((s) => s.extraction.conflict);
   const saveFailure = useStudio((s) => s.saveFailure);
@@ -164,6 +168,7 @@ export function StudioBanners() {
       {aiRunning && <Banner tone="info" icon={Icons.ai} role="status"
         actions={<BannerButton disabled={pausing || !aiRunId} onClick={() => void pauseAI()}>{t("studio.ai.pause")}</BannerButton>}>
         <strong>{t("studio.banners.aiRunning")}</strong> <span>{t("studio.banners.aiLocked")}</span>
+        {aiRetry && <> <span>{aiRetry}</span></>}
       </Banner>}
       <ErrorBanner error={pauseError} onDismiss={() => setPauseError(null)} />
       <AIStoppedBanner />

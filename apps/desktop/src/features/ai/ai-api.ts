@@ -94,6 +94,8 @@ export interface AIRun {
   retry_attempt?: number | null;
   retry_limit?: number | null;
   retry_code?: string | null;
+  /** Set on a paused or failed run: the automatic retries it made before stopping. */
+  auto_retries_used?: number | null;
 }
 
 const sourceRunsPath = (sourceId: string) => `/sources/${encodeURIComponent(sourceId)}/ai-runs`;

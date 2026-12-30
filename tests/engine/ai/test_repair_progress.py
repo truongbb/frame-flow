@@ -55,9 +55,9 @@ def test_review_failure_followed_by_repair_gets_a_fresh_review_turn(
         assert len(turns) == 4
         assert final.repair_count == 2
     else:
-        assert final.state == "waiting_review"
-        assert len(turns) == 2
-        assert "did not resolve" in final.error_detail
+        # Later turns call nothing, so the gate passes: an unchanged repair no longer stops the run.
+        assert final.state == "completed", final.error_detail
+        assert len(turns) == 4 and final.repair_count == 2
 
 
 def _pending(count, *, preview=True):
@@ -99,17 +99,24 @@ def test_reviewing_a_long_video_in_batches_never_spends_the_repair_budget(
     assert final.repair_count == 1  # only the first check, before any progress
 
 
-def test_same_pending_clips_still_stop_the_run(run_context, source_with_active_set, project):
+@pytest.mark.parametrize(
+    ("max_repairs", "turns_used", "reason"),
+    [(3, 5, "exhausted its repair limit"), (50, 8, "did not resolve")],
+)
+def test_same_pending_clips_still_stop_the_run(
+    run_context, source_with_active_set, project, max_repairs, turns_used, reason
+):
+    """Five more tries at most, and never more repairs than the user allowed."""
     ctx, create = run_context
-    view = create(source_with_active_set[0], max_turns=40, max_repairs=5)
+    view = create(source_with_active_set[0], max_turns=40, max_repairs=max_repairs)
     turns, coordinator = _review_run(ctx, [_pending(5), _pending(3), _pending(3)])
 
     _drain(coordinator)
 
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "waiting_review"
-    assert "did not resolve" in final.error_detail
-    assert len(turns) == 3
+    assert reason in final.error_detail
+    assert len(turns) == turns_used
 
 
 def test_swapping_one_pending_clip_for_another_is_a_repair(

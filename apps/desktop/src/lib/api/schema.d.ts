@@ -2370,6 +2370,8 @@ export interface components {
         };
         /** AIRunView */
         AIRunView: {
+            /** Auto Retries Used */
+            auto_retries_used?: number | null;
             /** Changes */
             changes: {
                 [key: string]: unknown;
@@ -4929,6 +4931,8 @@ export interface components {
         };
         /** SourceAIRunModel */
         SourceAIRunModel: {
+            /** Auto Retries Used */
+            auto_retries_used?: number | null;
             /** Detail */
             detail: string | null;
             /** Error */

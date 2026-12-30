@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 LEASE_SECONDS = 30
 # A retry time further away than any real wait means the clock moved back: the run is due.
 MAX_RETRY_WAIT_S = retry.MAX_WAIT_S
+TURN_LIMIT_DETAIL = "The AI run exhausted its model turn limit."
+_STEP_FAILED_DETAIL = "The AI workflow could not process its current step."
 # Opt-in that unlocks user-edited cues for a run (spec §5.6). Only user-authored text counts:
 # the video's AI note, the approval note or the Editor AI-tab goal, never AI-written text.
 ALLOW_USER_EDITS_TOKEN = "allow_user_edits"
@@ -354,18 +356,28 @@ _VIEW_COLUMNS = ", ".join(
         if field == "request_timeout_s"
         else field
         for field in AIRunView.model_fields
-        if field not in _RETRY_FIELDS
+        if field not in (*_RETRY_FIELDS, "auto_retries_used")
     ]
-    + ["json_extract(checkpoint, '$.auto_retry') AS auto_retry"]
+    + [
+        "json_extract(checkpoint, '$.auto_retry') AS auto_retry",
+        "json_extract(checkpoint, '$.auto_retries_used') AS auto_retries_used",
+    ]
 )
 
 
 def _view(data: dict[str, Any]) -> AIRunView:
     """The API view of a decoded run row, with the retry wait of a queued run."""
-    raw = data.pop("auto_retry", None)
-    if raw is None and isinstance(data.get("checkpoint"), dict):
+    raw, count = data.pop("auto_retry", None), data.pop("auto_retries_used", None)
+    if isinstance(data.get("checkpoint"), dict):
         raw = data["checkpoint"].get("auto_retry")
-    return AIRunView.model_validate({**data, **retry.view_fields(raw, data["state"])})
+        count = data["checkpoint"].get("auto_retries_used")
+    return AIRunView.model_validate(
+        {
+            **data,
+            **retry.view_fields(raw, data["state"]),
+            "auto_retries_used": retry.retries_used(count, data["state"]),
+        }
+    )
 
 
 def list_runs(ctx: AppContext, project_id: str, source_id: str) -> list[AIRunView]:
@@ -417,6 +429,35 @@ def pending_checks(issues: list[dict[str, Any]]) -> list[str]:
             for issue in issues
         }
     )
+
+
+def _close_pending_calls(checkpoint: dict[str, Any]) -> None:
+    """Answer tool calls that never ran, so the conversation can go on with a new request.
+
+    A run can stop between two tool calls (the user edited the video meanwhile). Providers
+    reject a conversation in which a tool call has no result.
+    """
+    calls = checkpoint.get("calls") or []
+    index = checkpoint.get("call_index")
+    if type(index) is not int or index >= len(calls):
+        return
+    for call in [*calls[index:], *(checkpoint.pop("deferred_calls", None) or [])]:
+        checkpoint["messages"].append(
+            {
+                "role": "tool",
+                "tool_call_id": call["id"],
+                "name": call["name"],
+                "content": json.dumps(
+                    {
+                        "status": "skipped",
+                        "reason": "No result: the run was paused before this call finished. "
+                        "Read the current source context, then request it again if still needed.",
+                    }
+                ),
+            }
+        )
+    checkpoint["call_index"] = len(calls)
+    checkpoint["messages"].extend(checkpoint.pop("media_messages", None) or [])
 
 
 def resume_run(
@@ -471,7 +512,9 @@ def resume_run(
         exhausted = run["turn_count"] >= run["max_turns"]
         checkpoint = run["checkpoint"]
         # An explicit resume starts a fresh automatic-retry budget.
-        checkpoint.pop("auto_retry", None)
+        retry.clear(checkpoint)
+        if exhausted or retry_model or run["state"] == "waiting_review":
+            _close_pending_calls(checkpoint)  # the run goes on with a new model request
         if body and body.request_timeout_s is not None:
             checkpoint["request_timeout_s"] = body.request_timeout_s
         checkpoint.setdefault("messages", []).append(
@@ -487,6 +530,7 @@ def resume_run(
         )
         if exhausted or run["state"] == "waiting_review":
             checkpoint.pop("repair_signature", None)
+            checkpoint.pop("repair_repeats", None)
         # Runs saved before the coordinator kept this measure progress from where they stopped.
         checkpoint.setdefault("pending_checks", pending_checks(run["issues"]))
         step = run["step"]
@@ -525,50 +569,133 @@ def _receipt_view(row: sqlite3.Row) -> dict[str, Any]:
     return {"status": "ok", **json.loads(row["result"])}
 
 
+def child_job_id(conn: sqlite3.Connection, run: dict[str, Any]) -> str | None:
+    """The job of the run's current tool call, also when the run was cut off before waiting."""
+    if run["job_id"] or "call_index" not in run["checkpoint"]:
+        return run["job_id"] or None
+    row = conn.execute(
+        "SELECT job_id FROM ai_media_operations WHERE run_id=? AND command_id=?",
+        (run["id"], command_id_for(run)),
+    ).fetchone()
+    return row["job_id"] if row else None
+
+
+def _replay_safe(conn: sqlite3.Connection, run: dict[str, Any]) -> bool:
+    """Whether the interrupted tool call can run again without doing its work twice."""
+    if tool_receipt(conn, run) is not None:
+        return True
+    checkpoint = run["checkpoint"]
+    calls, index = checkpoint.get("calls") or [], checkpoint.get("call_index")
+    return (
+        type(index) is int
+        and 0 <= index < len(calls)
+        and calls[index].get("name") in retry.REPLAY_SAFE_TOOLS
+    )
+
+
+def interrupted_changes(
+    conn: sqlite3.Connection,
+    run: dict[str, Any],
+    now: float,
+    *,
+    detail: str,
+    immediate: bool = False,
+) -> dict[str, Any]:
+    """How a run goes on after its step was cut off (``run`` is the saved row).
+
+    The step runs again by itself, at most ``retry.MAX_RETRIES`` times in a row. A lost model
+    request may have been billed: its turn stays counted. A lost tool call runs again only
+    when that cannot repeat its effect.
+    """
+    step, checkpoint = run["step"], run["checkpoint"]
+    again = step.removesuffix("_inflight")
+    can_repeat = step != "tool_inflight" or _replay_safe(conn, run)
+    if step == "request_inflight" and run["turn_count"] >= run["max_turns"]:
+        retry.give_up(checkpoint)
+        return {
+            "state": "waiting_review",
+            "step": "review_required",
+            "checkpoint": checkpoint,
+            "error_detail": TURN_LIMIT_DETAIL,
+        }
+    if can_repeat:
+        delay = retry.schedule(checkpoint, retry.INTERRUPTED, now, immediate=immediate)
+        if delay is not None:
+            attempt = checkpoint["auto_retry"]["attempt"]
+            return {
+                "state": "queued",
+                "step": again,
+                "checkpoint": checkpoint,
+                "error_detail": (
+                    f"The AI run was interrupted. Retrying in {round(delay)} s "
+                    f"({attempt}/{retry.MAX_RETRIES})"
+                    if delay
+                    else None
+                ),
+            }
+    retry.give_up(checkpoint)
+    if step == "tool_inflight" and can_repeat:
+        # Out of tries, but the outcome is not in doubt: a user can still resume this run.
+        state, step, detail = "waiting_review", "review_required", _STEP_FAILED_DETAIL
+    elif step in {"request_inflight", "tool_inflight"}:
+        state, step = "waiting_review", step.replace("_inflight", "_unknown")
+    else:
+        state, step, detail = "failed", "failed", _STEP_FAILED_DETAIL
+    return {"state": state, "step": step, "checkpoint": checkpoint, "error_detail": detail}
+
+
+# A run a worker can take now: a queued one whose retry wait is over, or one whose job ended.
+_DUE = """(r.state='queued' AND (
+        COALESCE(json_extract(r.checkpoint, '$.auto_retry.next_at'), 0) <= :now
+        OR json_extract(r.checkpoint, '$.auto_retry.next_at') > :latest))
+    OR (r.state='waiting_job' AND (
+        j.id IS NULL OR j.state IN ('completed','failed','cancelled','waiting_review')))"""
+_FROM_RUNS = """FROM ai_runs r LEFT JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
+    AND j.source_video_id=r.source_id"""
+
+
 def claim(db: Database) -> dict[str, Any] | None:
     from frameflow.services.project_folder import unavailable_project_ids
 
+    now = time.time()
+    limits = {"now": now, "latest": now + MAX_RETRY_WAIT_S}
+    # Every idle worker polls: look first without taking the database write lock.
+    if (
+        db.connection()
+        .execute(
+            f"SELECT 1 {_FROM_RUNS} WHERE (r.state='running' AND r.lease_until<=:now) OR {_DUE} "
+            "LIMIT 1",
+            limits,
+        )
+        .fetchone()
+        is None
+    ):
+        return None
     with db.transaction() as tx:
+        now = time.time()  # the write lock may have taken a while
+        limits = {"now": now, "latest": now + MAX_RETRY_WAIT_S}
         # AI runs of a project whose folder is missing or moving wait where they are.
         offline = json.dumps(sorted(unavailable_project_ids(tx.conn)))
-        now = time.time()
-        # A committed content receipt proves the mutation happened before the interruption.
-        tx.conn.execute(
-            """UPDATE ai_runs SET state='queued', step='tool', lease_token=NULL,
-                   lease_until=NULL, updated_at=?
-               WHERE state='running' AND lease_until<=? AND step='tool_inflight'
-                 AND project_id NOT IN (SELECT value FROM json_each(?))
-                 AND EXISTS (
-                     SELECT 1 FROM ai_content_revisions r WHERE r.run_id=ai_runs.id
-                       AND r.command_id=ai_runs.id || ':' || ai_runs.turn_count || ':'
-                           || json_extract(ai_runs.checkpoint, '$.call_index')
-                 )""",
-            (tx.now_iso, now, offline),
-        )
-        tx.conn.execute(
-            """UPDATE ai_runs SET state='waiting_review',
-               step=CASE step WHEN 'request_inflight' THEN 'request_unknown' ELSE 'tool_unknown' END,
-               error_detail='The previous operation was interrupted and its outcome is unknown.',
-               lease_token=NULL, lease_until=NULL, updated_at=?
-               WHERE state='running' AND lease_until<=?
-               AND step IN ('request_inflight','tool_inflight')
-               AND project_id NOT IN (SELECT value FROM json_each(?))""",
-            (tx.now_iso, now, offline),
-        )
+        for expired in tx.conn.execute(
+            "SELECT * FROM ai_runs WHERE state='running' AND lease_until<=? "
+            "AND project_id NOT IN (SELECT value FROM json_each(?))",
+            (now, offline),
+        ).fetchall():
+            _apply(
+                tx,
+                expired["id"],
+                interrupted_changes(
+                    tx.conn,
+                    _decode(expired),
+                    now,
+                    detail="The previous operation was interrupted and its outcome is unknown.",
+                ),
+            )
         row = tx.conn.execute(
-            """SELECT r.id FROM ai_runs r
-               LEFT JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
-                                   AND j.source_video_id=r.source_id
-               WHERE r.project_id NOT IN (SELECT value FROM json_each(?)) AND (
-                  (r.state='queued' AND (
-                     COALESCE(json_extract(r.checkpoint, '$.auto_retry.next_at'), 0) <= ?
-                     OR json_extract(r.checkpoint, '$.auto_retry.next_at') > ?))
-                  OR (r.state='running' AND r.lease_until<=?)
-                  OR (r.state='waiting_job' AND (
-                    j.id IS NULL OR j.state IN ('completed','failed','cancelled','waiting_review')
-                  )))
-               ORDER BY r.updated_at, r.rowid LIMIT 1""",
-            (offline, now, now + MAX_RETRY_WAIT_S, now),
+            f"SELECT r.id {_FROM_RUNS} "
+            "WHERE r.project_id NOT IN (SELECT value FROM json_each(:offline)) "
+            f"AND ({_DUE}) ORDER BY r.updated_at, r.rowid LIMIT 1",
+            {**limits, "offline": offline},
         ).fetchone()
         if row is None:
             return None
@@ -599,6 +726,17 @@ def assert_run_write(tx: Transaction, run: dict[str, Any]) -> SourceVideo:
     return check_pins(tx, current)
 
 
+def _apply(tx: Transaction, run_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    """Write columns of a run and return them as saved. Leaving "running" ends the lease."""
+    if changes.get("state", "running") != "running":
+        changes = {**changes, "lease_token": None, "lease_until": None}
+    changes = {**changes, "updated_at": tx.now_iso}
+    values = [json.dumps(value) if col in JSON_FIELDS else value for col, value in changes.items()]
+    assignments = ", ".join(f"{col}=?" for col in changes)
+    tx.conn.execute(f"UPDATE ai_runs SET {assignments} WHERE id=?", (*values, run_id))
+    return changes
+
+
 def update_step(tx: Transaction, run: dict[str, Any], **changes: Any) -> dict[str, Any]:
     current = leased_run(tx, run)
     invalid = changes.keys() - {
@@ -616,11 +754,5 @@ def update_step(tx: Transaction, run: dict[str, Any], **changes: Any) -> dict[st
     }
     if invalid:
         raise ValueError(f"Invalid AI run columns: {invalid!r}")
-    if changes.get("state", "running") != "running":
-        changes.update(lease_token=None, lease_until=None)
-    changes["updated_at"] = tx.now_iso
-    values = [json.dumps(value) if col in JSON_FIELDS else value for col, value in changes.items()]
-    assignments = ", ".join(f"{col}=?" for col in changes)
-    tx.conn.execute(f"UPDATE ai_runs SET {assignments} WHERE id=?", (*values, current["id"]))
-    current.update(changes)
+    current.update(_apply(tx, current["id"], changes))
     return current

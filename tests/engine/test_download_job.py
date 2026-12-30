@@ -1,4 +1,5 @@
 import shutil
+import sys
 import threading
 import time
 
@@ -15,12 +16,17 @@ from frameflow.errors import AttemptFenceRejected, DatabaseBusy
 from frameflow.jobs.handlers import JobCancelled
 from frameflow.jobs.service import cancel_job, create_job
 from frameflow.media.sources.base import SourceInput, parse_source_input
-from frameflow.media.sources.download_job import handle_download, mark_interrupted_downloads
+from frameflow.media.sources.download_job import (
+    _thumbnail_meets_quality,
+    handle_download,
+    mark_interrupted_downloads,
+)
 from frameflow.media.sources.services import (
     register_source_handlers,
     scrub_credentials_hook,
     source_job_input_hash,
 )
+from PIL import Image
 
 DOUYIN_COOKIES = b".douyin.com\tTRUE\t/\tTRUE\t1893456000\tsessionid\tsess-value-abc123\n"
 
@@ -72,6 +78,20 @@ def test_source_job_input_hash_is_stable_and_kind_specific(make_source_video):
     s = make_source_video()
     assert source_job_input_hash(JobKind.download, s) == source_job_input_hash("download", s)
     assert source_job_input_hash(JobKind.download, s) != source_job_input_hash(JobKind.proxy, s)
+
+
+def test_thumbnail_quality_gate_rejects_small_cover_without_upscaling(tmp_path):
+    tiny = tmp_path / "cover.jpg"
+    Image.new("RGB", (160, 90), "red").save(tiny)
+    assert not _thumbnail_meets_quality(tiny, source_width=1920, source_height=1080)
+
+    adequate = tmp_path / "adequate.jpg"
+    Image.new("RGB", (1280, 720), "blue").save(adequate)
+    assert _thumbnail_meets_quality(adequate, source_width=1920, source_height=1080)
+
+    low_resolution_video = tmp_path / "small-video-cover.jpg"
+    Image.new("RGB", (320, 240), "green").save(low_resolution_video)
+    assert _thumbnail_meets_quality(low_resolution_video, source_width=320, source_height=240)
 
 
 @pytest.mark.requires_ffmpeg
@@ -149,6 +169,50 @@ def test_bilibili_download_with_fake_ytdlp_sets_platform_id_and_title(
     assert out.state == "completed" and s.platform_source_id == "BV1GJ411x7h7"
     assert s.title == "标题" and s.source_path.endswith("/original.mkv")
     assert (s.width, s.height) == (640, 480)
+
+
+@pytest.mark.requires_ffmpeg
+def test_low_resolution_remote_cover_is_replaced_by_original_video_frame(
+    app_db, synthetic_media, source_services, job_context, url_source, download_job,
+    fake_ytdlp, tmp_path, project_root,
+):
+    cover = tmp_path / "tiny-cover.jpg"
+    Image.new("RGB", (32, 24), "red").save(cover)
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(
+        src.source_ref,
+        inspect={"info": {"id": "BV1GJ411x7h7", "title": "Video", "duration": 2}},
+        download={"media": str(synthetic_media["mpeg4_mkv"]), "thumbnail": str(cover)},
+    )
+    ctx = job_context(download_job(src))
+    assert handle_download(ctx, services=source_services).state == "completed"
+    source = get_source_video(app_db.connection(), src.id)
+    with Image.open(project_root / source.thumbnail_path) as thumbnail:
+        assert thumbnail.size == (640, 480)
+    assert any("-frames:v" in argv for argv in ctx.subprocess_calls)
+
+
+@pytest.mark.requires_ffmpeg
+def test_a_local_check_timeout_is_not_a_network_error(
+    app_db, synthetic_media, source_services, job_context, url_source, download_job, fake_ytdlp, monkeypatch
+):
+    import subprocess
+
+    from frameflow.media.sources import download_job as module
+
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(
+        src.source_ref,
+        inspect={"info": {"id": "BV1GJ411x7h7", "title": "Video", "duration": 2}},
+        download={"media": str(synthetic_media["mpeg4_mkv"])},
+    )
+
+    def slow_probe(*args, **kwargs):
+        raise subprocess.TimeoutExpired("ffprobe", 60)
+
+    monkeypatch.setattr(module, "probe_media", slow_probe)
+    outcome = handle_download(job_context(download_job(src)), services=source_services)
+    assert (outcome.state, outcome.error_code) == ("failed", "MEDIA_PROBE_FAILED")
 
 
 def test_source_title_is_saved_before_network_transfer_starts(
@@ -558,3 +622,28 @@ def test_stale_cancelled_attempt_does_not_reset_a_newer_attempts_source_status(
     with pytest.raises(JobCancelled):
         handle_download(ctx, services=source_services)
     assert get_source_video(app_db.connection(), src.id).source_status == "downloading"
+
+
+@pytest.mark.requires_ffmpeg
+def test_small_cover_is_kept_when_the_video_gives_no_frame(
+    app_db, synthetic_media, source_services, job_context, url_source, download_job,
+    fake_ytdlp, tmp_path, project_root, monkeypatch,
+):
+    cover = tmp_path / "tiny-cover.jpg"
+    Image.new("RGB", (32, 24), "red").save(cover)
+    src = url_source("https://www.bilibili.com/video/BV1GJ411x7h7")
+    fake_ytdlp.scenario(
+        src.source_ref,
+        inspect={"info": {"id": "BV1GJ411x7h7", "title": "Video", "duration": 2}},
+        download={"media": str(synthetic_media["mpeg4_mkv"]), "thumbnail": str(cover)},
+    )
+    # As FFmpeg does when the video stream ends before the frame's time.
+    monkeypatch.setattr(
+        "frameflow.media.sources.download_job._thumbnail_argv",
+        lambda *a, **k: [sys.executable, "-c", ""],
+    )
+    ctx = job_context(download_job(src))
+    assert handle_download(ctx, services=source_services).state == "completed"
+    source = get_source_video(app_db.connection(), src.id)
+    with Image.open(project_root / source.thumbnail_path) as thumbnail:
+        assert thumbnail.size == (32, 24)

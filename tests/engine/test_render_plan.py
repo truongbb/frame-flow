@@ -1,4 +1,6 @@
+import re
 import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -1698,6 +1700,81 @@ def test_preview_minute_starts_where_the_kept_part_starts(make_snapshot_body):
     )
     assert (plan.trim_start_ms, plan.trim_end_ms) == (30_000, 90_000)
     assert plan.expected_duration_ms == 60_000
+
+
+def _timed_mask(windows):
+    rect = {"x": 0.1, "y": 0.6, "width": 0.8, "height": 0.1}
+    keyframes = [{"start_ms": a, "end_ms": b, "rect": rect} for a, b in windows]
+    return Mask.model_validate(
+        {"id": new_id(), "rect": rect, "mode": "blur", "blur_radius": 12, "keyframes": keyframes}
+    )
+
+
+def test_blur_runs_only_while_its_cover_is_shown(make_snapshot_body, inputs_all):
+    """gblur used to run on every frame for every caption: a 60 s preview took minutes."""
+    spec = default_render_spec_value().model_copy(update={"masks": [_tracking_mask(5)]})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec), probe=make_probe(), inputs=inputs_all, preview=False
+    )
+    g = graph_of(compile_plan(plan))
+    blurs = re.findall(r"gblur=sigma=[0-9.]+(:enable='[^']+')?", g)
+    shown = re.findall(r"overlay=x=\d+:y=\d+(:enable='[^']+')?", g)
+    assert len(blurs) == 5 and all(blurs) and blurs == shown
+
+
+def test_covers_outside_the_rendered_part_are_dropped(make_snapshot_body):
+    # Kept part of the preview: source 30..90 s.
+    windows = [(1_000, 5_000), (28_000, 33_000), (60_000, 62_000), (120_000, 125_000)]
+    spec = spec_with(trim_start_ms=30_000).model_copy(update={"masks": [_timed_mask(windows)]})
+    body = make_snapshot_body(render_spec=spec)
+    probe = make_probe(duration_ms=300_000)
+
+    def starts(preview):
+        plan = build_render_plan(body, probe=probe, inputs=make_inputs(), preview=preview)
+        return [round(s.start_ms / 1000) for s in plan.video_steps if isinstance(s, MaskStep)]
+
+    assert len(starts(True)) == 2 and len(starts(False)) == 3
+
+
+def test_a_cover_that_is_always_on_is_kept(make_snapshot_body):
+    mask = _timed_mask([]).model_copy(update={"keyframes": []})
+    spec = default_render_spec_value().model_copy(update={"masks": [mask]})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec), probe=make_probe(duration_ms=300_000),
+        inputs=make_inputs(), preview=True,
+    )
+    assert [s.start_ms for s in plan.video_steps if isinstance(s, MaskStep)] == [None]
+    assert "gblur" in graph_of(compile_plan(plan)) and "gblur=sigma=12:enable" not in graph_of(
+        compile_plan(plan)
+    )
+
+
+@pytest.mark.requires_ffmpeg
+def test_timed_blur_gives_the_same_pixels_as_blurring_every_frame(ffmpeg_tools, make_snapshot_body):
+    ffmpeg, _ = ffmpeg_tools.require()
+    windows = [(200, 700), (1_500, 1_900), (2_600, 2_900)]
+    spec = default_render_spec_value().model_copy(update={"masks": [_timed_mask(windows)]})
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec), probe=make_probe(duration_ms=3_000),
+        inputs=make_inputs(), preview=False,
+    )
+    video = ";".join(
+        c for c in graph_of(compile_plan(plan)).split(";") if "[0:a" not in c and "subtitles" not in c
+    )
+    video = video[: video.index("[vout]") + len("[vout]")]
+    always = re.sub(r"(gblur=sigma=[0-9.]+):enable='[^']+'", r"\1", video)
+    assert always != video
+
+    def frames(graph):
+        source = "testsrc2=s=320x240:r=25:d=3"
+        cp = subprocess.run(
+            [str(ffmpeg), "-v", "error", "-nostdin", "-f", "lavfi", "-i", source,
+             "-filter_complex", graph, "-map", "[vout]", "-f", "framemd5", "-"],
+            capture_output=True, text=True, timeout=50, check=True,
+        )
+        return [line for line in cp.stdout.splitlines() if not line.startswith("#")]
+
+    assert frames(video) == frames(always) and len(frames(video)) == 75
 
 
 def test_added_music_joins_after_the_speed_change(make_snapshot_body, probe_320x240):

@@ -21,7 +21,7 @@ import { SourceOverlay, OutputOverlay } from "./OverlayLayer";
 import { SubtitleLayer, type CreateSubtitleRenderer } from "./SubtitleLayer";
 import { useMediaUrl } from "./useMediaUrl";
 import { PlayerBar } from "./PlayerBar";
-import { AvSync, musicClock, previewVolume } from "./sync";
+import { AvSync, musicClock, previewScale, previewVolume } from "./sync";
 
 const hasLines = (ass: string | null) => !!ass && /^Dialogue:/m.test(ass);
 
@@ -127,8 +127,12 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
     );
     // "Background only" takes the speech out for the voice to replace: without a voice yet, the original sound plays.
     const musicMode = draft.render_spec.audio.music_mode;
-    const stemMode = !renderedArtifactId && !originalView && musicMode !== "original" &&
+    // Before the audio is separated there are no tracks to play, and muting the video would leave it silent.
+    const separated = !!manifest.separation?.background_artifact_id &&
+      (musicMode !== "background_plus_vocals" || !!manifest.separation.vocals_artifact_id);
+    const stemMode = !renderedArtifactId && !originalView && musicMode !== "original" && separated &&
       (musicMode !== "background_only" || !!manifest.voice_track.artifact_id);
+    const originalStandsIn = !renderedArtifactId && !originalView && musicMode !== "original" && !stemMode;
     const bgMedia = useMediaUrl(
       projectId,
       stemMode ? (manifest.separation?.background_artifact_id ?? null) : null,
@@ -246,24 +250,19 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
       videoEl.playbackRate = speed;
       videoEl.preservesPitch = true;
       videoEl.muted = stemMode || muted;
-      for (const track of [voice.current, background.current, vocals.current, music.current]) if (track) track.muted = muted;
+      const audio = draft.render_spec.audio;
+      const tracks = ([[voice.current, audio.voice_volume], [background.current, audio.original_volume],
+        [vocals.current, audio.vocals_volume], [music.current, audio.music_volume]] as const)
+        .flatMap(([el, gain]) => (el ? [{ el, gain }] : []));
       // A rendered file already contains the mixed voice/music levels. Applying
       // the source gain again would mute its voice when original audio is off.
-      videoEl.volume = renderedArtifactId || originalView ? 1 : previewVolume(draft.render_spec.audio.original_volume);
-      if (voice.current)
-        voice.current.volume = previewVolume(
-          draft.render_spec.audio.voice_volume,
-        );
-      if (background.current)
-        background.current.volume = previewVolume(
-          draft.render_spec.audio.original_volume,
-        );
-      if (vocals.current)
-        vocals.current.volume = previewVolume(
-          draft.render_spec.audio.vocals_volume,
-        );
-      if (music.current)
-        music.current.volume = previewVolume(draft.render_spec.audio.music_volume);
+      const plain = !!renderedArtifactId || originalView;
+      const scale = previewScale([...tracks.map((track) => track.gain), ...(plain || stemMode ? [] : [audio.original_volume])]);
+      videoEl.volume = plain ? 1 : previewVolume(audio.original_volume, scale);
+      for (const { el, gain } of tracks) {
+        el.muted = muted;
+        el.volume = previewVolume(gain, scale);
+      }
     }, [
       videoEl,
       renderedArtifactId,
@@ -474,6 +473,9 @@ export const VideoCanvas = forwardRef<VideoCanvasHandle, VideoCanvasProps>(
         onSeek={seek} onMute={setMuted} fullscreen={!!renderedArtifactId}>
         {!renderedArtifactId && !manifest.voice_track.artifact_id && (
           <Badge variant="neutral" title={t("studio.stage.voiceUnavailableHint")}>{t("studio.stage.voiceUnavailable")}</Badge>
+        )}
+        {originalStandsIn && (
+          <Badge variant="neutral" title={t("studio.stage.originalSoundHint")}>{t("studio.stage.originalSound")}</Badge>
         )}
         {!renderedArtifactId && manifest.voice_track.state === "stale" && (
           <Badge variant="warn">{t("studio.stage.voiceStale")}</Badge>

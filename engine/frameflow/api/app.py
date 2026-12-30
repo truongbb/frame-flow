@@ -48,6 +48,7 @@ from frameflow.media.sources.services import (
     install_baseline_ytdlp_hook,
     register_source_handlers_hook,
 )
+from frameflow.media.sources.thumbnail_repair import stop_thumbnail_repairs
 from frameflow.process_tree import terminate_descendants
 
 _schema_models: list[type[BaseModel]] = [
@@ -89,7 +90,7 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     start_ai_coordinator,
 ]
 
-SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_recap_worker_hook, stop_ai_coordinator, stop_job_worker_hook]
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_thumbnail_repairs, stop_recap_worker_hook, stop_ai_coordinator, stop_job_worker_hook]
 
 
 def create_app(

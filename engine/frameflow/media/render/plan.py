@@ -36,7 +36,7 @@ from frameflow.media.render.caption_cover import (
     cover_pad,
     glyph_of,
     has_own_rect,
-    region_glyph,
+    region_caption,
 )
 from frameflow.media.render.encoder import EncoderChoice, encoder_args
 from frameflow.media.render.geometry import (
@@ -338,16 +338,18 @@ def build_render_plan(
         areas: list[tuple[NormalizedRect, int | None, int | None]]
         if region is not None:
             region_segments = [s for s in body.segments if getattr(s, "region_id", None) == region.id]
-            windows = _merged([(s.start_ms, min(s.end_ms, probe.duration_ms)) for s in region_segments])
+            windows = [
+                (s.start_ms, min(s.end_ms, probe.duration_ms))
+                for s in region_segments
+                if min(s.end_ms, probe.duration_ms) > s.start_ms
+            ]
             region_style = region.style or style
             if region_style.background_rgba is not None:
                 region_segments = []  # as below: the line's own box holds this cover
-            glyph = region_glyph(region, mask)
             areas = [
                 (
                     _cover_rect(
-                        region.rect,
-                        glyph,
+                        *region_caption(region, mask, start, end),
                         lines_in(region.rect, start, end, region_style, region_segments),
                         aspect=aspect,
                     ),
@@ -356,6 +358,9 @@ def build_render_plan(
                 )
                 for start, end in windows
             ]
+            areas = _merged_areas(
+                areas, touch_ms=0 if region_style.background_rgba is not None else WINDOW_TOUCH_MS
+            )
             if not areas:
                 continue
         elif mask.id == spec.subtitle_box_mask_id:
@@ -439,6 +444,13 @@ def build_render_plan(
         if not areas:
             areas = [(mask.rect, None, None)]
         for area, area_start, area_end in areas:
+            if (
+                area_start is not None
+                and area_end is not None
+                and (area_end <= start_ms or area_start >= end_ms)
+            ):
+                # Never on in the rendered part (a preview is 60 s): it would only cost time.
+                continue
             px = rect_to_pixels(area, display_w, display_h)
             if px is None:
                 continue
@@ -663,7 +675,8 @@ def _video_graph(plan: RenderPlan) -> list[str]:
                 blurred = label()
                 chains.append(
                     f"{regions.pop(0)}crop={r.w}:{r.h}:{r.x}:{r.y}:exact=1,"
-                    f"gblur=sigma={_num(step.blur_sigma or 1.0)}{blurred}"
+                    # Blur only while the cover is shown; off, its frames pass through unseen.
+                    f"gblur=sigma={_num(step.blur_sigma or 1.0)}{enable}{blurred}"
                 )
                 push_out = label()
                 chains.append(f"{current}{blurred}overlay=x={r.x}:y={r.y}{enable}{push_out}")

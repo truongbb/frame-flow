@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import math
 import re
 import ssl
@@ -41,6 +42,7 @@ from frameflow.errors import ErrorCode, FrameFlowError, ValidationFailed
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_BYTES = 20 * 1024 * 1024
 MAX_MODEL_PAGES = 8
+log = logging.getLogger(__name__)
 
 
 def _request_error(code: ErrorCode, message: str, status_code: int) -> FrameFlowError:
@@ -70,6 +72,11 @@ def _retry_after_s(value: str | None) -> float | None:
 # A 502 that comes back faster than this never reached a model turn (a proxy or gateway refused
 # it); a slow one may be an upstream failure after the model already ran and billed.
 _FAST_FAILURE_S = 3.0
+# A dead host must fail fast, however long a reply may take.
+_CONNECT_TIMEOUT_S = 15.0
+# Client-side codes that describe a passing condition: request timeout, conflict with a request
+# in progress, locked, too early, and 499 (Gemini CANCELLED). The same request can succeed later.
+_TRANSIENT_STATUSES = frozenset({408, 409, 423, 425, 499})
 
 
 def _failed_request(
@@ -112,7 +119,7 @@ def _failed_request(
         return _request_error(
             ErrorCode.PROVIDER_REQUEST_FAILED, "The API endpoint returned a redirect", 502
         )
-    if status >= 500 or status == 408:
+    if status >= 500 or status in _TRANSIENT_STATUSES:
         if paid:
             return _unknown_outcome()
         return _request_error(ErrorCode.PROVIDER_UNREACHABLE, "API endpoint unavailable", 502)
@@ -189,10 +196,14 @@ def _request_json(
             raise ValidationFailed("AI request exceeded the inline evidence size limit")
         headers["Content-Type"] = "application/json"
     started = time.monotonic()
+    status: int | None = None
+    response_bytes = 0
     try:
         with (
             httpx.Client(
-                timeout=connection.timeout_s,
+                timeout=httpx.Timeout(
+                    connection.timeout_s, connect=min(connection.timeout_s, _CONNECT_TIMEOUT_S)
+                ),
                 follow_redirects=False,
                 trust_env=False,
                 transport=transport,
@@ -201,12 +212,14 @@ def _request_json(
                 method, url, headers=headers, content=request_bytes, params=params
             ) as response,
         ):
+            status = response.status_code
             if not response.is_success:
                 raise _failed_request(
                     response.status_code, paid, response.headers, time.monotonic() - started
                 )
             raw = bytearray()
             for chunk in response.iter_bytes():
+                response_bytes += len(chunk)
                 if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
                     raise ValueError
                 raw.extend(chunk)
@@ -226,12 +239,28 @@ def _request_json(
         raise _request_error(
             ErrorCode.PROVIDER_UNREACHABLE, "Could not connect to the API endpoint", 502
         ) from None
-    except (httpx.HTTPError, ValueError, UnicodeError, RecursionError):
+    except (httpx.HTTPError, ValueError, UnicodeError, RecursionError) as error:
         if paid:
-            raise _unknown_outcome() from None
+            unknown = _unknown_outcome()
+            if isinstance(error, httpx.ReadTimeout):
+                unknown.details = {"timed_out_s": connection.timeout_s}
+            raise unknown from None
         raise _request_error(
             ErrorCode.PROVIDER_REQUEST_FAILED, "Could not read the API response", 502
         ) from None
+    finally:
+        # Timing and sizes distinguish provider latency from local tool work without
+        # logging endpoints, credentials, prompts, media, or provider response content.
+        log.info(
+            "AI provider request protocol=%s method=%s status=%s elapsed_ms=%d "
+            "request_bytes=%d response_bytes=%d",
+            connection.protocol,
+            method,
+            status if status is not None else "unavailable",
+            max(0, round((time.monotonic() - started) * 1000)),
+            len(request_bytes or b""),
+            response_bytes,
+        )
 
 
 def generate_turn(

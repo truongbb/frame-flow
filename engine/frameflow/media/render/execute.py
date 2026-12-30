@@ -556,9 +556,20 @@ def run_render(
     ctx.progress(0.0, "verifying inputs")
     # 2. pins
     pinned = _verify_pins(ctx, snapshot)
+    mix = snapshot.body.render_spec.audio
+    log.info(
+        "Render audio source_id=%s snapshot_id=%s purpose=%s mode=%s "
+        "original_gain=%.3f voice_gain=%.3f vocals_gain=%.3f added_music_gain=%.3f "
+        "has_voice=%s has_music=%s",
+        snapshot.source_video_id, snapshot.id, purpose, mix.music_mode,
+        mix.original_volume, mix.voice_volume, mix.vocals_volume, mix.music_volume,
+        snapshot.body.voice_track is not None, mix.music_artifact_id is not None,
+    )
     # 3. reuse
     reused = _find_reusable(ctx, snapshot, purpose)
     if reused is not None:
+        log.info("Render reused source_id=%s snapshot_id=%s purpose=%s",
+                 snapshot.source_video_id, snapshot.id, purpose)
         ensure_snapshot_artifact(ctx, snapshot)
         return reused
     # 4-5. materialize, probe, plan
@@ -571,6 +582,9 @@ def run_render(
         preview=purpose == "preview",
         subtitle_font_path=m.subtitle_font,
     )
+    log.info("Render audio sources source_id=%s snapshot_id=%s roles=%s",
+             snapshot.source_video_id, snapshot.id,
+             ",".join(f"{source.role}:{source.volume:.3f}" for source in plan.audio_sources))
     missing = sorted(_required_filters(plan) & set(missing_render_filters(runtime.tools)))
     if missing:
         raise FfmpegUnavailable("This FFmpeg build lacks required filters: " + ", ".join(missing))

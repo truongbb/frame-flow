@@ -615,12 +615,33 @@ export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segment
     const region = spec.subtitle_regions.find((r) => r.mask_id === m.id);
     if (region) {
       if (!region.enabled) return [];
-      const spans = mergedSpans(segments.filter((s) => s.region_id === region.id).map((s) => [s.start_ms, s.end_ms] as const));
-      if (!spans.length) return [];
+      const lines = segments.filter((s) => s.region_id === region.id && s.end_ms > s.start_ms);
+      if (!lines.length) return [];
       // One line's glyph height: the OCR track's (its keyframes'), else the region's height (engine `region_glyph`).
       const heights = (m.keyframes ?? []).flatMap((k) => (k.glyph_height != null ? [k.glyph_height] : [])).sort((a, b) => a - b);
       const glyph = heights.length ? heights[Math.floor(heights.length / 2)]! : region.rect.height;
-      return [{ ...m, keyframes: spans.map(([start_ms, end_ms]) => ({ start_ms, end_ms, rect: region.rect, glyph_height: glyph })) }];
+      // Each line hides the caption it replaces where OCR measured it; the whole region without that,
+      // or once the user moved the region (engine `region_caption`).
+      const same = (["x", "y", "width", "height"] as const).every((f) => m.rect[f] === region.rect[f]);
+      const measured = same ? (m.keyframes ?? []).filter((k) => k.glyph_height != null) : [];
+      const covers = lines.map(({ start_ms, end_ms }) => {
+        const own = measured.filter((k) => k.start_ms < end_ms && k.end_ms > start_ms);
+        if (!own.length) return { start_ms, end_ms, rect: region.rect, glyph_height: glyph };
+        const x = Math.min(...own.map((k) => k.rect.x)), y = Math.min(...own.map((k) => k.rect.y));
+        const right = Math.max(...own.map((k) => k.rect.x + k.rect.width)), bottom = Math.max(...own.map((k) => k.rect.y + k.rect.height));
+        const sizes = own.map((k) => k.glyph_height!).sort((a, b) => a - b);
+        return { start_ms, end_ms, rect: { x, y, width: right - x, height: bottom - y }, glyph_height: sizes[Math.floor(sizes.length / 2)]! };
+      }).sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+      // Lines on the same place that touch are one cover, as in the export.
+      const keyframes: typeof covers = [];
+      for (const k of covers) {
+        const last = keyframes[keyframes.length - 1];
+        const joined = last && k.start_ms <= last.end_ms + WINDOW_TOUCH_MS && k.glyph_height === last.glyph_height
+          && (["x", "y", "width", "height"] as const).every((f) => k.rect[f] === last.rect[f]);
+        if (joined) last.end_ms = Math.max(last.end_ms, k.end_ms);
+        else keyframes.push(k);
+      }
+      return [{ ...m, keyframes }];
     }
     const plain = m.captions?.length ? { ...m, captions: [] } : m;
     if (m.id === spec.subtitle_box_mask_id) {

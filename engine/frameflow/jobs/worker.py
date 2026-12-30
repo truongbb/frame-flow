@@ -13,9 +13,10 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import psutil
 
@@ -41,7 +42,12 @@ from frameflow.jobs import handlers
 from frameflow.jobs.batch_status import refresh_source_batch
 from frameflow.jobs.context import WorkerJobContext
 from frameflow.jobs.handlers import CancelToken, HandlerResult, JobHandler, run_handler
-from frameflow.jobs.policy import retry_plan_for_history, user_retry_boundary
+from frameflow.jobs.policy import (
+    automatic_retries_exhausted,
+    exhausted_detail,
+    retry_plan_for_history,
+    user_retry_boundary,
+)
 from frameflow.jobs.priority import physical_cores
 from frameflow.jobs.service import retry_job, start_attempt, transition_job
 from frameflow.jobs.video_logs import video_log_scope, write_video_log
@@ -69,25 +75,43 @@ CPU_HEAVY_KINDS: tuple[str, ...] = (
     JobKind.preview_render,
     JobKind.proxy,
 )
-# Network-bound: they wait on the video host, not the processor, and get their own cap.
+# Network-bound: they wait on the video host, not the processor or memory. They have their own
+# threads and cap, so neither they nor the other steps can use up each other's slots.
 DOWNLOAD_KINDS: tuple[str, ...] = (JobKind.download,)
-DOWNLOAD_SLOTS = 3
+DOWNLOAD_SLOTS = 8
 # Translations through the local Ollama daemon run one at a time (external_gpu_scope); more
 # than this would only hold worker slots while waiting.
 OLLAMA_TRANSLATE_SLOTS = 2
 # How many queued jobs one claim looks at past the head (which may not fit).
 CANDIDATE_SCAN = 20
-# Memory (GiB) a job of each kind needs above the 2 GiB kept free for the system.
-_JOB_RAM_GIB: dict[str, float] = {"tts": 2, "separate": 2, "extract": 1, "render": .5, "preview_render": .5}
+# The proxy that makes a video usable is often instant; one may run beside a full CPU budget.
+PREP_KINDS: tuple[str, ...] = (JobKind.proxy,)
+# Memory (GiB) a job of each kind needs above the 2 GiB kept free for the system. Downloads and
+# cloud translations only wait on the network: they never wait for memory.
+_JOB_RAM_GIB: dict[str, float] = {
+    "tts": 2, "separate": 2, "extract": 1, "render": .5, "preview_render": .5, "download": 0, "translate": 0,
+}
 _DEFAULT_RAM_GIB = .25
 # Extraction with speech recognition also loads a Whisper model.
 ASR_EXTRACT_RAM_GIB = 2.5
 _ASR_MODES = frozenset({"asr", "hybrid"})
 SYSTEM_RESERVE_GIB = 2.0
+# The single extra proxy (0.25 GiB) may use half of that reserve: with one speech job resident a
+# 16 GB Mac hovers near 2.2-2.7 GiB available, and the video stays locked until its proxy ends.
+PREP_RESERVE_GIB = 1.0
 # A just-claimed job has not loaded its models yet: available memory does not show it.
 WARMUP_S = 60.0
 # A head job kept out by memory for this long gets its memory kept free for it.
 STARVATION_S = 60.0
+
+
+# Which jobs a worker thread claims. "any" is the serial worker (one slot for everything).
+Lane = Literal["any", "general", "prep", "download"]
+_LANE_KINDS: dict[Lane, tuple[str, ...]] = {"prep": PREP_KINDS, "download": DOWNLOAD_KINDS}
+
+
+def _all_kinds_except(kinds: tuple[str, ...]) -> set[str]:
+    return {str(k) for k in JobKind} - {str(k) for k in kinds}
 
 
 @dataclass(frozen=True)
@@ -117,9 +141,9 @@ def _is_busy(exc: BaseException) -> bool:
 def default_job_concurrency() -> int:
     """Return the process-wide number of worker slots used by the desktop worker.
 
-    Slots only bound how many steps can be in flight. What actually runs together is decided per
-    claim: CPU-heavy steps share ``cpu_job_budget``, downloads have ``DOWNLOAD_SLOTS`` and every
-    step needs free memory. ``FRAMEFLOW_JOB_CONCURRENCY`` is an escape hatch for machines with a
+    Slots only bound how many steps can be in flight; downloads have ``DOWNLOAD_SLOTS`` of their
+    own on top. What actually runs together is decided per claim: CPU-heavy steps share
+    ``cpu_job_budget`` and need free memory. ``FRAMEFLOW_JOB_CONCURRENCY`` is an escape hatch for machines with a
     known workload; invalid values fall back safely.
     """
     raw = os.environ.get("FRAMEFLOW_JOB_CONCURRENCY", "").strip()
@@ -134,16 +158,23 @@ def default_job_concurrency() -> int:
 
 
 def cpu_job_budget(max_concurrency: int) -> int:
-    """How many CPU-heavy steps may run together: about two physical cores each, at least two."""
-    return max(1, min(max_concurrency, max(2, physical_cores() // 2)))
+    """Up to five CPU-heavy jobs, as long as two threads each stay within two of the core count."""
+    return max(1, min(max_concurrency, (physical_cores() + 2) // 2, 5))
 
 
-def cpu_threads_for(cpu_budget: int) -> int:
-    """Threads per CPU-heavy step: a fixed share, so the shares never add up past the cores."""
-    cores = physical_cores()
-    if cpu_budget <= 1:
-        return cores
-    return max(1, min(cores, max(2, cores // cpu_budget)))
+def cpu_thread_share(cores: int, running: Sequence[int], coming: int) -> int:
+    """Threads for a CPU-heavy step that starts now, beside steps already using ``running``.
+
+    ``coming`` is how many more such steps can really start next to it (budget and memory). The
+    free cores are split between them, rounded up so none stays idle; steps that started alone
+    keep their large share, so a newcomer then gets an equal split instead. A session keeps its
+    thread count for the whole step: one thread would leave the last step of a batch crawling on
+    an idle machine, so the floor is two (one below four cores).
+    """
+    starting = coming + 1
+    free = max(0, cores - sum(running))
+    floor = 2 if cores >= 4 else 1
+    return min(cores, max(floor, cores // (len(running) + starting), -(-free // starting)))
 
 
 def _uses_ollama(conn: sqlite3.Connection, job: Job) -> bool:
@@ -179,7 +210,8 @@ def job_need(conn: sqlite3.Connection, job: Job) -> JobNeed:
             mode = None
         if mode in _ASR_MODES:
             ram = ASR_EXTRACT_RAM_GIB
-    return JobNeed(ram, _uses_ollama(conn, job))
+    uses_ollama = _uses_ollama(conn, job)
+    return JobNeed(max(ram, _DEFAULT_RAM_GIB) if uses_ollama else ram, uses_ollama)
 
 
 class JobWorker:
@@ -210,6 +242,7 @@ class JobWorker:
         self._claimed_at: dict[str, float] = {}
         self._needs: dict[str, JobNeed] = {}
         self._tasks: dict[str, TaskCompute] = {}
+        self._threads: dict[str, int] = {}  # CPU threads given to each running CPU-heavy job
         # The job kept out by memory, and since when (anti-starvation).
         self._starving: tuple[str, float] | None = None
         # In memory only: a restart simply runs a waiting retry at once.
@@ -265,20 +298,30 @@ class JobWorker:
             if not self._thread.is_alive():
                 self._thread = None
 
+    def _lanes(self) -> list[Lane]:
+        if self.max_concurrency == 1:
+            return ["any"]
+        lanes: list[Lane] = ["general"] * self.max_concurrency
+        lanes.append("prep")
+        lanes.extend(["download"] * DOWNLOAD_SLOTS)
+        return lanes
+
     def _loop(self) -> None:
         threads = [
-            threading.Thread(target=self._slot_loop, name=f"frameflow-worker-{i + 1}", daemon=True)
-            for i in range(self.max_concurrency)
+            threading.Thread(
+                target=self._slot_loop, args=(lane,), name=f"frameflow-worker-{lane}-{i + 1}", daemon=True
+            )
+            for i, lane in enumerate(self._lanes())
         ]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
 
-    def _slot_loop(self) -> None:
+    def _slot_loop(self, lane: Lane) -> None:
         while not self._stopping:
             try:
-                worked = self.run_once()
+                worked = self._run_lane(lane)
                 self.healthy = True
             except DatabaseBusy:
                 # Another slot may be committing its claim.  Back off and let it finish.
@@ -340,6 +383,7 @@ class JobWorker:
                     self._claimed_at.pop(job_id, None)
                     self._needs.pop(job_id, None)
                     self._tasks.pop(job_id, None)
+                    self._threads.pop(job_id, None)
                     break
         self.wake()
 
@@ -361,14 +405,8 @@ class JobWorker:
             waits = [t - now for t in self._not_before.values()]
         return max(0.0, min(waits)) if waits else None
 
-    def _budget_excluded(self, owned: tuple[Job, ...]) -> set[str]:
-        """Kinds whose budget is full: the scan skips them instead of stopping at them."""
-        excluded: set[str] = set()
-        if sum(j.kind in CPU_HEAVY_KINDS for j in owned) >= self.cpu_budget:
-            excluded.update(str(k) for k in CPU_HEAVY_KINDS)
-        if sum(j.kind in DOWNLOAD_KINDS for j in owned) >= DOWNLOAD_SLOTS:
-            excluded.update(str(k) for k in DOWNLOAD_KINDS)
-        return excluded
+    def _heavy_budget_full(self, owned: tuple[Job, ...]) -> bool:
+        return sum(j.kind in CPU_HEAVY_KINDS for j in owned) >= self.cpu_budget
 
     def _warming(self, job: Job, now: float) -> bool:
         """Its models are not in memory yet, so available memory does not show its need."""
@@ -384,7 +422,9 @@ class JobWorker:
         now = self.monotonic()
         with self._current_lock:
             warming = sum(
-                self._needs[j.id].ram_gib if j.id in self._needs else _DEFAULT_RAM_GIB
+                self._needs[j.id].ram_gib
+                if j.id in self._needs
+                else _JOB_RAM_GIB.get(j.kind, _DEFAULT_RAM_GIB)
                 for j in owned
                 if self._warming(j, now)
             )
@@ -404,48 +444,105 @@ class JobWorker:
             waiting = get_job(conn, self._starving[0])
             if waiting is None or waiting.state != JobState.queued or waiting.project_id in offline:
                 self._starving = None
-        if self._starving is None and head is not None and job_need(conn, head).ram_gib > free:
+        if self._starving is None and head is not None and job_need(conn, head).ram_gib > max(0.0, free):
             self._starving = (head.id, now)
         if self._starving is None or now - self._starving[1] < STARVATION_S:
             return (self._starving[0] if self._starving else None), 0.0
         waiting = get_job(conn, self._starving[0])
         return self._starving[0], job_need(conn, waiting).ram_gib if waiting else 0.0
 
+    def _query(
+        self,
+        conn: sqlite3.Connection,
+        owned: tuple[Job, ...],
+        offline: tuple[str, ...],
+        excluded: set[str],
+        limit: int,
+        *,
+        also_blocked: tuple[str, ...] = (),
+    ) -> list[Job]:
+        return next_queued_jobs(
+            conn,
+            blocked_sources=(*(j.source_video_id for j in owned if j.source_video_id), *also_blocked),
+            allow_maintenance=not owned,
+            blocked_projects=offline,
+            excluded_kinds=tuple(sorted(excluded)),
+            delayed=self._delayed_keys(),
+            limit=limit,
+        )
+
+    def _pick_for(
+        self, lane: Lane, conn: sqlite3.Connection, owned: tuple[Job, ...], offline: tuple[str, ...]
+    ) -> tuple[Job, JobNeed] | None:
+        if lane == "download":
+            return self._pick_download(conn, owned, offline)
+        if lane == "prep":
+            return self._pick_prep(conn, owned, offline)
+        return self._pick(conn, owned, offline)
+
+    def _pick_download(
+        self, conn: sqlite3.Connection, owned: tuple[Job, ...], offline: tuple[str, ...]
+    ) -> tuple[Job, JobNeed] | None:
+        """The next download. Only the download cap counts: it needs the network, not CPU or RAM."""
+        if sum(j.kind in DOWNLOAD_KINDS for j in owned) >= DOWNLOAD_SLOTS:
+            return None
+        found = self._query(conn, owned, offline, _all_kinds_except(DOWNLOAD_KINDS), 1)
+        return (found[0], job_need(conn, found[0])) if found else None
+
+    def _pick_prep(
+        self, conn: sqlite3.Connection, owned: tuple[Job, ...], offline: tuple[str, ...]
+    ) -> tuple[Job, JobNeed] | None:
+        """One proxy beside long steps that fill the CPU budget, the slots or the memory.
+
+        At most one proxy runs this way, so it adds at most 0.25 GiB and one encode. A big job
+        waiting for memory is not held up: as soon as it could really start, a proxy that would
+        take that memory waits, and no chain of overlapping proxies can keep the memory taken.
+        """
+        others = tuple(j for j in owned if j.kind not in DOWNLOAD_KINDS)
+        if not others or any(j.kind in PREP_KINDS for j in others):
+            return None
+        found = self._query(conn, owned, offline, _all_kinds_except(PREP_KINDS), 1)
+        if not found:
+            return None
+        need = job_need(conn, found[0])
+        free = self._free_gib(owned)
+        if need.ram_gib > free + SYSTEM_RESERVE_GIB - PREP_RESERVE_GIB:
+            return None
+        starving_id, reserve = self._starving_reserve(conn, None, free, offline)
+        can_start = len(others) < self.max_concurrency and not self._heavy_budget_full(owned)
+        if found[0].id != starving_id and can_start and reserve <= free < reserve + need.ram_gib:
+            return None
+        return found[0], need
+
     def _pick(
         self, conn: sqlite3.Connection, owned: tuple[Job, ...], offline: tuple[str, ...]
     ) -> tuple[Job, JobNeed] | None:
         """The first queued job, in priority order, that fits the budgets and free memory.
 
-        With nothing running one job always makes progress. Otherwise the scan looks past a head
-        that does not fit (head-of-line blocking left ten videos waiting behind two OCR jobs).
-        Kinds whose budget or smallest memory need cannot fit are left out of the query, so the
-        scan window is never filled by jobs that cannot start.
+        With nothing but downloads running one job always makes progress. Otherwise the scan looks
+        past a head that does not fit (head-of-line blocking left ten videos waiting behind two
+        OCR jobs). Kinds whose budget or smallest memory need cannot fit are left out of the
+        query, so the scan window is never filled by jobs that cannot start.
         """
-        delayed = self._delayed_keys()
-
-        def query(excluded: set[str], limit: int) -> list[Job]:
-            return next_queued_jobs(
-                conn,
-                blocked_sources=tuple(j.source_video_id for j in owned if j.source_video_id),
-                allow_maintenance=not owned,
-                blocked_projects=offline,
-                excluded_kinds=tuple(sorted(excluded)),
-                delayed=delayed,
-                limit=limit,
-            )
-
-        if self.max_concurrency == 1 or not owned:
-            first = query(set(), 1)
+        if self.max_concurrency == 1:
+            first = self._query(conn, owned, offline, set(), 1)
             return (first[0], job_need(conn, first[0])) if first else None
+        other_lane = {str(k) for k in DOWNLOAD_KINDS}
+        head = next(iter(self._query(conn, owned, offline, other_lane, 1)), None)
+        if head is None:
+            return None
+        if all(j.kind in DOWNLOAD_KINDS for j in owned):
+            return head, job_need(conn, head)
         free = self._free_gib(owned)
-        memory_excluded = {
+        starving_id, reserve = self._starving_reserve(conn, head, free, offline)
+        excluded = other_lane | {
             str(kind)
             for kind in JobKind
-            if _JOB_RAM_GIB.get(kind, _DEFAULT_RAM_GIB) > free
+            if (ram := _JOB_RAM_GIB.get(kind, _DEFAULT_RAM_GIB)) > 0 and ram > free
         }
-        head = next(iter(query(set(), 1)), None)
-        starving_id, reserve = self._starving_reserve(conn, head, free, offline)
-        candidates = query(self._budget_excluded(owned) | memory_excluded, CANDIDATE_SCAN)
+        if self._heavy_budget_full(owned):
+            excluded.update(str(k) for k in CPU_HEAVY_KINDS)
+        candidates = self._query(conn, owned, offline, excluded, CANDIDATE_SCAN)
         with self._current_lock:
             ollama_running = sum(
                 1 for j in owned if j.id in self._needs and self._needs[j.id].uses_ollama
@@ -455,27 +552,75 @@ class JobWorker:
             if need.uses_ollama and ollama_running >= OLLAMA_TRANSLATE_SLOTS:
                 continue
             # Only admit work that still leaves a starved job's memory free.
-            if need.ram_gib + (0.0 if job.id == starving_id else reserve) <= free:
+            kept = 0.0 if job.id == starving_id else reserve
+            if need.ram_gib == 0 or need.ram_gib + kept <= free:
                 return job, need
         return None
 
-    def _cpu_threads(self, conn: sqlite3.Connection, job: Job, owned: tuple[Job, ...]) -> int | None:
-        """This job's share of the cores, sized by the CPU-heavy steps running and waiting.
+    def _coming_beside(
+        self,
+        conn: sqlite3.Connection,
+        job: Job,
+        need: JobNeed,
+        owned: tuple[Job, ...],
+        offline: tuple[str, ...],
+    ) -> int:
+        """How many waiting CPU-heavy steps can start next to ``job``: budget and memory both."""
+        room = self.cpu_budget - 1 - sum(j.kind in CPU_HEAVY_KINDS for j in owned)
+        if room <= 0:
+            return 0
+        free = self._free_gib(owned) - need.ram_gib
+        videos = {job.source_video_id} if job.source_video_id else set()
+        coming = 0
+        for other in self._query(
+            conn, owned, offline, _all_kinds_except(CPU_HEAVY_KINDS), CANDIDATE_SCAN,
+            also_blocked=tuple(videos),
+        ):
+            if other.id == job.id or (other.source_video_id and other.source_video_id in videos):
+                continue  # one running step per video
+            ram = job_need(conn, other).ram_gib
+            if ram > free:
+                continue
+            free -= ram
+            coming += 1
+            if other.source_video_id:
+                videos.add(other.source_video_id)
+            if coming >= room:
+                break
+        return coming
 
-        A lone step gets every core; a full batch splits them by the budget. A step that joins
-        later can briefly oversubscribe the cores: sessions keep the share they started with.
+    def _cpu_threads(
+        self,
+        conn: sqlite3.Connection,
+        job: Job,
+        need: JobNeed,
+        owned: tuple[Job, ...],
+        offline: tuple[str, ...],
+    ) -> int | None:
+        """This job's share of the cores, sized by the CPU-heavy steps that really run beside it.
+
+        A lone step gets every core even with a long queue that memory keeps waiting. A step that
+        joins later can briefly oversubscribe the cores: sessions keep the share they started with.
         """
         if job.kind not in CPU_HEAVY_KINDS:
             return None
+        cores = physical_cores()
         if self.max_concurrency == 1:
-            return cpu_threads_for(1)
-        running = sum(j.kind in CPU_HEAVY_KINDS for j in owned)
-        # The queued count still includes this job.
-        waiting = count_queued_jobs(conn, tuple(str(k) for k in CPU_HEAVY_KINDS))
-        return cpu_threads_for(min(self.cpu_budget, max(1, running + waiting)))
+            return cores
+        with self._current_lock:
+            running = [self._threads.get(j.id, 1) for j in owned if j.kind in CPU_HEAVY_KINDS]
+        return cpu_thread_share(cores, running, self._coming_beside(conn, job, need, owned, offline))
 
     def run_once(self) -> bool:
         """Claim and run the first queued job that fits; False when none can start now."""
+        if self.max_concurrency == 1:
+            return self._run_lane("any")
+        return self._run_lane("general") or self._run_lane("prep") or self._run_lane("download")
+
+    def _run_lane(self, lane: Lane) -> bool:
+        kinds = _LANE_KINDS.get(lane)
+        if kinds is not None and not count_queued_jobs(self.db.connection(), kinds):
+            return False  # idle lanes poll with one read, without taking the write lock
         try:
             with self._claim_lock:
                 with self._current_lock:
@@ -485,17 +630,19 @@ class JobWorker:
                 with self.db.transaction() as tx:
                     # Jobs of a project whose folder is missing or moving wait, untouched.
                     offline = tuple(sorted(unavailable_project_ids(tx.conn)))
-                    picked = self._pick(tx.conn, owned, offline)
+                    picked = self._pick_for(lane, tx.conn, owned, offline)
                     if picked is None:
                         return False
                     queued, need = picked
-                    cpu_threads = self._cpu_threads(tx.conn, queued, owned)
+                    cpu_threads = self._cpu_threads(tx.conn, queued, need, owned, offline)
                     job, attempt = start_attempt(tx, queued.id)
                     refresh_source_batch(tx, job.source_video_id)
                 with self._current_lock:
                     self._owned[job.id] = job
                     self._claimed_at[job.id] = self.monotonic()
                     self._needs[job.id] = need
+                    if cpu_threads is not None:
+                        self._threads[job.id] = cpu_threads
                     if self._starving is not None and self._starving[0] == job.id:
                         self._starving = None
         except (InvalidStateTransition, DatabaseBusy):
@@ -631,6 +778,19 @@ class JobWorker:
                 else:
                     allow_retry = True
                 code = str(result.error_code) if result.error_code is not None else None
+                detail = result.error_detail
+                if allow_retry and result.state == "failed":
+                    ended = [
+                        a.model_copy(update={"state": JobAttemptState.failed, "error_code": code})
+                        if a.id == attempt_id
+                        else a
+                        for a in list_job_attempts(tx.conn, job_id)
+                    ]
+                    retries = automatic_retries_exhausted(
+                        ended, max_attempts=job.max_attempts, after_attempt=user_retry_boundary(job_id)
+                    )
+                    if retries:
+                        detail = exhausted_detail(detail, retries)
                 updated = transition_job(
                     tx,
                     job_id,
@@ -638,7 +798,7 @@ class JobWorker:
                     attempt_state=attempt_state_for(result),
                     step=result.state,
                     error_code=code,
-                    error_detail=redact(result.error_detail) if result.error_detail else None,
+                    error_detail=redact(detail) if detail else None,
                     output_artifact_id=result.output_artifact_id,
                     message=result.state.replace("_", " ").capitalize(),
                 )

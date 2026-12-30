@@ -57,6 +57,8 @@ class AIRunView(BaseModel):
     retry_attempt: int | None = None
     retry_limit: int | None = None
     retry_code: str | None = None
+    # Automatic retries made before the run paused or failed; null when it made none.
+    auto_retries_used: int | None = None
 
 
 class AIRunContinue(BaseModel):

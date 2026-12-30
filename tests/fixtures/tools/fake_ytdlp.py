@@ -70,6 +70,8 @@ def main(argv):
     ext = os.path.splitext(media)[1].lstrip(".")
     dest = template.replace("%(ext)s", ext)
     shutil.copyfile(media, dest)
+    if scenario.get("thumbnail"):
+        shutil.copyfile(scenario["thumbnail"], template.replace("%(ext)s", "jpg"))
     print(scenario.get("print_path", dest))
     return 0
 

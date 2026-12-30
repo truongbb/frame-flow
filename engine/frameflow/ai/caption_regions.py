@@ -125,7 +125,13 @@ def set_caption_regions(
             # Repeated confirmation is idempotent: update the existing track mask in place.
             mask_id = existing_region.mask_id if existing_region is not None and existing_region.mask_id else new_id()
             keyframes = [
-                MaskKeyframe(start_ms=int(c["start_ms"]), end_ms=int(c["end_ms"]), rect=rect)
+                MaskKeyframe(
+                    start_ms=int(c["start_ms"]),
+                    end_ms=int(c["end_ms"]),
+                    # Tracks read by older versions have no place for each cue.
+                    rect=NormalizedRect.model_validate(c["rect"]) if c.get("rect") else rect,
+                    glyph_height=c.get("glyph_height") if c.get("rect") else None,
+                )
                 for c in track.get("cues", [])
                 if int(c["end_ms"]) > int(c["start_ms"])
             ]

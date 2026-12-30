@@ -20,11 +20,12 @@ AUTO_RETRY_CODES: frozenset[ErrorCode] = frozenset(
 
 # Waits before each automatic retry of one failure kind; the number of entries is how many
 # retries that kind gets (still bounded by the job's ``max_attempts``). A dropped connection
-# usually comes back within seconds to minutes; a rate limit needs a longer pause and one try.
+# can outlive a short window, so downloads get ten bounded checks with a five-minute cap.
+# The download chain derives its total attempt cap from this tuple.
 # Codes without an entry here and outside AUTO_RETRY_CODES (sign-in required, video
 # unavailable, ...) are never retried automatically: the same request would fail again.
 RETRY_BACKOFF_S: dict[ErrorCode, tuple[float, ...]] = {
-    ErrorCode.SOURCE_NETWORK_ERROR: (10.0, 30.0, 90.0),
+    ErrorCode.SOURCE_NETWORK_ERROR: (10.0, 30.0, 60.0, 120.0, 180.0, 300.0, 300.0, 300.0, 300.0, 300.0),
     ErrorCode.SOURCE_RATE_LIMITED: (120.0,),
 }
 _RETRY_LABELS: dict[ErrorCode, str] = {
@@ -47,20 +48,26 @@ def auto_retry_plan(
     ``same_code_failures`` counts this job's attempts that ended with ``code``, including the
     one that just failed.
     """
-    if code is None or attempts >= max_attempts:
+    if code is None:
         return None
     try:
         error = ErrorCode(code)
     except ValueError:
         return None
+    if error != ErrorCode.SOURCE_NETWORK_ERROR and attempts >= max_attempts:
+        return None
     backoff = RETRY_BACKOFF_S.get(error)
     if backoff is None:
-        return RetryPlan(0.0, "Retry queued") if error in AUTO_RETRY_CODES else None
-    if not 1 <= same_code_failures <= len(backoff):
+        return RetryPlan(0.0, "Retry queued") if error in AUTO_RETRY_CODES and attempts < max_attempts else None
+    # Download jobs created before the long-tail policy retain max_attempts=4. Once their
+    # failure is known to be a transient network error, extend only this bounded network
+    # budget; permanent/auth failures never reach this branch.
+    effective_max_attempts = max(max_attempts, 1 + len(backoff)) if error == ErrorCode.SOURCE_NETWORK_ERROR else max_attempts
+    if attempts >= effective_max_attempts or not 1 <= same_code_failures <= len(backoff):
         return None
     delay = backoff[same_code_failures - 1]
     # Attempts already used by other failures shrink what is left of this budget.
-    total = min(len(backoff), same_code_failures - 1 + max_attempts - attempts)
+    total = min(len(backoff), same_code_failures - 1 + effective_max_attempts - attempts)
     label = _RETRY_LABELS.get(error, "Temporary error")
     return RetryPlan(delay, f"{label}, retrying in {delay:g} s ({same_code_failures}/{total})")
 
@@ -107,19 +114,44 @@ def retry_plan_for_history(
     ``after_attempt`` (the last user Retry, see ``record_user_retry``) are ignored: that also
     covers a Cancel and Retry while an automatic retry was waiting.
     """
+    return _replay(attempts, max_attempts=max_attempts, after_attempt=after_attempt)[0]
+
+
+def automatic_retries_exhausted(
+    attempts: Sequence[JobAttempt], *, max_attempts: int, after_attempt: int = 0
+) -> int:
+    """Automatic retries made before the latest failure ended their budget (0: none, or one is due)."""
+    plan, retries = _replay(attempts, max_attempts=max_attempts, after_attempt=after_attempt)
+    return retries if plan is None else 0
+
+
+def exhausted_detail(detail: str | None, retries: int) -> str:
+    note = f"Stopped after {retries} automatic {'retry' if retries == 1 else 'retries'}"
+    return f"{detail.rstrip('. ')}. {note}" if detail and detail.strip() else note
+
+
+def _replay(
+    attempts: Sequence[JobAttempt], *, max_attempts: int, after_attempt: int
+) -> tuple[RetryPlan | None, int]:
+    """The plan after the latest finished attempt, and the retries made when a budget ran out."""
     window: list[str | None] = []
     plan: RetryPlan | None = None
+    retries = 0
     for attempt in sorted(attempts, key=lambda a: a.attempt_number):
         if attempt.attempt_number <= after_attempt or attempt.state == "running":
             continue
+        retries = 0
         if attempt.state != "failed":
             window, plan = [], None
             continue
         window.append(attempt.error_code)
         plan = _window_plan(attempt.error_code, window, max_attempts)
         if plan is None:
+            if attempt.error_code in RETRY_BACKOFF_S:
+                # A restart of the app is not a retry of the failure.
+                retries = sum(c != ErrorCode.SIDECAR_INTERRUPTED for c in window) - 1
             window = []
-    return plan
+    return plan, retries
 
 
 NEEDS_USER_ACTION_CODES: frozenset[ErrorCode] = frozenset(

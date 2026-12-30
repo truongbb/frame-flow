@@ -126,13 +126,139 @@ def test_downloads_and_light_steps_run_beside_a_full_cpu_budget(
 
 def test_downloads_have_their_own_cap(app_db, app_data_dir, make_job, plenty_of_memory):
     gate = _Gate()
-    downloads = [_queued(make_job, "download") for _ in range(5)]
+    downloads = [_queued(make_job, "download") for _ in range(10)]
     worker = _parallel(app_db, app_data_dir, gate, max_concurrency=8, cpu_budget=2)
     worker.start()
     try:
         assert _wait_for(lambda: len(gate.entered) == worker_module.DOWNLOAD_SLOTS)
         time.sleep(0.15)
         assert set(gate.entered) == {d.id for d in downloads[: worker_module.DOWNLOAD_SLOTS]}
+    finally:
+        gate.release.set()
+        worker.stop(timeout_s=5)
+
+
+def _no_memory(monkeypatch):
+    monkeypatch.setattr(
+        worker_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=0, total=16 * GIB)
+    )
+
+
+def test_heavy_steps_filling_every_slot_do_not_block_downloads(app_db, app_data_dir, make_job, plenty_of_memory, monkeypatch):
+    gate = _Gate()
+    heavy = [_queued(make_job, "extract") for _ in range(3)]
+    worker = _parallel(app_db, app_data_dir, gate, max_concurrency=2, cpu_budget=2)
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(gate.entered) == 2)
+        _no_memory(monkeypatch)
+        downloads = [_queued(make_job, "download") for _ in range(9)]
+        assert _wait_for(lambda: len(gate.entered) == 2 + worker_module.DOWNLOAD_SLOTS)
+        time.sleep(0.15)
+        assert set(gate.entered) == {j.id for j in [*heavy[:2], *downloads[:8]]}
+    finally:
+        gate.release.set()
+        worker.stop(timeout_s=5)
+
+
+def test_eight_downloads_do_not_block_five_heavy_steps(app_db, app_data_dir, make_job, plenty_of_memory):
+    gate = _Gate()
+    downloads = [_queued(make_job, "download") for _ in range(8)]
+    worker = _parallel(app_db, app_data_dir, gate, max_concurrency=8, cpu_budget=5)
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(gate.entered) == 8)
+        heavy = [_queued(make_job, kind) for kind in ("extract", "separate", "tts", "render", "preview_render", "tts")]
+        assert _wait_for(lambda: len(gate.entered) == 13)
+        time.sleep(0.15)
+        assert set(gate.entered) == {j.id for j in [*downloads, *heavy[:5]]}
+    finally:
+        gate.release.set()
+        worker.stop(timeout_s=5)
+
+
+def test_downloads_do_not_take_away_the_lone_job_guarantee(app_db, app_data_dir, make_job, monkeypatch):
+    _no_memory(monkeypatch)
+    gate = _Gate()
+    download = _queued(make_job, "download")
+    worker = _parallel(app_db, app_data_dir, gate, max_concurrency=4, cpu_budget=2)
+    worker.start()
+    try:
+        assert _wait_for(lambda: download.id in gate.entered)
+        voice = _queued(make_job, "tts")
+        assert _wait_for(lambda: voice.id in gate.entered)
+    finally:
+        gate.release.set()
+        worker.stop(timeout_s=5)
+
+
+def test_different_videos_run_different_steps_at_once_and_each_keeps_its_order(
+    app_db, app_data_dir, make_job, make_source_video, plenty_of_memory
+):
+    order: dict[str, list[str]] = {}
+    release = threading.Event()
+    lock = threading.Lock()
+
+    def handle(ctx):
+        with lock:
+            order.setdefault(ctx.job.source_video_id, []).append(str(ctx.job.kind))
+        while not release.wait(0.01):
+            ctx.cancel.raise_if_cancelled()
+        return HandlerOutcome("completed")
+
+    steps = {"download": "extract", "extract": "translate", "translate": "tts", "tts": "preview_render",
+             "preview_render": "render", "proxy": "separate"}
+    videos = {}
+    for first, second in steps.items():
+        source = make_source_video()
+        videos[source.id] = [first, second]
+        # As in build_chain: only the head is queued, its completion queues the next step.
+        later = make_job(kind=second, source_video_id=source.id)
+        make_job(kind=first, state="queued", source_video_id=source.id, next_job_id=later.id)
+    worker = _parallel(app_db, app_data_dir, handle, max_concurrency=8, cpu_budget=5)
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(order) == len(steps))  # all six first steps overlap
+        time.sleep(0.15)
+        assert order == {video: [kinds[0]] for video, kinds in videos.items()}
+        release.set()
+        assert _wait_for(lambda: order == videos, timeout=10)
+    finally:
+        release.set()
+        worker.stop(timeout_s=5)
+
+
+def test_a_waiting_retry_holds_no_download_slot(app_db, app_data_dir, make_job, plenty_of_memory):
+    calls: list[str] = []
+
+    def handle(ctx):
+        calls.append(ctx.job.id)
+        return HandlerOutcome("failed", error_code=ErrorCode.SOURCE_NETWORK_ERROR, error_detail="x")
+
+    downloads = [_queued(make_job, "download") for _ in range(12)]
+    worker = _parallel(app_db, app_data_dir, handle, max_concurrency=2)
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(set(calls)) == 12, timeout=8)
+        assert _wait_for(lambda: not worker.current_job_ids)
+        assert all(get_job(app_db.connection(), j.id).state == "queued" for j in downloads)
+    finally:
+        worker.stop(timeout_s=5)
+
+
+def test_an_instant_proxy_does_not_wait_for_a_full_set_of_long_steps(
+    app_db, app_data_dir, make_job, plenty_of_memory
+):
+    gate = _Gate()
+    heavy = [_queued(make_job, "extract") for _ in range(2)]
+    worker = _parallel(app_db, app_data_dir, gate, max_concurrency=2, cpu_budget=2)
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(gate.entered) == 2)
+        proxies = [_queued(make_job, "proxy") for _ in range(2)]
+        assert _wait_for(lambda: len(gate.entered) == 3)
+        time.sleep(0.15)
+        assert set(gate.entered) == {*(j.id for j in heavy), proxies[0].id}  # one extra, not more
     finally:
         gate.release.set()
         worker.stop(timeout_s=5)
@@ -157,19 +283,74 @@ def test_a_lone_job_still_starts_without_free_memory(app_db, app_data_dir, make_
 
 
 @pytest.mark.parametrize(
-    "physical,concurrency,budget", [(8, 8, 4), (6, 8, 3), (16, 8, 8), (2, 8, 2), (8, 1, 1), (1, 4, 2)]
+    "physical,concurrency,budget", [(8, 8, 5), (6, 8, 4), (4, 8, 3), (16, 8, 5), (2, 8, 2), (8, 1, 1), (8, 3, 3), (1, 4, 1)]
 )
-def test_cpu_job_budget_is_two_cores_per_heavy_step(monkeypatch, physical, concurrency, budget):
+def test_cpu_job_budget_is_bounded_by_five_slots_and_physical_cores(monkeypatch, physical, concurrency, budget):
     monkeypatch.setattr(worker_module, "physical_cores", lambda: physical)
     assert worker_module.cpu_job_budget(concurrency) == budget
 
 
 @pytest.mark.parametrize(
-    "physical,jobs,threads", [(8, 1, 8), (8, 2, 4), (8, 4, 2), (8, 8, 2), (6, 4, 2), (12, 3, 4), (1, 4, 1)]
+    "cores,batch,threads",
+    [
+        (8, 1, [8]),
+        (8, 2, [4, 4]),
+        (8, 3, [3, 3, 2]),
+        (8, 4, [2, 2, 2, 2]),
+        (8, 5, [2, 2, 2, 2, 2]),  # never one: the last step of a batch would crawl on an idle machine
+        (16, 5, [4, 3, 3, 3, 3]),
+        (2, 2, [1, 1]),
+        (1, 1, [1]),
+    ],
 )
-def test_threads_per_session_split_the_physical_cores(monkeypatch, physical, jobs, threads):
-    monkeypatch.setattr(worker_module, "physical_cores", lambda: physical)
-    assert worker_module.cpu_threads_for(jobs) == threads
+def test_a_batch_shares_every_core(cores, batch, threads):
+    given: list[int] = []
+    for started in range(batch):
+        given.append(worker_module.cpu_thread_share(cores, given, batch - started - 1))
+    assert given == threads
+
+
+def test_a_step_joining_a_lone_one_gets_an_equal_split():
+    assert worker_module.cpu_thread_share(8, [8], 0) == 4
+    assert worker_module.cpu_thread_share(8, [2], 0) == 6  # the cores a finished batch left free
+
+
+def test_a_long_queue_that_memory_keeps_waiting_does_not_shrink_the_running_steps(
+    app_db, app_data_dir, make_job, monkeypatch
+):
+    """8 GiB available: two hybrid steps (2.5 GiB each) fit, so each gets half of the cores.
+
+    Dividing by the five-slot budget gave them one thread each: two of eight cores in use.
+    """
+    from frameflow.media.compute import job_cpu_threads
+
+    monkeypatch.setattr(worker_module, "physical_cores", lambda: 8)
+    monkeypatch.setattr("frameflow.jobs.priority.physical_cores", lambda: 8)
+    monkeypatch.setattr(worker_module, "_ASR_MODES", frozenset({"asr", "hybrid", None}))
+    monkeypatch.setattr(
+        worker_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=8 * GIB, total=16 * GIB)
+    )
+    seen: list[int] = []
+    release = threading.Event()
+
+    def handle(ctx):
+        seen.append(job_cpu_threads())
+        release.wait(20)
+        return HandlerOutcome("completed")
+
+    for _ in range(10):
+        _queued(make_job, "extract")
+    worker = _parallel(app_db, app_data_dir, handle, max_concurrency=8)
+    assert worker.cpu_budget == 5
+    worker.start()
+    try:
+        assert _wait_for(lambda: len(seen) == 2)
+        time.sleep(0.2)
+        assert seen == [4, 4]
+    finally:
+        worker._stopping = True
+        release.set()
+        worker.stop(timeout_s=10)
 
 
 def test_heavy_jobs_get_a_share_of_the_cores_sized_by_waiting_work(
@@ -267,10 +448,10 @@ def test_network_error_waits_for_each_backoff_then_runs(
     assert (final.state, final.attempts, calls) == ("completed", 3, [1, 2, 3])
 
     messages = [e.message for e in publisher.published if e.job_id == job.id]
-    assert "Network error, retrying in 10 s (1/3)" in messages
-    assert "Network error, retrying in 30 s (2/3)" in messages
+    assert "Network error, retrying in 10 s (1/10)" in messages
+    assert "Network error, retrying in 30 s (2/10)" in messages
     logs, _ = read_video_logs(app_data_dir, job.source_video_id)
-    assert {"Network error, retrying in 10 s (1/3)", "Network error, retrying in 30 s (2/3)"} <= {
+    assert {"Network error, retrying in 10 s (1/10)", "Network error, retrying in 30 s (2/10)"} <= {
         row["message"] for row in logs
     }
 
@@ -278,14 +459,15 @@ def test_network_error_waits_for_each_backoff_then_runs(
 def test_network_error_retries_stop_after_the_last_backoff(
     app_db, worker, fake_handlers, make_job, fake_monotonic
 ):
-    handle, calls = _failing_then_completed([ErrorCode.SOURCE_NETWORK_ERROR] * 10)
+    handle, calls = _failing_then_completed([ErrorCode.SOURCE_NETWORK_ERROR] * 20)
     fake_handlers["download"] = handle
     job = make_job(kind="download", state="queued", max_attempts=4)
-    for _ in range(4):
+    for _ in range(11):
         assert worker.run_once() is True
-        fake_monotonic.advance(91)
+        fake_monotonic.advance(301)
     final = get_job(app_db.connection(), job.id)
-    assert (final.state, final.error_code, calls) == ("failed", "SOURCE_NETWORK_ERROR", [1, 2, 3, 4])
+    assert (final.state, final.error_code, calls) == ("failed", "SOURCE_NETWORK_ERROR", list(range(1, 12)))
+    assert final.error_detail == "x. Stopped after 10 automatic retries"
     assert worker.run_once() is False
 
 
@@ -360,11 +542,11 @@ def test_run_until_idle_waits_for_a_pending_retry(app_db, app_data_dir, fake_han
 
 def test_retry_plan_messages_and_limits():
     plan = auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=2, attempts=2, max_attempts=4)
-    assert (plan.delay_s, plan.message) == (30.0, "Network error, retrying in 30 s (2/3)")
-    # Default max_attempts (3) leaves room for two network retries.
-    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=1, attempts=1, max_attempts=3).message.endswith("(1/2)")
-    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=3, attempts=3, max_attempts=3) is None
-    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=4, attempts=4, max_attempts=9) is None
+    assert (plan.delay_s, plan.message) == (30.0, "Network error, retrying in 30 s (2/10)")
+    # Legacy max_attempts values are extended only for transient network failures.
+    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=1, attempts=1, max_attempts=3).message.endswith("(1/10)")
+    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=10, attempts=10, max_attempts=3) is not None
+    assert auto_retry_plan("SOURCE_NETWORK_ERROR", same_code_failures=11, attempts=11, max_attempts=3) is None
     assert auto_retry_plan("SOURCE_RATE_LIMITED", same_code_failures=1, attempts=1, max_attempts=4).delay_s == 120
     assert auto_retry_plan("SOURCE_RATE_LIMITED", same_code_failures=2, attempts=2, max_attempts=4) is None
     assert auto_retry_plan("SOURCE_AUTH_REQUIRED", same_code_failures=1, attempts=1, max_attempts=4) is None
@@ -379,7 +561,7 @@ def test_new_downloads_get_room_for_every_network_retry(app_db, make_source_vide
     source = make_source_video()
     with app_db.transaction() as tx:
         jobs = build_chain(tx, source, [JobKind.download, JobKind.proxy], None)
-    assert [(j.kind, j.max_attempts) for j in jobs] == [("download", 4), ("proxy", 3)]
+    assert [(j.kind, j.max_attempts) for j in jobs] == [("download", 11), ("proxy", 3)]
 
 
 def test_ytdlp_retries_transient_failures_inside_one_run():
@@ -438,10 +620,10 @@ def test_specific_rules_still_win_over_the_network_fallback():
 
 
 def test_memory_misfits_cannot_fill_the_scan_window(app_db, app_data_dir, make_job, monkeypatch):
-    # 0.75 GiB free for new work: no extraction (1 GiB) fits, a download (0.25 GiB) does. With
+    # 0.75 GiB free for new work: no extraction (1 GiB) fits, a render (0.5 GiB) does. With
     # 25 extractions ahead of it, the 20-job window used to hold only jobs that cannot start.
     monkeypatch.setattr(
-        worker_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=3.0 * GIB, total=16 * GIB)
+        worker_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=2.75 * GIB, total=16 * GIB)
     )
     gate = _Gate()
     running = _queued(make_job, "translate")
@@ -451,9 +633,9 @@ def test_memory_misfits_cannot_fill_the_scan_window(app_db, app_data_dir, make_j
         assert _wait_for(lambda: running.id in gate.entered)
         for _ in range(25):
             _queued(make_job, "extract")
-        download = _queued(make_job, "download")
-        assert _wait_for(lambda: download.id in gate.entered)
-        assert set(gate.entered) == {running.id, download.id}
+        render = _queued(make_job, "render")
+        assert _wait_for(lambda: render.id in gate.entered)
+        assert set(gate.entered) == {running.id, render.id}
     finally:
         gate.release.set()
         worker.stop(timeout_s=5)
@@ -469,7 +651,7 @@ def test_a_head_starved_of_memory_gets_its_memory_kept_free(
     worker._claimed_at[owned.id] = fake_monotonic() - 1000  # long past its warm-up
     head = _queued(make_job, "tts")  # needs 2 GiB; 1.5 GiB is free
     extract = _queued(make_job, "extract")
-    _queued(make_job, "translate")
+    _queued(make_job, "render")
     conn = app_db.connection()
 
     def pick():
@@ -514,20 +696,20 @@ def test_a_user_retry_starts_a_fresh_automatic_retry_budget(
 ):
     from frameflow.jobs.service import retry_job
 
-    handle, calls = _failing_then_completed([ErrorCode.SOURCE_NETWORK_ERROR] * 10)
+    handle, calls = _failing_then_completed([ErrorCode.SOURCE_NETWORK_ERROR] * 20)
     fake_handlers["download"] = handle
     job = make_job(kind="download", state="queued", max_attempts=4)
-    for _ in range(4):
+    for _ in range(11):
         worker.run_once()
-        fake_monotonic.advance(91)
+        fake_monotonic.advance(301)
     assert get_job(app_db.connection(), job.id).state == "failed"
     publisher.published.clear()
     with app_db.transaction() as tx:
         retry_job(tx, job.id, acknowledge_possible_charge=False)
     assert worker.run_once() is True
     assert get_job(app_db.connection(), job.id).state == "queued"  # retried on its own again
-    assert "Network error, retrying in 10 s (1/3)" in [e.message for e in publisher.published]
-    assert calls == [1, 2, 3, 4, 5]
+    assert "Network error, retrying in 10 s (1/10)" in [e.message for e in publisher.published]
+    assert calls == list(range(1, 13))
 
 
 def test_startup_recovery_does_not_use_up_the_network_retry_budget(
@@ -546,7 +728,7 @@ def test_startup_recovery_does_not_use_up_the_network_retry_budget(
     assert job.id in recovery.requeued_job_ids
     publisher.published.clear()
     assert worker.run_once() is True  # attempt 3: network error again
-    assert "Network error, retrying in 30 s (2/3)" in [e.message for e in publisher.published]
+    assert "Network error, retrying in 30 s (2/10)" in [e.message for e in publisher.published]
 
 
 def test_retry_history_replay_resets_after_a_failure_that_needed_the_user():
@@ -558,12 +740,12 @@ def test_retry_history_replay_resets_after_a_failure_that_needed_the_user():
         ]
 
     net, cut = "SOURCE_NETWORK_ERROR", "SIDECAR_INTERRUPTED"
-    assert retry_plan_for_history(attempts(net, net, net, net), max_attempts=4) is None
-    # Four network failures used the budget up; the user retried; the next failure starts over.
-    plan = retry_plan_for_history(attempts(net, net, net, net, net), max_attempts=4)
-    assert plan is not None and plan.message.endswith("(1/3)")
+    assert retry_plan_for_history(attempts(*([net] * 11)), max_attempts=4) is None
+    # Eleven network failures used the budget up; the user's next try starts over.
+    plan = retry_plan_for_history(attempts(*([net] * 12)), max_attempts=4)
+    assert plan is not None and plan.message.endswith("(1/10)")
     plan = retry_plan_for_history(attempts(net, cut, net), max_attempts=4)
-    assert (plan.delay_s, plan.message) == (30.0, "Network error, retrying in 30 s (2/3)")
+    assert (plan.delay_s, plan.message) == (30.0, "Network error, retrying in 30 s (2/10)")
     assert retry_plan_for_history(attempts(net, "SOURCE_AUTH_REQUIRED", net), max_attempts=4).delay_s == 10
 
 
@@ -665,6 +847,63 @@ def test_a_starving_job_keeps_its_claim_when_another_job_becomes_the_head(
     assert worker._starving is not None and worker._starving[0] == starving.id
 
 
+@pytest.fixture
+def waiting_hybrid(app_db, app_data_dir, make_job, fake_monotonic, monkeypatch):
+    """One speech job running and a second one kept out by memory for over a minute."""
+    memory = SimpleNamespace(available=2.658 * GIB, total=16 * GIB)
+    monkeypatch.setattr(worker_module.psutil, "virtual_memory", lambda: memory)
+    worker = JobWorker(app_db, app_data_dir=app_data_dir, monotonic=fake_monotonic, max_concurrency=4, cpu_budget=4)
+    owned = make_job(kind="extract", state="running")
+    worker._claimed_at[owned.id] = fake_monotonic() - 1000
+    starving = _queued(make_job, "extract")
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO extraction_configs(source_video_id,revision,mode,sample_fps,ocr_merge_gap_ms,updated_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (starving.source_video_id, 1, "hybrid", 2.0, 120, tx.now_iso),
+        )
+    assert worker._pick(app_db.connection(), (owned,), ()) is None  # its wait starts
+    fake_monotonic.advance(worker_module.STARVATION_S + 1)
+    return SimpleNamespace(worker=worker, owned=owned, starving=starving, memory=memory, conn=app_db.connection())
+
+
+def _picked(found):
+    return found[0].id if found else None
+
+
+@pytest.mark.parametrize(
+    "available,starts",
+    [(1.2, None), (2.2, "proxy"), (2.658, "proxy"), (4.4, "proxy"), (4.6, "hybrid"), (4.8, "both")],
+)
+def test_a_proxy_runs_in_memory_the_waiting_hybrid_cannot_use(waiting_hybrid, make_job, available, starts):
+    w = waiting_hybrid
+    proxy = _queued(make_job, "proxy")
+    w.memory.available = available * GIB
+    prep = _picked(w.worker._pick_prep(w.conn, (w.owned,), ()))
+    assert prep == (proxy.id if starts in ("proxy", "both") else None)
+    if starts == "hybrid":  # it fits now: the proxy leaves its memory alone and it goes first
+        assert _picked(w.worker._pick(w.conn, (w.owned,), ())) == w.starving.id
+    assert w.worker._starving is not None and w.worker._starving[0] == w.starving.id
+
+
+def test_proxies_beside_a_waiting_hybrid_never_overlap(waiting_hybrid, make_job):
+    w = waiting_hybrid
+    running = make_job(kind="proxy", state="running")
+    _queued(make_job, "proxy")
+    assert w.worker._pick_prep(w.conn, (w.owned, running), ()) is None
+
+
+@pytest.mark.parametrize("available", [0.1, 2.658, 4.6])
+def test_downloads_and_cloud_translations_ignore_memory(waiting_hybrid, make_job, available):
+    w = waiting_hybrid
+    w.memory.available = available * GIB
+    download = _queued(make_job, "download")
+    assert _picked(w.worker._pick_download(w.conn, (w.owned,), ())) == download.id
+    translate = _queued(make_job, "translate")
+    expected = w.starving.id if available == 4.6 else translate.id
+    assert _picked(w.worker._pick(w.conn, (w.owned,), ())) == expected
+
+
 def test_cancel_and_retry_while_waiting_for_a_backoff_gets_a_fresh_budget(
     app_db, worker, fake_handlers, make_job, fake_monotonic, publisher
 ):
@@ -684,7 +923,7 @@ def test_cancel_and_retry_while_waiting_for_a_backoff_gets_a_fresh_budget(
     publisher.published.clear()
     assert worker.run_once() is True  # the user's retry runs at once and fails again
     assert get_job(app_db.connection(), job.id).state == "queued"
-    assert "Network error, retrying in 10 s (1/3)" in [e.message for e in publisher.published]
+    assert "Network error, retrying in 10 s (1/10)" in [e.message for e in publisher.published]
     assert calls == [1, 2, 3, 4]
 
 

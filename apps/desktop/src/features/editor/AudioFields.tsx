@@ -22,7 +22,7 @@ import { useMediaUrl } from "./preview/useMediaUrl";
 type Audio = NonNullable<RenderSpecValue["audio"]>;
 const MUSIC_MODES: MusicMode[] = ["original", "background_only", "background_plus_vocals"];
 const VOLUMES = [["original_volume", "studio.audio.originalVolume", 2], ["voice_volume", "studio.audio.voiceVolume", 2],
-  ["vocals_volume", "studio.audio.vocalsVolume", 1]] as const;
+  ["vocals_volume", "studio.audio.originalVocalsVolume", 1]] as const;
 
 /** Plays the whole generated voice track; a failed load can be retried. */
 export function VoiceTrackPlayer({ projectId, artifactId }: { projectId: string; artifactId: string }) {
@@ -53,11 +53,11 @@ export function AudioMixFields({ audio, separation, disabled = false, onChange }
         {!MUSIC_MODES.includes(audio.music_mode) && <option value={audio.music_mode}>{audio.music_mode}</option>}
       </NativeSelect>
     </Field>
-    <p className="text-sm text-muted">{t("studio.audio.mixHelp")}</p>
+    <p className="text-sm text-muted">{t(audio.music_mode === "original" ? "studio.audio.mixHelpOriginal" : audio.music_mode === "background_only" ? "studio.audio.mixHelpBackground" : "studio.audio.mixHelpBackgroundVocals")}</p>
     {VOLUMES.filter(([key]) => key !== "vocals_volume" || audio.music_mode === "background_plus_vocals").map(([key, label, max]) =>
       <div key={key} className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-sm">
-          <span id={`${id}-${key}`} className="font-medium text-text-strong">{t(label)}</span>
+          <span id={`${id}-${key}`} className="font-medium text-text-strong">{t(key === "original_volume" && audio.music_mode !== "original" ? "studio.audio.backgroundVolume" : label)}</span>
           <span className="text-muted tabular-nums">{t("studio.audio.percent", { value: Math.round(audio[key] * 100) })}</span>
         </div>
         <Slider aria-labelledby={`${id}-${key}`} min={0} max={max} step={0.05} value={[audio[key]]} disabled={disabled}

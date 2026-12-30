@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from PIL import Image
 
 from frameflow.db.connection import Database
 from frameflow.db.repositories.artifacts import get_artifact_by_path, insert_artifact
@@ -47,7 +50,30 @@ if TYPE_CHECKING:
     from frameflow.media.sources.services import SourceServices
 
 log = logging.getLogger(__name__)
-THUMBNAIL_PROFILE = {"max_side": 640, "quality": 3, "version": 1}
+THUMBNAIL_PROFILE = {"max_side": 1280, "quality": 2, "version": 2}
+
+
+def _thumbnail_meets_quality(
+    path: Path, *, source_width: int | None, source_height: int | None
+) -> bool:
+    """Accept a downloader cover only when it can fill the card without upscaling.
+
+    yt-dlp's ``original.jpg`` is often a tiny platform preview.  Promoting that file
+    directly makes the source card enlarge already pixelated pixels.  A frame from the
+    downloaded video is a better fallback. Compare both axes so a tall, narrow preview
+    cannot pass just because its longest side is large.
+    """
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False  # an odd cover must never fail a finished download
+    if width <= 0 or height <= 0:
+        return False
+    if not source_width or not source_height:
+        return False
+    scale = min(1.0, THUMBNAIL_PROFILE["max_side"] / max(source_width, source_height))
+    return width >= int(source_width * scale) and height >= int(source_height * scale)
 
 
 def _other_duplicate(
@@ -114,6 +140,7 @@ def _fail(
     existing: str | None = None,
     detail: str | None = None,
 ) -> HandlerOutcome:
+    _drop_partial_download(ctx)
     with ctx.db.transaction() as tx:
         _fence(ctx, tx.conn)
         update_source_video(
@@ -143,12 +170,28 @@ def _thumbnail_argv(
         "-frames:v",
         "1",
         "-vf",
-        "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease",
+        "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:flags=lanczos",
         "-q:v",
-        "3",
+        "2",
         "-n",
         str(dest),
     ]
+
+
+def _readable_image(path: Path) -> bool:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as image:
+            image.verify()
+    except (OSError, ValueError, SyntaxError):
+        return False
+    return True
+
+
+def _drop_partial_download(ctx: JobContext) -> None:
+    """Each attempt downloads into its own folder: a failed one must not leave gigabytes behind."""
+    shutil.rmtree(ctx.work_dir / "download", ignore_errors=True)
 
 
 def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutcome:
@@ -176,6 +219,9 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
             duplicate_of_source_id=None,
         )
     placed: list[Path] = []
+    # Only the source tool talks to the network; a later ffprobe/FFmpeg timeout is a local
+    # problem that downloading the whole video again (ten times) would not solve.
+    on_network = source.platform != Platform.local
     try:
         ref = reference_from_source(source)
         adapter = adapter_for(Platform(source.platform), services)
@@ -194,6 +240,7 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
                 update_source_video(tx, source.id, title=meta.title)
         ctx.progress(0.15, "Downloading video")
         dl = adapter.download(ref, ctx, ctx.work_dir / "download")
+        on_network = False
         ctx.progress(0.7, "Checking downloaded video")
         ctx.cancel.raise_if_cancelled()
         dup = _other_duplicate(conn, source, platform_source_id=None, source_hash=dl.sha256)
@@ -205,7 +252,16 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
         if probe.video is None:
             raise MediaProbeFailed("The downloaded file has no video stream")
         ctx.cancel.raise_if_cancelled()
-        thumb = dl.thumbnail_path if dl.thumbnail_path and dl.thumbnail_path.is_file() else ctx.work_dir / "thumbnail.jpg"
+        thumb = (
+            dl.thumbnail_path
+            if dl.thumbnail_path
+            and _thumbnail_meets_quality(
+                dl.thumbnail_path,
+                source_width=probe.display_width,
+                source_height=probe.display_height,
+            )
+            else ctx.work_dir / "thumbnail.jpg"
+        )
         if thumb == ctx.work_dir / "thumbnail.jpg":
             cp = ctx.run_subprocess(
                 _thumbnail_argv(
@@ -214,7 +270,11 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
                 timeout_s=120,
             )
             if cp.returncode != 0 or not thumb.is_file():
-                raise MediaTranscodeFailed("Could not create a thumbnail")
+                # A video stream shorter than the seek point gives no frame: a small platform
+                # cover is still better than refusing the whole video.
+                if not dl.thumbnail_path or not _readable_image(dl.thumbnail_path):
+                    raise MediaTranscodeFailed("Could not create a thumbnail")
+                thumb = dl.thumbnail_path
         generation = f"sources/{source.id}/generations/{ctx.attempt.id}"
         source_rel = f"{generation}/original.{dl.ext}"
         thumb_rel = f"{generation}/thumbnail.jpg"
@@ -294,6 +354,7 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
             p.unlink(missing_ok=True)
         return _fail(ctx, source, exc.code, detail=redact(exc.message))
     except JobCancelled:
+        _drop_partial_download(ctx)
         for p in placed:
             p.unlink(missing_ok=True)
         with ctx.db.transaction() as tx:
@@ -321,12 +382,17 @@ def handle_download(ctx: JobContext, *, services: SourceServices) -> HandlerOutc
     except subprocess.TimeoutExpired:
         for p in placed:
             p.unlink(missing_ok=True)
+        if not on_network:
+            return _fail(
+                ctx, source, ErrorCode.MEDIA_PROBE_FAILED, detail="Checking the video file timed out"
+            )
         return _fail(
             ctx, source, ErrorCode.SOURCE_NETWORK_ERROR, detail="The source tool timed out"
         )
     except BaseException:
         for p in placed:
             p.unlink(missing_ok=True)
+        _drop_partial_download(ctx)
         _record_unexpected_failure(ctx, source)
         raise
     # Committed: the files belong to the registered artifacts and the source is

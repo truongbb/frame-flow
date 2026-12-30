@@ -137,6 +137,13 @@ export class AvSync {
     for (const s of [...this.slaves]) this.release(s);
   }
 }
-export function previewVolume(v: number): number {
-  return Math.max(0, Math.min(1, v));
+export function previewVolume(v: number, scale = 1): number {
+  return Math.max(0, Math.min(1, v / scale));
+}
+/**
+ * A media element cannot play louder than 100%. When a sounding track is set higher, every track is turned down by
+ * this same factor, so the preview keeps the balance of the exported file.
+ */
+export function previewScale(gains: number[]): number {
+  return Math.max(1, ...gains);
 }

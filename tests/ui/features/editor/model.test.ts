@@ -422,6 +422,23 @@ describe("stage mask windows match the export (tests/engine/test_render_plan.py)
     expect(stageMasks(spec, [seg(0, 500)])).toEqual([]);
     expect(stageMasks({ ...spec, subtitle_regions: [{ ...region, enabled: false }] }, lines)).toEqual([]);
   });
+  it("in a region each line hides its own caption, not the whole region (engine region_caption)", () => {
+    const region = { id: "r1", mask_id: "cover", enabled: true, rect, kind: "dialogue" as const, voice: true };
+    const wide = { x: 0.35, y: 0.82, width: 0.3, height: 0.04 }, short = { x: 0.45, y: 0.82, width: 0.1, height: 0.04 };
+    const keyframes = [
+      { start_ms: 1000, end_ms: 2000, rect: wide, glyph_height: 0.03 },
+      { start_ms: 2000, end_ms: 3000, rect: short, glyph_height: 0.03 },
+    ];
+    const lines = [seg(1000, 2000, "r1"), seg(2000, 3000, "r1")];
+    const spec = specWith({ keyframes }, { subtitle_box_mask_id: null, subtitle_regions: [region] });
+    const [m] = stageMasks(spec, lines);
+    expect(windows(m!)).toEqual([[1000, 2000], [2000, 3000]]);
+    expect(m!.keyframes!.map((k) => k.rect.width.toFixed(3))).toEqual(["0.300", "0.100"]);
+    // Once the user moved the region, its covers go with it.
+    const moved = { ...rect, y: 0.6 };
+    const [after] = stageMasks({ ...spec, subtitle_regions: [{ ...region, rect: moved }] }, lines);
+    expect(after!.keyframes!.map((k) => k.rect)).toEqual([moved]);
+  });
 });
 
 it("a draft kept from a version without zoom, trim and added music opens unchanged", () => {

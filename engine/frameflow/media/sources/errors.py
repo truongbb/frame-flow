@@ -68,6 +68,26 @@ _NETWORK = (
     "remote end closed",
     "incompleteread",
     "getaddrinfo",
+    "could not resolve host",
+    "failed to resolve",
+    "no route to host",
+    "network is down",
+    "can't assign requested address",
+    "failed to establish a new connection",
+    "failed to connect",
+    "unable to connect to proxy",
+    "connection broken",
+    "connection closed",
+    "connection was reset",
+    "recv failure",
+    "broken pipe",
+    "timeout",
+    "unexpected_eof",
+    "eof occurred in violation of protocol",
+    # The transfer ended early or arrived empty.
+    "more expected",
+    "the downloaded file is empty",
+    "did not get any data blocks",
     # Windows socket errors: aborted, reset, timed out, refused, network/host unreachable.
     "winerror 10053",
     "winerror 10054",
@@ -75,11 +95,10 @@ _NETWORK = (
     "winerror 10061",
     "winerror 10051",
     "winerror 10065",
-    # Gateway errors from the platform's edge are temporary.
-    "http error 502",
-    "http error 503",
-    "http error 504",
+    "http error 408",
 )
+# Server-side failures (5xx, including the CDN's 52x) are temporary; the rest mean "never".
+_SERVER_ERROR = re.compile(r"http error 5(?!01|05)\d\d\b")
 
 
 @dataclass(frozen=True)
@@ -125,7 +144,7 @@ def classify_ytdlp_failure(stderr: str, *, had_cookies: bool) -> SourceFailure:
             "Source cookies. Update yt-dlp in Settings → Download tool and retry if access is still denied.",
             detail,
         )
-    if any(p in text for p in _NETWORK):
+    if any(p in text for p in _NETWORK) or _SERVER_ERROR.search(text):
         code = ErrorCode.SOURCE_NETWORK_ERROR
         return SourceFailure(
             code, _MESSAGES[code], "Check the internet connection and retry.", detail

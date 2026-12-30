@@ -294,6 +294,7 @@ def _user_owned(
         "locked_segment_ids": locked,
         "subtitle_style_fields": list(spec.user_style_fields) if spec else [],
         "subtitle_box": bool(spec and spec.subtitle_box_user_set),
+        "audio_mix": setup.audio_mix_is_users(source, spec),
         "subtitle_region_changed_since_extraction": setup.subtitle_region_changed(
             ctx.db.connection(), source, spec
         ),
@@ -301,10 +302,48 @@ def _user_owned(
             "Locked segments (edited or approved by the user) keep their source text, timing "
             "and translation; a locked cue without a translation still takes translated_text. "
             "User-set style fields and a user-set subtitle box are kept: set_subtitle_layout "
-            "and update_render_spec leave them as they are. If "
+            "and update_render_spec leave them as they are. If audio_mix is true, the user chose "
+            "the music mode and volumes: run_separation never changes them. Call it only when "
+            "music_mode is a background mode and the source has no separation yet. Original "
+            "voices heard under the Vietnamese voice are intended, not a defect. If "
             "subtitle_region_changed_since_extraction is true, the user moved the subtitle box "
             "after the subtitles were extracted: call run_extraction again for the new region."
         ),
+    }
+
+
+def _subtitle_problems(segments: list[Any]) -> list[dict[str, str]]:
+    """Active cues the completion gate would refuse: not translated, or translated from old text."""
+    return [
+        {
+            "segment_id": s.id,
+            "problem": "no translation"
+            if not (s.translated_text or "").strip()
+            else f"translation is {s.translation_status}",
+        }
+        for s in segments
+        if not s.translated_text or s.translation_status != "complete"
+    ]
+
+
+def _with_subtitle_problems(
+    ctx: AppContext, run: dict[str, Any], result: dict[str, Any]
+) -> dict[str, Any]:
+    """Tell the model now what would stop it at the end, before it plans and voices the cues."""
+    from frameflow.db.repositories.sources import get_source_video_for_project
+
+    conn = ctx.db.connection()
+    source = get_source_video_for_project(conn, run["source_id"], run["project_id"])
+    active = source.active_extraction_id if source else None
+    problems = _subtitle_problems(list_active_segments(conn, active)) if active else []
+    if not problems:
+        return result
+    return {
+        **result,
+        "subtitle_problems": problems[:_MAX_LISTED_PROBLEMS],
+        "subtitle_problem_count": len(problems),
+        "next": "Fix these cues with apply_segment_changes before the speech plan and voices: the "
+        "run cannot finish with them. If one is locked and refuses the change, request_review.",
     }
 
 
@@ -332,6 +371,7 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
         "duration_ms": source.duration_ms,
         "editor_revision": source.editor_revision,
         "segments": [s.model_dump(mode="json") for s in active],
+        "subtitle_problems": _subtitle_problems(active)[:_MAX_LISTED_PROBLEMS],
         "speech_plan": get_speech_plan(ctx, run),
         "candidates": media.candidate_views(ctx, run),
         "caption_tracks": extraction.confidence_summary.get("caption_tracks", [])
@@ -356,6 +396,7 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_MAX_LISTED_PROBLEMS = 50
 _DEFAULT_GOAL = "Prepare the source, localize it and approve a preview."
 
 
@@ -541,7 +582,7 @@ def readiness(
     _, source = media.scoped_source(ctx, run)
     speech = get_speech_plan(ctx, run)
     reports = _latest_reports(ctx, run)
-    issues = []
+    issues: list[dict[str, Any]] = []
     from frameflow.db.repositories.render_specs import get_render_spec
 
     spec = get_render_spec(ctx.db.connection(), source.id)
@@ -569,13 +610,13 @@ def readiness(
         if source.active_extraction_id
         else []
     )
-    if not segments or any(
-        not s.translated_text or s.translation_status != "complete" for s in segments
-    ):
+    problems = _subtitle_problems(segments)
+    if not segments or problems:
         issues.append(
             {
                 "type": "translation_incomplete",
                 "detail": "All active subtitles need current translations.",
+                "segment_ids": [p["segment_id"] for p in problems[:20]],
             }
         )
     if not speech["utterances"] or speech.get("stale"):
@@ -843,15 +884,11 @@ def dispatch_tool(
         if name == "get_audio_excerpt":
             return media.audio_excerpt(ctx, run, **arguments)
         if name == "apply_segment_changes":
-            return {
-                "status": "ok",
-                **apply_segment_changes(ctx, run, command_id=run["command_id"], **arguments),
-            }
+            saved = apply_segment_changes(ctx, run, command_id=run["command_id"], **arguments)
+            return _with_subtitle_problems(ctx, run, {"status": "ok", **saved})
         if name == "save_speech_plan":
-            return {
-                "status": "ok",
-                **save_speech_plan(ctx, run, command_id=run["command_id"], **arguments),
-            }
+            saved = save_speech_plan(ctx, run, command_id=run["command_id"], **arguments)
+            return _with_subtitle_problems(ctx, run, {"status": "ok", **saved})
         if name == "synthesize_utterances":
             return media.synthesize(ctx, run, **arguments)
         if name == "analyze_audio":
@@ -902,7 +939,9 @@ def dispatch_tool(
                 "completion_status": report["status"],
             } | {"status": "ok" if report["status"] == "pass" else "error"}
     except FrameFlowError as exc:
-        if exc.code in ("REVISION_CONFLICT", "ATTEMPT_FENCE_REJECTED"):
+        # The coordinator handles these. A busy database is not the model's mistake: it must not
+        # cost a repair, and the same command runs again.
+        if exc.code in ("DATABASE_BUSY", "REVISION_CONFLICT", "ATTEMPT_FENCE_REJECTED"):
             raise
         issue: dict[str, Any] = {"type": str(exc.code), "detail": exc.message}
         if exc.field_errors:

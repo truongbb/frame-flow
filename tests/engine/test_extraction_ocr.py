@@ -808,3 +808,41 @@ def test_detected_spans_without_a_sample_of_their_own_keep_the_region():
     assert found is not None
     region, keyframes = found
     assert [k.rect for k in keyframes] == [a, region, b]
+
+
+def test_a_sign_near_the_captions_does_not_grow_their_region():
+    """Signs read close to the dialogue joined its track one after the other, and every line's
+    background box grew to the extent of them all (a third of the frame)."""
+    from frameflow.media.extraction.caption_tracks import CaptionBand, track_bands
+
+    def band(text, x, y, width, height=.04):
+        return CaptionBand(text, .9, NormalizedRect(x=x, y=y, width=width, height=height), .034)
+
+    captions = [(i * 500, [band(f"Caption {i // 2}", .2 + .02 * (i // 2), .69, .5)]) for i in range(8)]
+    signs = [(4000, [band("Sign", .4, .74, .2)]), (4500, [band("Sign", .4, .79, .2)]),
+             (5000, [band("Sign", .4, .84, .2)])]
+    later = [(5500 + i * 500, [band("Later", .3, .69, .3)]) for i in range(2)]
+    candidates, _ = track_bands(captions + signs + later, fps=2, duration_ms=7000, merge_gap_ms=400)
+    dialogue = next(c for c in candidates if any(q["text"] == "Later" for q in c["cues"]))
+    assert dialogue["rect"]["y"] == pytest.approx(.69)
+    assert dialogue["rect"]["height"] == pytest.approx(.04)
+    assert not any(q["text"] == "Sign" for q in dialogue["cues"])
+    # Each cue keeps its own place, for its cover.
+    last = dialogue["cues"][-1]
+    assert last["rect"]["x"] == pytest.approx(.3) and last["rect"]["width"] == pytest.approx(.3)
+    assert last["glyph_height"] == pytest.approx(.034)
+
+
+def test_a_two_line_caption_stays_in_the_track_of_its_line():
+    from frameflow.media.extraction.caption_tracks import CaptionBand, track_bands
+
+    def band(text, y, height):
+        return CaptionBand(text, .9, NormalizedRect(x=.2, y=y, width=.6, height=height), .025)
+
+    observations = [(i * 500, [band("One line", .70, .03)]) for i in range(6)]
+    observations += [(3000 + i * 500, [band("Two\nlines", .65, .08)]) for i in range(2)]
+    candidates, _ = track_bands(observations, fps=2, duration_ms=4000, merge_gap_ms=400)
+    assert len(candidates) == 1
+    first, last = candidates[0]["cues"][0], candidates[0]["cues"][-1]
+    assert first["rect"]["height"] == pytest.approx(.03)
+    assert last["rect"]["height"] == pytest.approx(.08)

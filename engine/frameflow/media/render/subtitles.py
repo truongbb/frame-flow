@@ -37,7 +37,7 @@ from frameflow.media.render.caption_cover import (
     has_own_rect,
     main_captions,
     median_caption,
-    region_glyph,
+    region_caption,
 )
 from frameflow.media.render.fonts import DEFAULT_FONT_FAMILY
 from frameflow.media.render.geometry import PixelRect, RenderGeometry, source_rect_to_output
@@ -924,13 +924,19 @@ def _box_spans(
 def _region_spans(
     group: Sequence[SubtitleCue], region: SubtitleRegion, spec: RenderSpecValue, geometry: RenderGeometry
 ) -> list[list[BoxSpan]]:
-    """As ``_box_spans`` for a secondary region: its caption is the region, while its lines are on."""
+    """As ``_box_spans`` for a secondary region: each line holds the caption it replaces."""
     mask = next((m for m in spec.masks if m.id == region.mask_id), None)
     style = region.style or spec.subtitle_style
     if mask is None or not mask.enabled or style.background_rgba is None or not geometry.source_width:
         return []
-    rect = cover_pad(region.rect, region_glyph(region, mask), geometry.source_height / geometry.source_width)
-    covers = [CaptionCover(rect, s.start_ms, s.end_ms) for s in group if s.end_ms > s.start_ms]
+    aspect = geometry.source_height / geometry.source_width
+    covers = [
+        CaptionCover(
+            cover_pad(*region_caption(region, mask, s.start_ms, s.end_ms), aspect), s.start_ms, s.end_ms
+        )
+        for s in group
+        if s.end_ms > s.start_ms
+    ]
     return _box_spans(group, covers, geometry, mirror=spec.transform.mirror)[0]
 
 

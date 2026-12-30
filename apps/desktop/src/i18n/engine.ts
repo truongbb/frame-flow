@@ -134,6 +134,8 @@ type Say = (key: MessageKey, params?: Params) => string;
 
 /** Sentences the engine sends as error messages or details, word for word. */
 export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
+  "The model returned an incomplete or unsupported response": "engineTexts.aiIncompleteAnswer",
+  "The editor changed during the AI run": "engineTexts.aiEditorChanged",
   "Local processing libraries are still installing. Wait for setup to finish.": "settings.onboarding.runtimeInstalling",
   "ViZipVoice libraries are still installing. Try again shortly": "settings.onboarding.runtimeInstalling",
   "Local voice needs the tts-local package of FrameFlow": "engineTexts.localRuntimeMissing",
@@ -178,12 +180,24 @@ export const ENGINE_TEXT_KEYS: Record<string, MessageKey> = {
   "The provider request may have been processed. Its outcome is unknown.": "engineTexts.aiOutcomeUnknown",
   "The model request outcome is unknown. Check provider usage before retrying.": "engineTexts.aiOutcomeUnknown",
   "The AI workflow could not process its current step.": "engineTexts.aiStepFailed",
+  "The API endpoint is temporarily unavailable": "engineTexts.aiUnavailable",
+  "The connection was lost while the AI was replying": "engineTexts.aiReplyLost",
+  "The AI run was interrupted": "engineTexts.aiRunInterrupted",
   "The interrupted operation's outcome is unknown.": "engineTexts.aiInterrupted",
   "The previous operation was interrupted and its outcome is unknown.": "engineTexts.aiInterrupted",
   "Shutdown interrupted the operation. Its outcome is unknown.": "engineTexts.aiInterrupted",
   "The AI run exhausted its model turn limit.": "engineTexts.aiTurnLimit",
   "The AI run exhausted its repair limit.": "engineTexts.aiRepairLimit",
   "The latest repair did not resolve the reported issues.": "engineTexts.aiRepairFailed",
+  "The model did not return text observations for this evidence batch. Pending media is kept; no requested tools were executed.": "engineTexts.aiNoObservations",
+  "The workflow paused without specifying a review item.": "engineTexts.aiPausedNoItem",
+  "AI connection was deleted or does not exist": "engineTexts.aiConnectionMissing",
+  "The AI run's connection was removed": "engineTexts.aiConnectionMissing",
+  "AI connection changed": "engineTexts.aiConnectionChanged",
+  "The AI connection changed. Start a new run with the updated connection.": "engineTexts.aiConnectionChangedRestart",
+  "AI request exceeded the inline evidence size limit": "engineTexts.aiRequestTooLarge",
+  "AI request timeout must be between 1 and 300 seconds": "engineTexts.aiTimeoutRange",
+  "Invalid AI request payload": "engineTexts.aiRequestInvalid",
 };
 
 const WORKLOADS: Record<string, MessageKey> = {
@@ -210,6 +224,14 @@ const ENGINE_TEXT_PATTERNS: [RegExp, MessageKey, (m: RegExpExecArray, t: Say) =>
 /** Translates a sentence from the engine; an unknown one comes back unchanged. */
 export function engineText(t: Say, text: string): string {
   if (Object.prototype.hasOwnProperty.call(ENGINE_TEXT_KEYS, text)) return t(ENGINE_TEXT_KEYS[text]);
+  // A queued AI run keeps why it waits: "<reason>. Retrying in 15 s (2/5)".
+  const waiting = /^([\s\S]+?)\.* Retrying in (\d+) s \((\d+)\/(\d+)\)$/.exec(text);
+  if (waiting) {
+    const [, head, seconds, attempt, limit] = waiting;
+    const known = engineText(t, head);
+    const reason = known === head ? engineText(t, `${head}.`) : known;
+    return t("engineTexts.aiRetryingIn", { reason: reason.replace(/\.+$/, ""), seconds, attempt, limit });
+  }
   for (const [pattern, key, params] of ENGINE_TEXT_PATTERNS) {
     const match = pattern.exec(text);
     if (match) return t(key, params(match, t));

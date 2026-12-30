@@ -174,6 +174,8 @@ class AIRunSummary:
     retry_attempt: int | None = None
     retry_limit: int | None = None
     retry_code: str | None = None
+    # Set when it stopped for the user after retrying by itself: how many times it did.
+    auto_retries_used: int | None = None
 
 
 @dataclass(frozen=True)
@@ -343,7 +345,8 @@ def _pending_counts(issues: str) -> dict[str, int]:
 def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> AIRunSummary | None:
     row = conn.execute(
         "SELECT id, state, step, turn_count, max_turns, job_id, error_detail, issues, "
-        "json_extract(checkpoint, '$.auto_retry') AS auto_retry FROM ai_runs "
+        "json_extract(checkpoint, '$.auto_retry') AS auto_retry, "
+        "json_extract(checkpoint, '$.auto_retries_used') AS auto_retries_used FROM ai_runs "
         "WHERE source_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (source_id,),
     ).fetchone()
@@ -358,6 +361,7 @@ def latest_ai_run(conn: sqlite3.Connection, source_id: str, jobs: list[Job]) -> 
         _run_detail(row, jobs),
         row["error_detail"] if row["state"] in ("failed", *_AI_NEEDS_YOU) else None,
         _pending_counts(row["issues"]) if row["state"] == "waiting_review" else {},
+        auto_retries_used=retry.retries_used(row["auto_retries_used"], row["state"]),
         **retry.view_fields(row["auto_retry"], row["state"]),
     )
 

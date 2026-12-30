@@ -76,6 +76,7 @@ class _Clock:
 
 
 _UNREACHABLE_DELAYS = (5, 15, 45, 120, 300)
+_UNKNOWN_DELAYS = (5, 15, 45, 90, 180)
 
 
 @pytest.fixture
@@ -151,10 +152,8 @@ def test_large_media_batch_is_reviewed_in_small_durable_requests(
 
 
 def test_media_batch_retry_keeps_only_unprocessed_media(
-    run_context, source_with_active_set, project
+    run_context, source_with_active_set, project, clock
 ):
-    from frameflow.api.schemas.ai_runs import AIRunResume
-
     ctx, create = run_context
     view = create(source_with_active_set[0])
     received = []
@@ -175,10 +174,10 @@ def test_media_batch_retry_keeps_only_unprocessed_media(
         ]}], check_completion=lambda *_: {"status": "pass"},
     )
     _drain(coordinator)
-    paused = runs.get_run(ctx, project.id, view.id)
-    assert paused.step == "request_unknown"
+    waiting = runs.get_run(ctx, project.id, view.id)
+    assert (waiting.state, waiting.step) == ("queued", "request")
     assert received == [["A"], ["B"]]
-    runs.resume_run(ctx, project.id, view.id, AIRunResume(retry_model_request=True))
+    clock.advance(5)
     _drain(coordinator)
     assert received == [["A"], ["B"], ["B"]]
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
@@ -186,7 +185,7 @@ def test_media_batch_retry_keeps_only_unprocessed_media(
 
 @pytest.mark.parametrize("response", ["empty", "tool_call", "too_long"])
 def test_invalid_batch_observations_keep_media_and_never_execute_tools(
-    response, run_context, source_with_active_set, project
+    response, run_context, source_with_active_set, project, clock
 ):
     ctx, create = run_context
     view = create(source_with_active_set[0])
@@ -208,14 +207,164 @@ def test_invalid_batch_observations_keep_media_and_never_execute_tools(
             for c in "AB"
         ]}], check_completion=lambda *_: pytest.fail("Cannot complete a partial evidence batch"),
     )
-    _drain(coordinator)
+    for delay in (0, 5, 15, 45, 90, 180):
+        clock.advance(delay)
+        _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "waiting_review"
-    assert final.usage == {"input_tokens": 1}
+    assert final.usage == {"input_tokens": 6}
+    assert final.turn_count == 6
+    assert final.retry_next_at is None
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
     ).fetchone()[0])
     assert sum(len(b.get("data_base64", "")) for b in checkpoint["messages"][0]["content"]) == 1_600_000
+
+
+def test_invalid_batch_observation_is_retried_without_tools_or_losing_media(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        nonlocal calls
+        calls += 1
+        assert definitions == []
+        if calls == 2:
+            assert any("previous response for this evidence batch was invalid" in m.get("content", "")
+                       for m in messages if isinstance(m.get("content"), str))
+        return AITurn(
+            {"role": "assistant", "content": "" if calls == 1 else f"Observed {calls}."},
+            [],
+            {"input_tokens": 1},
+        )
+
+    def dispatch(*_args):
+        pytest.fail("No tools may execute while evidence is only partially reviewed")
+
+    coordinator = AICoordinator(
+        ctx,
+        generate=generate,
+        dispatch=dispatch,
+        definitions=list,
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "audio", "mime_type": "audio/wav", "data_base64": c * 800_000}
+            for c in "AB"
+        ]}],
+        check_completion=lambda *_: {"status": "pass"},
+    )
+    assert coordinator.process_once()  # initialize
+    assert coordinator.process_once()  # first model response is invalid
+    paused = runs.get_run(ctx, project.id, view.id)
+    assert paused.state == "queued"
+    assert paused.retry_code == "MODEL_INVALID_RESPONSE"
+    assert paused.turn_count == 1
+    assert paused.usage == {"input_tokens": 1}
+    checkpoint = json.loads(ctx.db.connection().execute(
+        "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
+    ).fetchone()[0])
+    assert sum(len(b.get("data_base64", "")) for b in checkpoint["messages"][0]["content"]) == 1_600_000
+    clock.advance(5)
+    _drain(coordinator)
+    assert calls >= 3
+    completed = runs.get_run(ctx, project.id, view.id)
+    assert completed.state == "completed"
+    assert completed.turn_count == 3
+    assert completed.usage == {"input_tokens": 3}
+    checkpoint = json.loads(ctx.db.connection().execute(
+        "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
+    ).fetchone()[0])
+    assert "auto_retry" not in checkpoint
+    assert "response_recovery_prompt" not in checkpoint
+
+
+@pytest.mark.parametrize("fail_request", [False, True])
+def test_request_metrics_correlate_run_and_redact_media_payload(
+    run_context, source_with_active_set, project, caplog, fail_request,
+):
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    media = "SECRET-EVIDENCE" * 100
+    caplog.set_level("INFO", logger="frameflow.ai.coordinator")
+
+    def generate(*_args, **_kwargs):
+        if fail_request:
+            raise FrameFlowError(ErrorCode.PROVIDER_AUTH_FAILED, "SECRET-KEY", status_code=401)
+        return AITurn({"role": "assistant", "content": "SECRET-RESPONSE"}, [], {})
+
+    coordinator = AICoordinator(
+        ctx, generate=generate, definitions=list,
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "text", "text": "SECRET-PROMPT"},
+            {"type": "audio", "mime_type": "audio/wav", "data_base64": media},
+        ]}], check_completion=lambda *_: {"status": "pass"},
+    )
+    _drain(coordinator)
+    assert f"run_id={view.id}" in caplog.text and f"source_id={source.id}" in caplog.text
+    assert "turn=1" in caplog.text and "media_count=1" in caplog.text
+    assert f"media_bytes={len(media)}" in caplog.text and "elapsed_ms=" in caplog.text
+    assert f"status={'error' if fail_request else 'ok'}" in caplog.text
+    assert "SECRET-" not in caplog.text
+
+
+def test_response_received_malformed_model_turn_retries_without_replaying_tools(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls = 0
+
+    def generate(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise FrameFlowError(
+                ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
+                "The model returned an incomplete or unsupported response",
+                status_code=502,
+                details={"response_received": True, "auto_retry": True},
+            )
+        return AITurn({"role": "assistant", "content": "Ready."}, [], {})
+
+    coordinator = _coordinator(ctx, generate)
+    _drain(coordinator)
+    queued = runs.get_run(ctx, project.id, view.id)
+    assert (queued.state, queued.retry_code, queued.retry_attempt) == (
+        "queued", "MODEL_INVALID_RESPONSE", 1
+    )
+    clock.advance(5)
+    _drain(coordinator)
+    assert calls == 2 and runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+def test_invalid_batch_response_does_not_retry_past_the_model_turn_limit(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=1)
+    calls = 0
+
+    def generate(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return AITurn({"role": "assistant", "content": ""}, [], {"input_tokens": 1})
+
+    coordinator = AICoordinator(
+        ctx, generate=generate, definitions=list,
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "audio", "mime_type": "audio/wav", "data_base64": c * 800_000}
+            for c in "AB"
+        ]}],
+    )
+    _drain(coordinator)
+    clock.advance(600)
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.turn_count, calls) == ("waiting_review", 1, 1)
+    assert final.retry_next_at is None
 
 
 def test_oversized_single_sample_pauses_before_paying_for_a_request(
@@ -242,8 +391,8 @@ def test_tool_results_media_repair_and_completion(run_context, source_with_activ
     calls = []
     outcomes = []
 
-    def generate(_ctx, _conn, messages, _tools, expected_revision):
-        assert expected_revision == 1
+    def generate(_ctx, _conn, messages, _tools, expected_revision, timeout_s):
+        assert (expected_revision, timeout_s) == (1, 300)
         calls.append(list(messages))
         if len(calls) == 2:
             assert calls[-1][-2]["role"] == "tool"
@@ -293,42 +442,11 @@ def test_gate_no_progress_and_model_text_cannot_complete(
     )
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "waiting_review"
-    assert final.turn_count == 2
-    assert final.repair_count == 1
+    # The same unresolved check is retried within the run's own repair limit (3), not beyond it.
+    assert final.turn_count == 4
+    assert final.repair_count == final.max_repairs == 3
+    assert "repair limit" in final.error_detail
     assert final.issues == [{"code": "missing_preview"}]
-
-
-@pytest.mark.parametrize("from_crash", [True, False])
-def test_unknown_outcome_never_automatically_replays(
-    from_crash,
-    run_context,
-    source_with_active_set,
-    project,
-):
-    ctx, create = run_context
-    view = create(source_with_active_set[0])
-    count = 0
-
-    def generate(*_, **_kwargs):
-        nonlocal count
-        count += 1
-        raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=503)
-
-    worker = _coordinator(ctx, generate)
-    assert worker.process_once()
-    if from_crash:
-        claimed = runs.claim(ctx.db)
-        with ctx.db.transaction() as tx:
-            runs.update_step(tx, claimed, step="request_inflight", turn_count=1)
-            tx.conn.execute(
-                "UPDATE ai_runs SET lease_until=? WHERE id=?", (time.time() - 1, view.id)
-            )
-    _drain(worker)
-    assert count == int(not from_crash)
-    final = runs.get_run(ctx, project.id, view.id)
-    assert final.state == "waiting_review" and final.step == "request_unknown"
-    with pytest.raises(InvalidStateTransition, match="unknown outcome"):
-        runs.resume_run(ctx, project.id, view.id)
 
 
 def test_project_scope_concurrency_and_connection_pin(run_context, source_with_active_set, project):
@@ -661,9 +779,9 @@ def test_repeated_evidence_stops_refetching_and_requests_saved_findings(
 
     def generate(_ctx, _conn, messages, definitions, **_kw):
         requests.append(definitions)
-        if len(requests) == 4:
+        if len(requests) >= 4:
             assert [d["name"] for d in definitions] == ["request_review"]
-            assert "repeated" in messages[-1]["content"].lower()
+            assert "repeated requests" in messages[-1]["content"].lower()
         call = {"id": "same", "name": "get_frames", "arguments": {"timestamps_ms": [1000]}}
         return AITurn({"role": "assistant", "tool_calls": [call]}, [call], {})
 
@@ -680,7 +798,9 @@ def test_repeated_evidence_stops_refetching_and_requests_saved_findings(
     _drain(worker)
     final = runs.get_run(ctx, project.id, view.id)
     assert len(fetched) == 3
-    assert final.state == "waiting_review" and final.turn_count == 4
+    # The model is told and gets the run's repairs to go on; nothing is fetched again.
+    assert final.state == "waiting_review" and final.turn_count == 7
+    assert final.repair_count == final.max_repairs == 3
     assert final.issues[0]["type"] == "repeated_evidence"
 
 
@@ -733,7 +853,7 @@ def test_one_model_turn_can_save_67_subtitles_in_one_tool_call(
 
 
 def test_explicit_model_retry_preserves_progress_and_timeout(
-    run_context, source_with_active_set, project
+    run_context, source_with_active_set, project, clock
 ):
     from frameflow.api.schemas.ai_runs import AIRunResume
 
@@ -743,7 +863,9 @@ def test_explicit_model_retry_preserves_progress_and_timeout(
     def unknown(*_a, **_k):
         raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=503)
 
-    _drain(_coordinator(ctx, unknown))
+    for delay in (*_UNKNOWN_DELAYS, 0):
+        _drain(_coordinator(ctx, unknown))
+        clock.advance(delay)
     assert runs.get_run(ctx, project.id, view.id).step == "request_unknown"
     resumed = runs.resume_run(
         ctx,
@@ -755,7 +877,7 @@ def test_explicit_model_retry_preserves_progress_and_timeout(
             request_timeout_s=300,
         ),
     )
-    assert resumed.turn_count == 1 and resumed.request_timeout_s == 300
+    assert resumed.turn_count == 6 and resumed.request_timeout_s == 300
 
     def generate(_ctx, _conn, messages, _tools, **kwargs):
         assert kwargs["timeout_s"] == 300
@@ -796,12 +918,38 @@ def test_explicit_resume_gives_model_a_chance_to_fix_a_repeated_review_issue(
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
 
 
+def test_a_full_media_turn_defers_evidence_without_spending_a_repair(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    clip = {"type": "audio", "mime_type": "audio/mpeg", "data_base64": "A" * 1_400_000}
+    calls = [{"id": f"a{i}", "name": "get_audio_excerpt", "arguments": {"i": i}} for i in range(12)]
+    answers = []
+
+    def generate(_ctx, _conn, messages, *_a, **_k):
+        if not answers:
+            answers.append(1)
+            return AITurn({"role": "assistant", "tool_calls": calls}, calls, {})
+        answers.append({m["tool_call_id"]: json.loads(m["content"]) for m in messages if m["role"] == "tool"})
+        return AITurn({"role": "assistant", "content": "Heard."}, [], {})
+
+    _drain(_coordinator(ctx, generate, lambda _c, run, _n, args: {
+        "status": "ok", "evidence_id": f"e{args['i']}", "media": [clip]
+    }))
+    final = runs.get_run(ctx, project.id, view.id)
+    assert (final.state, final.repair_count) == ("completed", 0)
+    results = answers[1]
+    assert [results[f"a{i}"]["status"] for i in range(12)] == ["ok"] * 10 + ["skipped"] * 2
+    assert "evidence_id" not in results["a11"]  # it cannot be reviewed without being heard
+
+
 def test_extra_tool_calls_are_deferred_not_discarded(run_context, source_with_active_set, project):
     ctx, create = run_context
     view = create(source_with_active_set[0], max_turns=2)
     turns = []
     executed = []
-    first = [{"id": f"f{i}", "name": "get_frames", "arguments": {"i": i}} for i in range(11)]
+    first = [{"id": f"f{i}", "name": "get_frames", "arguments": {"i": i}} for i in range(35)]
     done = {"id": "done", "name": "finish_run", "arguments": {}}
 
     def generate(_ctx, _conn, messages, *_a, **_k):
@@ -818,13 +966,13 @@ def test_extra_tool_calls_are_deferred_not_discarded(run_context, source_with_ac
     assert final.state == "completed"
     assert final.turn_count == 2
     assert final.repair_count == 0
-    assert executed[:8] == [("get_frames", i) for i in range(8)]
-    assert ("get_frames", 8) not in executed
+    assert executed[:32] == [("get_frames", i) for i in range(32)]
+    assert ("get_frames", 32) not in executed
     results = {m["tool_call_id"]: json.loads(m["content"]) for m in turns[1] if m["role"] == "tool"}
     # Every call of the first turn has a result: run ones ok, the rest deferred for re-request.
     assert set(results) == {c["id"] for c in first}
-    assert {results[f"f{i}"]["status"] for i in range(8)} == {"ok"}
-    assert {results[f"f{i}"]["status"] for i in range(8, 11)} == {"skipped"}
+    assert {results[f"f{i}"]["status"] for i in range(32)} == {"ok"}
+    assert {results[f"f{i}"]["status"] for i in range(32, 35)} == {"skipped"}
 
 
 def test_resume_can_raise_exhausted_repair_limit_and_keeps_counts(
@@ -1212,7 +1360,7 @@ def test_rate_limit_honours_retry_after_capped_and_falls_back_to_the_schedule(
 ):
     ctx, create = run_context
     view = create(source_with_active_set[0])
-    retry_after = [90, 3600, None, None, None]
+    retry_after = [90, 3600, None, None, None, None]
     calls = 0
 
     def generate(*_a, **_k):
@@ -1228,7 +1376,7 @@ def test_rate_limit_honours_retry_after_capped_and_falls_back_to_the_schedule(
 
     worker = _coordinator(ctx, generate)
     waits = []
-    for _ in range(4):
+    for _ in range(5):
         _drain(worker)
         waits.append(round(_saved_checkpoint(ctx, view.id)["auto_retry"]["next_at"] - clock.now))
         run = runs.get_run(ctx, project.id, view.id)
@@ -1236,12 +1384,12 @@ def test_rate_limit_honours_retry_after_capped_and_falls_back_to_the_schedule(
         clock.advance(waits[-1] - 1)
         assert not worker.process_once()  # one second early
         clock.advance(1)
-    # 90 s from the header, 3600 s capped at 10 min, then the schedule's 3rd and 4th delays.
-    assert waits == [90, 600, 120, 300]
-    assert run.error_detail == "API quota or rate limit reached. Retrying in 300 s (4/4)"
+    # 90 s from the header, 3600 s capped at 10 min, then the schedule's 3rd to 5th delays.
+    assert waits == [90, 600, 120, 300, 600]
+    assert run.error_detail == "API quota or rate limit reached. Retrying in 600 s (5/5)"
     _drain(worker)
     final = runs.get_run(ctx, project.id, view.id)
-    assert (final.state, final.step, calls) == ("waiting_quota", "request", 5)
+    assert (final.state, final.step, calls) == ("waiting_quota", "request", 6)
     assert "auto_retry" not in _saved_checkpoint(ctx, view.id)
 
 
@@ -1256,10 +1404,10 @@ def test_rate_limit_without_header_starts_at_thirty_seconds(
 
     _drain(_coordinator(ctx, generate))
     run = runs.get_run(ctx, project.id, view.id)
-    assert run.state == "queued" and run.error_detail == "Rate limited. Retrying in 30 s (1/4)"
+    assert run.state == "queued" and run.error_detail == "Rate limited. Retrying in 30 s (1/5)"
 
 
-def test_gateway_errors_retry_three_times_then_keep_the_unknown_outcome(
+def test_gateway_errors_retry_five_times_then_keep_the_unknown_outcome(
     run_context, source_with_active_set, project, clock
 ):
     ctx, create = run_context
@@ -1278,34 +1426,18 @@ def test_gateway_errors_retry_three_times_then_keep_the_unknown_outcome(
 
     worker = _coordinator(ctx, generate)
     waits = []
-    for _ in range(3):
+    for _ in range(5):
         _drain(worker)
         waits.append(round(_saved_checkpoint(ctx, view.id)["auto_retry"]["next_at"] - clock.now))
         assert runs.get_run(ctx, project.id, view.id).state == "queued"
         clock.advance(waits[-1])
-    assert waits == [10, 30, 90]
+    assert waits == [10, 30, 90, 180, 300]
     _drain(worker)
     final = runs.get_run(ctx, project.id, view.id)
-    assert (final.state, final.step, calls) == ("waiting_review", "request_unknown", 4)
+    assert (final.state, final.step, calls) == ("waiting_review", "request_unknown", 6)
+    assert final.turn_count == 6 - 5  # only the last, unexplained try keeps its turn
     with pytest.raises(InvalidStateTransition, match="unknown outcome"):
         runs.resume_run(ctx, project.id, view.id)
-
-
-def test_unknown_outcome_without_the_not_processed_mark_is_never_retried(
-    run_context, source_with_active_set, project, clock
-):
-    ctx, create = run_context
-    view = create(source_with_active_set[0])
-    calls = 0
-
-    def generate(*_a, **_k):
-        nonlocal calls
-        calls += 1
-        raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Gateway timeout", status_code=502)
-
-    _drain(_coordinator(ctx, generate))
-    final = runs.get_run(ctx, project.id, view.id)
-    assert (final.state, final.step, calls) == ("waiting_review", "request_unknown", 1)
 
 
 def test_user_can_cancel_while_the_run_waits_for_a_retry(
@@ -1427,9 +1559,11 @@ def test_connection_and_quota_pauses_give_the_turn_back_but_unknown_keeps_it(
     def lost(*_a, **_k):
         raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Lost", status_code=502)
 
-    _drain(_coordinator(ctx, lost))
+    for delay in (*_UNKNOWN_DELAYS, 0):
+        _drain(_coordinator(ctx, lost))
+        clock.advance(delay)
     run = runs.get_run(ctx, project.id, unknown.id)
-    assert (run.step, run.turn_count) == ("request_unknown", 1)
+    assert (run.step, run.turn_count) == ("request_unknown", 6)
 
 
 def test_unverifiable_certificate_pauses_without_retrying(

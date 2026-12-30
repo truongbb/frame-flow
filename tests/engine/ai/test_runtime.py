@@ -1,5 +1,6 @@
 import json
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -62,6 +63,7 @@ def test_run_timeout_override_does_not_change_connection(app_context):
 
     def provider(request):
         assert request.extensions["timeout"]["read"] == 300
+        assert request.extensions["timeout"]["connect"] == 15  # a dead host still fails fast
         return _native({"text": "Finished"})
 
     generate_turn(
@@ -74,6 +76,18 @@ def test_run_timeout_override_does_not_change_connection(app_context):
         timeout_s=300,
     )
     assert get_connection(app_context, view.id).timeout_s == 60
+
+
+def test_malformed_success_response_is_tagged_as_received_for_safe_recovery(app_context):
+    view = _connect(app_context)
+
+    def provider(_request):
+        return _native()
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(provider))
+    assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert exc.value.details == {"response_received": True, "auto_retry": True}
 
 
 def test_gemini_preserves_parts_signatures_and_parallel_tool_results(app_context):
@@ -485,18 +499,39 @@ def test_certificate_failure_is_unreachable_but_never_retried(app_context):
     assert "certificate" in exc.value.message
 
 
-@pytest.mark.parametrize("status", [500, 504, 408])
+@pytest.mark.parametrize("status", [500, 504, 529, 408, 409, 423, 425, 499])
 def test_other_server_statuses_stay_unknown_and_unmarked(app_context, status):
     error = _call_with(app_context, httpx.Response(status))
     assert error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
     assert not error.details
 
 
-def test_read_timeout_stays_unknown_and_unmarked(app_context):
+@pytest.mark.parametrize("status", [302, 400, 404, 413, 422])
+def test_a_rejected_request_is_not_an_unknown_outcome(app_context, status):
+    """The same request would be rejected again, so these are not retried."""
+    error = _call_with(app_context, httpx.Response(status))
+    assert error.code == ErrorCode.PROVIDER_REQUEST_FAILED and not error.details
+
+
+def test_read_timeout_is_unknown_and_reports_the_timeout_used(app_context):
     view = _connect(app_context)
 
     def handler(request):
         raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(FrameFlowError) as exc:
+        generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(handler)
+        )
+    assert exc.value.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN
+    assert exc.value.details == {"timed_out_s": view.timeout_s}
+
+
+def test_connection_lost_mid_reply_is_unknown(app_context):
+    view = _connect(app_context)
+
+    def handler(request):
+        raise httpx.RemoteProtocolError("peer closed connection")
 
     with pytest.raises(FrameFlowError) as exc:
         generate_turn(
@@ -526,3 +561,30 @@ def test_payment_required_is_never_auto_retried(app_context):
     error = _call_with(app_context, httpx.Response(402, headers={"Retry-After": "5"}))
     assert error.code == ErrorCode.PROVIDER_RATE_LIMITED
     assert (error.details or {}) == {"auto_retry": False}
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_request_metrics_report_timing_and_sizes_without_content(
+    app_context, monkeypatch, caplog, status
+):
+    from frameflow.ai import runtime
+
+    view = _connect(app_context)
+    ticks = iter([10.0, 10.125, 10.25])
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    caplog.set_level("INFO", logger="frameflow.ai.runtime")
+
+    def provider(_request):
+        return _native({"text": "private-answer"}) if status == 200 else httpx.Response(503)
+
+    if status == 200:
+        generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(provider))
+    else:
+        with pytest.raises(FrameFlowError):
+            generate_turn(app_context, view.id, MESSAGES, TOOLS, transport=httpx.MockTransport(provider))
+    text = caplog.text
+    assert "AI provider request protocol=gemini_native method=POST" in text
+    assert f"status={status}" in text
+    assert "elapsed_ms=" in text and "request_bytes=" in text and "response_bytes=" in text
+    for hidden in (KEY, "api.example", "private-answer", "System instruction", "aW1hZ2U="):
+        assert hidden not in text

@@ -3,6 +3,7 @@
 import pytest
 from frameflow.ai.connections import create_connection
 from frameflow.api.schemas.ai_connections import AIConnectionCreate
+from frameflow.api.schemas.sources import SourceSummaryModel
 from frameflow.db.repositories.jobs import list_jobs
 from frameflow.services.source_view import batch_progress, build_source_summary, source_phase
 
@@ -27,6 +28,19 @@ def insert_run(app_context, source, state, mode="ai_auto"):
             "created_at,updated_at) VALUES('r1',?,?,?,1,'{}',1,?,'x',1,1,?,?,?)",
             (source.project_id, source.id, view.id, state, mode, tx.now_iso, tx.now_iso),
         )
+
+
+@pytest.mark.parametrize(("state", "shown"), [("waiting_review", 5), ("failed", 5), ("queued", None)])
+def test_card_shows_how_often_a_stopped_ai_run_retried(
+    app_context, app_db, make_source_video, state, shown
+):
+    source = make_source_video(source_status="downloaded")
+    insert_run(app_context, source, state)
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE ai_runs SET checkpoint='{\"auto_retries_used\": 5}'")
+    conn = app_db.connection()
+    summary = SourceSummaryModel.of(build_source_summary(conn, source))
+    assert summary.ai_run is not None and summary.ai_run.auto_retries_used == shown
 
 
 def test_media_only(make_source_video, make_job, phase_of):

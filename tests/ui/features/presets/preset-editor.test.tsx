@@ -198,6 +198,20 @@ describe("preset editor", () => {
     await waitFor(() => expect(lastPut(api)).toBeDefined());
     expect(lastPut(api).value.render_spec_defaults!.audio).toMatchObject({ original_volume: 0.3, voice_volume: 1.5 });
   });
+  it("names separated background and original vocals separately in an imported preset", async () => {
+    const preset = fx.preset({ revision: 3 });
+    const spec = preset.render_spec_defaults!;
+    preset.render_spec_defaults = { ...spec, audio: { ...spec.audio!, music_mode: "background_plus_vocals", vocals_volume: 0.15 } };
+    const api = presetApi(preset).on("PUT", "/presets/pr1", { ...preset, revision: 4 });
+    const { user } = renderApp({ route: "/presets/pr1", api });
+    const background = await screen.findByRole("slider", { name: "Background volume" });
+    const originalVocals = screen.getByRole("slider", { name: "Original vocals volume" });
+    fireEvent.keyDown(background, { key: "Home" });
+    fireEvent.keyDown(originalVocals, { key: "End" });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lastPut(api)).toBeDefined());
+    expect(lastPut(api).value.render_spec_defaults!.audio).toMatchObject({ original_volume: 0, vocals_volume: 1 });
+  });
   it("lists presets with revision and auto-run", async () => {
     renderApp({ route: "/presets", api: createMockApi().on("GET", "/presets", [fx.preset({ revision: 5, auto_run_until: "voiced" })]) });
     expect(await screen.findByText("Revision 5")).toBeVisible();

@@ -6,14 +6,14 @@ import wave
 from pathlib import Path
 
 import pytest
-from frameflow.ai import runs, tools
+from frameflow.ai import runs, setup_tools, tools
 from frameflow.db.editor_revision import cas_editor_revision
-from frameflow.db.repositories.jobs import get_job
+from frameflow.db.repositories.jobs import get_job, list_jobs
 from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
 from frameflow.db.repositories.segments import update_segment
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.voices import insert_voice
-from frameflow.domain.enums import ReviewStatus
+from frameflow.domain.enums import MusicMode, ReviewStatus
 from frameflow.domain.hashing import sha256_file
 from frameflow.domain.render import (
     RenderSpec,
@@ -462,6 +462,67 @@ def _finish_separation(ctx, job_id, source_id):
         )
 
 
+def _apply_preset_audio(ctx, make_preset, source, **audio):
+    spec = RenderSpecValue()
+    value = spec.model_copy(update={"audio": spec.audio.model_copy(update=audio)})
+    preset = make_preset()
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE source_videos SET preset_id=?, preset_revision=? WHERE id=?",
+            (preset.id, preset.revision, source.id),
+        )
+        upsert_render_spec(
+            tx,
+            RenderSpec(
+                id=new_id(), source_video_id=source.id, revision=source.editor_revision,
+                value=value, updated_at=tx.now_iso,
+            ),
+        )
+
+
+def test_ai_keeps_the_original_sound_a_preset_chose(run_context, downloaded_source, make_preset):
+    """The AI switched the mix to background_only: the original voice was gone and the user's
+    "original volume" slider had nothing left to change."""
+    ctx, create = run_context
+    _apply_preset_audio(ctx, make_preset, downloaded_source, original_volume=0.7)
+    run = _auto_run(ctx, create, downloaded_source)
+    owned = tools.source_context(ctx, run)["user_owned"]
+    assert owned["audio_mix"] is True
+    result = tools.dispatch_tool(ctx, run, "run_separation", {"music_mode": "background_only"})
+    assert (result["status"], result["skipped"], result["music_mode"]) == ("ok", True, "original")
+    conn = ctx.db.connection()
+    assert not [j for j in list_jobs(conn, source_video_id=downloaded_source.id) if j.kind == "separate"]
+    audio = get_render_spec(conn, downloaded_source.id).value.audio
+    assert (audio.music_mode, audio.original_volume) == ("original", 0.7)
+
+
+def test_ai_keeps_the_background_mode_a_preset_chose(run_context, downloaded_source, make_preset):
+    ctx, create = run_context
+    _apply_preset_audio(
+        ctx, make_preset, downloaded_source, music_mode=MusicMode.background_plus_vocals,
+        vocals_volume=0.7,
+    )
+    run = _auto_run(ctx, create, downloaded_source)
+    first = tools.dispatch_tool(ctx, run, "run_separation", {"music_mode": "background_only"})
+    assert first["status"] == "waiting_job"
+    _finish_separation(ctx, first["job_id"], downloaded_source.id)
+    done = tools.dispatch_tool(ctx, run, "run_separation", {"music_mode": "background_only"})
+    assert done["music_mode"] == "background_plus_vocals"
+    audio = get_render_spec(ctx.db.connection(), downloaded_source.id).value.audio
+    assert (audio.music_mode, audio.vocals_volume) == ("background_plus_vocals", 0.7)
+
+
+@pytest.mark.parametrize(
+    ("audio", "owned"),
+    [({}, False), ({"original_volume": 0.5}, True), ({"music_mode": MusicMode.background_plus_vocals}, True)],
+)
+def test_a_changed_mix_is_the_users_without_a_preset(downloaded_source, audio, owned):
+    spec = RenderSpecValue()
+    spec = spec.model_copy(update={"audio": spec.audio.model_copy(update=audio)})
+    assert setup_tools.audio_mix_is_users(downloaded_source, spec) is owned
+    assert setup_tools.audio_mix_is_users(downloaded_source, None) is False
+
+
 @pytest.mark.requires_ffmpeg
 def test_ai_auto_separation_sets_music_mode_for_the_mix(run_context, downloaded_source):
     """I4: a ready separation is used by the mix (audio.music_mode)."""
@@ -478,14 +539,14 @@ def test_ai_auto_separation_sets_music_mode_for_the_mix(run_context, downloaded_
     spec = get_render_spec(ctx.db.connection(), downloaded_source.id).value
     assert spec.audio.music_mode == "background_plus_vocals"
     assert spec.audio.vocals_volume == RenderSpecValue().audio.vocals_volume  # rest kept
-    # The default is background_only (drop the original voices, keep the music).
+    # A mix that is already chosen stays: the user may have picked it.
     run2 = dict(run, command_id="cmd-2")
     again = tools.dispatch_tool(ctx, run2, "run_separation", {})
     assert again["status"] == "waiting_job"
     _finish_separation(ctx, again["job_id"], downloaded_source.id)
-    assert tools.dispatch_tool(ctx, run2, "run_separation", {})["music_mode"] == "background_only"
+    assert tools.dispatch_tool(ctx, run2, "run_separation", {})["music_mode"] == "background_plus_vocals"
     spec = get_render_spec(ctx.db.connection(), downloaded_source.id).value
-    assert spec.audio.music_mode == "background_only"
+    assert spec.audio.music_mode == "background_plus_vocals"
 
 
 @pytest.mark.requires_ffmpeg
@@ -502,7 +563,7 @@ def test_coordinator_resumes_extraction_and_adopts_its_revision(
     view = create(source)
     turns = []
 
-    def generate(_ctx, _conn, messages, _tools, expected_revision):
+    def generate(_ctx, _conn, messages, _tools, expected_revision, **_options):
         turns.append(messages[-1])
         if len(turns) == 1:
             call = {"id": "x1", "name": "run_extraction", "arguments": {"mode": "asr"}}

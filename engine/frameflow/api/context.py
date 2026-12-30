@@ -37,3 +37,5 @@ class AppContext:
     ai_coordinator: object | None = None
     recap_worker: object | None = None
     recap_worker_thread: Thread | None = None
+    # Lazy background refresh for thumbnails produced before the quality profile changed.
+    thumbnail_repairs: object | None = None

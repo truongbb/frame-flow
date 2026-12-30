@@ -115,6 +115,29 @@ def region_glyph(region: SubtitleRegion, mask: Mask | None) -> float:
     return heights[len(heights) // 2] if heights else region.rect.height
 
 
+def region_caption(
+    region: SubtitleRegion, mask: Mask | None, start_ms: int, end_ms: int
+) -> tuple[NormalizedRect, float]:
+    """The place and glyph height of the original caption on in a region during [start, end):
+    its own when OCR measured it, else the whole region's (older data, or a region the user
+    moved, whose box no longer matches its mask's)."""
+    if mask is not None and mask.rect == region.rect:
+        found = [
+            k for k in mask.keyframes
+            if k.glyph_height is not None and k.start_ms < end_ms and k.end_ms > start_ms
+        ]
+        if found:
+            left, top = min(k.rect.x for k in found), min(k.rect.y for k in found)
+            right = max(k.rect.x + k.rect.width for k in found)
+            bottom = max(k.rect.y + k.rect.height for k in found)
+            heights = sorted(glyph_of(k) for k in found)
+            return (
+                NormalizedRect(x=left, y=top, width=right - left, height=bottom - top),
+                heights[len(heights) // 2],
+            )
+    return region.rect, region_glyph(region, mask)
+
+
 Span = tuple[int, int, NormalizedRect]
 
 

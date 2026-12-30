@@ -26,6 +26,22 @@ def test_source_text_patch_marks_neighbors_within_two_context_stale(seven):
     assert p.stale_voice_segment_ids == {t["D"]} and p.voice_track_stale
 
 
+def test_neighbors_translated_in_the_same_save_are_not_context_stale(seven):
+    """The AI corrects a source line and translates its neighbours in one command."""
+    t = by_text(seven)
+    r = run(
+        seven,
+        [
+            {"op": "patch", "id": t["D"], "source_text": "D2", "translated_text": "d2"},
+            {"op": "patch", "id": t["C"], "translated_text": "c new"},
+            {"op": "patch", "id": t["E"], "translated_text": "e new"},
+        ],
+    )
+    p = plan_invalidations(seven, r, old_settings=None, new_settings=None)
+    assert ctx_stale(p) == {t["B"], t["F"]}  # only the lines this save left as they were
+    assert p.stale_voice_segment_ids == {t["C"], t["D"], t["E"]}
+
+
 def test_delete_marks_context_stale_in_both_orderings(seven):
     t = by_text(seven)
     r = run(seven, [{"op": "delete", "id": t["D"]}])

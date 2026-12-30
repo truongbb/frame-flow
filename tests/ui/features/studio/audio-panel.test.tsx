@@ -119,15 +119,40 @@ describe("audio panel: mix", () => {
   });
   it("reveals vocals volume only for background plus vocals when separation is ready", async () => {
     const { studio, user } = await renderPanel(studioApi({ preview: "playable", editor: { dependencies: dependencies({ separation: "ready" }) } }));
-    expect(screen.queryByRole("slider", { name: "Vocals volume" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Original vocals volume" })).toBeNull();
     await user.selectOptions(screen.getByLabelText("Music mode"), "background_plus_vocals");
-    expect(screen.getByRole("slider", { name: "Vocals volume" })).toBeVisible();
+    expect(screen.getByRole("slider", { name: "Background volume" })).toBeVisible();
+    expect(screen.getByRole("slider", { name: "Original vocals volume" })).toBeVisible();
+    expect(screen.getByText("The separated background and original vocals are mixed with the generated Vietnamese voice. Adjust each source separately.")).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Background volume" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Original vocals volume" }), { key: "End" });
+    expect(studio.getState().spec().audio).toMatchObject({ original_volume: 0, vocals_volume: 1, voice_volume: 1 });
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Voice volume" }), { key: "Home" });
+    expect(studio.getState().spec().audio).toMatchObject({ original_volume: 0, vocals_volume: 1, voice_volume: 0 });
+    expect(screen.queryByRole("slider", { name: "Original volume" })).toBeNull();
+    studio.getState().dispose();
+  });
+  it("saves the background and original-voice levels, and says what the preview cannot play", async () => {
+    const { api } = liveApi({ editor: { dependencies: dependencies({ separation: "ready" }) } });
+    const { studio, user } = await renderPanel(api);
+    await user.selectOptions(screen.getByLabelText("Music mode"), "background_plus_vocals");
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Background volume" }), { key: "Home" });
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Original vocals volume" }), { key: "End" });
+    expect(screen.queryByText(/preview cannot play louder than 100%/)).toBeNull();
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Voice volume" }), { key: "End" });
+    expect(screen.getByText(/preview cannot play louder than 100%/)).toBeVisible();
+    await act(async () => { await studio.getState().saveAll(); });
+    const body = api.calls.filter((c) => c.method === "PUT").at(-1)!.body as SetupPut;
+    expect(body.render_spec.audio).toMatchObject({ music_mode: "background_plus_vocals", original_volume: 0, vocals_volume: 1, voice_volume: 2 });
     studio.getState().dispose();
   });
   it("offers the separated modes before processing, when separation has not run yet", async () => {
     const { studio, user } = await renderPanel(studioApi({ preview: "none", editor: { dependencies: dependencies({ separation: "missing" }) } }));
     await user.selectOptions(screen.getByLabelText("Music mode"), "background_only");
     expect(studio.getState().spec().audio.music_mode).toBe("background_only");
+    expect(screen.getByRole("slider", { name: "Background volume" })).toBeVisible();
+    expect(screen.queryByRole("slider", { name: "Original vocals volume" })).toBeNull();
+    expect(screen.getByText("The original soundtrack is replaced by its separated background; adjust that background and the generated voice.")).toBeVisible();
     studio.getState().dispose();
   });
   it.each(["saving", "busy", "AI running"] as const)("disables the volume sliders while %s", async (blocker) => {

@@ -11,6 +11,21 @@ describe("revision store", () => {
     expect(s.applyJobEvent(fx.event({ job_id: "j", job_revision: 3, state: "failed" }))).toBe(false);
     expect(useSyncStore.getState().jobs.j.state).toBe("running");
   });
+  it("keeps when an automatic retry is due, whichever of the snapshot and the event comes first", () => {
+    const s = useSyncStore.getState();
+    const requeued = fx.event({ job_id: "j", job_revision: 4, state: "queued", created_at: "2026-12-30T07:00:00Z",
+      message: "Rate limited by the video host, retrying in 120 s (1/1)" });
+    const due = { nextAt: "2026-12-30T07:02:00.000Z", attempt: 1, limit: 1, rateLimited: true };
+    s.applyJobEvent(requeued);
+    s.applyJobSnapshot(fx.jobView({ id: "j", revision: 4, state: "queued" }));
+    expect(useSyncStore.getState().jobs.j.retry).toEqual(due);
+    s.reset();
+    s.applyJobSnapshot(fx.jobView({ id: "j", revision: 4, state: "queued" }));
+    expect(s.applyJobEvent(requeued)).toBe(false);
+    expect(useSyncStore.getState().jobs.j.retry).toEqual(due);
+    s.applyJobEvent(fx.event({ job_id: "j", job_revision: 5, state: "running" }));
+    expect(useSyncStore.getState().jobs.j.retry).toBeNull();
+  });
   it("rejects an older job snapshot after a newer event", () => {
     const s = useSyncStore.getState();
     s.applyJobEvent(fx.event({ job_id: "j", job_revision: 5, state: "completed" }));

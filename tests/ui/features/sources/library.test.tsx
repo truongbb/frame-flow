@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "../../support/render-app";
 import { renderWithApi } from "../../support/render-with-api";
 import { createMockApi } from "../../support/mock-api";
@@ -179,6 +179,16 @@ describe("source card", () => {
     renderWithApi(<SourceCard projectId="p1" summary={fx.sourceSummary({ thumbnail_artifact_id: "a1" })} />, createMockApi(), native);
     await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeVisible());
     expect(screen.getByTestId("thumb-placeholder").closest("a")!.querySelector("img")).toBeNull();
+  });
+  it("shows a repaired thumbnail after the previous artifact failed to load", async () => {
+    const summary = fx.sourceSummary({ thumbnail_artifact_id: "old" });
+    const view = renderWithApi(<SourceCard projectId="p1" summary={summary} />, createMockApi());
+    const thumbnail = () => screen.getByRole("article").querySelector('img[src^="asset://"]');
+    await waitFor(() => expect(thumbnail()).toHaveAttribute("src", "asset://thumb-old"));
+    fireEvent.error(thumbnail()!);
+    expect(screen.getByTestId("thumb-placeholder")).toBeVisible();
+    view.rerender(<SourceCard projectId="p1" summary={{ ...summary, thumbnail_artifact_id: "repaired" }} />);
+    await waitFor(() => expect(thumbnail()).toHaveAttribute("src", "asset://thumb-repaired"));
   });
   it("shows indeterminate queued progress and updates to real transfer progress", async () => {
     const job = fx.job({ id: "j1", revision: 2, kind: "download", state: "queued", step: "queued" });

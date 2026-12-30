@@ -5,6 +5,17 @@ export interface JobEntry {
   revision: number; complete: boolean; job: JobLike | null; state: JobState; step: string;
   progress: number | null; batchId: string | null; projectId: string | null;
   startedAt?: string | null;
+  /** The automatic retry a queued job is waiting for, read from the event that requeued it. */
+  retry?: JobRetry | null;
+}
+export interface JobRetry { nextAt: string; attempt: number; limit: number; rateLimited: boolean }
+
+/** The engine's requeue message (engine/frameflow/jobs/policy.py): "Network error, retrying in 10 s (1/10)". */
+function retryOf(e: JobEvent): JobRetry | null {
+  const match = e.state === "queued" ? /^(.+), retrying in ([\d.]+) s \((\d+)\/(\d+)\)$/.exec(e.message ?? "") : null;
+  const next = match ? Date.parse(e.created_at) + Number(match[2]) * 1000 : NaN;
+  if (!match || Number.isNaN(next)) return null;
+  return { nextAt: new Date(next).toISOString(), attempt: Number(match[3]), limit: Number(match[4]), rateLimited: /^Rate limited/.test(match[1]) };
 }
 export interface BatchEntry { revision: number; view: BatchView }
 export interface SyncState {
@@ -20,7 +31,8 @@ export interface SyncState {
 
 /** Normalizes any job-shaped payload (M1 Job, M5 JobView) to the fields the store keeps. */
 export function toJobLike(j: JobLike): JobLike {
-  return { id: j.id, project_id: j.project_id, source_video_id: j.source_video_id, kind: j.kind, state: j.state, step: j.step, revision: j.revision, error_code: j.error_code ?? null, error_detail: j.error_detail ?? null, started_at: j.started_at ?? null };
+  return { id: j.id, project_id: j.project_id, source_video_id: j.source_video_id, kind: j.kind, state: j.state, step: j.step, revision: j.revision, error_code: j.error_code ?? null, error_detail: j.error_detail ?? null, started_at: j.started_at ?? null,
+    ...(j.attempts !== undefined && { attempts: j.attempts }), ...(j.max_attempts !== undefined && { max_attempts: j.max_attempts }) };
 }
 
 export const useSyncStore = create<SyncState>()((set, get) => ({
@@ -35,16 +47,24 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
       revision: job.revision, complete: true, job, state: job.state, step: job.step,
       progress: stored?.progress ?? null, batchId: stored?.batchId ?? null, projectId: job.project_id,
       startedAt: job.state === "running" ? job.started_at ?? stored?.startedAt ?? null : null,
+      retry: stored?.revision === job.revision ? stored.retry ?? null : null,
     } } }));
     return true;
   },
   applyJobEvent(e) {
     const stored = get().jobs[e.job_id];
-    if (stored && !(e.job_revision > stored.revision)) return false;
+    const retry = retryOf(e);
+    if (stored && !(e.job_revision > stored.revision)) {
+      // A snapshot of this revision can arrive first; only the event says when the retry is due.
+      if (retry && !stored.retry && e.job_revision === stored.revision && stored.state === e.state)
+        set((s) => ({ jobs: { ...s.jobs, [e.job_id]: { ...stored, retry } } }));
+      return false;
+    }
     set((s) => ({ jobs: { ...s.jobs, [e.job_id]: {
       revision: e.job_revision, complete: false, job: stored?.job ?? null, state: e.state, step: e.step,
       progress: e.progress, batchId: e.batch_id, projectId: e.project_id,
       startedAt: e.state !== "running" ? null : e.event_type === "state_changed" && stored?.state !== "running" ? e.created_at : stored?.startedAt ?? null,
+      retry,
     } } }));
     return true;
   },

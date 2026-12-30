@@ -51,6 +51,8 @@ class SourceAIRunModel(ApiModel):
     retry_attempt: int | None = None
     retry_limit: int | None = None
     retry_code: str | None = None
+    # How often the run retried by itself before it stopped for the user.
+    auto_retries_used: int | None = None
 
 
 class SourceSummaryModel(ApiModel):

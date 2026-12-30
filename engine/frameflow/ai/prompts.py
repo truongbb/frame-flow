@@ -1,5 +1,8 @@
 """Versioned instructions for action, evidence review and bounded repair."""
 
+# Tool calls the coordinator runs from one model answer; the rest are deferred.
+MAX_CALLS_PER_TURN = 32
+
 BATCH_GUIDANCE = """Work in batches to conserve model turns. The source context contains ALL
 active subtitles. Translate or correct the whole subtitle set in ONE apply_segment_changes
 tool call with a commands array, rather than one model request per cue. If the entire set
@@ -7,7 +10,13 @@ cannot fit in the response, use the largest coherent scene batches that fit. Pre
 user-edited/approved cues: never change their source text or timing, merge or delete them.
 When such a cue has no translation yet, it still needs one: patch only its translated_text.
 Typos or repeats in a locked cue do not block the run: translate what it evidently means.
+Results may list subtitle_problems: cues whose translation is missing or outdated. Fix all of
+them BEFORE save_speech_plan and synthesize_utterances; editing cues later makes the speech
+plan and the voices outdated, and they must be made again.
 Save the complete speech plan in one save_speech_plan call.
+One answer may carry up to """ + str(MAX_CALLS_PER_TURN) + """ tool calls. Review voices in bulk: request
+get_audio_excerpt for many candidates in one answer, listen to every one of them, then send
+one record_review per candidate together in the next answer. Never review a clip unheard.
 After an editor revision changes, prior evidence IDs cannot pass current reviews.
 Refresh representative source frames/audio at the new revision, inspect them on the
 next model turn, and use the NEW evidence IDs for source/translation record_review.
@@ -48,7 +57,10 @@ _SETUP = """Mode: you run the whole pipeline from the imported source.
    box after the active subtitles were read: call run_extraction again so they are read in
    the new region. It always uses the user's box as the search region. If the user edited
    cues, the new set waits for the user's approval and your run pauses for that; never
-   discard or overwrite their cues. If the video has background music or effects worth
+   discard or overwrite their cues. If user_owned.audio_mix is true, the user chose how the
+   video sounds and run_separation keeps it: call it only when music_mode is a background mode
+   and there is no separation yet. Original voices heard under the Vietnamese voice are then
+   intended. Otherwise, if the video has background music or effects worth
    keeping, call run_separation; when it is ready the mix keeps the music without the
    original voices (music_mode background_only, or background_plus_vocals to keep them
    quietly).

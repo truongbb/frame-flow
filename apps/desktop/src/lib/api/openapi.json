@@ -762,6 +762,17 @@
       },
       "AIRunView": {
         "properties": {
+          "auto_retries_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Retries Used"
+          },
           "changes": {
             "items": {
               "additionalProperties": true,
@@ -8307,6 +8318,17 @@
       "SourceAIRunModel": {
         "additionalProperties": false,
         "properties": {
+          "auto_retries_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Retries Used"
+          },
           "detail": {
             "anyOf": [
               {

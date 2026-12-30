@@ -604,3 +604,43 @@ def test_speech_plan_reports_unknown_and_uncovered_segments(run_context, source_
     assert result["issues"][0]["details"]["unknown_segment_ids"] == [unknown]
     assert result["issues"][0]["details"]["missing_segment_ids"] == [cue.id]
     assert "get_source_context" in result["issues"][0]["detail"]
+
+
+def test_cues_that_are_not_ready_are_reported_when_edited_and_planned(
+    run_context, source_with_active_set
+):
+    """The model learns it before it makes voices, not from the gate after the preview."""
+    from frameflow.ai import tools
+
+    ctx, create = run_context
+    source, cue = source_with_active_set
+    create(source)
+    run = runs.claim(ctx.db)
+
+    def call(command_id, name, **arguments):
+        run["command_id"] = command_id
+        result = tools.dispatch_tool(ctx, run, name, arguments)
+        assert result["status"] == "ok", result
+        run["expected_editor_revision"] = result["applied_revision"]
+        return result
+
+    def patch(command_id, **fields):
+        return call(
+            command_id, "apply_segment_changes", reason="Fix", evidence_ids=[],
+            commands=[{"op": "patch", "id": cue.id, **fields}],
+        )
+
+    assert "subtitle_problems" not in patch("c1", translated_text="Dịch")
+    # New source text leaves the old translation behind.
+    changed = patch("c2", source_text="新的字幕")
+    problems = [{"segment_id": cue.id, "problem": "translation is stale"}]
+    assert changed["subtitle_problems"] == problems and changed["subtitle_problem_count"] == 1
+    utterance = {
+        "id": "u1", "segment_ids": [cue.id], "spoken_text": "một", "start_ms": cue.start_ms,
+        "end_ms": cue.end_ms, "voice_enabled": True,
+    }
+    assert call("c3", "save_speech_plan", utterances=[utterance])["subtitle_problems"] == problems
+    assert tools.source_context(ctx, run)["subtitle_problems"] == problems
+    gate = {i["type"]: i for i in tools.check_completion(ctx, run)["issues"]}
+    assert gate["translation_incomplete"]["segment_ids"] == [cue.id]
+    assert "subtitle_problems" not in patch("c4", translated_text="Dịch mới")

@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import logging
 import math
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from frameflow.ai import retry, runs
 from frameflow.ai.evidence_batches import consume_batch, select_batch
+from frameflow.ai.prompts import MAX_CALLS_PER_TURN
 from frameflow.db.repositories.jobs import get_job
 from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError, ValidationFailed
 
@@ -19,13 +22,27 @@ if TYPE_CHECKING:
     from frameflow.api.context import AppContext
 
 log = logging.getLogger(__name__)
-_MAX_CALLS_PER_TURN = 8
 _MAX_MEDIA_PER_TURN = 14_000_000
 _EVIDENCE_TOOLS = {"get_frames", "get_audio_excerpt"}
 
 
+def _is_skipped(content: Any) -> bool:
+    if not isinstance(content, str):
+        return False
+    try:
+        value = json.loads(content)
+    except ValueError:
+        return False
+    return isinstance(value, dict) and value.get("status") == "skipped"
+
+
 def _repeated_evidence(messages: list[dict[str, Any]]) -> bool:
     """Detect two mostly repeated evidence turns, independent of frame batching."""
+    # Evidence that was never sent (over the turn's limits) may be asked for again.
+    skipped = {
+        m.get("tool_call_id") for m in messages
+        if m.get("role") == "tool" and _is_skipped(m.get("content"))
+    }
     seen: set[str] = set()
     repeats = 0
     for message in messages:
@@ -39,6 +56,9 @@ def _repeated_evidence(messages: list[dict[str, Any]]) -> bool:
             # Content edits and reviews start a fresh phase where refetching is legitimate.
             seen.clear()
             repeats = 0
+            continue
+        calls = [c for c in calls if c.get("id") not in skipped]
+        if not calls:
             continue
         keys: set[str] = set()
         for call in calls:
@@ -66,6 +86,24 @@ def _accumulate_usage(totals: dict[str, Any], usage: dict[str, Any]) -> dict[str
     return result
 
 
+def _request_media_metrics(messages: list[dict[str, Any]]) -> tuple[int, int]:
+    """Count encoded evidence in a request without retaining or logging its contents."""
+    count = 0
+    size = 0
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if block.get("type") == "text":
+                continue
+            count += 1
+            data = block.get("data_base64")
+            if isinstance(data, str):
+                size += len(data)
+    return count, size
+
+
 _SOURCE_CONTEXT_MARK = "CURRENT SOURCE CONTEXT:\n"
 
 _EVIDENCE_BLOCKED_NOTICE = (
@@ -76,7 +114,17 @@ _EVIDENCE_BLOCKED_NOTICE = (
     "observations or pass reviews without evidence."
 )
 
-_GATEWAY_MESSAGE = "The API endpoint is temporarily unavailable"
+_RETRY_MESSAGES = {
+    retry.GATEWAY: "The API endpoint is temporarily unavailable",
+    retry.OUTCOME_UNKNOWN: "The connection was lost while the AI was replying",
+}
+# How often in a row the model may leave the same checks unresolved, within the run's repairs.
+_MAX_SAME_REPAIRS = 5
+# A long answer (a whole translation) arrives in one piece after minutes, and giving up early
+# loses a request that is billed anyway. Runs use this unless the user set their own timeout;
+# the connection's saved one (60 s by default) stays for quick calls such as the probe.
+_MAX_REQUEST_TIMEOUT_S = 300
+_UNKNOWN_DETAIL = "The interrupted operation's outcome is unknown."
 
 
 def _retry_kind(error: FrameFlowError) -> str | None:
@@ -86,18 +134,13 @@ def _retry_kind(error: FrameFlowError) -> str | None:
         return retry.UNREACHABLE
     if error.code == ErrorCode.PROVIDER_RATE_LIMITED and details.get("auto_retry") is not False:
         return retry.RATE_LIMITED
-    if error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN and details.get("not_processed") is True:
-        return retry.GATEWAY
+    if error.code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN:
+        if details.get("not_processed") is True:
+            return retry.GATEWAY
+        if details.get("response_received") is True:
+            return retry.INVALID_RESPONSE
+        return retry.OUTCOME_UNKNOWN
     return None
-
-
-def _without_retry(current: dict[str, Any]) -> dict[str, Any]:
-    """Changes that drop a stale "Retrying..." wait from a run requeued by a shutdown."""
-    checkpoint = current["checkpoint"]
-    if "auto_retry" not in checkpoint and not current.get("error_detail"):
-        return {}
-    checkpoint.pop("auto_retry", None)
-    return {"checkpoint": checkpoint, "error_detail": None}
 
 
 class AICoordinator:
@@ -127,15 +170,19 @@ class AICoordinator:
             return runs.update_step(tx, run, **changes)
 
     def _next(self, run: dict[str, Any], step: str, **changes: Any) -> dict[str, Any]:
+        """The step succeeded: go on, with a fresh automatic-retry budget."""
+        retry.clear(run["checkpoint"])
+        changes.setdefault("checkpoint", run["checkpoint"])
         return self._checkpoint(run, state="queued", step=step, **changes)
 
+    def _stop_run(self, run: dict[str, Any], state: str, detail: str, **changes: Any) -> None:
+        """The run waits for the user (or failed); it keeps how many retries were made."""
+        if retry.give_up(run["checkpoint"]):
+            changes.setdefault("checkpoint", run["checkpoint"])
+        self._checkpoint(run, state=state, error_detail=detail, **changes)
+
     def _pause(self, run: dict[str, Any], detail: str, **changes: Any) -> None:
-        self._checkpoint(
-            run,
-            state="waiting_review",
-            error_detail=detail,
-            **changes,
-        )
+        self._stop_run(run, "waiting_review", detail, **changes)
 
     def _initialize(self, run: dict[str, Any]) -> None:
         if self.initial_context is None:
@@ -148,7 +195,7 @@ class AICoordinator:
 
     def _request(self, run: dict[str, Any]) -> None:
         if run["turn_count"] >= run["max_turns"]:
-            self._pause(run, "The AI run exhausted its model turn limit.", step="review_required")
+            self._pause(run, runs.TURN_LIMIT_DETAIL, step="review_required")
             return
         if self.generate is None:
             from frameflow.ai.runtime import generate_turn
@@ -184,6 +231,10 @@ class AICoordinator:
                 "the saved observations from earlier batches and continue the workflow. "
                 "Earlier observations cover only their identified samples; retain uncertainty.",
             })
+        if checkpoint.get("response_recovery_prompt"):
+            request_messages.append({
+                "role": "user", "content": checkpoint["response_recovery_prompt"],
+            })
         self._checkpoint(
             run,
             step="request_inflight",
@@ -191,28 +242,58 @@ class AICoordinator:
             checkpoint=checkpoint,
             error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
         )
-        request_options = {"expected_revision": run["connection_revision"]}
-        if checkpoint.get("request_timeout_s") is not None:
-            request_options["timeout_s"] = checkpoint["request_timeout_s"]
-        result = generate_turn(
-            self.ctx,
-            run["connection_id"],
-            request_messages,
-            definitions,
-            **request_options,
+        request_options = {
+            "expected_revision": run["connection_revision"],
+            "timeout_s": checkpoint.get("request_timeout_s") or _MAX_REQUEST_TIMEOUT_S,
+        }
+        media_count, media_bytes = _request_media_metrics(request_messages)
+        request_started = perf_counter()
+        try:
+            result = generate_turn(
+                self.ctx,
+                run["connection_id"],
+                request_messages,
+                definitions,
+                **request_options,
+            )
+        except Exception:
+            log.info(
+                "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
+                "elapsed_ms=%.1f status=error",
+                run["id"], run["source_id"], run["turn_count"] + 1,
+                media_count, media_bytes, (perf_counter() - request_started) * 1000,
+            )
+            raise
+        log.info(
+            "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
+            "elapsed_ms=%.1f status=ok",
+            run["id"], run["source_id"], run["turn_count"] + 1,
+            media_count, media_bytes, (perf_counter() - request_started) * 1000,
         )
-        # A successful request ends any run of automatic retries.
-        checkpoint.pop("auto_retry", None)
         if more_media:
             observation = result.assistant_message.get("content")
             if (result.tool_calls or not isinstance(observation, str)
                     or not observation.strip() or len(observation) > 8000):
-                self._pause(
-                    run, "The model did not return text observations for this evidence batch. "
-                    "Pending media is kept; no requested tools were executed.",
-                    step="review_required", usage=_accumulate_usage(run["usage"], result.usage),
+                detail = (
+                    "The model did not return text observations for this evidence batch. "
+                    "Pending media is kept; no requested tools were executed."
                 )
+                checkpoint["response_recovery_prompt"] = (
+                    "Your previous response for this evidence batch was invalid and was not "
+                    "accepted. No tool calls were executed and all pending media is still here. "
+                    "Return only non-empty plain-text observations, at most 8000 characters, "
+                    "about the samples in this batch. Do not call tools or claim to have seen "
+                    "samples outside this batch. If the media is unclear, state that uncertainty."
+                )
+                usage = _accumulate_usage(run["usage"], result.usage)
+                if self._schedule_retry(
+                    run, FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, detail, status_code=502),
+                    retry.INVALID_RESPONSE, processed=True, usage=usage,
+                ):
+                    return
+                self._pause(run, detail, step="review_required", checkpoint=checkpoint, usage=usage)
                 return
+            checkpoint.pop("response_recovery_prompt", None)
             consume_batch(checkpoint["messages"], selected_media)
             checkpoint["messages"].append({
                 "role": "assistant", "content": observation, "evidence_batch_summary": True,
@@ -221,13 +302,15 @@ class AICoordinator:
             self._next(run, "request", checkpoint=checkpoint,
                        usage=_accumulate_usage(run["usage"], result.usage))
             return
+        # A usable response, rather than merely an HTTP success, ends automatic recovery.
+        checkpoint.pop("response_recovery_prompt", None)
         consume_batch(checkpoint["messages"], selected_media)
         checkpoint.pop("evidence_batch_count", None)
         checkpoint["messages"].append(result.assistant_message)
         # Run the first calls; the rest get a "deferred" result so the model can re-issue them
         # next turn instead of the whole response (and its paid turn) being discarded.
-        checkpoint["calls"] = result.tool_calls[:_MAX_CALLS_PER_TURN]
-        checkpoint["deferred_calls"] = result.tool_calls[_MAX_CALLS_PER_TURN:]
+        checkpoint["calls"] = result.tool_calls[:MAX_CALLS_PER_TURN]
+        checkpoint["deferred_calls"] = result.tool_calls[MAX_CALLS_PER_TURN:]
         checkpoint["call_index"] = 0
         checkpoint["media_messages"] = []
         checkpoint["tool_failures"] = []
@@ -254,24 +337,46 @@ class AICoordinator:
             ):
                 return {"status": "error", "issues": [{"code": "media_job_missing"}]}
         prior_result = runs.tool_receipt(self.ctx.db.connection(), run)
+        started = perf_counter()
         if prior_result is not None:
-            return prior_result
-        return dispatch_tool(self.ctx, run, name, arguments)
+            result = prior_result
+            source = "receipt"
+        else:
+            result = dispatch_tool(self.ctx, run, name, arguments)
+            source = "executed"
+        log.info(
+            "AI tool run_id=%s source_id=%s name=%s %s status=%s elapsed_ms=%.1f",
+            run["id"], run["source_id"], name,
+            source,
+            result.get("status", "unknown"),
+            (perf_counter() - started) * 1000,
+        )
+        return result
 
     def _tool(self, run: dict[str, Any]) -> None:
         checkpoint = run["checkpoint"]
+        wait_started = checkpoint.pop("tool_wait_started_at", None)
+        if isinstance(wait_started, int | float):
+            log.info(
+                "AI tool child job wait run_id=%s source_id=%s elapsed_ms=%.1f",
+                run["id"], run["source_id"],
+                max(0.0, time.time() - float(wait_started)) * 1000,
+            )
         index = checkpoint["call_index"]
         call = checkpoint["calls"][index]
         command_id = runs.command_id_for(run)
         self._checkpoint(run, step="tool_inflight")
         if checkpoint.get("evidence_loop_blocked") and call["name"] in _EVIDENCE_TOOLS:
+            # The model called a tool it was not offered: tell it, as a repair. The repair
+            # budget decides when the user has to look.
             result: dict[str, Any] = {
-                "status": "waiting_review",
+                "status": "error",
                 "issues": [
                     {
                         "type": "repeated_evidence",
                         "detail": "The model repeatedly requested the same evidence without saving "
-                        "findings. Existing results are kept; review media support before resuming.",
+                        "findings. Existing results are kept: save findings from them, or call "
+                        "request_review if they cannot be interpreted.",
                     }
                 ],
             }
@@ -282,9 +387,6 @@ class AICoordinator:
         status = result["status"]
         if status == "waiting_job":
             job_id = result["job_id"]
-            if job_id == run["job_id"]:
-                self._pause(run, "The media job needs review.", step="review_required")
-                return
             job = get_job(self.ctx.db.connection(), job_id)
             if (
                 job is None
@@ -292,7 +394,11 @@ class AICoordinator:
                 or job.project_id != run["project_id"]
             ):
                 raise ValueError("Invalid AI child job scope")
-            self._checkpoint(run, state="waiting_job", step="tool", job_id=job_id)
+            # The same job again means it was queued anew (a retry): keep waiting for it. The run
+            # wakes only when the job ends, so this cannot spin.
+            checkpoint["tool_wait_started_at"] = time.time()
+            retry.clear(checkpoint)
+            self._checkpoint(run, state="waiting_job", step="tool", job_id=job_id, checkpoint=checkpoint)
             return
 
         media = result.get("media") or []
@@ -305,8 +411,14 @@ class AICoordinator:
                 for block in message["content"]
             ) + sum(len(block.get("data_base64", "")) for block in media)
             if length > _MAX_MEDIA_PER_TURN:
-                payload = {"status": "error", "issues": [{"code": "media_turn_limit"}]}
-                status = "error"
+                # Not a failure to repair: the model just asks again next turn. It gets no
+                # evidence ID, so it cannot review what it was not sent.
+                payload = {
+                    "status": "skipped",
+                    "reason": "This turn already carries as much media as one turn can. Review "
+                    "it first, then request this evidence again.",
+                }
+                status = "ok"
             else:
                 media_messages.append(
                     {
@@ -348,6 +460,7 @@ class AICoordinator:
                 }
             )
         checkpoint["call_index"] += 1
+        retry.clear(checkpoint)  # the tool call is done, whatever it reported
         halt = status == "waiting_review" or (call["name"] == "finish_run" and status == "ok")
         if halt:
             for pending in checkpoint["calls"][checkpoint["call_index"] :]:
@@ -374,7 +487,7 @@ class AICoordinator:
                         "content": json.dumps(
                             {
                                 "status": "skipped",
-                                "reason": f"Not executed: at most {_MAX_CALLS_PER_TURN} tool "
+                                "reason": f"Not executed: at most {MAX_CALLS_PER_TURN} tool "
                                 "calls run per turn. Request it again next turn if still needed.",
                             }
                         ),
@@ -485,12 +598,15 @@ class AICoordinator:
                     ),
                 }
             )
+        repeated = checkpoint.get("repair_signature") == signature
         if not progressed:
             stopped = None
+            repeats = checkpoint.get("repair_repeats", 0) + 1 if repeated else 0
             if run["repair_count"] >= run["max_repairs"]:
                 stopped = "The AI run exhausted its repair limit."
-            elif checkpoint.get("repair_signature") == signature:
+            elif repeats > _MAX_SAME_REPAIRS:
                 stopped = "The latest repair did not resolve the reported issues."
+            checkpoint["repair_repeats"] = repeats
             if stopped:
                 self._pause(
                     run, stopped, step="review_required", checkpoint=checkpoint, issues=issues
@@ -500,7 +616,13 @@ class AICoordinator:
         checkpoint["messages"].append(
             {
                 "role": "user",
-                "content": "These checks still need attention. Use the relevant tools to repair them: "
+                "content": (
+                    "The previous repair changed nothing: do not repeat it. Try a different "
+                    "approach, or call request_review if only the user can resolve this. "
+                    if repeated and not progressed
+                    else ""
+                )
+                + "These checks still need attention. Use the relevant tools to repair them: "
                 + json.dumps(issues, ensure_ascii=False),
             }
         )
@@ -531,90 +653,107 @@ class AICoordinator:
         else:
             raise ValueError("Invalid AI completion gate result")
 
-    def _schedule_retry(self, run: dict[str, Any], error: FrameFlowError, kind: str) -> bool:
-        """Requeue the run for a later automatic retry; False once its tries are used up."""
-        checkpoint = run["checkpoint"]
-        delays = retry.DELAYS[kind]
-        attempts = dict((checkpoint.get("auto_retry") or {}).get("attempts") or {})
-        used = int(attempts.get(kind, 0))
-        if used >= len(delays):
+    def _schedule_retry(
+        self, run: dict[str, Any], error: FrameFlowError, kind: str, *,
+        processed: bool = False, usage: dict[str, Any] | None = None,
+    ) -> bool:
+        """Requeue the run for a later automatic retry; False when it must stop instead.
+
+        ``processed``: the request was, or may have been, billed. It keeps its turn, so a retry
+        needs another one within the run's limit.
+        """
+        if processed and run["turn_count"] + 1 >= run["max_turns"]:
             return False
-        delay = float(delays[used])
-        retry_after = (error.details or {}).get("retry_after_s")
-        if kind == retry.RATE_LIMITED and isinstance(retry_after, int | float) and retry_after >= 0:
-            delay = min(max(float(retry_after), 1.0), retry.MAX_WAIT_S)
-        attempts[kind] = used + 1
-        checkpoint["auto_retry"] = {
-            "code": kind,
-            "attempt": used + 1,
-            "limit": len(delays),
-            "next_at": time.time() + delay,
-            "attempts": attempts,
-        }
-        message = _GATEWAY_MESSAGE if kind == retry.GATEWAY else error.message
-        # Nothing was processed: the turn this request counted is given back.
+        checkpoint = run["checkpoint"]
+        delay = retry.schedule(
+            checkpoint, kind, time.time(), retry_after_s=(error.details or {}).get("retry_after_s")
+        )
+        if delay is None:
+            return False
+        message = _RETRY_MESSAGES.get(kind, error.message)
+        attempt = checkpoint["auto_retry"]["attempt"]
         self._checkpoint(
             run,
             state="queued",
             step="request",
-            turn_count=run["turn_count"],
+            turn_count=run["turn_count"] + int(processed),
             checkpoint=checkpoint,
-            error_detail=f"{message}. Retrying in {math.ceil(delay)} s ({used + 1}/{len(delays)})",
+            error_detail=f"{message}. Retrying in {math.ceil(delay)} s "
+            f"({attempt}/{retry.MAX_RETRIES})",
+            **({"usage": usage} if usage is not None else {}),
         )
         return True
 
+    def _interrupted(
+        self, run: dict[str, Any], *, detail: str = _UNKNOWN_DETAIL, immediate: bool = False
+    ) -> None:
+        """Continue later from the saved step: what this worker holds in memory is lost."""
+        with self.ctx.db.transaction() as tx:
+            current = runs.leased_run(tx, run)
+            changes = runs.interrupted_changes(
+                tx.conn, current, time.time(), detail=detail, immediate=immediate
+            )
+            runs.update_step(tx, run, **changes)
+
     def _handle_error(self, run: dict[str, Any], error: FrameFlowError) -> None:
         code = error.code
-        kind = _retry_kind(error)
-        if kind is not None and run["step"] == "request" and self._schedule_retry(run, error, kind):
+        if code == ErrorCode.DATABASE_BUSY:  # the database was busy: nothing is wrong with the run itself
+            self._interrupted(run)
+            return
+        kind = _retry_kind(error) if run["step"] == "request" else None
+        processed = kind in {retry.INVALID_RESPONSE, retry.OUTCOME_UNKNOWN}
+        timed_out_s = (error.details or {}).get("timed_out_s")
+        if kind == retry.OUTCOME_UNKNOWN and isinstance(timed_out_s, int | float):
+            # The same request would time out again: give the next tries more time.
+            run["checkpoint"]["request_timeout_s"] = min(
+                _MAX_REQUEST_TIMEOUT_S, math.ceil(timed_out_s) * 2
+            )
+        if kind == retry.INVALID_RESPONSE:
+            # Often an answer cut off at the output limit: the same prompt would be cut again.
+            run["checkpoint"].setdefault(
+                "response_recovery_prompt",
+                "Your previous answer was cut off or could not be read, so nothing in it was "
+                "applied. Answer again with less in one turn: at most about 20 cues per "
+                "apply_segment_changes call, and continue with the rest in the next turns.",
+            )
+        if kind is not None and self._schedule_retry(run, error, kind, processed=processed):
             return
         # Retries are spent (or the error is not retryable): the pause below is the user's
         # turn, and a later resume starts with a fresh budget.
-        persisted: dict[str, Any] = {}
-        if run["checkpoint"].pop("auto_retry", None) is not None:
-            persisted["checkpoint"] = run["checkpoint"]
         if code == ErrorCode.PROVIDER_OUTCOME_UNKNOWN:
-            # The request may have been processed (and billed): its turn stays counted.
-            self._pause(
-                run,
-                "The provider request may have been processed. Its outcome is unknown.",
-                step="request_unknown",
-                **persisted,
-            )
+            if (error.details or {}).get("response_received") is True:
+                self._pause(run, error.message, step="review_required")
+            elif processed and run["turn_count"] + 1 >= run["max_turns"]:
+                self._pause(run, runs.TURN_LIMIT_DETAIL, step="review_required")
+            else:
+                # The request may have been processed (and billed): its turn stays counted.
+                self._pause(
+                    run,
+                    "The provider request may have been processed. Its outcome is unknown.",
+                    step="request_unknown",
+                )
         elif code in {ErrorCode.PROVIDER_AUTH_FAILED, ErrorCode.PROVIDER_RATE_LIMITED}:
-            state = "waiting_auth" if code == ErrorCode.PROVIDER_AUTH_FAILED else "waiting_quota"
             # Nothing was processed, so the turn this request counted is given back.
-            self._checkpoint(
+            self._stop_run(
                 run,
-                state=state,
+                "waiting_auth" if code == ErrorCode.PROVIDER_AUTH_FAILED else "waiting_quota",
+                error.message,
                 step="request",
                 turn_count=run["turn_count"],
-                error_detail=error.message,
-                **persisted,
             )
         elif code == ErrorCode.PROVIDER_UNREACHABLE:
             # Nothing was processed: keep the run, so it can go on once the network is back.
             self._pause(
-                run,
-                error.message,
-                step="connection_failed",
-                turn_count=run["turn_count"],
-                **persisted,
+                run, error.message, step="connection_failed", turn_count=run["turn_count"]
             )
         elif code in {
             ErrorCode.REVISION_CONFLICT,
             ErrorCode.NOT_FOUND,
             ErrorCode.DEPENDENCIES_STALE,
         }:
-            self._pause(run, error.message, step="review_required", **persisted)
+            self._pause(run, error.message, step="review_required")
         else:
-            self._checkpoint(
-                run,
-                state="failed",
-                step="failed",
-                error_detail=error.message,
-                **persisted,
-            )
+            self._stop_run(run, "failed", error.message, step="failed")
 
     def process_once(self) -> bool:
         """Advance one durable step. Used by the worker and deterministic tests."""
@@ -635,11 +774,11 @@ class AICoordinator:
         heartbeat.start()
         try:
             with self.ctx.db.transaction() as tx:
-                if run["step"] == "tool" and run["job_id"]:
+                if run["step"] == "tool" and (job_id := runs.child_job_id(tx.conn, run)):
                     from frameflow.ai.setup_tools import adopt_extraction_revision
 
                     # A finished run_extraction job activated its result (revision +1).
-                    adopt_extraction_revision(tx, run, job_id=run["job_id"])
+                    adopt_extraction_revision(tx, run, job_id=job_id)
                 runs.assert_run_write(tx, run)
             step = run["step"]
             if step == "repair":
@@ -661,16 +800,7 @@ class AICoordinator:
         except Exception:  # noqa: BLE001 - Persist unexpected interruption without provider contents.
             log.error("AI run step %s failed", run["step"])
             try:
-                with self.ctx.db.transaction() as tx:
-                    current = runs.leased_run(tx, run)
-                    state = "failed"
-                    step = "failed"
-                    detail = "The AI workflow could not process its current step."
-                    if current["step"] in {"request_inflight", "tool_inflight"}:
-                        state = "waiting_review"
-                        step = current["step"].replace("_inflight", "_unknown")
-                        detail = "The interrupted operation's outcome is unknown."
-                    runs.update_step(tx, run, state=state, step=step, error_detail=detail)
+                self._interrupted(run)
             except AttemptFenceRejected:
                 pass
         finally:
@@ -701,44 +831,67 @@ class AICoordinator:
                     continue
             except FrameFlowError as error:
                 log.warning("AI coordinator could not advance a run (%s)", error.code)
+            except Exception as error:  # noqa: BLE001 - A dead worker would strand its runs.
+                log.error("AI coordinator step failed (%s)", type(error).__name__)
             self.stopping.wait(0.5)
 
-    def stop(self) -> None:
+    def interrupt(self) -> bool:
+        """Stop claiming and release the current run, without waiting for its slow request.
+
+        The run is fenced, so a late answer changes nothing, and queued to go on at the next
+        start. False when the database is busy: its lease then expires and ``claim`` does this.
+        """
+        self.stopping.set()
         with self._active_lock:
-            self.stopping.set()
             run = self._active
-            if run:
-                try:
-                    with self.ctx.db.transaction() as tx:
-                        current = runs.leased_run(tx, run)
-                        step = current["step"]
-                        if step == "tool_inflight" and runs.tool_receipt(tx.conn, current):
-                            runs.update_step(
-                                tx, run, state="queued", step="tool", **_without_retry(current)
-                            )
-                        elif step in {"request_inflight", "tool_inflight"}:
-                            runs.update_step(
-                                tx,
-                                run,
-                                state="waiting_review",
-                                step=step.replace("_inflight", "_unknown"),
-                                error_detail="Shutdown interrupted the operation. Its outcome is unknown.",
-                            )
-                        else:
-                            runs.update_step(tx, run, state="queued", **_without_retry(current))
-                except AttemptFenceRejected:
-                    pass
+            if run is None:
+                return True
+            try:
+                with self.ctx.db.transaction() as tx:
+                    current = runs.leased_run(tx, run)
+                    if current["step"] in {"request_inflight", "tool_inflight"}:
+                        changes = runs.interrupted_changes(
+                            tx.conn,
+                            current,
+                            time.time(),
+                            detail="Shutdown interrupted the operation. Its outcome is unknown.",
+                            immediate=True,
+                        )
+                    else:
+                        # Nothing was lost: drop a stale "Retrying..." wait as well.
+                        retry.clear(current["checkpoint"])
+                        changes = {
+                            "state": "queued",
+                            "checkpoint": current["checkpoint"],
+                            "error_detail": None,
+                        }
+                    runs.update_step(tx, run, **changes)
+            except AttemptFenceRejected:
+                pass
+            except (FrameFlowError, sqlite3.Error):
+                log.warning("AI run could not be released at shutdown; it continues after a restart")
+                return False
+        return True
+
+    def stop(self) -> None:
+        self.interrupt()
         self.thread.join(timeout=2)
 
 
 def start_ai_coordinator(ctx: AppContext) -> None:
     if ctx.settings.run_job_worker and ctx.worker_lock is not None and ctx.ai_coordinator is None:
-        coordinator = AICoordinator(ctx)
-        ctx.ai_coordinator = coordinator
-        coordinator.thread.start()
+        # Import lazily: scheduler owns AICoordinator instances and imports this module.
+        from frameflow.ai.scheduler import AICoordinatorPool
+
+        pool = AICoordinatorPool(ctx)
+        ctx.ai_coordinator = pool
+        pool.start()
 
 
 def stop_ai_coordinator(ctx: AppContext) -> None:
-    if isinstance(ctx.ai_coordinator, AICoordinator):
-        ctx.ai_coordinator.stop()
+    from frameflow.ai.scheduler import AICoordinatorPool
+
+    coordinator = ctx.ai_coordinator
+    if isinstance(coordinator, AICoordinator | AICoordinatorPool):
+        coordinator.stop()
         ctx.ai_coordinator = None

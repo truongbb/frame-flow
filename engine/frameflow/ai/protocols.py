@@ -374,4 +374,5 @@ def parse_turn(connection: AIConnectionView, data: dict[str, Any]) -> AITurn:
             ErrorCode.PROVIDER_OUTCOME_UNKNOWN,
             "The model returned an incomplete or unsupported response",
             status_code=502,
+            details={"response_received": True, "auto_retry": True},
         ) from None

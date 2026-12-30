@@ -271,19 +271,48 @@ def adopt_extraction_revision(tx: Transaction, run: dict[str, Any], *, job_id: s
     run["expected_editor_revision"] = current["expected_editor_revision"]
 
 
+def audio_mix_is_users(source: Any, spec: Any) -> bool:
+    """The user chose how the video sounds: with a preset, or by changing the default mix.
+
+    The run then never switches the music mode. ``background_only`` drops the original voice,
+    after which the user's "original volume" has no voice left to act on.
+    """
+    if source.preset_id is not None:
+        return True
+    default = default_render_spec_value().audio
+    audio = spec.audio if spec is not None else default
+    return bool(audio != default)
+
+
 def run_separation(
     ctx: AppContext, run: dict[str, Any], *, music_mode: str | None = None
 ) -> dict[str, Any]:
     """Queue ``separate`` (music/background vs vocals) for the run's source.
 
     Once the stems are ready, the mix uses them: ``audio.music_mode`` becomes ``music_mode``
-    (default ``background_only``).
+    (default ``background_only``). A mix the user chose is kept: with the original sound there
+    is nothing to separate, and with a background mode that mode stays.
     """
     from frameflow.media.extraction.service import require_downloaded
     from frameflow.media.separation.service import enqueue_separation
 
     project, source = media.scoped_source(ctx, run)
     require_downloaded(source)
+    if music_mode is not None and music_mode not in SEPARATION_MUSIC_MODES:
+        raise ValidationFailed("music_mode must be background_only or background_plus_vocals")
+    row = get_render_spec(ctx.db.connection(), source.id)
+    spec = row.value if row is not None else None
+    if audio_mix_is_users(source, spec):
+        chosen = str((spec or default_render_spec_value()).audio.music_mode)
+        if chosen not in SEPARATION_MUSIC_MODES:
+            return {
+                "status": "ok",
+                "skipped": True,
+                "music_mode": chosen,
+                "detail": "The user chose to keep the original sound (with the original voices). "
+                "Nothing was separated and the mix is unchanged; continue with the next step.",
+            }
+        music_mode = chosen
 
     def create(tx: Transaction) -> Job:
         current = get_source_video_for_project(tx.conn, source.id, project.id)

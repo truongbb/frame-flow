@@ -37,7 +37,7 @@ import { aiRunActive, pipelineStages, stageOfKind, STAGE_TONE, type StageKey } f
 import { StageRing } from "./StageRing";
 import { pendingChecks } from "@/features/ai/pending-checks";
 import { compactAIRunError } from "@/features/ai/run-error";
-import { retryNotice } from "@/features/ai/retry-notice";
+import { retriesUsedNotice, retryNotice } from "@/features/ai/retry-notice";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { deleteSource } from "./api";
@@ -102,7 +102,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   const awaitingRefresh = submittedKey === summaryKey;
   const native = useNative();
   const thumb = useMediaUrl(projectId, summary.thumbnail_artifact_id);
-  const [thumbFailed, setThumbFailed] = useState(false);
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const live = useJob(currentJob?.id ?? null, currentJob);
   const renderEntry = useSyncStore((s) => (render ? s.jobs[render.job_id] ?? null : null));
   const renderState = render ? (renderEntry && renderEntry.revision > render.revision ? renderEntry.state : render.state) : null;
@@ -121,7 +121,6 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     : summary.workflow_status === "awaiting_approval" ? approveTo : summary.workflow_status === "ai_needs_you" ? paths.source(projectId, source.id, "ai") : null;
   const title = source.title ?? t("batch.card.waitingTitle");
   const failed = review.state === "failed";
-  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) }) : summary.setup_status === "processing" ? phaseLabel(summary.phase) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
   // The review frontier points at the failed job even after a later job (for example a
   // preview render) becomes current. Preserve the server's actionable admission detail.
   const frontierDetail = frontierJob?.state === "failed" ? frontierJob.error_detail?.trim() : null;
@@ -132,12 +131,33 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   // The voice was made, then the subtitles changed: the final render waits for a new one.
   if (review.state === "ready" && !review.exportable && ["voiced", "previewed", "awaiting_approval", "completed"].includes(summary.phase))
     issues.push(t("batch.card.voiceOld"));
+  // The engine stops at a failed network download only once it has no automatic retry left. The failed job is the
+  // review frontier, which need not be the current job; its attempt count includes retries the user started.
+  const downloadAttempts = failed && review.job_kind === "download" && review.reasons.includes("SOURCE_NETWORK_ERROR")
+    ? frontierJob?.attempts ?? (currentJob?.id === review.job_id ? currentJob?.attempts : undefined) : undefined;
+  const networkFailure = downloadAttempts && downloadAttempts > 1
+    ? t("batch.card.networkRetryExhausted", { attempts: downloadAttempts }) : null;
+  if (networkFailure) issues.push(networkFailure);
   const active = [frontier, live, renderEntry].find((j) => j && ["queued", "running"].includes(j.state));
   const running = !!active;
   // JobProgress drops the percentage only for an English "Initializing" step; its label is translated here, so decide on the raw step.
   const activeProgress = active?.state === "running" && !/^Initializing\b/i.test(active.step ?? "") ? active.progress : null;
   const activeStage = active ? stageOfKind(active === renderEntry ? "render" : active === frontier ? review.job_kind : currentJob?.kind) : null;
-  const activeLabel = !active ? null : active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing");
+  // A download put back in the queue after a failure is waiting on the app, not on the user.
+  const activeAttempts = active?.job?.attempts ?? (currentJob && active === live ? currentJob.attempts : undefined);
+  const downloadWait = active?.state !== "queued" || activeStage !== "download" ? null
+    : active.retry ? t(active.retry.rateLimited ? "batch.card.downloadRetry.rateLimit" : "batch.card.downloadRetry.network", {
+      time: new Date(active.retry.nextAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      attempt: active.retry.attempt, limit: active.retry.limit,
+    })
+    : activeAttempts ? t.plural("batch.card.downloadRetry.queuedAgain", activeAttempts) : null;
+  const aiRetry = retryNotice(t, summary.ai_run);
+  const waitingRetry = !!aiRetry || !!active?.retry;
+  const statusText = failed && review.job_kind ? t("batch.card.failedKind", { kind: jobKindLabel(review.job_kind) })
+    : waitingRetry ? t("batch.card.waitingRetry")
+    : summary.setup_status === "processing" ? phaseLabel(summary.phase) : statusLabel(t, "batch.card.setupStatus", summary.setup_status);
+  const activeLabel = !active ? null : downloadWait ?? (active.state === "queued" ? t("batch.card.queued") : active.step ? jobStepLabel(t, active.step) : t("batch.card.processing"));
+  const aiRetriesUsed = retriesUsedNotice(t, summary.ai_run);
   const activeHint = activeLabel && activeProgress != null ? `${activeLabel} · ${percent.format(activeProgress)}` : activeLabel;
   const retryable = ["failed", "cancelled"].includes(frontierState ?? "") || outcomeUnknown;
   const downloadRetryable = review.job_kind === "download" && !!review.job_id && retryable;
@@ -211,8 +231,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
   return <article className="flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-accent-border-strong" aria-label={title} onClick={openCard}>
     <div className="relative">
       <Link className="relative block aspect-video bg-surface-2" to={paths.setup(projectId, source.id)} aria-label={t("batch.card.open", { title })}>
-        {thumb && !thumbFailed
-          ? <img className="size-full object-cover" src={thumb} alt="" onError={() => setThumbFailed(true)} />
+        {thumb && thumb !== failedThumb
+          ? <img className="size-full object-cover" src={thumb} alt="" onError={() => setFailedThumb(thumb)} />
           : <div className="flex size-full items-center justify-center text-muted" data-testid="thumb-placeholder"><Icons.video aria-hidden="true" className="size-6" /></div>}
         {source.duration_ms ? <span className="absolute right-2 bottom-2 rounded-sm bg-text-strong/80 px-1.5 py-0.5 text-xs text-surface tabular-nums">{formatDurationMs(source.duration_ms, locale)}</span> : null}
       </Link>
@@ -238,7 +258,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     </div>
     <div className="flex min-w-0 flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-1.5" data-slot="card-status">
-        <StatusBadge tone={failed ? "danger" : SETUP_TONE[summary.setup_status] ?? "neutral"}>{statusText}</StatusBadge>
+        <StatusBadge tone={failed ? "danger" : waitingRetry ? "info" : SETUP_TONE[summary.setup_status] ?? "neutral"}>{statusText}</StatusBadge>
         {workflowStatus && <span className="inline-flex" data-slot="workflow-status" data-tone={workflowStatus.tone}>
           {statusTo
             ? <Link className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent/40" to={statusTo}><StatusBadge tone={workflowStatus.tone}>{workflowStatus.label}</StatusBadge></Link>
@@ -289,9 +309,12 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           </li>;
         })}
       </ol>
-      {aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{retryNotice(t, summary.ai_run) ?? jobStepLabel(t, summary.ai_run.detail)}</p>}
+      {networkFailure && <p className="text-sm text-danger wrap-anywhere">{networkFailure}</p>}
+      {aiRetry ? <p className="text-sm text-muted">{aiRetry}</p>
+        : aiActive && summary.ai_run?.detail && !(running && active && activeLabel) && <p className="text-sm text-muted">{jobStepLabel(t, summary.ai_run.detail)}</p>}
       {summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
+      {aiRetriesUsed && <p className="text-sm text-muted">{aiRetriesUsed}</p>}
       {summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
       </div>}

@@ -189,3 +189,11 @@ it("shows a localized clock-time line while a run waits for an automatic retry",
     draftBlocked={false} onSourceChange={vi.fn()} />, api);
   expect(await screen.findByText(/^Could not reach the API\. Retrying at .+ \(2\/5\)$/)).toBeTruthy();
 });
+
+it("says how many automatic retries were made before the run stopped", async () => {
+  const stopped = aiRun({ state: "failed", step: "failed", auto_retries_used: 3, error_detail: "Could not connect to the API endpoint" });
+  const api = createMockApi().on("GET", sourceRuns, { runs: [stopped] }).on("GET", `${runPath}/changes`, { changes: [] });
+  renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={7}
+    draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  expect(await screen.findByText("Stopped after 3 automatic retries.")).toBeVisible();
+});

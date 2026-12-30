@@ -40,7 +40,9 @@ describe("engine strings", () => {
 const vi = Object.assign((k: string, p?: Record<string, string | number>) => translateIn("vi", k as never, p), { plural: () => "" }) as unknown as T;
 const engineRoot = resolve(process.cwd(), "../../engine/frameflow");
 const engineSource = readdirSync(engineRoot, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".py"))
-  .map((f) => readFileSync(resolve(engineRoot, f), "utf8")).join("\n");
+  .map((f) => readFileSync(resolve(engineRoot, f), "utf8")).join("\n")
+  // A long sentence is written as adjacent literals, one per line.
+  .replace(/"\n\s*"/g, "");
 
 describe("engine sentences", () => {
   it("translates everything a running AI says about itself on the video card", () => {
@@ -58,6 +60,11 @@ describe("engine sentences", () => {
     "Local voice paused: system swap is nearly full. Close memory-heavy apps and wait for memory pressure to fall; restart the computer if it stays high, then retry this step.",
     "ViZipVoice is not installed. Open Models to install it",
   ];
+  it("translates why a queued AI run waits", () => {
+    expect(engineText(t, "The AI run was interrupted. Retrying in 5 s (2/5)")).toBe("The AI run was interrupted. Retrying in 5 s (2/5)");
+    expect(engineText(vi, "Could not connect to the API endpoint. Retrying in 15 s (2/5)")).toMatch(/Sẽ thử lại sau 15 giây \(lần 2\/5\)$/);
+    expect(engineText(vi, "The AI run was interrupted. Retrying in 5 s (2/5)")).toBe("Lượt chạy AI bị gián đoạn. Sẽ thử lại sau 5 giây (lần 2/5)");
+  });
   it("are still what the engine sends", () => {
     const sent = (text: string) => engineSource.includes(text) || (text.startsWith("VieNeu-TTS ") && engineSource.includes(text.slice(11)));
     expect(Object.keys(ENGINE_TEXT_KEYS).filter((text) => !sent(text))).toEqual([]);

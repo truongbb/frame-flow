@@ -43,6 +43,7 @@ from frameflow.media.extraction.service import (
 )
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.separation.service import enqueue_separation
+from frameflow.media.sources.thumbnail_repair import enqueue_thumbnail_repair
 from frameflow.services.deletion import DeletionResult
 from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
 
@@ -85,8 +86,12 @@ def list_sources(
     )
     more = len(rows) > limit
     rows = rows[:limit]
+    items = []
+    for source in rows:
+        enqueue_thumbnail_repair(ctx, source)
+        items.append(SourceSummaryModel.of(build_source_summary(conn, source)))
     return SourcePage(
-        items=[SourceSummaryModel.of(build_source_summary(conn, s)) for s in rows],
+        items=items,
         next_cursor=encode_cursor(rows[-1].created_at, rows[-1].id) if more and rows else None,
         total=total,
     )
@@ -99,6 +104,7 @@ def source_detail(source_id: str, project: ProjectDep, ctx: ContextDep) -> Sourc
     if source is None:
         raise NotFound("Source not found")
     summary = build_source_summary(conn, source)
+    enqueue_thumbnail_repair(ctx, source)
     jobs = sorted(
         list_jobs(conn, source_video_id=source.id),
         key=lambda j: (j.created_at, j.id),

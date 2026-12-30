@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from frameflow.ai.retry import MAX_RETRIES
 from frameflow.ai.runs import assert_run_write, run_voice_engine
 from frameflow.db.repositories.artifacts import get_artifact_for_project, insert_artifact
 from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
@@ -246,6 +247,56 @@ def get_frames(
     return {"status": "ok", "frames": frames, "media": media, "coverage": "sampled frames only"}
 
 
+# How each protocol gets audio evidence: suffix, MIME type and encoder. Gemini takes lossless
+# FLAC; chat completions accepts only WAV or MP3, and 96 kbps is ample for 16 kHz mono speech.
+_AUDIO_TRANSPORT: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "gemini_native": (
+        ".flac",
+        "audio/flac",
+        ("-c:a", "flac", "-sample_fmt", "s16", "-compression_level", "5"),
+    ),
+    "openai_chat_completions": (".mp3", "audio/mpeg", ("-c:a", "libmp3lame", "-b:a", "96k")),
+}
+
+
+def _audio_evidence_block(ffmpeg: Path, path: Path, run: dict[str, Any]) -> dict[str, Any]:
+    """Compress only the outbound evidence, preserving the saved WAV exactly.
+
+    The protocol comes from the run's pinned connection snapshot. WAV is sent when the protocol
+    is unknown, the encoder is missing or fails, or the result is not smaller. Compression
+    happens once, when the excerpt is created; retries reuse the inline block.
+    """
+    snapshot = run.get("connection_snapshot")
+    protocol = snapshot.get("protocol") if isinstance(snapshot, dict) else None
+    transport = _AUDIO_TRANSPORT.get(protocol) if isinstance(protocol, str) else None
+    if transport is None:
+        return _inline(path, "audio", "audio/wav")
+    suffix, mime, codec = transport
+    compressed = path.with_suffix(suffix)
+    try:
+        cp = _run(
+            [
+                str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(path), "-map", "0:a:0", "-vn", *codec, str(compressed),
+            ],
+            timeout_s=15,
+        )
+        if (
+            cp.returncode == 0
+            and compressed.is_file()
+            and 0 < compressed.stat().st_size < path.stat().st_size
+        ):
+            return _inline(compressed, "audio", mime)
+    except (OSError, subprocess.SubprocessError):
+        pass  # Transport optimization must not prevent the original evidence review.
+    finally:
+        try:
+            compressed.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return _inline(path, "audio", "audio/wav")
+
+
 def audio_excerpt(
     ctx: AppContext,
     run: dict[str, Any],
@@ -303,7 +354,7 @@ def audio_excerpt(
     )
     if cp.returncode or not path.is_file():
         raise ValidationFailed("Could not extract audio; the selected media may have no audio")
-    block = _inline(path, "audio", "audio/wav")
+    block = _audio_evidence_block(ffmpeg, path, run)
     from frameflow.media.localization.wav import read_wav_info
 
     info = read_wav_info(path)
@@ -459,7 +510,7 @@ def synthesize(
             project_id=project.id,
             source_video_id=source.id,
             input_snapshot_hash=sha256_json(payload),
-            max_attempts=1,
+            max_attempts=1 + MAX_RETRIES,
         )
         set_job_input(tx, job.id, payload)
         return enqueue_job(tx, job.id)
@@ -598,7 +649,7 @@ def enqueue_render(ctx: AppContext, run: dict[str, Any], *, final: bool = False)
             project_id=project.id,
             source_video_id=source.id,
             input_snapshot_hash=snapshot.canonical_sha256,
-            max_attempts=1,
+            max_attempts=1 + MAX_RETRIES,
         )
         set_job_input(tx, job.id, {"snapshot_id": snapshot.id, "purpose": purpose})
         return enqueue_job(tx, job.id)
@@ -635,7 +686,8 @@ def _tts_fence(
         input_snapshot_hash=ctx.job.input_snapshot_hash,
     )
     row = conn.execute("SELECT * FROM ai_runs WHERE id=?", (payload["run_id"],)).fetchone()
-    if row is None or row["state"] not in ("running", "waiting_job"):
+    # "queued": the run was interrupted while this job was working and continues shortly.
+    if row is None or row["state"] not in ("queued", "running", "waiting_job"):
         raise DependenciesStale("AI run is no longer active")
     connection = conn.execute(
         "SELECT revision FROM ai_connections WHERE id=?", (payload["connection_id"],)

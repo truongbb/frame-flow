@@ -123,6 +123,8 @@ export type JobLike = Pick<JobView, "id" | "project_id" | "source_video_id" | "k
   error_code?: string | null;
   error_detail?: string | null;
   started_at?: string | null;
+  attempts?: number;
+  max_attempts?: number;
 };
 
 export type TranslationStatus = S["TranslationStatus"];

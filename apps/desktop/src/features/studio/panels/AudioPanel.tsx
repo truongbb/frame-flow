@@ -48,6 +48,10 @@ const useLocalization = () => useStudioSelector((s) => s.localization());
 const useActionsBlocked = () => useStudioSelector((s, e) =>
   s.saving || s.busy || !!s.video.busy || e.saving || s.detail?.workflow_status === "ai_running");
 
+/** A level the in-app player cannot reach: it stops at 100% (preview/sync.ts `previewScale`). */
+const aboveFull = (audio: { original_volume: number; voice_volume: number; music_artifact_id?: string | null; music_volume: number }) =>
+  audio.original_volume > 1 || audio.voice_volume > 1 || (!!audio.music_artifact_id && audio.music_volume > 1);
+
 function Mix() {
   const t = useT();
   const { api, projectId, studio } = useStudioContext();
@@ -64,6 +68,7 @@ function Mix() {
   return <>
     <Section icon={Icons.audio} title={t("studio.audio.mix")}>
       <AudioMixFields audio={spec.audio} separation={separation} disabled={blocked} onChange={edit} />
+      {aboveFull(spec.audio) && <p className="text-sm text-muted" role="note">{t("studio.audio.previewCeiling")}</p>}
     </Section>
     <Section icon={Icons.audio} title={t("studio.audio.addedMusic")}>
       <AddedMusicFields api={api} projectId={projectId} audio={spec.audio} disabled={blocked} onChange={edit} />

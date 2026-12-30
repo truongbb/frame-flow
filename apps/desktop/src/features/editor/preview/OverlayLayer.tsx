@@ -229,7 +229,7 @@ export function SourceOverlay(p: OverlayLayerProps) {
               .filter((s) => s.region_id === region.id && during(s))
               .map((s) => drawnLineRect(region.rect, s.translated_text, regionStyle, g))
               .filter((r): r is Mask["rect"] => r !== null);
-            return coverRect(region.rect, glyphHeight(k), lines, aspect);
+            return coverRect(k.rect, glyphHeight(k), lines, aspect);
           }
           if (!isBox) return padCover(k.rect, glyphHeight(k), aspect);
           const drawnOf = (lines: readonly { translated_text: string | null }[]) => lines
