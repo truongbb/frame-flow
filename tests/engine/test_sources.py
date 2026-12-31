@@ -475,6 +475,25 @@ def test_rednote_plugin_url_rules_and_note_parsing():
         plugin.parse_note({"login": {}}, "id")
 
 
+def test_rednote_plugin_prefers_full_cover_over_blocky_preview():
+    from yt_dlp import YoutubeDL
+
+    plugin = _plugin()
+    # The preview URL sorts after the full one: yt-dlp's URL tie-break used to pick it.
+    note = {"imageList": [{
+        "width": 1080, "height": 1440,
+        "urlDefault": "//sns-webpic-qc.xhscdn.com/1/a/x!nd_dft_wlteh_webp_3",
+        "urlPre": "http://sns-webpic-qc.xhscdn.com/1/a/x!nd_prv_wlteh_webp_3",
+    }, "junk", {"urlDefault": "javascript:alert(1)"}]}
+    thumbs = plugin.cover_thumbnails(note)
+    assert [t["preference"] for t in thumbs] == [1, -10]
+    assert thumbs[0]["url"].startswith("https://sns-webpic-qc") and thumbs[0]["width"] == 1080
+    with YoutubeDL({"quiet": True}) as ydl:
+        ydl._sort_thumbnails(thumbs)
+    assert "_dft_" in thumbs[-1]["url"]  # yt-dlp writes the last (best) one
+    assert plugin.cover_thumbnails({}) == [] and plugin.cover_thumbnails({"imageList": None}) == []
+
+
 def test_rednote_plugin_uses_site_root_referer_and_reports_login():
     from unittest.mock import patch
 

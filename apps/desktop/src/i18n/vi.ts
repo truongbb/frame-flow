@@ -830,6 +830,8 @@ export const vi = {
         one: "Vấn đề: {list}",
         other: "{count} vấn đề: {list}",
       },
+      remakeThumbnail: "Làm lại ảnh bìa từ video",
+      thumbnailRemade: "Đã làm lại ảnh bìa từ video",
       retryDownload: "Thử lại Tải xuống",
       networkRetryExhausted: "Đã tải {attempts} lần nhưng vẫn lỗi mạng. Ứng dụng đã ngừng tự thử lại.",
       waitingRetry: "Đang chờ thử lại",

@@ -40,6 +40,30 @@ def classify_url(url):
     return (match.group(1) if match else None), "login" in parts.path.lower()
 
 
+def cover_thumbnails(note):
+    """The note's covers, full image first in preference.
+
+    Upstream lists ``urlDefault`` and ``urlPre`` (a heavily compressed preview) with the same
+    width and height and no preference, so yt-dlp breaks the tie by comparing the URLs and
+    can save the blocky preview. Give the full image the higher preference instead.
+    """
+    thumbnails = []
+    images = note.get("imageList") if isinstance(note, dict) else None
+    for image in images if isinstance(images, list) else []:
+        if not isinstance(image, dict):
+            continue
+        size = {
+            k: image[k] for k in ("width", "height") if isinstance(image.get(k), int) and image[k] > 0
+        }
+        for key, preference in (("urlDefault", 1), ("urlPre", -10)):
+            url = image.get(key)
+            if isinstance(url, str) and url.startswith("//"):
+                url = "https:" + url
+            if isinstance(url, str) and url.startswith(("http://", "https://")):
+                thumbnails.append({"url": url, "preference": preference, **size})
+    return thumbnails
+
+
 def parse_note(state, note_id):
     item = state.get("note", {}).get("noteDetailMap", {}).get(note_id, {})
     note = item.get("note", {}) if isinstance(item, dict) else {}
@@ -85,7 +109,7 @@ class FrameFlowRedNoteIE(XiaoHongShuIE):
             fatal=False,
             default={},
         )
-        parse_note(state, note_id)
+        note = parse_note(state, note_id)
         original_download = self._download_webpage
         self._download_webpage = lambda *args, **kwargs: page
         try:
@@ -97,6 +121,9 @@ class FrameFlowRedNoteIE(XiaoHongShuIE):
                 "NO_VIDEO: note exposes no downloadable video streams", expected=True
             )
         result["id"] = note_id
+        covers = cover_thumbnails(note)
+        if covers:
+            result["thumbnails"] = covers
         result["http_headers"] = {"User-Agent": AGENT, "Referer": SITE_REFERER}
         return result
 

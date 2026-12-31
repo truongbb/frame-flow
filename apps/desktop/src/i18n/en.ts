@@ -829,6 +829,8 @@ export const en = {
         one: "Problem: {list}",
         other: "{count} problems: {list}",
       },
+      remakeThumbnail: "Remake thumbnail from the video",
+      thumbnailRemade: "New thumbnail made from the video",
       retryDownload: "Retry Download",
       networkRetryExhausted: "The download still failed after {attempts} attempts because of the network. Automatic retrying has stopped.",
       waitingRetry: "Waiting to retry",

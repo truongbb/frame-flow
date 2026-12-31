@@ -402,3 +402,26 @@ describe("deleting a video from its card", () => {
     expect(api.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([PATH]);
   });
 });
+
+describe("remaking the thumbnail from the video", () => {
+  const PATH = "/sources/s1/thumbnail/regenerate";
+  it("is offered for a downloaded video with a thumbnail and asks the engine for a frame", async () => {
+    const summary = aiSummary({ thumbnail_artifact_id: "t1" });
+    const api = createMockApi().on("POST", PATH, summary);
+    const onChanged = vi.fn();
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} onChanged={onChanged} />, api);
+    await user.click(screen.getByRole("button", { name: translateIn("en", "batch.card.remakeThumbnail") }));
+    expect(api.calls.some((c) => c.method === "POST" && c.path === PATH && c.projectId === "p1")).toBe(true);
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+  it("is hidden while the video has no thumbnail", () => {
+    draw(aiSummary({ thumbnail_artifact_id: null }));
+    expect(screen.queryByRole("button", { name: translateIn("en", "batch.card.remakeThumbnail") })).toBeNull();
+  });
+  it("shows the engine's failure", async () => {
+    const api = createMockApi().fail("POST", PATH, { status: 500, code: "MEDIA_TRANSCODE_FAILED", message: "Could not make a thumbnail from this video" });
+    const { user } = renderWithApi(<><SourceCard projectId="p1" summary={aiSummary({ thumbnail_artifact_id: "t1" })} /><ToastViewport /></>, api);
+    await user.click(screen.getByRole("button", { name: translateIn("en", "batch.card.remakeThumbnail") }));
+    expect(await screen.findByText(/Could not make a thumbnail from this video/)).toBeInTheDocument();
+  });
+});

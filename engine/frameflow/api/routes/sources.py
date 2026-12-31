@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from typing import Annotated
 
 from fastapi import APIRouter, Query
@@ -32,7 +33,15 @@ from frameflow.domain.enums import ExtractionModeField, SourceStatus
 from frameflow.domain.extraction import ExtractionConfig
 from frameflow.domain.source import SourceVideo
 from frameflow.domain.types import NormalizedRect, Sha256Hex, UUIDStr
-from frameflow.errors import NotFound, RevisionConflict, SourceHashMismatch, ValidationFailed
+from frameflow.errors import (
+    MediaTranscodeFailed,
+    NotFound,
+    ProjectBusy,
+    RevisionConflict,
+    SourceHashMismatch,
+    ValidationFailed,
+)
+from frameflow.jobs.handlers import JobCancelled
 from frameflow.jobs.video_logs import read_video_logs
 from frameflow.media.extraction.service import (
     activate_extraction,
@@ -43,8 +52,9 @@ from frameflow.media.extraction.service import (
 )
 from frameflow.media.models.registry import ModelRegistry
 from frameflow.media.separation.service import enqueue_separation
-from frameflow.media.sources.thumbnail_repair import enqueue_thumbnail_repair
+from frameflow.media.sources.thumbnail_repair import enqueue_thumbnail_repair, regenerate_thumbnail
 from frameflow.services.deletion import DeletionResult
+from frameflow.services.project_folder import ProjectFolderUnavailable
 from frameflow.services.source_view import build_source_summary, decode_cursor, encode_cursor
 
 router = APIRouter(tags=["sources"])
@@ -119,6 +129,34 @@ def source_detail(source_id: str, project: ProjectDep, ctx: ContextDep) -> Sourc
             "pending_extraction": pending_extraction,
         }
     )
+
+
+@router.post(
+    "/sources/{source_id}/thumbnail/regenerate",
+    response_model=SourceSummaryModel,
+    responses=ERROR_RESPONSES,
+)
+def regenerate_source_thumbnail(source_id: str, project: ProjectDep, ctx: ContextDep) -> SourceSummaryModel:
+    """Replace the card image with a sharp frame from the downloaded video."""
+    conn = ctx.db.connection()
+    source = get_source_video_for_project(conn, source_id, project.id)
+    if source is None:
+        raise NotFound("Source not found")
+    if source.source_status != SourceStatus.downloaded or not source.thumbnail_path:
+        raise ValidationFailed("Download the video before making a new thumbnail")
+    if ctx.worker_lock is None:
+        # Only the engine that owns the media folders may write scratch files and artifacts.
+        raise ProjectBusy("Another FrameFlow window is handling media. Use that window")
+    try:
+        replaced = regenerate_thumbnail(ctx, source.id, project.id)
+    except (ProjectFolderUnavailable, JobCancelled):
+        raise ProjectBusy("The project folder is busy. Try again in a moment") from None
+    except subprocess.TimeoutExpired:
+        raise MediaTranscodeFailed("Making the thumbnail took too long") from None
+    if not replaced:
+        raise MediaTranscodeFailed("Could not make a thumbnail from this video")
+    fresh = get_source_video_for_project(conn, source_id, project.id) or source
+    return SourceSummaryModel.of(build_source_summary(conn, fresh))
 
 
 # --- M3: extraction and separation ---

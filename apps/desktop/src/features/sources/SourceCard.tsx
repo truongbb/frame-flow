@@ -40,7 +40,7 @@ import { compactAIRunError } from "@/features/ai/run-error";
 import { retriesUsedNotice, retryNotice } from "@/features/ai/retry-notice";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
-import { deleteSource } from "./api";
+import { deleteSource, regenerateThumbnail } from "./api";
 
 const SETUP_TONE: Record<SetupStatus, Tone> = {
   downloading: "info", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
@@ -231,6 +231,19 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     finally { deleteInFlight.current = false; setDeletePending(false); }
   }
   const openDeleteDialog = () => { setDeleteError(null); setDeleteDialog(true); };
+  const [thumbPending, setThumbPending] = useState(false);
+  async function remakeThumbnail() {
+    if (thumbPending) return;
+    setThumbPending(true);
+    try {
+      await regenerateThumbnail(api, projectId, source.id);
+      setFailedThumb(null);
+      notify(t("batch.card.thumbnailRemade"), "success");
+      await onChanged?.();
+    } catch (error) { notify(toApiError(error).message, "error"); }
+    finally { setThumbPending(false); }
+  }
+  const canRemakeThumb = source.source_status === "downloaded" && !!summary.thumbnail_artifact_id;
   const platform = platformLabel(source.platform);
   /** The title link is the keyboard way in; a click anywhere on the card that is not a control of its own does the same. */
   function openCard(e: MouseEvent<HTMLElement>) {
@@ -245,7 +258,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         {thumb && thumb !== failedThumb
           ? <img className="size-full object-cover" src={thumb} alt="" onError={() => setFailedThumb(thumb)} />
           : <div className="flex size-full items-center justify-center text-muted" data-testid="thumb-placeholder"><Icons.video aria-hidden="true" className="size-6" /></div>}
-        {source.duration_ms ? <span className="absolute right-2 bottom-2 rounded-sm bg-text-strong/80 px-1.5 py-0.5 text-xs text-surface tabular-nums">{formatDurationMs(source.duration_ms, locale)}</span> : null}
+        {source.duration_ms ? <span className="absolute left-2 bottom-2 rounded-sm bg-text-strong/80 px-1.5 py-0.5 text-xs text-surface tabular-nums">{formatDurationMs(source.duration_ms, locale)}</span> : null}
       </Link>
       <div className="absolute top-2 left-2 flex items-center gap-1.5">
       <Hint content={platform}>
@@ -254,8 +267,13 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         </span>
       </Hint>
       </div>
-      <div className="absolute right-2 bottom-2 rounded-md bg-surface">
+      <div className="absolute right-2 bottom-2 flex items-center gap-1.5">
+        {canRemakeThumb && <span className="rounded-md bg-surface">
+          <IconButton icon={Icons.image} size="sm" label={t("batch.card.remakeThumbnail")} disabled={thumbPending} onClick={() => void remakeThumbnail()} />
+        </span>}
+        <span className="rounded-md bg-surface">
         <IconButton icon={Icons.delete} size="sm" variant="destructive" label={t("batch.card.deleteVideo", { title })} onClick={openDeleteDialog} />
+        </span>
       </div>
       {issues.length > 0 && !reviewAction && <div className="absolute top-2 right-2 rounded-md bg-surface">
         <IconButton

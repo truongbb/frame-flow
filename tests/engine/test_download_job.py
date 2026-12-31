@@ -19,6 +19,7 @@ from frameflow.media.sources.base import SourceInput, parse_source_input
 from frameflow.media.sources.download_job import (
     _thumbnail_meets_quality,
     handle_download,
+    jpeg_heavily_compressed,
     mark_interrupted_downloads,
 )
 from frameflow.media.sources.services import (
@@ -653,3 +654,16 @@ def test_small_cover_is_kept_when_the_video_gives_no_frame(
     source = get_source_video(app_db.connection(), src.id)
     with Image.open(project_root / source.thumbnail_path) as thumbnail:
         assert thumbnail.size == (32, 24)
+
+
+def test_thumbnail_quality_gate_rejects_full_size_but_blocky_cover(tmp_path):
+    from PIL import Image
+
+    blocky, fine, png = tmp_path / "blocky.jpg", tmp_path / "fine.jpg", tmp_path / "c.png"
+    Image.new("RGB", (1080, 1440), "gray").save(blocky, quality=1)
+    Image.new("RGB", (1080, 1440), "gray").save(fine, quality=75)
+    Image.new("RGB", (1080, 1440), "gray").save(png)
+    assert jpeg_heavily_compressed(blocky) and not jpeg_heavily_compressed(fine)
+    assert not jpeg_heavily_compressed(png) and not jpeg_heavily_compressed(tmp_path / "none.jpg")
+    assert not _thumbnail_meets_quality(blocky, source_width=720, source_height=1280)
+    assert _thumbnail_meets_quality(fine, source_width=720, source_height=1280)

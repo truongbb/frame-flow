@@ -4,7 +4,7 @@ import type {
   ActivateExtractionRequest, ActivateExtractionResponse, BatchCreate, BatchCreateResponse, ExtractionConfig, ExtractionConfigPut, SourceDetail, SourcePage,
   StartExtractionRequest, StartExtractionResponse, EditorState, SetupPut, SetupResponse, SourceStartRequest, SourceStartResponse,
   StartReadyResponse, VoiceReferenceResponse, BatchPage,
-  SourceLogs, SourceWorkflowPut, SourceWorkflowView,
+  SourceLogs, SourceWorkflowPut, SourceWorkflowView, SourceSummaryModel,
 } from "@/lib/api/types";
 import type { ExtractionFormValue } from "./extraction-form";
 
@@ -35,6 +35,11 @@ export function getSourceLogs(api: ApiLike, projectId: string, sourceId: string)
 }
 export function deleteSource(api: ApiLike, projectId: string, sourceId: string): Promise<{ deleted: boolean; cleanup_pending: boolean }> {
   return api.delete<{ deleted: boolean; cleanup_pending: boolean }>(`/sources/${enc(sourceId)}?delete_files=true`, { projectId });
+}
+
+/** Replace the card image with a sharp frame from the downloaded video. */
+export function regenerateThumbnail(api: ApiLike, projectId: string, sourceId: string): Promise<SourceSummaryModel> {
+  return api.post<SourceSummaryModel>(`/sources/${enc(sourceId)}/thumbnail/regenerate`, {}, { projectId });
 }
 
 /** POST /projects/{projectId}/batches with the project header. `voice_override` is only valid with `preset_id`: absent =

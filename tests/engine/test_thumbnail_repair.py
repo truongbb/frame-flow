@@ -11,15 +11,15 @@ from frameflow.services import project_folder
 from PIL import Image
 
 
-def _image(width, height):
+def _image(width, height, quality=75):
     data = BytesIO()
-    Image.new("RGB", (width, height), "red").save(data, format="JPEG")
+    Image.new("RGB", (width, height), "red").save(data, format="JPEG", quality=quality)
     return data.getvalue()
 
 
 @pytest.fixture
 def old_thumbnail_source(app_db, make_source_video, make_artifact, synthetic_media):
-    def make(width=32, height=24):
+    def make(width=32, height=24, quality=75, current_profile=False):
         source = make_source_video(source_status="downloaded", width=640, height=480, duration_ms=2000)
         original = make_artifact(
             kind="source", rel_path=f"sources/{source.id}/original.mkv",
@@ -27,8 +27,17 @@ def old_thumbnail_source(app_db, make_source_video, make_artifact, synthetic_med
         )
         thumbnail = make_artifact(
             kind="thumbnail", rel_path=f"sources/{source.id}/thumbnail.jpg",
-            content=_image(width, height), source_video_id=source.id,
+            content=_image(width, height, quality), source_video_id=source.id,
         )
+        if current_profile:
+            from frameflow.domain.hashing import sha256_json
+            from frameflow.media.sources.download_job import THUMBNAIL_PROFILE
+
+            with app_db.transaction() as tx:
+                tx.conn.execute(
+                    "UPDATE artifacts SET producer_config_hash=? WHERE id=?",
+                    (sha256_json(THUMBNAIL_PROFILE), thumbnail.id),
+                )
         with app_db.transaction() as tx:
             return update_source_video(
                 tx, source.id, source_path=original.path, source_hash=original.sha256,
@@ -231,3 +240,92 @@ def test_a_request_after_shutdown_starts_no_new_thread(app_context, make_source_
     assert not repairs.thread.is_alive()
     thumbnail_repair.enqueue_thumbnail_repair(app_context, late)
     assert app_context.thumbnail_repairs is repairs and calls == [1]
+
+
+@pytest.mark.requires_ffmpeg
+def test_a_blocky_full_size_cover_is_replaced_even_with_the_current_profile(
+    app_context, app_db, project_root, old_thumbnail_source,
+):
+    source = old_thumbnail_source(1280, 960, quality=1, current_profile=True)
+    assert thumbnail_repair.repair_thumbnail(app_context, source, CancelToken())
+    repaired = get_source_video(app_db.connection(), source.id)
+    with Image.open(project_root / repaired.thumbnail_path) as image:
+        assert image.size == (640, 480)
+    assert not thumbnail_repair.repair_thumbnail(app_context, repaired, CancelToken())
+
+
+def test_a_good_cover_with_the_current_profile_is_left_without_ffmpeg(
+    app_context, old_thumbnail_source, monkeypatch,
+):
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+    monkeypatch.setattr(thumbnail_repair, "run_cancellable_subprocess", _no_subprocess)
+    assert not thumbnail_repair.repair_thumbnail(app_context, source, CancelToken())
+
+
+@pytest.mark.requires_ffmpeg
+def test_forced_regeneration_replaces_a_good_larger_cover(
+    app_context, app_db, project_root, old_thumbnail_source,
+):
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+    assert thumbnail_repair.repair_thumbnail(app_context, source, CancelToken(), force=True)
+    repaired = get_source_video(app_db.connection(), source.id)
+    assert repaired.thumbnail_path != source.thumbnail_path
+
+
+@pytest.mark.requires_ffmpeg
+def test_regenerate_thumbnail_route(api_client, app_db, old_thumbnail_source):
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+    headers = {"X-FrameFlow-Project": source.project_id}
+    r = api_client.post(f"/sources/{source.id}/thumbnail/regenerate", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["thumbnail_artifact_id"]
+    assert get_source_video(app_db.connection(), source.id).thumbnail_path != source.thumbnail_path
+    missing = api_client.post(
+        "/sources/00000000-0000-4000-8000-000000000000/thumbnail/regenerate", headers=headers
+    )
+    assert missing.status_code == 404
+
+
+def test_regenerate_retries_once_when_the_background_repair_wins(
+    app_context, app_db, old_thumbnail_source, monkeypatch,
+):
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+    calls = []
+
+    def repair(ctx, expected, cancel, *, force=False):
+        calls.append(expected.thumbnail_path)
+        if len(calls) == 1:  # the background repair publishes first: the pointer fence rejects us
+            with app_db.transaction() as tx:
+                update_source_video(tx, source.id, thumbnail_path=f"sources/{source.id}/bg.jpg")
+            return False
+        return True
+
+    monkeypatch.setattr(thumbnail_repair, "repair_thumbnail", repair)
+    assert thumbnail_repair.regenerate_thumbnail(app_context, source.id, source.project_id)
+    assert calls == [source.thumbnail_path, f"sources/{source.id}/bg.jpg"]
+
+
+def test_regenerate_route_reports_a_timeout_as_a_media_failure(
+    api_client, old_thumbnail_source, monkeypatch,
+):
+    import subprocess
+
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired("ffmpeg", 120)
+
+    monkeypatch.setattr(thumbnail_repair, "repair_thumbnail", slow)
+    r = api_client.post(
+        f"/sources/{source.id}/thumbnail/regenerate", headers={"X-FrameFlow-Project": source.project_id}
+    )
+    assert r.status_code == 500 and r.json()["code"] == "MEDIA_TRANSCODE_FAILED"
+
+
+def test_regenerate_route_refuses_without_the_worker_lock(api_client, app_context, old_thumbnail_source):
+    source = old_thumbnail_source(1280, 960, current_profile=True)
+    app_context.worker_lock = None
+    r = api_client.post(
+        f"/sources/{source.id}/thumbnail/regenerate", headers={"X-FrameFlow-Project": source.project_id}
+    )
+    assert r.status_code == 409 and r.json()["code"] == "PROJECT_BUSY"

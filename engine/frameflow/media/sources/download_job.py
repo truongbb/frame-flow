@@ -77,7 +77,29 @@ def _thumbnail_meets_quality(
         width >= int(source_width * scale)
         and height >= int(source_height * scale)
         and _readable_image(path)
+        and not jpeg_heavily_compressed(path)
     )
+
+
+# Average of the 64 luma quantization steps. IJG quality 50 gives about 58 and quality 25
+# about 115; a platform preview at the bottom of the scale reaches 255 (every step at the
+# maximum). The frame from the video is far better than such a cover, even at its full size.
+POOR_JPEG_LUMA_STEP = 110.0
+
+
+def jpeg_heavily_compressed(path: Path) -> bool:
+    """True for a JPEG saved at a very low quality setting, a full-size but blocky cover."""
+    try:
+        with Image.open(path) as image:
+            if image.format != "JPEG":
+                return False
+            tables = getattr(image, "quantization", None) or {}
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+    luma = tables.get(0)
+    if not luma:
+        return False
+    return bool(sum(luma) / len(luma) >= POOR_JPEG_LUMA_STEP)
 
 
 def _other_duplicate(
