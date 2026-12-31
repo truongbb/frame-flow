@@ -11,6 +11,7 @@ from frameflow.domain.render import (
     MaskKeyframe,
     OutputSettings,
     SnapshotSegment,
+    SubtitleRegion,
     Watermark,
     default_render_spec_value,
     trim_window,
@@ -2142,3 +2143,158 @@ def test_placed_text_lands_inside_its_box_with_real_ffmpeg(
     side = 0.2 * size + tol
     assert left - r.x <= side and (r.x + r.w) - right <= side, (ink, r)
     assert (right - left) >= metrics.advance * 0.8
+
+
+def _lineless_dialogue_spec(keyframes, *, captions=(), kind="dialogue", font_size=40):
+    """A main subtitle box whose own cover is off (``captions``: what it follows), and a confirmed
+    caption region (``kind``) whose OCR ``keyframes`` (start, end, rect, glyph height) are on,
+    as the AI leaves a source once its lines were retimed into the main track."""
+    box = NormalizedRect(x=0.0507, y=0.7359, width=0.9, height=0.0898)
+    main = Mask.model_validate({
+        "id": new_id(), "rect": box.model_dump(), "mode": "blur", "blur_radius": 20, "enabled": False,
+        "captions": [
+            {"start_ms": a, "end_ms": b, "rect": r.model_dump(), "glyph_height": g} for a, b, r, g in captions
+        ],
+    })
+    region_rect = NormalizedRect(x=0.14, y=0.7336, width=0.72, height=0.0656)
+    track = Mask.model_validate({
+        "id": new_id(), "rect": region_rect.model_dump(), "mode": "blur", "blur_radius": 20,
+        "keyframes": [
+            {"start_ms": a, "end_ms": b, "rect": r.model_dump(), "glyph_height": g} for a, b, r, g in keyframes
+        ],
+    })
+    spec = default_render_spec_value()
+    return spec.model_copy(update={
+        "subtitle_box": box, "subtitle_box_mask_id": main.id, "masks": [main, track],
+        "subtitle_cover": "follow",
+        "subtitle_regions": [SubtitleRegion(id="track_1", kind=kind, rect=region_rect, mask_id=track.id)],
+        "subtitle_style": spec.subtitle_style.model_copy(update={
+            "font_family": "Noto Sans", "font_weight": 600, "font_size_px": font_size,
+            "background_rgba": "#FFFFFFFF", "background_shape": "rounded",
+            "background_radius_px": 12, "primary_color": "#000000FF", "outline_px": 0.0, "shadow_px": 0.0,
+        }),
+    })
+
+
+def _lineless_render(make_snapshot_body, spec, lines, duration_ms=70_000):
+    from frameflow.media.render.subtitles import place_subtitles
+
+    plan = build_render_plan(
+        make_snapshot_body(render_spec=spec, segments=list(lines)),
+        probe=make_probe(720, 1280, duration_ms=duration_ms),
+        inputs=make_inputs(),
+        preview=False,
+    )
+    steps = [s for s in plan.video_steps if isinstance(s, MaskStep)]
+    ass = place_subtitles(lines, spec, resolve_render_geometry(720, 1280, spec.transform, preview=False))
+    return steps, ass
+
+
+def _line_positions(ass):
+    import re
+
+    return [
+        (int(m.group(1)), int(m.group(2)), m.group(3))
+        for m in re.finditer(r"\\an5\\pos\((-?\d+),(-?\d+)\)}([^\n]*)", ass)
+    ]
+
+
+# Rednote 6b1e4d32… (preview a9a5b501…), 4000-6500 ms: 看着小哥就在面前叮叮咣咣地做饭, one wide line.
+WIDE_CAPTION = (4000, 6500, NormalizedRect(x=0.1444, y=0.7625, width=0.7097, height=0.0367), 0.028125)
+
+
+def test_a_dialogue_region_without_lines_is_hidden_by_the_main_lines_box(make_snapshot_body):
+    """Follow mode, the main cover switched off and the dialogue region's lines retimed into the
+    main track: its caption was neither blurred nor held by the box, so the wide 1-line Chinese
+    stuck out 2-8 px each side of the narrow 2-line Vietnamese box. Now the caption is blurred
+    (OCR rect + 0.3 glyph height each side) and the box holds that blur, the text in its middle."""
+    spec = _lineless_dialogue_spec([WIDE_CAPTION], captions=[WIDE_CAPTION])
+    line = segment(0, 4000, 6540, "Ngắm anh đầu bếp lách cách nấu nướng ngay trước mặt.")
+    steps, ass = _lineless_render(make_snapshot_body, spec, [line])
+    (blur,) = steps
+    assert (blur.start_ms, blur.end_ms) == (4000, 6500)
+    pad = 0.3 * 0.028125 * 1280  # 10.8 px
+    assert blur.rect.x == pytest.approx(0.1444 * 720 - pad, abs=2)
+    assert blur.rect.w == pytest.approx(0.7097 * 720 + 2 * pad, abs=3)
+    boxes = _ass_boxes(ass)
+    assert boxes and _held_everywhere(steps, boxes)
+    ((x, y, text),) = _line_positions(ass)
+    assert "\\N" in text  # the Vietnamese wraps to two lines, narrower than the Chinese
+    (_, _, left, top, right, bottom), = [b for b in boxes if _secs(b[0]) <= 5000 < _secs(b[1])]
+    assert abs((left + right) / 2 - x) <= 1 and abs((top + bottom) / 2 - y) <= 1
+
+
+def test_the_main_box_holds_a_lineless_region_caption_and_its_tight_ocr_samples(make_snapshot_body):
+    """No followed captions (the lines stay in the subtitle box): the box still grows over the
+    region's caption, before, during and after the line. At 59000-59500 ms OCR missed the
+    trailing "……" (a narrower rect); the box holds the wider sample under the same line too, so
+    the dots stay hidden (rednote preview 37f42b1d…)."""
+    wide = NormalizedRect(x=0.3319, y=0.7328, width=0.3361, height=0.0352)
+    tight = NormalizedRect(x=0.3319, y=0.7328, width=0.2458, height=0.0352)
+    spec = _lineless_dialogue_spec(
+        [
+            (0, 3500, NormalizedRect(x=0.1389, y=0.732, width=0.7194, height=0.0352), 0.028125),
+            (58500, 59000, wide, 0.0238),
+            (59000, 59500, tight, 0.0289),
+        ],
+        font_size=42,
+    )
+    lines = [
+        segment(0, 80, 3360, "Cặp vợ chồng 30 tuổi về quê nhà bố mẹ chồng mở siêu thị,"),
+        segment(1, 58000, 59440, "Trời ơi,"),
+        segment(2, 59440, 60880, "tuyết rơi rồi!"),
+    ]
+    steps, ass = _lineless_render(make_snapshot_body, spec, lines)
+    assert [(s.start_ms, s.end_ms) for s in steps] == [(0, 3500), (58500, 59000), (59000, 59500)]
+    boxes = _ass_boxes(ass)
+    assert _held_everywhere(steps, boxes)
+    dots_right = (wide.x + wide.width) * 720
+    for a, b, _, _, right, _ in boxes:
+        if 58500 <= _secs(a) and _secs(b) <= 59440:
+            assert right >= dots_right
+
+
+@pytest.mark.parametrize("case", ["label", "lined", "hidden"])
+def test_only_a_shown_dialogue_region_without_lines_is_covered_this_way(make_snapshot_body, case):
+    """A name region keeps its text without a translation; a region with lines of its own is
+    covered under them (its own box holds it); a hidden region is not covered."""
+    from frameflow.media.render.caption_cover import lined_region_ids, lineless_dialogue_masks
+
+    spec = _lineless_dialogue_spec([WIDE_CAPTION], kind="label" if case == "label" else "dialogue")
+    if case == "hidden":
+        spec = spec.model_copy(update={
+            "subtitle_regions": [spec.subtitle_regions[0].model_copy(update={"enabled": False})]
+        })
+    line = segment(0, 4000, 6540, "Ngắm anh đầu bếp lách cách nấu nướng ngay trước mặt.")
+    if case == "lined":
+        line = line.model_copy(update={"region_id": "track_1"})
+    assert lineless_dialogue_masks(spec, lined_region_ids([line])) == []
+    steps, _ = _lineless_render(make_snapshot_body, spec, [line])
+    if case == "lined":
+        assert [(s.start_ms, s.end_ms) for s in steps] == [(4000, 6540)]
+    else:
+        assert steps == []
+
+
+def test_lineless_region_captions_get_boxes_beside_other_regions_lines_only(make_snapshot_body):
+    """Only another region has lines (no main line): the lineless dialogue caption still gets a
+    box of its own over its blur; and a lineless keyframe past the video's end blurs nothing (not
+    the whole region)."""
+    spec = _lineless_dialogue_spec([WIDE_CAPTION])
+    other_rect = NormalizedRect(x=0.1, y=0.1, width=0.8, height=0.05)
+    other_mask = Mask.model_validate({
+        "id": new_id(), "rect": other_rect.model_dump(), "mode": "blur", "blur_radius": 20,
+    })
+    spec = spec.model_copy(update={
+        "masks": [*spec.masks, other_mask],
+        "subtitle_regions": [
+            *spec.subtitle_regions,
+            SubtitleRegion(id="name_1", kind="label", rect=other_rect, mask_id=other_mask.id),
+        ],
+    })
+    name = segment(0, 1000, 2000, "Tên").model_copy(update={"region_id": "name_1"})
+    steps, ass = _lineless_render(make_snapshot_body, spec, [name])
+    caption = [s for s in steps if s.start_ms == 4000]
+    assert caption and _held_everywhere(caption, _ass_boxes(ass))
+    late, _ = _lineless_render(make_snapshot_body, _lineless_dialogue_spec([WIDE_CAPTION]), [], duration_ms=3000)
+    assert late == []

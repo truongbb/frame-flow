@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/app/StatusBadge";
 import { ThemeSwitch } from "@/components/app/ThemeSwitch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { QuotaAlert } from "@/features/ai/QuotaAlert";
 import { AttentionNotifier } from "@/features/jobs/attention-notifier";
 import { useSyncStatus } from "@/features/jobs/sync-context";
 import type { SyncStatus } from "@/features/jobs/sync-engine";
@@ -227,7 +228,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span ref={setBreadcrumbSlot} className="contents [&>a]:max-w-48 [&>a]:min-w-0 [&>a]:truncate [&>a]:hover:text-accent-strong [&>a]:hover:underline [&>span]:text-faint" />
             {area && <><span aria-hidden="true" className="text-faint">/</span><strong aria-current="page" className="min-w-0 truncate font-semibold text-text-strong">{t(area)}</strong></>}
           </nav>
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex min-w-0 shrink-0 items-center gap-3">
+            <QuotaAlert />
             <Popover>
               <PopoverTrigger asChild><IconButton icon={Icons.download} label={t("settings.updates.title")} className={update.info?.version ? "text-accent-strong" : "text-muted-strong"} /></PopoverTrigger>
               <PopoverContent align="end" className="w-112 max-w-full p-0"><UpdateSection /></PopoverContent>

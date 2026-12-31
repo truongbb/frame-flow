@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router";
+import { paths } from "@/app/paths";
 import { useApi } from "@/lib/api/context";
-import type { ApiError } from "@/lib/api/errors";
+import { isApiError, type ApiError } from "@/lib/api/errors";
 import { toApiError } from "@/lib/use-resource";
-import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { IconButton } from "@/components/app/IconButton";
@@ -20,6 +21,8 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const inFlight = useRef(false);
+  const dialogOpen = useRef(false);
+  dialogOpen.current = open;
   async function remove() {
     if (inFlight.current) return;
     inFlight.current = true; setPending(true); setError(null);
@@ -34,12 +37,15 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
       if (kind === "project" && useProjectStore.getState().current?.id === id) {
         useProjectStore.getState().clear();
       }
-    } catch (e) { const err = toApiError(e); setError(err); notify(err.message, "error"); }
+    } catch (e) {
+      // Shown inside the dialog; a delete left to run in the background has no dialog, so it toasts instead.
+      const err = toApiError(e); setError(err);
+      if (!dialogOpen.current) notify(err.message, "error");
+    }
     finally { inFlight.current = false; setPending(false); }
   }
   const label = t(`projects.delete.${kind}.label`, { name });
   const openConfirm = () => { setError(null); setOpen(true); };
-  const continueInBackground = () => setOpen(false);
   return <>
     {iconOnly
       ? <IconButton icon={Icons.delete} label={label} variant="destructive" size="sm" disabled={disabled} onClick={openConfirm} />
@@ -48,16 +54,25 @@ export function DeleteWorkspaceButton({ kind, id, projectId, name, onDeleted, ic
       open={open}
       title={t(`projects.delete.${kind}.title`)}
       message={t(`projects.delete.${kind}.message`, { name })}
-      confirmLabel={pending ? t("common.screens.deleting") : t(`projects.delete.${kind}.confirm`)}
+      confirmLabel={t(`projects.delete.${kind}.confirm`)}
+      pendingLabel={t("common.screens.deleting")}
+      pendingText={t("projects.delete.progress")}
+      backgroundHint={t("projects.delete.backgroundHint")}
       pending={pending}
+      // The delete keeps running when the dialog closes; its result arrives as a notification.
+      onBackground={() => setOpen(false)}
+      error={error}
+      errorTitle={t("projects.delete.errorTitle")}
+      errorAction={isApiError(error, "PROJECT_BUSY") ? <>
+        <p className="text-sm text-muted">{t("projects.delete.busyHint")}</p>
+        <Link className="w-fit text-sm font-medium text-accent-strong underline-offset-4 hover:underline" to={kind === "project" ? paths.project(id) : paths.batch(projectId, id)} onClick={() => setOpen(false)}>
+          {t(`projects.delete.${kind}.openTarget`)}
+        </Link>
+      </> : undefined}
       onConfirm={() => void remove()}
       onCancel={() => setOpen(false)}
     >
-      {pending && <Button type="button" variant="outline" className="mt-2" onClick={continueInBackground}>
-        {t("projects.delete.continueInBackground")}
-      </Button>}
-      <p className="text-sm text-muted">{t(`projects.delete.${kind}.note`)}</p>
-      <ErrorBanner error={error} />
+      {!pending && !error && <p className="text-sm text-muted">{t(`projects.delete.${kind}.note`)}</p>}
     </ConfirmDialog>
   </>;
 }

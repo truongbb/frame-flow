@@ -24,6 +24,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+from frameflow.ai import usage
 from frameflow.ai.connections import (
     get_connection,
     normalize_base_url,
@@ -110,10 +111,8 @@ _INVALID_SETTING = re.compile(
 )
 
 
-def _rejection(response: httpx.Response) -> str | None:
-    """Why a 400/413 was refused: "too_large", "invalid" (a setting) or None when unclear."""
-    if response.status_code == 413:
-        return "too_large"
+def _error_body(response: httpx.Response) -> str | None:
+    """The first bytes of an error body, only to be classified or parsed for numbers."""
     raw = bytearray()
     try:
         for chunk in response.iter_bytes():
@@ -122,7 +121,17 @@ def _rejection(response: httpx.Response) -> str | None:
                 break
     except (httpx.HTTPError, ValueError):
         return None
-    text = raw.decode("utf-8", "replace").lower()
+    return raw.decode("utf-8", "replace")
+
+
+def _rejection(response: httpx.Response) -> str | None:
+    """Why a 400/413 was refused: "too_large", "invalid" (a setting) or None when unclear."""
+    if response.status_code == 413:
+        return "too_large"
+    body = _error_body(response)
+    if body is None:
+        return None
+    text = body.lower()
     if _INVALID_SETTING.search(text):
         return "invalid"
     if _TOO_LARGE.search(text):
@@ -226,6 +235,15 @@ class _DraftEndpoint:
     timeout_s: float
 
 
+def _record_usage(connection_id: str, response: httpx.Response) -> None:
+    """Keep the quota numbers of a provider response; a failure here never breaks the request."""
+    try:
+        body = _error_body(response) if response.status_code == 429 else None
+        usage.record_response(connection_id, response.headers, response.status_code, body)
+    except Exception:  # a bookkeeping failure must not fail an AI request
+        log.debug("Could not record the provider quota snapshot", exc_info=True)
+
+
 def _request_json(
     connection: AIConnectionView | _DraftEndpoint,
     key: str | None,
@@ -235,6 +253,7 @@ def _request_json(
     transport: httpx.BaseTransport | None = None,
     body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    connection_id: str | None = None,
 ) -> dict[str, Any]:
     paid = method == "POST"
     headers = {"Accept": "application/json"}
@@ -273,6 +292,8 @@ def _request_json(
             ) as response,
         ):
             status = response.status_code
+            if connection_id is not None:
+                _record_usage(connection_id, response)
             if not response.is_success:
                 elapsed = time.monotonic() - started
                 rejection = _rejection(response) if status in (400, 413) else None
@@ -399,7 +420,9 @@ def generate_turn(
         connection = connection.model_copy(update={"timeout_s": timeout_s})
     url, body = generation_request(connection, messages, tools)
     with _request_slot(connection_id):
-        data = _request_json(connection, key, "POST", url, body=body, transport=transport)
+        data = _request_json(
+            connection, key, "POST", url, body=body, transport=transport, connection_id=connection_id
+        )
     return parse_turn(connection, data)
 
 
@@ -526,6 +549,32 @@ def _media_fixture(kind: str) -> dict[str, Any]:
         "mime_type": "audio/wav",
         "data_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
     }
+
+
+def refresh_usage(
+    ctx: AppContext, connection_id: str, *, transport: httpx.BaseTransport | None = None
+) -> str | None:
+    """One tiny request through ``generate_turn``, so the provider's quota headers are captured.
+
+    Whatever the provider answers (even a 429) is recorded by ``generate_turn``; a failure is
+    not an error here, the caller reads the snapshot afterwards.
+    """
+    try:
+        generate_turn(
+            ctx,
+            connection_id,
+            [_user_message("Reply with one word: ready.")],
+            [],
+            transport=transport,
+            timeout_s=30,
+        )
+    except FrameFlowError as error:
+        if error.code in (ErrorCode.NOT_FOUND, ErrorCode.REVISION_CONFLICT):
+            raise
+        log.info("Quota check request failed: %s", error.code)
+        # A 429 still told us the quota numbers: that check did its job.
+        return None if error.code == ErrorCode.PROVIDER_RATE_LIMITED else str(error.code)
+    return None
 
 
 def probe_connection(

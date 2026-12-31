@@ -55,3 +55,11 @@ def test_initial_context_uses_the_prompt_and_goal(monkeypatch):
     assert "final" not in messages[1]["content"].lower()
     custom = tools.initial_context(ctx, {**base, "goal": "giữ tên riêng"})
     assert "giữ tên riêng" in custom[1]["content"]
+
+
+def test_a_connection_that_cannot_hear_is_told_how_audio_evidence_arrives():
+    from frameflow.ai.prompts import NO_AUDIO_INPUT_GUIDANCE, workflow_prompt
+
+    assert NO_AUDIO_INPUT_GUIDANCE not in workflow_prompt()
+    deaf = workflow_prompt(hears_audio=False)
+    assert NO_AUDIO_INPUT_GUIDANCE in deaf and "audio_transcript" in deaf

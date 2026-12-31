@@ -446,6 +446,18 @@ describe("stage mask windows match the export (tests/engine/test_render_plan.py)
     const [after] = stageMasks({ ...spec, subtitle_regions: [{ ...region, rect: moved }] }, lines);
     expect(after!.keyframes!.map((k) => k.rect)).toEqual([moved]);
   });
+  it("a dialogue region whose lines are all main lines covers each caption in its window (engine lineless_dialogue_masks)", () => {
+    const region = { id: "r1", mask_id: "cover", enabled: true, rect, kind: "dialogue" as const, voice: true };
+    const keyframes = [frame(1000, 2000, 0.03), frame(2000, 3500, 0.03)];
+    const spec = specWith({ keyframes }, { subtitle_box_mask_id: null, subtitle_regions: [region] });
+    const [m] = stageMasks(spec, [seg(900, 3400)]);
+    expect(windows(m!)).toEqual([[1000, 2000], [2000, 3500]]);
+    expect(m!.keyframes!.every((k) => k.rect === rect)).toBe(true);
+    // A name region keeps its text, and a hidden region or mask shows no cover.
+    expect(stageMasks({ ...spec, subtitle_regions: [{ ...region, kind: "label" as const }] }, [seg(900, 3400)])).toEqual([]);
+    expect(stageMasks({ ...spec, subtitle_regions: [{ ...region, enabled: false }] }, [seg(900, 3400)])).toEqual([]);
+    expect(stageMasks(specWith({ keyframes, enabled: false }, { subtitle_box_mask_id: null, subtitle_regions: [region] }), [])).toEqual([]);
+  });
 });
 
 it("a draft kept from a version without zoom, trim and added music opens unchanged", () => {

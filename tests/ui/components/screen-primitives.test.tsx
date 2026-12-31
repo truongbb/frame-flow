@@ -70,6 +70,32 @@ describe("ConfirmDialog", () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Delete preset" })).toBeDisabled();
   });
+  it("with onBackground shows a progress row, swaps Cancel for Run in background and sends Escape there", async () => {
+    const onCancel = vi.fn(), onBackground = vi.fn();
+    const { user } = renderWithLocale(<ConfirmDialog open pending pendingLabel="Deleting…" pendingText="Deleting… this can take a few minutes" backgroundHint="You will get a notification" title="Delete preset" message="Delete this preset?" confirmLabel="Delete preset" onConfirm={vi.fn()} onCancel={onCancel} onBackground={onBackground} />);
+    const dialog = screen.getByRole("alertdialog", { name: "Delete preset" });
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Deleting… this can take a few minutes");
+    expect(within(dialog).getByRole("button", { name: "Deleting…" })).toBeDisabled();
+    expect(within(dialog).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(within(dialog).getByText("You will get a notification")).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(onBackground).toHaveBeenCalledOnce();
+    await user.click(within(dialog).getByRole("button", { name: "Run in background" }));
+    expect(onBackground).toHaveBeenCalledTimes(2);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+  it("shows a failed action as an alert only once it is no longer pending", () => {
+    const error = new ApiError("Cancel running jobs first.", { status: 409, code: "PROJECT_BUSY" });
+    const { rerender } = renderWithLocale(<ConfirmDialog open pending error={error} errorTitle="Could not delete" title="Delete preset" message="m" confirmLabel="Delete preset" onConfirm={vi.fn()} onCancel={vi.fn()} onBackground={vi.fn()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(<ConfirmDialog open error={error} errorTitle="Could not delete" errorAction={<a href="#x">Open batch</a>} title="Delete preset" message="m" confirmLabel="Delete preset" onConfirm={vi.fn()} onCancel={vi.fn()} onBackground={vi.fn()} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Could not delete");
+    expect(alert).toHaveTextContent("Cancel running jobs first.");
+    expect(within(alert).getByRole("link", { name: "Open batch" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete preset" })).toBeEnabled();
+  });
   it("confirms on its button and cancels on Escape when idle", async () => {
     const onCancel = vi.fn(), onConfirm = vi.fn();
     const { user } = renderWithLocale(<ConfirmDialog open title="Delete preset" message="Delete this preset?" confirmLabel="Delete preset" onConfirm={onConfirm} onCancel={onCancel} />);

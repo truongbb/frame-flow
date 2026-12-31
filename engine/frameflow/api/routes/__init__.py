@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from . import (
     ai_connections,
+    ai_quota,
     ai_runs,
     assets,
     attention,
@@ -31,6 +32,7 @@ from . import (
 
 ROUTERS = [
     ai_connections.router,
+    ai_quota.router,
     ai_runs.router,
     system.router,
     events.router,

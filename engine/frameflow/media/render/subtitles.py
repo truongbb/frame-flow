@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import accumulate, pairwise
@@ -35,6 +35,9 @@ from frameflow.media.render.caption_cover import (
     cover_pad,
     glyph_of,
     has_own_rect,
+    lined_region_ids,
+    lineless_dialogue_captions,
+    lineless_dialogue_masks,
     main_captions,
     median_caption,
     region_caption,
@@ -1064,14 +1067,24 @@ def place_subtitles(
     geometry: RenderGeometry,
     *,
     font_path: Path | None = None,
+    lined_regions: Collection[str] | None = None,
 ) -> str:
     """Canonical ASS placement shared by preview and render: every line in the subtitle box, or on
-    the caption it replaces when the setup follows the captions."""
+    the caption it replaces when the setup follows the captions. ``lined_regions``: the regions
+    with lines of their own (by default, those of ``segments``); the main lines replace the
+    captions of the other dialogue regions, so their boxes hold those too."""
+    if lined_regions is None:
+        lined_regions = lined_region_ids(segments)
     regions = {r.id: r for r in spec.subtitle_regions}
     regional = [s for s in segments if getattr(s, "region_id", None) is not None]
     if regional:
         main = [s for s in segments if getattr(s, "region_id", None) is None]
-        scripts = [place_subtitles(main, spec, geometry, font_path=font_path)] if main else []
+        # Without main lines too: the captions of dialogue regions without lines still get boxes.
+        scripts = (
+            [place_subtitles(main, spec, geometry, font_path=font_path, lined_regions=lined_regions)]
+            if main or lineless_dialogue_masks(spec, lined_regions)
+            else []
+        )
         for number, (region_id, region) in enumerate(regions.items()):
             if not region.enabled:
                 continue
@@ -1141,7 +1154,8 @@ def place_subtitles(
         _box_spans(
             segments,
             main_captions(spec, aspect=aspect)
-            + unplaced_covers(spec, segments, geometry, font_path=font_path, aspect=aspect),
+            + unplaced_covers(spec, segments, geometry, font_path=font_path, aspect=aspect)
+            + lineless_dialogue_captions(spec, lined_regions, aspect=aspect),
             geometry,
             mirror=spec.transform.mirror,
             optional=_other_covers(spec, aspect),

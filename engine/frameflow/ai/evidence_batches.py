@@ -7,11 +7,11 @@ import queue
 import re
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
 
-from frameflow.errors import ValidationFailed
+from frameflow.errors import ErrorCode, FrameFlowError, ValidationFailed
 
 MAX_BATCH_MEDIA_BYTES = 1_500_000
 # A run that needs several requests for its media splits it into chunks of about this size and
@@ -252,6 +252,156 @@ def consume_batch(
                 if (mi, bi) in selected else block
                 for bi, block in enumerate(content)
             ]
+
+
+# Extra requests one round may spend to find media a provider rejects (see send_splitting).
+MAX_SPLIT_REQUESTS = 8
+_PLACEHOLDER_PREFIX = "[media rejected by the AI provider: "
+
+
+def media_rejected(error: BaseException) -> bool:
+    """An HTTP 400 that is not about size: the provider may refuse one of the media items."""
+    if not isinstance(error, FrameFlowError) or error.code != ErrorCode.PROVIDER_REQUEST_FAILED:
+        return False
+    details = error.details or {}
+    return details.get("http_status") == 400 and details.get("rejection") != "too_large"
+
+
+class SplitBudget:
+    """How many extra requests a round may still send while isolating rejected media."""
+
+    def __init__(self, limit: int = MAX_SPLIT_REQUESTS) -> None:
+        self._lock = threading.Lock()
+        self.remaining = limit
+        self.used = 0
+
+    def take(self) -> bool:
+        with self._lock:
+            if self.remaining <= 0:
+                return False
+            self.remaining -= 1
+            self.used += 1
+            return True
+
+
+@dataclass
+class SplitOutcome:
+    """What sending a group of media items (splitting it on rejection) achieved."""
+
+    answered: list[tuple[list[Any], Any]] = field(default_factory=list)
+    rejected: list[Any] = field(default_factory=list)
+    failed: list[tuple[list[Any], Exception]] = field(default_factory=list)
+    rejection: Exception | None = None  # the provider error behind ``rejected``
+
+
+def send_splitting(
+    items: Sequence[Any], send: Callable[[list[Any]], Any], budget: SplitBudget,
+) -> SplitOutcome:
+    """Send ``items`` in one request; on a media rejection, retry halves down to single items.
+
+    A group the provider answers is kept with its answer, a single item it rejects is reported
+    as rejected, and a group that failed otherwise (or for which the budget ran out) keeps the
+    error. Only media rejections are split: any other failure is the caller's to classify. With
+    one bad item among n this costs about 2*log2(n) extra requests, never more than ``budget``.
+    """
+    outcome = SplitOutcome()
+
+    def visit(group: list[Any]) -> None:
+        try:
+            outcome.answered.append((group, send(group)))
+            return
+        except Exception as error:  # noqa: BLE001 - classified below or handed back
+            failure = error
+        if not media_rejected(failure):
+            outcome.failed.append((group, failure))
+            return
+        if len(group) == 1:
+            outcome.rejected.append(group[0])
+            outcome.rejection = failure
+            return
+        middle = len(group) // 2
+        for half in (group[:middle], group[middle:]):
+            if budget.take():
+                visit(half)
+            else:
+                outcome.failed.append((half, failure))
+
+    if items:
+        visit(list(items))
+    return outcome
+
+
+def _evidence_label(messages: list[dict[str, Any]], key: MediaKey) -> tuple[str, str | None]:
+    """("<tool> evidence <id>", evidence ID) for a media block, from the tool result behind it."""
+    mi, bi = key
+    content = messages[mi].get("content")
+    first = content[0].get("text", "") if isinstance(content, list) and content else ""
+    match = re.match(r"Evidence for tool (\S+) \(([^()\s]+)\)\.", str(first))
+    if match is None:
+        return f"media block {bi + 1}", None
+    tool, call_id = match.groups()
+    for message in messages:
+        if message.get("role") != "tool" or message.get("tool_call_id") != call_id:
+            continue
+        try:
+            result = json.loads(message.get("content") or "")
+        except (TypeError, ValueError):
+            break
+        if not isinstance(result, dict):
+            break
+        ids = [f.get("evidence_id") for f in result.get("frames") or [] if isinstance(f, dict)]
+        ids += [result[k] for k in ("audio_evidence_id", "evidence_id") if result.get(k)]
+        # Block 0 is this caption; media keep their positions when consumed or replaced.
+        media_index = bi - 1
+        if 0 <= media_index < len(ids) and ids[media_index]:
+            return f"{tool} evidence {ids[media_index]}", str(ids[media_index])
+        break
+    return f"{tool} ({call_id}) media block {bi + 1}", None
+
+
+def reject_media(
+    messages: list[dict[str, Any]], keys: set[MediaKey]
+) -> list[tuple[str, str | None]]:
+    """Replace media the provider rejected with a labelled text placeholder.
+
+    Returns (label, evidence ID) per block, in order: that evidence was never seen by the model.
+    """
+    refs = {key: _evidence_label(messages, key) for key in keys}
+    for mi, message in enumerate(messages):
+        content = message.get("content")
+        if isinstance(content, list) and any((mi, bi) in keys for bi in range(len(content))):
+            message["content"] = [
+                {"type": "text", "text": f"{_PLACEHOLDER_PREFIX}{refs[(mi, bi)][0]}; not reviewed]"}
+                if (mi, bi) in keys else block
+                for bi, block in enumerate(content)
+            ]
+    return [refs[key] for key in sorted(keys)]
+
+
+_WITHHELD = {
+    "audio": "[Audio not sent: this AI connection cannot hear audio. Call get_audio_excerpt "
+    "again to receive it as a local transcript, or use review_audio_candidates; do not claim "
+    "to have heard this clip]",
+    "image": "[Image not sent: this AI connection cannot see images; do not claim to have "
+    "seen it]",
+}
+
+
+def withhold_media(messages: list[dict[str, Any]], kinds: set[str]) -> int:
+    """Replace saved media of ``kinds`` (the model cannot take them) with a text notice."""
+    replaced = 0
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        if any(block.get("type") in kinds for block in content):
+            replaced += sum(block.get("type") in kinds for block in content)
+            message["content"] = [
+                {"type": "text", "text": _WITHHELD.get(block["type"], "[Media not sent]")}
+                if block.get("type") in kinds else block
+                for block in content
+            ]
+    return replaced
 
 
 @dataclass

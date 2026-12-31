@@ -61,8 +61,32 @@ describe("workspace deletion", () => {
     await user.click(await screen.findByRole("button", { name: "Delete project Alpha" }));
     const dialog = screen.getByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Delete and remove files" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Cancel running and queued jobs");
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Could not delete");
+    expect(alert).toHaveTextContent("Cancel running and queued jobs");
+    expect(within(alert).getByRole("link", { name: "Open project" })).toBeVisible();
+    // The pending state ended: the buttons are back to normal so the user can retry.
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Delete and remove files" })).toBeEnabled();
     // The modal confirmation hides the page from assistive technology; the project is still listed behind it.
     expect(screen.getByRole("link", { name: "Open Alpha", hidden: true })).toBeVisible();
+  });
+
+  it("runs a batch delete in the background and still refreshes the table when it finishes", async () => {
+    let removed = false;
+    const api = createMockApi().on("GET", "/projects/p1", fx.project())
+      .on("GET", "/projects/p1/batches?limit=20&offset=0", () => ({ items: removed ? [] : [fx.batchRow()], total: removed ? 0 : 1, next_cursor: null }));
+    const pending = api.defer("DELETE", "/batches/b1?delete_files=true");
+    const { user } = renderApp({ route: "/projects/p1", api });
+    await user.click(await screen.findByRole("button", { name: "Delete batch Batch 1" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Delete batch?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete and remove files" }));
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Deleting… this can take a few minutes");
+    await user.click(within(dialog).getByRole("button", { name: "Run in background" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    removed = true;
+    pending.resolve({ deleted: true, cleanup_pending: false });
+    await screen.findByText("No batches yet");
+    expect(api.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
   });
 });

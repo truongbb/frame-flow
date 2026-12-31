@@ -36,6 +36,8 @@ from frameflow.media.render.caption_cover import (
     cover_pad,
     glyph_of,
     has_own_rect,
+    lined_region_ids,
+    lineless_dialogue_masks,
     region_caption,
 )
 from frameflow.media.render.encoder import EncoderChoice, encoder_args
@@ -329,6 +331,7 @@ def build_render_plan(
         )
         return [r for r in drawn if r is not None]
 
+    lineless = {m.id for m in lineless_dialogue_masks(spec, lined_region_ids(body.segments))}
     for mask in spec.masks:
         if not mask.enabled:
             continue
@@ -336,7 +339,20 @@ def build_render_plan(
         if region is not None and not region.enabled:
             continue
         areas: list[tuple[NormalizedRect, int | None, int | None]]
-        if region is not None:
+        if region is not None and mask.id in lineless:
+            # A dialogue region whose lines are back in the main track: the main lines replace
+            # its captions, so each one is blurred where and while it is on (the main lines'
+            # boxes hold these covers, see ``place_subtitles``).
+            areas = [
+                (cover_pad(k.rect, glyph_of(k), aspect), start, end)
+                for k, (start, end) in zip(
+                    mask.keyframes, caption_windows(mask.keyframes, probe.duration_ms), strict=True
+                )
+                if end > start
+            ]
+            if not areas:
+                continue
+        elif region is not None:
             region_segments = [s for s in body.segments if getattr(s, "region_id", None) == region.id]
             windows = [
                 (s.start_ms, min(s.end_ms, probe.duration_ms))

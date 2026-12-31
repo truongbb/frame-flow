@@ -7,7 +7,7 @@ box always holds the blur of the caption it replaces. The Studio mirrors it (pre
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from itertools import accumulate, pairwise
 
@@ -104,6 +104,55 @@ def main_captions(spec: RenderSpecValue, *, aspect: float) -> list[CaptionCover]
         for k, (start, end) in zip(keyframes, caption_windows(keyframes), strict=True)
         if (followed or has_own_rect(k, spec, mask)) and end > start
     ]
+
+
+def lineless_dialogue_masks(
+    spec: RenderSpecValue, lined_regions: Collection[str]
+) -> list[Mask]:
+    """The caption masks of the shown dialogue regions with no line of their own
+    (``lined_regions``: the ids of the regions that have one).
+
+    Their lines were put back in the main track (a later retiming makes new main lines), so the
+    main lines replace those captions: the render blurs each caption and the main lines' boxes
+    hold it, as they would the subtitle box's own. A name region without lines keeps its text.
+    """
+    masks = {m.id: m for m in spec.masks}
+    found = []
+    for region in spec.subtitle_regions:
+        mask = masks.get(region.mask_id) if region.mask_id else None
+        if (
+            region.enabled
+            and region.kind == "dialogue"
+            and region.id not in lined_regions
+            and mask is not None
+            and mask.enabled
+            and mask.keyframes
+        ):
+            found.append(mask)
+    return found
+
+
+def lineless_dialogue_captions(
+    spec: RenderSpecValue, lined_regions: Collection[str], *, aspect: float
+) -> list[CaptionCover]:
+    """The covers of ``lineless_dialogue_masks``' captions, where and when the render blurs
+    them: each keyframe padded to hide its stroke edges, in its own window."""
+    return [
+        CaptionCover(cover_pad(k.rect, glyph_of(k), aspect), start, end)
+        for mask in lineless_dialogue_masks(spec, lined_regions)
+        for k, (start, end) in zip(mask.keyframes, caption_windows(mask.keyframes), strict=True)
+        if end > start
+    ]
+
+
+def lined_region_ids(segments: Sequence[object]) -> set[str]:
+    """The ids of the regions that have a line of their own among ``segments``."""
+    return {
+        region_id
+        for s in segments
+        if isinstance(region_id := getattr(s, "region_id", None), str)
+        and getattr(s, "end_ms", 0) > getattr(s, "start_ms", 0)
+    }
 
 
 def region_glyph(region: SubtitleRegion, mask: Mask | None) -> float:

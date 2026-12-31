@@ -616,7 +616,12 @@ export function stageMasks(spec: DraftRenderSpec, segments: EditorDraft["segment
     if (region) {
       if (!region.enabled) return [];
       const lines = segments.filter((s) => s.region_id === region.id && s.end_ms > s.start_ms);
-      if (!lines.length) return [];
+      if (!lines.length) {
+        // A dialogue region whose lines are back in the main track: the main lines replace its
+        // captions, so each is covered where it is (engine `lineless_dialogue_masks`).
+        if (region.kind !== "dialogue" || !m.enabled || !m.keyframes?.length) return [];
+        return [{ ...m, captions: [], keyframes: timed(m.keyframes).filter((k) => k.end_ms > k.start_ms) }];
+      }
       // One line's glyph height: the OCR track's (its keyframes'), else the region's height (engine `region_glyph`).
       const heights = (m.keyframes ?? []).flatMap((k) => (k.glyph_height != null ? [k.glyph_height] : [])).sort((a, b) => a - b);
       const glyph = heights.length ? heights[Math.floor(heights.length / 2)]! : region.rect.height;

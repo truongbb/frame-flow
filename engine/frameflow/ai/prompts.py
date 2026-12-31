@@ -171,10 +171,23 @@ audio, render_preview, inspect_preview, record the preview review and finish_run
 """
 
 
+NO_AUDIO_INPUT_GUIDANCE = """This AI connection cannot hear audio (its connection test found no
+audio input), so no audio clip is ever attached. get_audio_excerpt and inspect_preview return the
+audio as a local speech-recognition transcript ("audio_transcript", with timed segments) plus
+measured "audio_metrics" (duration, loudness, silence, clipping) under the same evidence ID;
+record_review accepts that evidence. review_audio_candidates compares each candidate's local
+transcript with its spoken_text for you. Judge words, names and missing or extra speech from the
+transcripts; tone and naturalness cannot be heard, so state that limit instead of claiming it.
+Do not request the same audio again hoping to hear it."""
+
+
 def workflow_prompt(
-    voice_engine: VoiceEngine | None = None, *, start_from: str | None = None
+    voice_engine: VoiceEngine | None = None, *, start_from: str | None = None,
+    hears_audio: bool = True,
 ) -> str:
     text = WORKFLOW_PROMPT + ("\n" + voice_engine_guidance(voice_engine) if voice_engine else "")
     if start_from == "voice":
         text += "\n" + VOICE_START_GUIDANCE
+    if not hears_audio:
+        text += "\n" + NO_AUDIO_INPUT_GUIDANCE
     return text

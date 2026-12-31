@@ -458,3 +458,213 @@ def test_the_heartbeat_flags_a_cancelled_run(run_context, source_with_active_set
     lost = threading.Event()
     coordinator._heartbeat(run, threading.Event(), lost)
     assert lost.is_set()
+
+
+# --- Media a provider rejects, and media the connection cannot take -------------------------
+
+
+def _rejected_400() -> FrameFlowError:
+    return FrameFlowError(
+        ErrorCode.PROVIDER_REQUEST_FAILED, "API request rejected (HTTP 400)", status_code=502,
+        details={"http_status": 400},
+    )
+
+
+def test_send_splitting_isolates_one_bad_item_and_keeps_the_rest() -> None:
+    sent: list[list[int]] = []
+
+    def send(group: list[int]) -> str:
+        sent.append(group)
+        if 5 in group:
+            raise _rejected_400()
+        return f"saw {group}"
+
+    budget = evidence_batches.SplitBudget()
+    outcome = evidence_batches.send_splitting(list(range(8)), send, budget)
+    assert outcome.rejected == [5] and outcome.failed == []
+    assert sorted(i for group, _ in outcome.answered for i in group) == [0, 1, 2, 3, 4, 6, 7]
+    # One bad item among eight: halves, quarters, then single items (2*log2(8) extra requests).
+    assert budget.used == len(sent) - 1 == 6
+
+
+def test_send_splitting_is_bounded_and_only_splits_media_rejections() -> None:
+    calls = 0
+
+    def always_rejected(group: list[int]) -> str:
+        nonlocal calls
+        calls += 1
+        raise _rejected_400()
+
+    budget = evidence_batches.SplitBudget()
+    outcome = evidence_batches.send_splitting(list(range(40)), always_rejected, budget)
+    assert budget.used == evidence_batches.MAX_SPLIT_REQUESTS == calls - 1
+    assert outcome.answered == [] and outcome.failed  # the rest stays pending, with the error
+    covered = outcome.rejected + [i for group, _ in outcome.failed for i in group]
+    assert sorted(covered) == list(range(40))
+
+    for error in (
+        FrameFlowError(ErrorCode.PROVIDER_RATE_LIMITED, "429", status_code=429),
+        FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, "big", status_code=502,
+                       details={"http_status": 400, "rejection": "too_large"}),
+    ):
+        def failing(group: list[int], error: FrameFlowError = error) -> str:
+            raise error
+
+        budget = evidence_batches.SplitBudget()
+        outcome = evidence_batches.send_splitting([1, 2, 3], failing, budget)
+        assert budget.used == 0 and outcome.failed == [([1, 2, 3], error)]
+
+
+def test_a_rejected_item_in_a_parallel_chunk_is_isolated_and_the_run_continues(
+    run_context, source_with_active_set, project, caplog
+):
+    caplog.set_level("WARNING", logger="frameflow.ai.coordinator")
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    received: list[str] = []
+    lock = threading.Lock()
+    final: list[list[dict[str, Any]]] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        with lock:
+            received.append(media)
+        if "F" in media:
+            raise _rejected_400()
+        if definitions:
+            final.append(json.loads(json.dumps(messages)))
+        return AITurn({"role": "assistant", "content": f"saw {media or 'all'}"}, [], {})
+
+    # 8 samples of 250 KB: four chunks of two; sample F is refused by the provider.
+    _drain(_coordinator(ctx, generate, "ABCDEFGH", 250_000))
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+    # Chunk EF failed, then E alone was answered and F alone refused: two extra requests.
+    assert sorted(m for m in received if m) == ["AB", "CD", "E", "EF", "F", "GH"]
+    messages = _checkpoint(ctx, view.id)["messages"]
+    assert "data_base64" not in json.dumps(messages)
+    placeholders = [b["text"] for b in messages[0]["content"] if "rejected" in b.get("text", "")]
+    assert placeholders == ["[media rejected by the AI provider: media block 7; not reviewed]"]
+    observations = [m["content"] for m in messages if m.get("evidence_batch_summary")]
+    assert "[Evidence chunk 3 of 4, part 1] saw E" in observations
+    assert "media rejected by the AI provider" in json.dumps(final[-1])
+    assert "media rejected by the provider" in caplog.text and "count=1" in caplog.text
+
+
+def test_a_rejected_single_request_with_media_is_retried_without_the_bad_item(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    received: list[tuple[str, bool]] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        received.append((media, bool(definitions)))
+        if "C" in media:
+            raise _rejected_400()
+        return AITurn({"role": "assistant", "content": f"saw {media or 'all'}"}, [], {})
+
+    # Four small samples fit one ordinary request (with tools); C is refused.
+    _drain(_coordinator(ctx, generate, "ABCD", 1_000))
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed"
+    assert received[0] == ("ABCD", True)  # the normal tool turn, refused
+    observed = [media for media, tools in received[1:] if not tools]
+    assert observed == ["ABCD", "AB", "CD", "C", "D"]  # observation requests split down to C
+    assert received[-1] == ("", True)  # the tool turn again, without the refused sample
+    content = _checkpoint(ctx, view.id)["messages"][0]["content"]
+    assert [b["text"] for b in content if "rejected" in b.get("text", "")] == [
+        "[media rejected by the AI provider: media block 4; not reviewed]"
+    ]
+
+
+def test_a_rejected_request_without_media_fails_as_before(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    calls: list[str] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        calls.append(_media(messages))
+        raise _rejected_400()
+
+    _drain(_coordinator(ctx, generate, "", 1))
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "failed" and final.error_detail == "API request rejected (HTTP 400)"
+    assert calls == [""]  # a small request is not retried and nothing is split
+
+
+def test_audio_is_never_sent_to_a_connection_that_cannot_hear(
+    run_context, source_with_active_set, project, caplog
+):
+    caplog.set_level("WARNING", logger="frameflow.ai.coordinator")
+    ctx, create = run_context
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE ai_connections SET capabilities_json=? WHERE id='connection'",
+            (json.dumps({"text": True, "tools": True, "image": True, "audio": False}),),
+        )
+    view = create(source_with_active_set[0], max_turns=20)
+    sent: list[str] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        assert '"type": "audio"' not in json.dumps(messages)
+        sent.append(json.dumps(messages))
+        return AITurn({"role": "assistant", "content": "done"}, [], {})
+
+    _drain(_coordinator(ctx, generate, "ABCDEFGH", 250_000))  # would be four audio chunks
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+    assert len(sent) == 1 and "cannot hear audio" in sent[0]
+    assert "kinds=audio blocks=8" in caplog.text
+
+
+def test_a_rejected_block_is_labelled_with_its_tool_and_evidence_id() -> None:
+    messages = [
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "name": "get_audio_excerpt", "arguments": {}},
+            {"id": "c2", "name": "inspect_preview", "arguments": {}},
+        ]},
+        {"role": "tool", "tool_call_id": "c1", "name": "get_audio_excerpt",
+         "content": json.dumps({"status": "ok", "evidence_id": "ev-audio"})},
+        {"role": "tool", "tool_call_id": "c2", "name": "inspect_preview",
+         "content": json.dumps({"status": "ok", "frames": [{"evidence_id": "ev-f1"}],
+                                "audio_evidence_id": "ev-mix"})},
+        {"role": "user", "content": [
+            {"type": "text", "text": "Evidence for tool get_audio_excerpt (c1)."},
+            *_blocks("A", 10)]},
+        {"role": "user", "content": [
+            {"type": "text", "text": "Evidence for tool inspect_preview (c2)."},
+            {"type": "image", "mime_type": "image/jpeg", "data_base64": "B" * 10},
+            *_blocks("C", 10)]},
+    ]
+    refs = evidence_batches.reject_media(messages, {(3, 1), (4, 2)})
+    assert refs == [
+        ("get_audio_excerpt evidence ev-audio", "ev-audio"),
+        ("inspect_preview evidence ev-mix", "ev-mix"),
+    ]
+    assert messages[3]["content"][1]["text"] == (
+        "[media rejected by the AI provider: get_audio_excerpt evidence ev-audio; not reviewed]"
+    )
+    assert messages[4]["content"][1]["type"] == "image"  # only the rejected block is replaced
+
+
+def test_when_nothing_gets_through_no_media_is_blamed(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    calls: list[str] = []
+    lock = threading.Lock()
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        with lock:
+            calls.append(_media(messages))
+        raise _rejected_400()  # e.g. a wrong model: every request is refused
+
+    _drain(_coordinator(ctx, generate, "ABCD", 500_000))  # four one-sample chunks
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "failed" and final.error_detail == "API request rejected (HTTP 400)"
+    saved = json.dumps(_checkpoint(ctx, view.id)["messages"])
+    assert "media rejected by the AI provider" not in saved  # all media is still pending
+    assert len(calls) == 4  # single-sample chunks cannot be split further

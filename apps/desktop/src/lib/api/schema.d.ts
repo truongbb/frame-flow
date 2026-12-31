@@ -4,6 +4,43 @@
  */
 
 export interface paths {
+    "/ai-quota-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ai Quota Status */
+        get: operations["ai_quota_status_ai_quota_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai-quota-status/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Ai Quota
+         * @description Send one tiny request on the workflow's connection so its quota headers are read again.
+         */
+        post: operations["check_ai_quota_ai_quota_status_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai-runs/{run_id}": {
         parameters: {
             query?: never;
@@ -2348,6 +2385,77 @@ export interface components {
         AIModelsView: {
             /** Models */
             models: components["schemas"]["AIModelView"][];
+        };
+        /**
+         * AIQuotaLimitView
+         * @description Requests or tokens counted in the provider's current window.
+         */
+        AIQuotaLimitView: {
+            /** Limit */
+            limit: number | null;
+            /** Remaining */
+            remaining: number | null;
+            /** Resets At */
+            resets_at: string | null;
+        };
+        /**
+         * AIQuotaStatusView
+         * @description Whether AI runs wait for quota on the connection the workflow uses.
+         */
+        AIQuotaStatusView: {
+            /** Check Error */
+            check_error?: string | null;
+            /** Connection Id */
+            connection_id: string | null;
+            /** Enabled Connections */
+            enabled_connections: number;
+            /** Exhausted */
+            exhausted: boolean;
+            /** Label */
+            label: string | null;
+            /** Runs Affected */
+            runs_affected: number;
+            /** Since */
+            since: string | null;
+            usage: components["schemas"]["AIQuotaUsageView"] | null;
+        };
+        /**
+         * AIQuotaUsageView
+         * @description The provider's latest quota numbers. Nothing is guessed: empty when it reported none.
+         */
+        AIQuotaUsageView: {
+            /** Captured At */
+            captured_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Quota Ids */
+            quota_ids: string[];
+            /** Reported */
+            reported: boolean;
+            requests: components["schemas"]["AIQuotaLimitView"] | null;
+            /** Retry After S */
+            retry_after_s: number | null;
+            /** Retry At */
+            retry_at: string | null;
+            /** Source */
+            source: string | null;
+            tokens: components["schemas"]["AIQuotaLimitView"] | null;
+            /** Windows */
+            windows: components["schemas"]["AIQuotaWindowView"][];
+        };
+        /**
+         * AIQuotaWindowView
+         * @description A time window with a used share (Codex-style primary / secondary window).
+         */
+        AIQuotaWindowView: {
+            /** Name */
+            name: string;
+            /** Resets At */
+            resets_at: string | null;
+            /** Used Percent */
+            used_percent: number | null;
+            /** Window Minutes */
+            window_minutes: number | null;
         };
         /** AIRevertRequest */
         AIRevertRequest: {
@@ -6116,6 +6224,172 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    ai_quota_status_ai_quota_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIQuotaStatusView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    check_ai_quota_ai_quota_status_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIQuotaStatusView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_ai_run_ai_runs__run_id__get: {
         parameters: {
             query?: never;

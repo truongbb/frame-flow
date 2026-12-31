@@ -225,7 +225,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       setDeleteDialog(false);
       await onChanged?.();
     } catch (error) {
-      // Shown inside the dialog (its banner also toasts); a delete left to run in the background toasts on its own.
+      // Shown inside the dialog; a delete left to run in the background has no dialog, so it toasts instead.
       const err = toApiError(error); setDeleteError(err);
       if (!deleteDialogOpen.current) notify(err.message, "error");
     }
@@ -317,7 +317,8 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           onClick={() => navigate(paths.extraction(projectId, source.id))}
         />}
         {aiActive && summary.ai_run?.id && <span className="ml-auto inline-flex">
-          <IconButton icon={Icons.pause} size="sm" label={t("studio.ai.pause")} disabled={aiPausing} onClick={() => void pauseAI(summary.ai_run!.id)} />
+          <IconButton icon={Icons.pause} size="sm" variant="destructive" label={t("studio.ai.pause")} disabled={aiPausing}
+            className="size-6 border border-danger/40 bg-danger/10 [&_svg]:size-3.5" onClick={() => void pauseAI(summary.ai_run!.id)} />
         </span>}
         {downloadFailedHere && <span className="ml-auto inline-flex">
           <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />
@@ -362,21 +363,20 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
       {aiRetriesUsed && <p className="text-sm text-muted">{aiRetriesUsed}</p>}
       {((summary.ai_run && !aiActive) || outputReady) && <div className="flex flex-wrap items-center gap-2" data-slot="card-actions">
-        {summary.ai_run && !aiActive && <Button asChild variant="soft" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>
+        {summary.ai_run && !aiActive && <Button asChild variant="outline"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>
           <Icons.ai aria-hidden="true" />{t("batch.card.askAiRevise")}</Link></Button>}
-        {outputReady && <Button type="button" variant="default" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>}
+        {outputReady && <Button type="button" variant="default" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>}
       </div>}
       {running && active && activeLabel && <JobProgress bar={false} label={activeLabel} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
       <RetryDialog open={retryDialog} pending={pending} onClose={() => setRetryDialog(false)} onConfirm={() => { if (nextStage) void runStage(nextStage.key, true); }} />
+      {/* The delete keeps running when the dialog closes; its result arrives as a notification. */}
       <ConfirmDialog open={deleteDialog} pending={deletePending} title={t("batch.card.deleteVideoTitle")} message={t("batch.card.deleteVideoMessage", { title })}
-        confirmLabel={deletePending ? t("common.screens.deleting") : t("batch.card.deleteVideoConfirm")} onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)}>
-        {/* The delete keeps running when the dialog closes; its result arrives as a notification. */}
-        {deletePending && <Button type="button" variant="outline" className="mt-2" onClick={() => setDeleteDialog(false)}>
-          {t("projects.delete.continueInBackground")}
-        </Button>}
-        <ErrorBanner error={deleteError} />
-      </ConfirmDialog>
+        confirmLabel={t("batch.card.deleteVideoConfirm")} pendingLabel={t("common.screens.deleting")} pendingText={t("projects.delete.progress")}
+        backgroundHint={t("projects.delete.backgroundHint")} onBackground={() => setDeleteDialog(false)}
+        error={deleteError} errorTitle={t("projects.delete.errorTitle")}
+        errorAction={isApiError(deleteError, "PROJECT_BUSY") ? <p className="text-sm text-muted">{t("batch.card.deleteVideoBusy")}</p> : undefined}
+        onConfirm={() => void removeSource()} onCancel={() => setDeleteDialog(false)} />
     </div>
   </article>;
 }

@@ -6,7 +6,7 @@ import {
   RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stamp, Stethoscope, Sun,
   Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, VolumeX, WandSparkles, Wrench, X,
   ArrowRight, AudioWaveform, BookA, CircleQuestionMark, Copy, Eye, FastForward, Gauge, HardDrive, MemoryStick, ScanText,
-  Tag, Terminal, Workflow, FolderInput,
+  Tag, Terminal, Workflow, FolderInput, Minimize2,
 } from "lucide-react";
 
 export type { LucideIcon } from "lucide-react";
@@ -65,6 +65,7 @@ export const Icons = {
   download: CloudDownload,
   upload: Upload,
   external: ExternalLink,
+  background: Minimize2,
   engine: Cpu,
   models: BrainCircuit,
   provider: Plug,

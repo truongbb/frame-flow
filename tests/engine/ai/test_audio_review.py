@@ -387,8 +387,8 @@ def test_a_short_excerpt_is_not_reviewed_and_never_sent(voiced, monkeypatch):
     calls = []
     lock = threading.Lock()
 
-    def cut_first(ffmpeg, item, run_, start, end):
-        cutout = real(ffmpeg, item, run_, start, end)
+    def cut_first(ffmpeg, item, run_, start, end, **kwargs):
+        cutout = real(ffmpeg, item, run_, start, end, **kwargs)
         with lock:
             calls.append(cutout)
             first = len(calls) == 1
@@ -403,3 +403,239 @@ def test_a_short_excerpt_is_not_reviewed_and_never_sent(voiced, monkeypatch):
     ]
     (sent,) = (ids for _m, ids in reviewer.requests)
     assert result["not_reviewed"][0]["candidate_id"] not in sent
+
+
+# --- Connections that cannot hear, clips a provider rejects, invalid clips ------------------
+
+_DEAF = {"capabilities": {"text": True, "tools": True, "image": True, "audio": False}}
+
+
+def _rejected_400():
+    return FrameFlowError(
+        ErrorCode.PROVIDER_REQUEST_FAILED, "API request rejected (HTTP 400)", status_code=502,
+        details={"http_status": 400},
+    )
+
+
+def _segment(text):
+    return [type("Cue", (), {"start_ms": 0, "end_ms": 300, "text": text})()]
+
+
+def test_a_deaf_connection_reviews_local_transcripts_and_sends_no_audio(voiced, monkeypatch):
+    ctx, _create, run, candidates = voiced
+    run["connection_snapshot"] = _DEAF
+    heard = {"text": None}
+    languages = []
+
+    def recognize(_ctx, wav, language):
+        languages.append(language)
+        return _segment(heard["text"] or "một")
+
+    monkeypatch.setattr(audio_review.local_listen, "recognize", recognize)
+    reviewer = _Reviewer(lambda ids: _turn([
+        {"candidate_id": i, "outcome": "pass", "heard_text": "(echo)", "issues": [],
+         "severity": "none"} for i in ids
+    ]))
+    result = _review(ctx, run, reviewer)
+    (messages, ids), = reviewer.requests
+    assert ids == [c["id"] for c in candidates]
+    assert not any(b["type"] == "audio" for b in messages[1]["content"])  # text only
+    assert "cannot hear audio" in messages[0]["content"]
+    header = json.loads(messages[1]["content"][0]["text"].split("\n", 1)[1])
+    assert [c["local_transcript"] for c in header["candidates"]] == ["một", "một"]
+    assert "rms_dbfs" in header["candidates"][0]["audio_metrics"][0]
+    assert set(languages) == {"vi"}
+    # "một" matches the first line; the second ("hai") is not proven by its transcript.
+    assert result["passed"] == 1
+    assert [n["reason"] for n in result["not_reviewed"]] == [
+        "the heard text does not match spoken_text"
+    ]
+    (row,) = _reports(ctx, run)
+    report = json.loads(row["report_json"])
+    assert report["heard_text"] == "một"  # the local transcript, not the model's echo
+    assert report["coverage"] == audio_review.TRANSCRIPT_COVERAGE
+    meta = json.loads(ctx.db.connection().execute(
+        "SELECT metadata_json FROM ai_evidence WHERE id=?", (report["evidence_ids"][0],)
+    ).fetchone()[0])
+    assert meta["delivery"] == "local_transcript" and meta["transcript"] == "một"
+
+
+def test_a_deaf_connection_without_local_asr_reviews_nothing(voiced, monkeypatch):
+    ctx, _create, run, candidates = voiced
+    run["connection_snapshot"] = _DEAF
+    monkeypatch.setattr(audio_review.local_listen, "recognize", lambda *_a: None)
+    reviewer = _Reviewer()
+    result = _review(ctx, run, reviewer)
+    assert reviewer.requests == [] and result["passed"] == 0 and result["failed"] == []
+    assert {n["candidate_id"] for n in result["not_reviewed"]} == {c["id"] for c in candidates}
+    assert "local speech recognition is unavailable" in result["not_reviewed"][0]["reason"]
+    assert _reports(ctx, run) == []
+
+
+def test_a_clip_the_provider_rejects_is_isolated_and_not_reviewed(voiced):
+    ctx, _create, run, candidates = voiced
+    bad, good = candidates[0]["id"], candidates[1]["id"]
+
+    def answer(ids):
+        if bad in ids:
+            raise _rejected_400()
+        return _turn([_pass(i) for i in ids])
+
+    reviewer = _Reviewer(answer)
+    result = _review(ctx, run, reviewer)
+    assert [ids for _m, ids in reviewer.requests] == [[bad, good], [bad], [good]]
+    assert result["passed"] == 1 and result["failed"] == []
+    assert result["not_reviewed"] == [{
+        "candidate_id": bad, "utterance_id": candidates[0]["utterance_id"],
+        "reason": "the AI provider rejected this clip (HTTP 400)",
+    }]
+    assert [r["subject_id"] for r in _reports(ctx, run)] == [good]
+
+
+def test_a_reviewer_that_got_no_audio_does_not_fail_the_line(voiced):
+    ctx, _create, run, _candidates = voiced
+
+    def answer(ids):
+        return _turn([
+            {"candidate_id": i, "outcome": "fail", "heard_text": "Audio not available for review",
+             "issues": ["Audio clip not attached"], "severity": "major"} for i in ids
+        ])
+
+    result = _review(ctx, run, _Reviewer(answer))
+    assert result["failed"] == [] and result["status"] == "ok"
+    assert {n["reason"] for n in result["not_reviewed"]} == {
+        "the reviewer did not receive the audio"
+    }
+    assert _reports(ctx, run) == []
+
+
+def test_get_audio_excerpt_gives_a_deaf_connection_a_transcript(voiced, monkeypatch):
+    ctx, _create, run, candidates = voiced
+    run["connection_snapshot"] = _DEAF
+    monkeypatch.setattr(
+        audio_review.local_listen, "recognize", lambda *_a: _segment("một")
+    )
+    cid = candidates[0]["id"]
+    result = media_bridge.audio_excerpt(ctx, run, candidate_id=cid)
+    assert "media" not in result
+    assert result["audio_transcript"]["text"] == "một"
+    assert result["audio_transcript"]["language"] == "vi"
+    assert result["audio_metrics"]["duration_ms"] > 0
+    assert "cannot hear audio" in result["note"]
+    # The transcript is evidence record_review accepts for the candidate.
+    run["turn_count"] += 1
+    recorded = tools.record_review(
+        ctx, run, scope="audio", subject_id=cid, evidence_ids=[result["evidence_id"]],
+        outcome="pass", summary="Transcript matches the line.", findings=[],
+    )
+    assert recorded["status"] == "ok"
+
+
+def test_get_audio_excerpt_refuses_when_a_deaf_connection_has_no_local_asr(voiced, monkeypatch):
+    ctx, _create, run, candidates = voiced
+    run["connection_snapshot"] = _DEAF
+    monkeypatch.setattr(audio_review.local_listen, "recognize", lambda *_a: None)
+    with pytest.raises(ValidationFailed, match="local speech recognition is not available"):
+        media_bridge.audio_excerpt(ctx, run, candidate_id=candidates[0]["id"])
+
+
+def test_get_frames_refuses_a_connection_that_cannot_see(voiced):
+    ctx, _create, run, _candidates = voiced
+    run["connection_snapshot"] = {"capabilities": {"image": False}}
+    with pytest.raises(ValidationFailed, match="cannot see images"):
+        media_bridge.get_frames(ctx, run, [0])
+
+
+def test_an_empty_excerpt_is_never_emitted(voiced):
+    ctx, _create, run, candidates = voiced
+    # The candidate is well under 20 s long: this range holds no audio at all.
+    with pytest.raises(ValidationFailed, match="No audio in this range"):
+        media_bridge.audio_excerpt(
+            ctx, run, candidate_id=candidates[0]["id"], start_ms=20_000, end_ms=25_000
+        )
+
+
+def test_valid_audio_block_rejects_empty_and_malformed_payloads():
+    import base64
+    import struct
+
+    def wav(data: bytes) -> dict:
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        body = b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data"
+        body += struct.pack("<I", len(data)) + data
+        raw = b"RIFF" + struct.pack("<I", len(body)) + body
+        return {"type": "audio", "mime_type": "audio/wav",
+                "data_base64": base64.b64encode(raw).decode()}
+
+    assert media_bridge.valid_audio_block(wav(b"\x00\x01" * 800))
+    assert not media_bridge.valid_audio_block(wav(b""))
+    assert not media_bridge.valid_audio_block(
+        {"type": "audio", "mime_type": "audio/wav", "data_base64": "bm90IGF1ZGlv"}
+    )
+    assert not media_bridge.valid_audio_block(
+        {"type": "audio", "mime_type": "audio/mpeg", "data_base64": ""}
+    )
+
+
+def test_record_review_refuses_evidence_the_model_never_received(voiced):
+    ctx, _create, run, candidates = voiced
+    cid = candidates[0]["id"]
+    heard = media_bridge.audio_excerpt(ctx, run, candidate_id=cid)
+    rejected = media_bridge.audio_excerpt(ctx, run, candidate_id=cid)
+    run["turn_count"] += 1
+    # The provider rejected this clip (the coordinator marks it), so it cannot back a review.
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE ai_evidence SET metadata_json=json_set(metadata_json,'$.unseen',json('true')) "
+            "WHERE id=?", (rejected["evidence_id"],),
+        )
+
+    def review(eid):
+        return tools.record_review(
+            ctx, run, scope="audio", subject_id=cid, evidence_ids=[eid], outcome="pass",
+            summary="ok", findings=[],
+        )
+
+    with pytest.raises(ValidationFailed, match="never received"):
+        review(rejected["evidence_id"])
+    # Audio sent before the connection was known to be deaf was never heard either.
+    run["connection_snapshot"] = _DEAF
+    with pytest.raises(ValidationFailed, match="never received"):
+        review(heard["evidence_id"])
+    run["connection_snapshot"] = {}
+    assert review(heard["evidence_id"])["status"] == "ok"
+
+
+def test_a_short_tail_past_the_excerpt_limit_still_covers_the_candidate(voiced, monkeypatch):
+    ctx, _create, run, candidates = voiced
+    # Candidates of ~400 ms with 300 ms excerpts: the 100 ms tail is too short to cut alone.
+    monkeypatch.setattr(audio_review, "MAX_EXCERPT_MS", 300)
+    assert all(400 <= audio_review._listen_ms(c) < 500 for c in candidates)
+    reviewer = _Reviewer()
+    result = _review(ctx, run, reviewer)
+    assert result["passed"] == 2 and result["not_reviewed"] == []
+    for row in _reports(ctx, run):
+        assert len(json.loads(row["report_json"])["evidence_ids"]) == 2  # 0-300 and the tail
+
+
+def test_anthropic_connections_never_take_audio_and_metadata_wav_is_valid():
+    import base64
+    import struct
+
+    from frameflow.ai import local_listen
+
+    anthropic = {"connection_snapshot": {"protocol": "anthropic_messages", "capabilities": {
+        "image": True, "audio": None}}}
+    assert not local_listen.accepts(anthropic, "audio")
+    assert local_listen.accepts(anthropic, "image")
+    assert local_listen.accepts({"connection_snapshot": {"capabilities": {}}}, "audio")
+    # FFmpeg copies source metadata (LIST/INFO) before the audio: the data chunk comes late.
+    fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+    info = b"INFO" + b"x" * 4096
+    data = b"\x00\x01" * 1600
+    body = (b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"LIST"
+            + struct.pack("<I", len(info)) + info + b"data" + struct.pack("<I", len(data)) + data)
+    raw = b"RIFF" + struct.pack("<I", len(body)) + body
+    assert media_bridge.valid_audio_block(
+        {"type": "audio", "mime_type": "audio/wav", "data_base64": base64.b64encode(raw).decode()}
+    )

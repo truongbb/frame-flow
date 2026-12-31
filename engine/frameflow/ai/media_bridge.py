@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
+import wave
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
+from frameflow.ai import local_listen
 from frameflow.ai.retry import MAX_RETRIES
 from frameflow.ai.runs import assert_run_write, run_voice_engine
 from frameflow.db.repositories.artifacts import get_artifact_for_project, insert_artifact
@@ -199,6 +201,14 @@ def get_frames(
 
     if not timestamps_ms or len(timestamps_ms) > 8:
         raise ValidationFailed("Request between one and eight frame timestamps")
+    if not local_listen.accepts(run, "image"):
+        # Frames the model cannot see are not evidence; sending them only gets the request
+        # rejected. The user has to pick a connection with image input.
+        raise ValidationFailed(
+            "This AI connection cannot see images (its connection test found no image "
+            "input), so video frames cannot be reviewed. Call request_review and ask the user "
+            "to choose an AI connection that accepts images."
+        )
     project, source, video, _ = _media_file(ctx, run, artifact_id)
     ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
     root = Path(project.root_path)
@@ -366,10 +376,51 @@ def candidate_excerpt_inputs(
     return found
 
 
+# An excerpt shorter than this is empty or a sliver past the end of the audio: never evidence
+# (the same floor review_audio_candidates applies to a spoken line, MIN_SPEECH_MS).
+MIN_EXCERPT_MS = 150
+_NO_AUDIO = (
+    "No audio in this range: the excerpt is empty or shorter than {ms} ms (the media may have "
+    "no audio stream, or the range starts after its audio ends). Choose a range inside the audio."
+)
+
+
+def valid_audio_block(block: dict[str, Any]) -> bool:
+    """True when an outbound audio block holds a non-empty WAV, MP3 or FLAC payload."""
+    try:
+        # The whole payload (at most MAX_MEDIA_BYTES): metadata chunks such as LIST/INFO can
+        # push a WAV's data chunk far past any fixed header window.
+        head = base64.b64decode(str(block.get("data_base64", "")), validate=True)
+    except (ValueError, TypeError):
+        return False
+    mime = block.get("mime_type")
+    if mime in ("audio/wav", "audio/x-wav"):
+        if len(head) < 44 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            return False
+        position = 12
+        while position + 8 <= len(head):
+            chunk, size = head[position:position + 4], int.from_bytes(head[position + 4:position + 8], "little")
+            if chunk == b"data":
+                return size > 0
+            position += 8 + size + (size & 1)
+        return False
+    if mime in ("audio/mpeg", "audio/mp3"):
+        return len(head) > 128 and (head[:3] == b"ID3" or (head[0] == 0xFF and head[1] & 0xE0 == 0xE0))
+    if mime == "audio/flac":
+        return len(head) > 42 and head[:4] == b"fLaC"
+    return False
+
+
 def cut_excerpt(
-    ffmpeg: Path, item: ExcerptInput, run: dict[str, Any], start_ms: int, end_ms: int
+    ffmpeg: Path, item: ExcerptInput, run: dict[str, Any], start_ms: int, end_ms: int,
+    *, encode: bool = True,
 ) -> CutExcerpt:
-    """Cut and encode one excerpt. Only files and subprocesses: safe in a worker thread."""
+    """Cut and encode one excerpt. Only files and subprocesses: safe in a worker thread.
+
+    ``encode=False`` skips the outbound media block (the clip is transcribed locally instead).
+    An empty or near-empty clip, or one whose payload is not valid audio, is refused here so it
+    is never sent to a provider.
+    """
     from frameflow.media.localization.wav import read_wav_info
 
     if not 0 <= start_ms < end_ms or end_ms - start_ms > 30000:
@@ -402,10 +453,20 @@ def cut_excerpt(
         ]
     )
     if cp.returncode or not path.is_file():
+        path.unlink(missing_ok=True)
         raise ValidationFailed("Could not extract audio; the selected media may have no audio")
-    block = _audio_evidence_block(ffmpeg, path, run)
-    info = read_wav_info(path)
-    actual_ms = round(info.frames * 1000 / info.sample_rate)
+    try:
+        info = read_wav_info(path)
+        actual_ms = round(info.frames * 1000 / info.sample_rate) if info.sample_rate else 0
+    except (OSError, EOFError, ValueError, wave.Error):
+        actual_ms = 0
+    if actual_ms < MIN_EXCERPT_MS:
+        path.unlink(missing_ok=True)
+        raise ValidationFailed(_NO_AUDIO.format(ms=MIN_EXCERPT_MS))
+    block = _audio_evidence_block(ffmpeg, path, run) if encode else {}
+    if encode and not valid_audio_block(block):
+        path.unlink(missing_ok=True)
+        raise ValidationFailed("The audio excerpt could not be encoded as valid audio")
     return CutExcerpt(item, path, block, start_ms, end_ms, actual_ms)
 
 
@@ -473,19 +534,69 @@ def audio_excerpt(
         artifact_id = candidate["artifact_id"]
     project, source, audio, original = _media_file(ctx, run, artifact_id)
     ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
+    hears = local_listen.accepts(run, "audio")
     cut = cut_excerpt(
         ffmpeg,
         ExcerptInput(project, source, audio, original, artifact_id, candidate_id),
         run,
         start_ms,
         end_ms,
+        encode=hears,
     )
+    if not hears:
+        return _transcribed_excerpt(ctx, run, cut, candidate_id, original)
     eid = save_excerpt(ctx, run, cut)
     return {
         "status": "ok",
         "evidence_id": eid,
         "media": [cut.block],
         "coverage": {"start_ms": start_ms, "end_ms": start_ms + cut.actual_ms},
+    }
+
+
+LOCAL_ASR_UNAVAILABLE = (
+    "This AI connection cannot hear audio, and local speech recognition is not available "
+    "(install the speech-recognition model under Models), so this audio cannot be reviewed. "
+    "Do not request it again: call request_review and ask the user to install the model or "
+    "choose an AI connection that accepts audio."
+)
+
+
+def excerpt_language(candidate_id: str | None, original: Artifact | None) -> str | None:
+    """Vietnamese for synthesized or rendered speech; detected for the source and references."""
+    if candidate_id or (original is not None and original.kind in ("voice", "voice_track", "render")):
+        return "vi"
+    return None
+
+
+def _transcribed_excerpt(
+    ctx: AppContext,
+    run: dict[str, Any],
+    cut: CutExcerpt,
+    candidate_id: str | None,
+    original: Artifact | None,
+) -> dict[str, Any]:
+    """The excerpt as local transcript and metrics, for a model that cannot hear audio."""
+    heard = local_listen.transcript(
+        ctx, cut.path, language=excerpt_language(candidate_id, original)
+    )
+    if heard is None:
+        cut.path.unlink(missing_ok=True)
+        raise ValidationFailed(LOCAL_ASR_UNAVAILABLE)
+    eid = save_excerpt(
+        ctx, run, cut, {"delivery": local_listen.DELIVERY, "transcript": heard["text"][:2000]}
+    )
+    return {
+        "status": "ok",
+        "evidence_id": eid,
+        "coverage": {"start_ms": cut.start_ms, "end_ms": cut.start_ms + cut.actual_ms},
+        "audio_transcript": {
+            "text": heard["text"],
+            "segments": heard["segments"],
+            "language": heard["language"],
+        },
+        "audio_metrics": heard["metrics"],
+        "note": local_listen.TRANSCRIPT_NOTE,
     }
 
 

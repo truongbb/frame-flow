@@ -4,6 +4,8 @@ import type { components } from "./schema";
 type S = components["schemas"];
 
 export type HealthResponse = S["HealthResponse"];
+/** Whether AI runs wait for quota on the connection the workflow uses (the header alert). */
+export type AIQuotaStatus = S["AIQuotaStatusView"];
 export type CapabilitiesResponse = S["CapabilitiesResponse"];
 /** A project as the engine lists it: `available` is false when its folder is gone; `moving` while a move runs. */
 export type Project = S["ProjectView"];

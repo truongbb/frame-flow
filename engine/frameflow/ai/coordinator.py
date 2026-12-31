@@ -12,14 +12,19 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from frameflow.ai import audio_review, history, retry, runs
+from frameflow.ai import audio_review, history, local_listen, retry, runs
 from frameflow.ai.evidence_batches import (
     MAX_PARALLEL_EVIDENCE_REQUESTS,
+    SplitBudget,
     consume_batch,
+    media_rejected,
     parallel_batch_request,
     plan_parallel_batches,
+    reject_media,
     run_bounded,
     select_batch,
+    send_splitting,
+    withhold_media,
 )
 from frameflow.ai.prompts import MAX_CALLS_PER_TURN
 from frameflow.db.repositories.jobs import get_job
@@ -237,6 +242,15 @@ class AICoordinator:
             "expected_revision": run["connection_revision"],
             "timeout_s": checkpoint.get("request_timeout_s") or _MAX_REQUEST_TIMEOUT_S,
         }
+        withheld = local_listen.withheld_kinds(run)
+        if withheld and (dropped := withhold_media(checkpoint["messages"], withheld)):
+            # Saved before this fix (or by a resumed run): media the connection's probe says the
+            # model cannot take is rejected (HTTP 400) or silently ignored, never reviewed.
+            log.warning(
+                "AI media withheld run_id=%s source_id=%s kinds=%s blocks=%s: the connection "
+                "does not accept them",
+                run["id"], run["source_id"], ",".join(sorted(withheld)), dropped,
+            )
         try:
             request_messages, selected_media, more_media = select_batch(checkpoint["messages"])
             chunks = None
@@ -274,10 +288,24 @@ class AICoordinator:
             checkpoint=checkpoint,
             error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
         )
-        result = self._timed_request(
-            run, generate_turn, request_messages, definitions, request_options,
-            run["turn_count"] + 1,
-        )
+        try:
+            result = self._timed_request(
+                run, generate_turn, request_messages, definitions, request_options,
+                run["turn_count"] + 1,
+            )
+        except FrameFlowError as error:
+            if not selected_media or not media_rejected(error):
+                raise  # no media to blame: history compaction already had its retry
+            # The provider refused a request carrying media. Review that media in observation
+            # requests that split it until the refused item(s) are found; the next turn then
+            # continues from the saved observations, with the refused media as placeholders.
+            log.warning(
+                "AI model request with media rejected run_id=%s turn=%s media_count=%s: "
+                "isolating the rejected media",
+                run["id"], run["turn_count"] + 1, len(selected_media),
+            )
+            self._request_parallel(run, generate_turn, [selected_media], request_options)
+            return
         # A usable response, rather than merely an HTTP success, ends automatic recovery.
         checkpoint.pop("response_recovery_prompt", None)
         consume_batch(checkpoint["messages"], selected_media)
@@ -381,12 +409,14 @@ class AICoordinator:
         # request limit (not the turn budget) bounds how many are in flight.
         sent = chunks
         recovery = checkpoint.get("response_recovery_prompt")
-        requests = []
-        for number, selected in enumerate(sent, 1):
-            request = parallel_batch_request(messages, selected, number, len(chunks))
+        budget = SplitBudget()
+
+        def build(group: list[tuple[int, int]], number: int) -> list[dict[str, Any]]:
+            request = parallel_batch_request(messages, set(group), number, len(chunks))
             if recovery:
                 request.append({"role": "user", "content": _BATCH_RESPONSE_RECOVERY})
-            requests.append(request)
+            return request
+
         base_turn = run["turn_count"]
         self._checkpoint(
             run,
@@ -397,19 +427,29 @@ class AICoordinator:
         )
         wall_started = perf_counter()
 
-        def task(request: list[dict[str, Any]], number: int) -> Callable[[], Any]:
-            return lambda: self._timed_request(
-                run, generate_turn, request, [], options, base_turn + 1, f"{number}/{len(chunks)}"
-            )
+        def task(selected: set[tuple[int, int]], number: int) -> Callable[[], Any]:
+            label = f"{number}/{len(chunks)}"
+
+            def send(group: list[tuple[int, int]]) -> Any:
+                part = "" if len(group) == len(selected) else f" part={len(group)}of{len(selected)}"
+                return self._timed_request(
+                    run, generate_turn, build(group, number), [], options, base_turn + 1,
+                    label + part,
+                )
+
+            # A chunk the provider rejects (HTTP 400, not its size) is split to find the media
+            # item(s) it refuses; the rest is still reviewed. Workers only read ``messages``.
+            return lambda: send_splitting(sorted(selected), send, budget)
 
         outcomes = run_bounded(
-            [task(request, number) for number, request in enumerate(requests, 1)],
+            [task(selected, number) for number, selected in enumerate(sent, 1)],
             max_workers=MAX_PARALLEL_EVIDENCE_REQUESTS,
             should_stop=self._should_stop,
         )
         log.info(
-            "AI evidence parallel run_id=%s source_id=%s chunks=%s sent=%s wall_ms=%.1f",
-            run["id"], run["source_id"], len(chunks), len(sent),
+            "AI evidence parallel run_id=%s source_id=%s chunks=%s sent=%s split_requests=%s "
+            "wall_ms=%.1f",
+            run["id"], run["source_id"], len(chunks), len(sent), budget.used,
             (perf_counter() - wall_started) * 1000,
         )
 
@@ -418,27 +458,52 @@ class AICoordinator:
         saved = 0
         invalid = False
         first_error: Exception | None = None
-        for number, (selected, outcome) in enumerate(zip(sent, outcomes, strict=True), 1):
+        rejected: set[tuple[int, int]] = set()
+        rejection: Exception | None = None
+        for number, outcome in enumerate(outcomes, 1):
             if outcome.error is not None:
                 first_error = first_error or outcome.error
                 continue
             if not outcome.done:
                 continue  # never started (shutting down): nothing was sent or billed
-            result = outcome.value
-            answered += 1
-            usage = _accumulate_usage(usage, result.usage)
-            observation = result.assistant_message.get("content")
-            if (result.tool_calls or not isinstance(observation, str)
-                    or not observation.strip() or len(observation) > 8000):
-                invalid = True
-                continue
-            consume_batch(messages, selected)
-            messages.append({
-                "role": "assistant",
-                "content": f"[Evidence chunk {number} of {len(chunks)}] {observation}",
-                "evidence_batch_summary": True,
-            })
-            saved += 1
+            split = outcome.value
+            for _group, error in split.failed:
+                first_error = first_error or error
+            rejected.update(split.rejected)
+            rejection = rejection or split.rejection
+            parts = len(split.answered) > 1 or bool(split.rejected) or bool(split.failed)
+            for part, (group, result) in enumerate(split.answered, 1):
+                answered += 1
+                usage = _accumulate_usage(usage, result.usage)
+                observation = result.assistant_message.get("content")
+                if (result.tool_calls or not isinstance(observation, str)
+                        or not observation.strip() or len(observation) > 8000):
+                    invalid = True
+                    continue
+                consume_batch(messages, set(group))
+                suffix = f", part {part}" if parts else ""
+                messages.append({
+                    "role": "assistant",
+                    "content": f"[Evidence chunk {number} of {len(chunks)}{suffix}] {observation}",
+                    "evidence_batch_summary": True,
+                })
+                saved += 1
+        if rejected and not answered:
+            # Nothing in the round got through: no sign the provider takes any media at all
+            # (a wrong model, key or setting also answers HTTP 400). Keep the media pending
+            # and fail as before rather than blame every item.
+            first_error = first_error or rejection
+            rejected = set()
+        if rejected:
+            refs = reject_media(messages, rejected)
+            self._mark_unseen(run, [eid for _label, eid in refs if eid])
+            log.warning(
+                "AI evidence media rejected by the provider run_id=%s source_id=%s count=%s "
+                "items=%s",
+                run["id"], run["source_id"], len(refs),
+                "; ".join(label for label, _eid in refs)[:1000],
+            )
+            saved += 1  # the round made progress: those items are settled, as placeholders
         if saved:
             checkpoint["evidence_batch_count"] = checkpoint.get("evidence_batch_count", 0) + saved
         # The round is billed as one turn as soon as any chunk got a response.
@@ -446,9 +511,9 @@ class AICoordinator:
         if first_error is not None:
             # Keep what the other chunks achieved, then let the usual error handling classify
             # the failure (retry, pause or stop) exactly as for a single request.
-            if answered:
+            if answered or rejected:
                 self._checkpoint(
-                    run, step="request_inflight", turn_count=base_turn + 1,
+                    run, step="request_inflight", turn_count=base_turn + billed,
                     checkpoint=checkpoint, usage=usage,
                 )
                 # A failed chunk that may have been billed adds its own turn in the handler:
@@ -457,7 +522,7 @@ class AICoordinator:
                     isinstance(first_error, FrameFlowError)
                     and _retry_kind(first_error) in {retry.INVALID_RESPONSE, retry.OUTCOME_UNKNOWN}
                 )
-                run["turn_count"] = base_turn + (0 if maybe_billed else 1)
+                run["turn_count"] = base_turn + (0 if maybe_billed else billed)
                 run["usage"] = usage
             raise first_error
         if invalid:
@@ -480,6 +545,18 @@ class AICoordinator:
         self._next(
             run, "request", checkpoint=checkpoint, usage=usage, turn_count=base_turn + billed
         )
+
+    def _mark_unseen(self, run: dict[str, Any], evidence_ids: list[str]) -> None:
+        """The model never received this evidence: record_review must not accept it."""
+        if not evidence_ids:
+            return
+        with self.ctx.db.transaction() as tx:
+            runs.assert_run_write(tx, run)  # a run cancelled or taken over meanwhile writes nothing
+            tx.conn.executemany(
+                "UPDATE ai_evidence SET metadata_json=json_set(metadata_json,'$.unseen',json('true')) "
+                "WHERE run_id=? AND id=?",
+                [(run["id"], eid) for eid in evidence_ids],
+            )
 
     def _dispatch(
         self, run: dict[str, Any], name: str, arguments: dict[str, Any]

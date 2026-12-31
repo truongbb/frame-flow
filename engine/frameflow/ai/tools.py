@@ -492,6 +492,7 @@ def _goal_for(run: dict[str, Any]) -> str:
 
 
 def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]]:
+    from frameflow.ai.local_listen import accepts
     from frameflow.ai.runs import run_voice_engine
 
     return [
@@ -500,6 +501,7 @@ def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]
             "content": workflow_prompt(
                 run_voice_engine(run, ctx.db.connection()),
                 start_from=(run.get("checkpoint") or {}).get("start_from"),
+                hears_audio=accepts(run, "audio"),
             ),
         },
         {
@@ -547,6 +549,15 @@ def _latest_reports(ctx: AppContext, run: dict[str, Any]) -> dict[tuple[str, str
             if row is not None:
                 latest[("audio", cid)] = json.loads(row["report_json"])
     return latest
+
+
+def _seen_by_model(run: dict[str, Any], kind: str, metadata: dict[str, Any]) -> bool:
+    """False for evidence of a kind this run's connection cannot take, unless sent as text."""
+    from frameflow.ai.local_listen import DELIVERY, accepts
+
+    if kind == "audio" and not accepts(run, "audio"):
+        return metadata.get("delivery") == DELIVERY
+    return kind != "frame" or accepts(run, "image")
 
 
 def record_review(
@@ -604,6 +615,13 @@ def record_review(
             raise ValidationFailed(
                 "That audio was reviewed by review_audio_candidates. Call it again for the "
                 "candidate, or listen yourself with get_audio_excerpt and use that evidence ID."
+            )
+        if metadata.get("unseen") or not _seen_by_model(run, row["kind"], metadata):
+            # Rejected by the provider, or a kind this connection cannot take: never seen.
+            raise ValidationFailed(
+                "The model never received that evidence (the AI provider rejected it, or this "
+                "connection cannot take that media). Use evidence it did receive: call "
+                "get_audio_excerpt again for a local transcript, or request_review."
             )
         if metadata.get("created_turn", -1) >= run["turn_count"]:
             raise ValidationFailed("Inspect the returned media in a model turn before reviewing it")
@@ -1249,13 +1267,18 @@ def _dispatch_tool(
                 start_ms=arguments.get("audio_start_ms", 0),
                 end_ms=arguments.get("audio_end_ms", 10000),
             )
-            return {
+            preview = {
                 "status": "ok",
                 "frames": result["frames"],
                 "audio_evidence_id": audio["evidence_id"],
-                "media": result["media"] + audio["media"],
+                "media": result["media"] + audio.get("media", []),
                 "coverage": "sampled frames/audio only",
             }
+            # A connection that cannot hear gets the mixed audio as a local transcript.
+            for key in ("audio_transcript", "audio_metrics", "note"):
+                if key in audio:
+                    preview[key] = audio[key]
+            return preview
         if name == "request_review":
             if (fixable := _fixable_failure(run)) is not None:
                 # "ok" with advice: the pushback must not cost a repair, nor hide the question

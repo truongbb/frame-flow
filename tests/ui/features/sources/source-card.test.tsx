@@ -367,12 +367,54 @@ describe("deleting a video from its card", () => {
     pending.resolve({ deleted: true, cleanup_pending: false });
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
+  it("shows a progress row and swaps Cancel for Run in background while deleting", async () => {
+    const api = createMockApi();
+    const pending = api.defer("DELETE", PATH);
+    const { user, dialog } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(translateIn("en", "projects.delete.progress"));
+    const footer = dialog.querySelector('[data-slot="alert-dialog-footer"]') as HTMLElement;
+    expect(within(footer).getByRole("button", { name: translateIn("en", "common.confirm.runInBackground") })).toBeEnabled();
+    expect(within(footer).getByText(translateIn("en", "projects.delete.backgroundHint"))).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Cancel" })).toBeNull();
+    // The old full-width button in the body is gone: Run in background is only in the footer.
+    expect(within(dialog).getAllByRole("button", { name: translateIn("en", "common.confirm.runInBackground") })).toHaveLength(1);
+    pending.resolve({ deleted: true, cleanup_pending: false });
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+  it("ends the pending state on a blocked delete, shows the alert and lets the user retry", async () => {
+    const api = createMockApi().fail("DELETE", PATH, { status: 409, code: "PROJECT_BUSY", message: "Cancel running and queued jobs first." });
+    const { user, dialog, onChanged } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(translateIn("en", "projects.delete.errorTitle"));
+    expect(alert).toHaveTextContent("Cancel running and queued jobs first.");
+    expect(alert).toHaveTextContent(translateIn("en", "batch.card.deleteVideoBusy"));
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Delete video" })).toBeEnabled();
+    api.on("DELETE", PATH, { deleted: true, cleanup_pending: false });
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+  it("closes on Escape while deleting and keeps the delete running", async () => {
+    const api = createMockApi();
+    const pending = api.defer("DELETE", PATH);
+    const { user, dialog, onChanged } = await openDialog(api);
+    await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
+    await within(dialog).findByRole("status");
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    pending.resolve({ deleted: true, cleanup_pending: false });
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
   it("lets the delete continue in the background and still refreshes when it finishes", async () => {
     const api = createMockApi();
     const pending = api.defer("DELETE", PATH);
     const { user, dialog, onChanged } = await openDialog(api);
     await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
-    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "projects.delete.continueInBackground") }));
+    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "common.confirm.runInBackground") }));
     await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(onChanged).not.toHaveBeenCalled();
     pending.resolve({ deleted: true, cleanup_pending: false });
@@ -387,7 +429,7 @@ describe("deleting a video from its card", () => {
     await user.click(screen.getByRole("button", { name: /^delete video/i }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Delete video" }));
-    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "projects.delete.continueInBackground") }));
+    await user.click(await within(dialog).findByRole("button", { name: translateIn("en", "common.confirm.runInBackground") }));
     await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     pending.reject(apiError({ status: 409, code: "PROJECT_BUSY", message: "Cancel running and queued jobs first." }));
     expect(await screen.findAllByText(/Cancel running and queued jobs first\./)).toHaveLength(1);
