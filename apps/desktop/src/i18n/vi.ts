@@ -90,6 +90,8 @@ export const vi = {
     recents: "Gần đây",
     downloading: "Đang tải xuống",
     rendering: "Đang xuất",
+    transVoiceovers: "Dịch và lồng tiếng",
+    videoRecaptions: "Tường thuật video",
     collapseSidebar: "Thu gọn thanh bên",
     expandSidebar: "Mở rộng thanh bên",
     collapseMenu: "Thu gọn menu {label}",
@@ -593,6 +595,8 @@ export const vi = {
     list: {
       title: "Dự án",
       description: "Một nơi cho mọi video, từ khung hình đầu tiên đến bản xuất cuối cùng.",
+      recapDescription: "Chọn dự án để tạo hoặc mở video tường thuật, tóm tắt.",
+      recapUnavailable: "Tường thuật video chưa khả dụng trong cấu hình ứng dụng này.",
       activityDownloading: "Đang tải xuống video — các dự án đang hoạt động",
       activityRendering: "Đang xuất video — các dự án đang hoạt động",
       new: "Dự án mới",

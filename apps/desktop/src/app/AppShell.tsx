@@ -17,7 +17,6 @@ import { UpdateSection } from "@/features/settings/UpdateSection";
 import { useAppUpdate } from "@/lib/updates";
 import { useT, type MessageKey, type T } from "@/i18n";
 import { useConnectionStore } from "@/lib/connection-store";
-import { useResource } from "@/lib/use-resource";
 import { paths } from "./paths";
 import type { SidecarState } from "@/lib/sidecar";
 import { ToastViewport } from "@/lib/ui/notifications";
@@ -59,8 +58,6 @@ const NAV: ReadonlyArray<{ to: string; icon: LucideIcon; label: MessageKey; grou
   { to: "/subtitle-styles", icon: Icons.textStyle, label: "nav.subtitleStyles", group: null },
   { to: "/settings", icon: Icons.settings, label: "nav.settings", group: null },
 ];
-const PROJECT_VIEWS: ReadonlyArray<[string, MessageKey]> = [["recent", "nav.recents"], ["downloading", "nav.downloading"], ["rendering", "nav.rendering"]];
-
 const HOVER = "hover:bg-accent-tint hover:text-accent-strong";
 const SUBMENU_LINK = cn("flex h-7 min-w-0 items-center truncate rounded-sm px-2 text-sm text-muted-strong", HOVER, "aria-[current=page]:bg-accent-tint aria-[current=page]:font-medium aria-[current=page]:text-accent-strong");
 
@@ -112,8 +109,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     try { localStorage.setItem("frameflow.sidebar", next); } catch { /* The layout still changes for this session. */ }
   };
   const hasApi = useConnectionStore((s) => s.api !== null);
-  const api = useConnectionStore((s) => s.api);
-  const recapCapability = useResource(() => api ? api.get<{ ai_recap_studio?: boolean }>("/capabilities") : Promise.resolve(null), [api]);
   const ready = sidecar.state === "ready" && hasApi;
   const starting = sidecar.state === "starting" || (sidecar.state === "ready" && !hasApi);
   const expanded = sidebar === "expanded";
@@ -125,6 +120,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const inBatch = pathname.includes("/batches/");
   const inSource = pathname.includes("/sources/");
   const inRecap = pathname.includes("/recap");
+  const recapView = inRecap || (pathname === "/" && new URLSearchParams(search).get("workflow") === "recap");
   const nested = inBatch || inSource || inRecap;
   // The studio index route shows its own crumbs (portalled by the studio), so the shell adds no area crumb there.
   const studioIndex = /^\/projects\/[^/]+\/sources\/[^/]+\/?$/.test(pathname);
@@ -193,11 +189,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </div>
                   {expanded && group === "projects" && (
                     <div id={submenuId} hidden={!open} className={cn("mt-0.5 ml-5 flex-col gap-0.5 border-l border-border pl-2", open ? "flex" : "hidden")}>
-                      {PROJECT_VIEWS.map(([view, key]) => (
-                        <Link key={view} to={`/?view=${view}`} className={SUBMENU_LINK}
-                          aria-current={pathname === "/" && search === `?view=${view}` ? "page" : undefined}>{t(key)}</Link>
-                      ))}
-                      {recapCapability.data?.ai_recap_studio && projectMatch && <Link to={paths.recap(decodeURIComponent(projectMatch[1]))} className={SUBMENU_LINK} aria-current={pathname.includes("/recap") ? "page" : undefined}>{t("recap.title")}</Link>}
+                      <Link to={projectMatch ? paths.project(decodeURIComponent(projectMatch[1])) : paths.projects} className={SUBMENU_LINK} title={t("nav.transVoiceovers")}
+                        aria-current={!recapView && (pathname === "/" || projectMatch) ? "page" : undefined}>{t("nav.transVoiceovers")}</Link>
+                      <Link to={projectMatch ? paths.recap(decodeURIComponent(projectMatch[1])) : paths.recapProjects}
+                        className={SUBMENU_LINK} title={t("nav.videoRecaptions")}
+                        aria-current={recapView ? "page" : undefined}>{t("nav.videoRecaptions")}</Link>
                     </div>
                   )}
                 </div>

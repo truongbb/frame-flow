@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, within, waitFor } from "@testing-library/react";
 import { renderApp } from "../support/render-app";
 import { createMockApi } from "../support/mock-api";
 import { useConnectionStore } from "@/lib/connection-store";
@@ -18,18 +18,50 @@ describe("sidebar submenu disclosure", () => {
     const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
     const toggle = nav.getByRole("button", { name: "Collapse Projects menu" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(nav.getByRole("link", { name: "Recents" }));
+    expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toContainElement(nav.getByRole("link", { name: "Trans & voice-overs" }));
 
     await app.user.click(toggle);
-    expect(nav.queryByRole("link", { name: "Recents" })).toBeNull();
+    expect(nav.queryByRole("link", { name: "Trans & voice-overs" })).toBeNull();
     expect(nav.getByRole("link", { name: "Projects" })).toBeVisible();
     expect(app.location()).toBe("/");
 
     const collapsed = nav.getByRole("button", { name: "Expand Projects menu" });
     collapsed.focus();
     await app.user.keyboard("{Enter}");
-    expect(nav.getByRole("link", { name: "Recents" })).toBeVisible();
+    expect(nav.getByRole("link", { name: "Trans & voice-overs" })).toBeVisible();
     expect(collapsed).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("groups the current localization flow and recap flow", async () => {
+    const api = createMockApi()
+      .on("GET", "/projects", [])
+      .on("GET", "/capabilities", { ai_recap_studio: true });
+    const app = renderApp({ route: "/projects/p1", api });
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    expect(await nav.findByRole("link", { name: "Trans & voice-overs" })).toBeVisible();
+    const recap = await nav.findByRole("link", { name: "Video recaptions" });
+    await waitFor(() => expect(recap).toHaveAttribute("href", "/projects/p1/recap"));
+    await app.user.click(recap);
+    expect(app.location()).toBe("/projects/p1/recap");
+  });
+
+  it("opens the recap project picker from home and keeps both workflow links visible", async () => {
+    const api = createMockApi().on("GET", "/projects", []).on("GET", "/capabilities", { ai_recap_studio: true });
+    const app = renderApp({ route: "/", api });
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    await app.user.click(nav.getByRole("link", { name: "Video recaptions" }));
+    expect(app.location()).toBe("/?workflow=recap");
+    expect(await screen.findByRole("heading", { level: 1, name: "Video recaptions" })).toBeVisible();
+    expect(nav.getByRole("link", { name: "Video recaptions" })).toHaveAttribute("aria-current", "page");
+    await app.user.click(nav.getByRole("link", { name: "Trans & voice-overs" }));
+    expect(app.location()).toBe("/");
+  });
+
+  it("shows the Vietnamese workflow names", () => {
+    renderApp({ route: "/", locale: "vi", api: createMockApi().on("GET", "/projects", []) });
+    const nav = within(screen.getByRole("navigation", { name: "Điều hướng chính" }));
+    expect(nav.getByRole("link", { name: "Dịch và lồng tiếng" })).toBeVisible();
+    expect(nav.getByRole("link", { name: "Tường thuật video" })).toBeVisible();
   });
 
   it("leaves the settings sections to the Settings page's own menu", async () => {

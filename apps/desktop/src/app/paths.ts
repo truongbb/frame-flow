@@ -9,6 +9,7 @@ export function parsePanel(v: string | null): StudioPanel | null {
 
 export const paths = {
   projects: "/" as const,
+  recapProjects: "/?workflow=recap" as const,
   project: (id: string) => `/projects/${encodeURIComponent(id)}`,
   newBatch: (projectId: string) => `/projects/${encodeURIComponent(projectId)}/batches/new`,
   batch: (projectId: string, batchId: string) => `/projects/${encodeURIComponent(projectId)}/batches/${encodeURIComponent(batchId)}`,

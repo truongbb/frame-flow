@@ -13,6 +13,44 @@ import { translateIn } from "@/i18n";
 beforeEach(() => { useConnectionStore.getState().reset(); useProjectStore.getState().clear(); });
 
 describe("projects", () => {
+  it("opens project cards in the recap flow when selected from Video recaptions", async () => {
+    const api = createMockApi().on("GET", "/projects", [fx.project()])
+      .on("GET", "/capabilities", { ai_recap_studio: true });
+    renderApp({ route: "/?workflow=recap", api });
+    expect(await screen.findByRole("link", { name: "Open Alpha" })).toHaveAttribute("href", "/projects/p1/recap");
+    expect(screen.getByRole("heading", { level: 1, name: "Video recaptions" })).toBeVisible();
+  });
+  it("explains when the recap flow is disabled without opening standard project cards", async () => {
+    const api = createMockApi().on("GET", "/projects", [fx.project()])
+      .on("GET", "/capabilities", { ai_recap_studio: false });
+    renderApp({ route: "/?workflow=recap", api });
+    expect(await screen.findByText("Video recaptions is not available in this app configuration.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open Alpha" })).toBeNull();
+  });
+  it("hides recap project actions if refreshing capabilities fails", async () => {
+    const api = createMockApi().on("GET", "/projects", [fx.project()])
+      .on("GET", "/capabilities", { ai_recap_studio: true });
+    renderApp({ route: "/?workflow=recap", api });
+    await screen.findByRole("link", { name: "Open Alpha" });
+    api.fail("GET", "/capabilities", { status: 500, code: "INTERNAL_ERROR", message: "Capability check failed" });
+    act(() => useConnectionStore.setState((state) => ({ generation: state.generation + 1 })));
+    expect(await screen.findByText("Capability check failed")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open Alpha" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+  });
+  it("keeps the recap flow when creating a project from its project picker", async () => {
+    const created = fx.project({ id: "p9", name: "Recap", root_path: "/recap" });
+    const api = createMockApi().on("GET", "/projects", []).on("GET", "/capabilities", { ai_recap_studio: true })
+      .on("POST", "/projects", created).on("GET", "/projects/p9", created).on("GET", "/projects/p9/recap", []);
+    const native = createFakeNative({ pickDirectory: () => Promise.resolve("/recap") });
+    const { user, location } = renderApp({ route: "/?workflow=recap", api, native });
+    await user.click(await screen.findByRole("button", { name: "New project" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Recap");
+    await user.click(within(dialog).getByRole("button", { name: "Choose folder…" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(location()).toBe("/projects/p9/recap"));
+  });
   it("lists recent projects first and drops missing recent ids", async () => {
     recordRecentProject("p2", "2026-12-11T08:00:00.000Z"); recordRecentProject("gone", "2026-12-11T09:00:00.000Z");
     const api = createMockApi().on("GET", "/projects", [fx.project({ id: "p1", name: "Alpha" }), fx.project({ id: "p2", name: "Beta", root_path: "/b" })]);

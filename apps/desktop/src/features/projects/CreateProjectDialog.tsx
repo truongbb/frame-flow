@@ -13,7 +13,7 @@ import { useT } from "@/i18n";
 import { toApiError } from "@/lib/use-resource";
 import { createProject, listProjects } from "./api";
 
-export function CreateProjectDialog({ onClose }: { onClose(): void }) {
+export function CreateProjectDialog({ onClose, recap = false }: { onClose(): void; recap?: boolean }) {
   const t = useT();
   const api = useApi();
   const native = useNative();
@@ -34,7 +34,7 @@ export function CreateProjectDialog({ onClose }: { onClose(): void }) {
     setBusy(true); setError(null); setDuplicate(false);
     try {
       const project = await createProject(api, { name: name.trim(), root_path: folder });
-      navigate(paths.project(project.id));
+      navigate(recap ? paths.recap(project.id) : paths.project(project.id));
       onClose();
     } catch (e) {
       const err = toApiError(e);
@@ -47,7 +47,7 @@ export function CreateProjectDialog({ onClose }: { onClose(): void }) {
     setBusy(true);
     try {
       const match = (await listProjects(api)).find((p) => p.root_path === folder);
-      if (match) { navigate(paths.project(match.id)); onClose(); return; }
+      if (match) { navigate(recap ? paths.recap(match.id) : paths.project(match.id)); onClose(); return; }
       setBusy(false);
     } catch (e) { setError(toApiError(e)); setBusy(false); }
   }

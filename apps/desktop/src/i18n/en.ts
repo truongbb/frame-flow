@@ -89,6 +89,8 @@ export const en = {
     recents: "Recents",
     downloading: "Downloading",
     rendering: "Rendering",
+    transVoiceovers: "Trans & voice-overs",
+    videoRecaptions: "Video recaptions",
     collapseSidebar: "Collapse sidebar",
     expandSidebar: "Expand sidebar",
     collapseMenu: "Collapse {label} menu",
@@ -602,6 +604,8 @@ export const en = {
     list: {
       title: "Projects",
       description: "One place for every video, from first frame to final export.",
+      recapDescription: "Choose a project to create or open a narrated video recap.",
+      recapUnavailable: "Video recaptions is not available in this app configuration.",
       activityDownloading: "Downloading videos — active projects",
       activityRendering: "Rendering videos — active projects",
       new: "New project",

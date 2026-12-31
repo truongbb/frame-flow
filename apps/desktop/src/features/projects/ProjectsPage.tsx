@@ -27,7 +27,7 @@ import { ProjectCardSummary } from "./ProjectCardSummary";
 import { useSyncOptional } from "@/features/jobs/sync-context";
 import { JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 
-function ProjectRows({ projects, label, onDeleted, onMove, onLocated }: { projects: ProjectView[]; label: string; onDeleted(id: string): void; onMove(project: ProjectView): void; onLocated(project: ProjectView): void | Promise<void> }) {
+function ProjectRows({ projects, label, recap = false, onDeleted, onMove, onLocated }: { projects: ProjectView[]; label: string; recap?: boolean; onDeleted(id: string): void; onMove(project: ProjectView): void; onLocated(project: ProjectView): void | Promise<void> }) {
   const t = useT();
   return <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-label={label}>
     {projects.map((p) => p.available === false
@@ -35,7 +35,7 @@ function ProjectRows({ projects, label, onDeleted, onMove, onLocated }: { projec
       : <li key={p.id} className="group relative">
       <Link
         className="flex h-full flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors outline-none hover:border-accent-border-strong hover:bg-accent-tint focus-visible:ring-2 focus-visible:ring-accent/40"
-        to={paths.project(p.id)}
+        to={recap ? paths.recap(p.id) : paths.project(p.id)}
         aria-label={t("projects.list.open", { name: p.name })}
         aria-describedby={`project-summary-${p.id}`}
       >
@@ -60,9 +60,11 @@ export function ProjectsPage() {
   const t = useT();
   const { locale } = useLocale();
   const [params] = useSearchParams();
-  const view = params.get("view");
+  const recap = params.get("workflow") === "recap";
+  const view = recap ? null : params.get("view");
   const api = useApi();
   const generation = useGeneration();
+  const capabilities = useResource(() => recap ? api.get<{ ai_recap_studio?: boolean }>("/capabilities") : Promise.resolve(null), [api, generation, recap]);
   const engine = useSyncOptional();
   const activity = view === "downloading" || view === "rendering" ? view : null;
   const res = useResource(async () => ({ items: await listProjects(api, activity), activity }), [api, generation, activity]);
@@ -110,10 +112,15 @@ export function ProjectsPage() {
   // A placeholder gives way as soon as the real card is in the list.
   const placeholders = opener.opens.filter((o) => !(o.projectId && byId.has(o.projectId)));
   const showEmpty = projects.length === 0 && !res.loading && !res.error && placeholders.length === 0;
+  if (recap && (capabilities.loading || capabilities.error || !capabilities.data?.ai_recap_studio)) return <div className="flex flex-col gap-4">
+    <PageHeader title={t("nav.videoRecaptions")} description={t("projects.list.recapDescription")} />
+    <ErrorBanner error={capabilities.error} onRetry={() => void capabilities.reload()} />
+    {capabilities.loading ? <LoadingState label={t("common.loading")} /> : !capabilities.error && <p className="text-sm text-muted">{t("projects.list.recapUnavailable")}</p>}
+  </div>;
   return <div className="flex flex-col gap-6">
     <PageHeader
-      title={t("projects.list.title")}
-      description={activity === "downloading" ? t("projects.list.activityDownloading") : activity === "rendering" ? t("projects.list.activityRendering") : t("projects.list.description")}
+      title={t(recap ? "nav.videoRecaptions" : "projects.list.title")}
+      description={recap ? t("projects.list.recapDescription") : activity === "downloading" ? t("projects.list.activityDownloading") : activity === "rendering" ? t("projects.list.activityRendering") : t("projects.list.description")}
       actions={<>
         <Button size="lg" variant="outline" onClick={() => void opener.open()}><Icons.folder aria-hidden="true" />{t("projects.open.button")}</Button>
         <Button size="lg" onClick={() => setCreating(true)}><Icons.add aria-hidden="true" />{t("projects.list.new")}</Button>
@@ -148,13 +155,13 @@ export function ProjectsPage() {
     </ul>}
     {recent.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="recent-title">
       <h3 id="recent-title" className="text-md font-semibold text-text-strong">{t("projects.list.recent")}</h3>
-      <ProjectRows projects={recent} label={t("projects.list.recent")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
+      <ProjectRows projects={recent} recap={recap} label={t("projects.list.recent")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
     </section>}
     {rest.length > 0 && <section className="flex flex-col gap-3" aria-labelledby="all-title">
       <h3 id="all-title" className="text-md font-semibold text-text-strong">{t("projects.list.all")}</h3>
-      <ProjectRows projects={rest} label={t("projects.list.all")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
+      <ProjectRows projects={rest} recap={recap} label={t("projects.list.all")} onDeleted={onDeleted} onMove={setMoving} onLocated={(project) => openedProject(project, "projects.open.located")} />
     </section>}
-    {creating && <CreateProjectDialog onClose={() => setCreating(false)} />}
+    {creating && <CreateProjectDialog recap={recap} onClose={() => setCreating(false)} />}
     {moving && <MoveProjectDialog project={moving} onClose={() => setMoving(null)} onMoved={() => void reload()} />}
   </div>;
 }

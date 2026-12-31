@@ -7,6 +7,7 @@ import { Section } from "@/components/app/Section";
 import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { useLocale, useT, type MessageKey } from "@/i18n";
 import { paths } from "@/app/paths";
 import { useApi } from "@/lib/api/context";
@@ -101,11 +102,12 @@ function AutoModeForm({ saved }: { saved: AutoModeSettings }) {
   }
 
   return <form onSubmit={submit} className="flex flex-col gap-4">
-    <label className="flex items-center gap-2 text-base font-medium text-text">
-      <input type="checkbox" role="switch" className="size-4 accent-accent" checked={enabled} disabled={busy} onChange={(event) => { edited.current = true; setEnabled(event.target.checked); }} />
-      {t("settings.autoMode.enabled")}
-    </label>
-    <p className="text-sm text-muted">{t("settings.autoMode.enabledHelp")}</p>
+    <div className="flex items-center gap-3">
+      <Switch id={`${id}-enabled`} type="button" checked={enabled} disabled={busy} aria-describedby={`${id}-enabled-help`}
+        onCheckedChange={(checked) => { edited.current = true; setEnabled(checked); }} />
+      <label htmlFor={`${id}-enabled`} className="text-base font-medium text-text">{t("settings.autoMode.enabled")}</label>
+    </div>
+    <p id={`${id}-enabled-help`} className="text-sm text-muted">{t("settings.autoMode.enabledHelp")}</p>
     <div className="grid grid-cols-2 items-start gap-4">
       <Field label={t("settings.autoMode.concurrent")} htmlFor={`${id}-concurrent`} help={t("settings.autoMode.concurrentHelp")}>
         <Input id={`${id}-concurrent`} type="number" min={1} max={50} step={1} value={concurrent} aria-invalid={!validConcurrent} aria-describedby={`${id}-concurrent-help`} disabled={busy} onChange={(event) => { edited.current = true; setConcurrent(event.target.value); }} />
