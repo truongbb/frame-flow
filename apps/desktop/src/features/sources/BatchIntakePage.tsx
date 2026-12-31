@@ -78,7 +78,9 @@ export function BatchIntakePage() {
   const [rows, setRows] = useState<IntakeRow[]>([]);
   // Per row: the engine's intake item (translated at render) or a field-error text.
   const [serverRowErrors, setServerRowErrors] = useState<Record<string, IntakeItem | string>>({});
-  const [preset, setPreset] = useState("");
+  // null follows the app default; "" deliberately opts out for this import.
+  const [presetChoice, setPresetChoice] = useState<string | null>(null);
+  const preset = presetChoice ?? presets.data?.find((p) => p.is_default)?.id ?? "";
   // The voice picked here for the whole batch: null follows the preset, "" is "no voice", otherwise a library voice id.
   const [voiceChoice, setVoiceChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,13 +108,14 @@ export function BatchIntakePage() {
   const warnNoVoice = !!chosen && effectiveVoice === null && needsVoiceClip(chosen, providers.data)
     && (chosen.auto_run_until === "voiced" || chosen.auto_run_until === "preview_rendered");
 
+  const defaultPending = presetChoice === null && presets.data === undefined;
   const addRows = (next: IntakeRow[]) => { setRows((rs) => [...rs, ...next]); setServerRowErrors({}); };
   async function submit() {
-    if (blocked || inFlight.current) return;
+    if (blocked || defaultPending || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setServerRowErrors({});
     const sent = validated;
     try {
-      const body: BatchCreate = { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: preset || null };
+      const body: BatchCreate = { name: batchName.trim() || null, inputs: sent.map((r) => ({ kind: r.kind, value: r.value.trim() })), preset_id: presetChoice === null ? null : presetChoice || null, use_default_preset: presetChoice === null };
       if (voiceOverride) body.voice_override = voiceOverride;
       const created = await createBatch(api, project.id, body);
       const state: BatchRouteState = { intakeItems: created.items };
@@ -182,11 +185,14 @@ export function BatchIntakePage() {
         </table>
       </div>}
       <Field label={t("batch.intake.preset")} htmlFor={presetId}>
-        <NativeSelect id={presetId} value={preset} onChange={(e) => { setPreset(e.target.value); setVoiceChoice(null); }}>
+        <NativeSelect id={presetId} value={presetChoice === null && presets.data === undefined ? "__default__" : preset}
+          onChange={(e) => { setPresetChoice(e.target.value === "__default__" ? null : e.target.value); setVoiceChoice(null); }}>
+          {presets.data === undefined && <option value="__default__">{t("batch.intake.defaultPreset")}</option>}
           <option value="">{t("batch.intake.noPreset")}</option>
-          {(presets.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {(presets.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.is_default ? t("batch.intake.defaultPresetName", { name: p.name }) : p.name}</option>)}
         </NativeSelect>
       </Field>
+      <ErrorBanner error={presets.error} onRetry={() => void presets.reload()} />
       {chosen && <>
         <PresetSummary preset={chosen} voiceLabel={presetVoiceLabel} />
         {voices.error && !voices.data
@@ -207,7 +213,7 @@ export function BatchIntakePage() {
         </p>}
       </>}
       <div className="flex flex-col items-start gap-2">
-        <Button type="button" size="lg" disabled={blocked || busy} aria-describedby={helpId} onClick={() => void submit()}>
+        <Button type="button" size="lg" disabled={blocked || defaultPending || busy} aria-describedby={helpId} onClick={() => void submit()}>
           <Icons.download aria-hidden="true" />{busy ? t("batch.intake.creating") : t("batch.intake.downloadAll")}
         </Button>
         <p id={helpId} className="text-sm text-muted">{t("batch.intake.help")}</p>

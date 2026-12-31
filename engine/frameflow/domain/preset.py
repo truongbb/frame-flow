@@ -115,6 +115,7 @@ class Preset(PresetValue):
     revision: PositiveMs
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
+    is_default: bool = False
 
 
 class PresetAsset(DomainModel):

@@ -412,7 +412,8 @@ def test_preset_from_source_keeps_a_preset_that_is_already_in_slot_form(
         _draft_preset([_image_mark(_image_artifact(make_artifact))]),
     ).json()["preset"]
     value = {
-        k: v for k, v in created.items() if k not in ("id", "revision", "created_at", "updated_at")
+        k: v for k, v in created.items()
+        if k not in ("id", "revision", "created_at", "updated_at", "is_default")
     }
     again = _preset_from_source(api_client, project_headers, source, value, name="Bản sao").json()
     assert again["preset"]["watermark_slots"] == created["watermark_slots"]

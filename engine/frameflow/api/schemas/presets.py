@@ -9,6 +9,10 @@ class PresetUpdate(ApiModel):
     value: PresetValue
 
 
+class PresetDefaultUpdate(ApiModel):
+    is_default: bool
+
+
 class PresetAssetView(PresetAsset):
     """A library asset as the API shows it.
 

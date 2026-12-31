@@ -24,12 +24,13 @@ class BatchCreate(ApiModel):
     name: str | None = Field(default=None, max_length=120)
     inputs: list[SourceInput] = Field(min_length=1, max_length=500)
     preset_id: UUIDStr | None = None
+    use_default_preset: bool = True
     # Absent: the preset's voice. {"voice_id": null}: no voice. {"voice_id": "<id>"}: that voice.
     voice_override: VoiceOverride | None = None
 
     @model_validator(mode="after")
     def override_needs_preset(self) -> BatchCreate:
-        if self.voice_override is not None and self.preset_id is None:
+        if self.voice_override is not None and self.preset_id is None and not self.use_default_preset:
             raise ValueError("voice_override needs a preset_id")
         return self
 

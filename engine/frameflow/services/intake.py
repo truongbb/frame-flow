@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from frameflow.db.connection import Database
+from frameflow.db.repositories.presets import get_default_preset
 from frameflow.db.repositories.sources import (
     find_duplicate_source,
     find_source_by_ref,
@@ -57,11 +58,15 @@ def create_batch_from_inputs(
     project: Project,
     inputs: list[SourceInput],
     preset_id: str | None,
+    use_default_preset: bool = True,
     app_data_dir: Path,
     disabled_platforms: frozenset[Platform],
     name: str | None = None,
     voice_override: VoiceOverride | None = None,
 ) -> IntakeResult:
+    if preset_id is None and use_default_preset:
+        default = get_default_preset(db.connection())
+        preset_id = default.id if default else None
     if voice_override is not None and not preset_id:
         raise ValidationFailed(
             "A voice can only be overridden together with a preset",

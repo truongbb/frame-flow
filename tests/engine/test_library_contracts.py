@@ -108,6 +108,7 @@ def test_migration_0024_keeps_a_legacy_preset_with_inline_watermarks(tmp_path):
     row = encode(preset)
     row.pop("watermark_slots_json")
     row.pop("subtitle_style_id")
+    row.pop("is_default")  # App metadata added in schema 27, absent in this v23 fixture.
     conn = db.connection()
     conn.execute(
         f"INSERT INTO presets ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",

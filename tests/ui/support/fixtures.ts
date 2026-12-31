@@ -94,7 +94,7 @@ export const fx = {
   sourceSummary,
   sourceDetail: (o?: DeepPartial<SourceDetail>): SourceDetail => merge<SourceDetail>({ ...sourceSummary(), jobs: [], extraction_config: null, pending_extraction: null }, o),
   intakeItem: (o?: DeepPartial<IntakeItem>): IntakeItem => merge<IntakeItem>({ index: 0, outcome: "created", source_id: "s1", existing_source_id: null, error_code: null, message: null }, o),
-  preset: (o?: DeepPartial<Preset>): Preset => merge<Preset>({ ...presetValue(), id: "pr1", revision: 1, created_at: T0, updated_at: T0 }, o),
+  preset: (o?: DeepPartial<Preset>): Preset => merge<Preset>({ ...presetValue(), id: "pr1", revision: 1, is_default: false, created_at: T0, updated_at: T0 }, o),
   presetValue,
   defaultRenderSpec,
   providerView: (o?: DeepPartial<ProviderSettingsView>): ProviderSettingsView => merge<ProviderSettingsView>({

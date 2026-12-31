@@ -70,7 +70,7 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(location()).toBe("/projects/p1/batches/b1"));
     const create = api.calls.find((c) => c.method === "POST" && c.path === "/projects/p1/batches")!;
-    expect(create.body).toEqual({ name: null, inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.MP4" }], preset_id: "pr1" });
+    expect(create.body).toEqual({ name: null, inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.MP4" }], preset_id: "pr1", use_default_preset: false });
     expect(create.projectId).toBe("p1");
     expect(api.calls.find((c) => c.path === "/batches/b1/start")).toMatchObject({ method: "POST", projectId: "p1" });
   });
@@ -83,6 +83,79 @@ describe("batch intake", () => {
     await user.click(screen.getByRole("button", { name: "Download all" }));
     await waitFor(() => expect(api.calls.some((c) => c.path === "/projects/p1/batches")).toBe(true));
     expect((api.calls.find((c) => c.path === "/projects/p1/batches")!.body as BatchCreate).preset_id).toBeNull();
+    expect((api.calls.find((c) => c.path === "/projects/p1/batches")!.body as BatchCreate).use_default_preset).toBe(true);
+  });
+  it("selects the saved default and applies it to both links and files", async () => {
+    const api = voiceApi({ is_default: true });
+    const native = createFakeNative({ pickVideoFiles: () => Promise.resolve(["/v/a.mp4"]) });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api, native });
+    const preset = await screen.findByLabelText(translateIn("en", "batch.intake.preset"));
+    await waitFor(() => expect(preset).toHaveValue("pr1"));
+    expect(within(preset).getByRole("option", { name: "Douyin 9:16 (default)" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "This preset fills in" })).toBeVisible();
+    await user.type(screen.getByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Add video files…" }));
+    await screen.findByRole("row", { name: "Row 2" });
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ preset_id: null, use_default_preset: true,
+      inputs: [{ kind: "url", value: URL1 }, { kind: "file", value: "/v/a.mp4" }] }));
+  });
+  it("uses a different explicitly chosen preset instead of the default", async () => {
+    const api = voiceApi().on("GET", "/presets", [fx.preset({ id: "pr1", name: "Default setup", is_default: true }), fx.preset({ id: "pr2", name: "Other setup" })]);
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    const preset = await screen.findByLabelText(translateIn("en", "batch.intake.preset"));
+    await waitFor(() => expect(preset).toHaveValue("pr1"));
+    await user.selectOptions(preset, "pr2");
+    const refresh = api.defer("GET", "/presets");
+    act(() => useConnectionStore.setState((s) => ({ generation: s.generation + 1 })));
+    await waitFor(() => expect(api.calls.filter((c) => c.path === "/presets")).toHaveLength(2));
+    await act(async () => refresh.resolve([fx.preset({ id: "pr1", name: "Default setup", is_default: true }), fx.preset({ id: "pr2", name: "Other setup" })]));
+    expect(preset).toHaveValue("pr2");
+    await user.type(screen.getByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ preset_id: "pr2", use_default_preset: false }));
+  });
+  it("lets explicit No preset opt out of the saved default", async () => {
+    const api = voiceApi({ is_default: true });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    const preset = await screen.findByLabelText(translateIn("en", "batch.intake.preset"));
+    await waitFor(() => expect(preset).toHaveValue("pr1"));
+    await user.selectOptions(preset, "");
+    expect(screen.queryByRole("region", { name: "This preset fills in" })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ preset_id: null, use_default_preset: false }));
+  });
+  it("does not overwrite an explicit No preset choice when the initial presets fetch finishes late", async () => {
+    const api = voiceApi();
+    const presets = api.defer("GET", "/presets");
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    const preset = await screen.findByLabelText(translateIn("en", "batch.intake.preset"));
+    await user.type(screen.getByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    expect(screen.getByRole("button", { name: "Download all" })).toBeDisabled();
+    await user.selectOptions(preset, "");
+    expect(screen.getByRole("button", { name: "Download all" })).toBeEnabled();
+    await act(async () => presets.resolve([fx.preset({ id: "pr1", name: "Late default", is_default: true })]));
+    expect(preset).toHaveValue("");
+    expect(screen.queryByRole("region", { name: "This preset fills in" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ preset_id: null, use_default_preset: false }));
+  });
+  it("blocks an unresolved automatic choice after a fetch error but allows explicit No preset", async () => {
+    const api = voiceApi().fail("GET", "/presets", { status: 500, code: "INTERNAL_ERROR", message: "Preset library unavailable" });
+    const { user } = renderApp({ route: "/projects/p1/batches/new", api });
+    await user.type(await screen.findByLabelText("Paste links"), URL1);
+    await user.click(screen.getByRole("button", { name: "Add links" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent?.includes("Preset library unavailable"))).toBe(true));
+    expect(screen.getByRole("button", { name: "Download all" })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText(translateIn("en", "batch.intake.preset")), "");
+    expect(screen.getByRole("button", { name: "Download all" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Download all" }));
+    await waitFor(() => expect(createBody(api)).toMatchObject({ preset_id: null, use_default_preset: false }));
   });
   it("shows per-row outcomes when every input is rejected and creates nothing", async () => {
     const api = intakeApi().fail("POST", "/projects/p1/batches", { status: 422, code: "VALIDATION_FAILED", details: { items: [

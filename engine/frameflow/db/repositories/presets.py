@@ -30,6 +30,19 @@ def list_presets(conn: Connection) -> list[Preset]:
     return select(conn, "presets", Preset)
 
 
+def get_default_preset(conn: Connection) -> Preset | None:
+    row = conn.execute("SELECT id FROM presets WHERE is_default=1").fetchone()
+    return get_preset(conn, row[0]) if row is not None else None
+
+
+def set_default_preset(tx: Transaction, preset_id: str, is_default: bool) -> Preset:
+    require(get_preset(tx.conn, preset_id))
+    if is_default:
+        tx.conn.execute("UPDATE presets SET is_default=0 WHERE is_default=1")
+    tx.conn.execute("UPDATE presets SET is_default=? WHERE id=?", (int(is_default), preset_id))
+    return require(get_preset(tx.conn, preset_id))
+
+
 def update_preset(
     tx: Transaction, preset_id: str, *, expected_revision: int, value: PresetValue
 ) -> Preset:
@@ -42,6 +55,7 @@ def update_preset(
         revision=old.revision + 1,
         created_at=old.created_at,
         updated_at=tx.now_iso,
+        is_default=old.is_default,
     )
     return update(tx, "presets", result)
 

@@ -12,6 +12,10 @@ export function updatePreset(api: ApiLike, id: string, expectedRevision: number,
   const body: PresetUpdate = { expected_revision: expectedRevision, value };
   return api.put<Preset>(`/presets/${enc(id)}`, body);
 }
+/** Change the app-wide intake default without changing this preset's content revision. */
+export function setDefaultPreset(api: ApiLike, id: string, isDefault: boolean): Promise<Preset> {
+  return api.put<Preset>(`/presets/${enc(id)}/default`, { is_default: isDefault });
+}
 export function deletePreset(api: ApiLike, id: string): Promise<void> { return api.delete<void>(`/presets/${enc(id)}`); }
 export function uploadPresetAsset(api: ApiLike, presetId: string, kind: "watermark" | "font", file: File): Promise<PresetAsset> {
   const form = new FormData();

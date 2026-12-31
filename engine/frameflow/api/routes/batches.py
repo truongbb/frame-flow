@@ -61,6 +61,7 @@ def create_batch(
         project=project,
         inputs=list(body.inputs),
         preset_id=body.preset_id,
+        use_default_preset=body.use_default_preset,
         app_data_dir=ctx.settings.app_data_dir,
         disabled_platforms=ctx.settings.disabled_platforms,
         name=body.name,

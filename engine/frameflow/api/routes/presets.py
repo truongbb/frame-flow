@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 
 from frameflow.api.deps import ContextDep
 from frameflow.api.errors import ERROR_RESPONSES
-from frameflow.api.schemas.presets import PresetAssetView, PresetUpdate
+from frameflow.api.schemas.presets import PresetAssetView, PresetDefaultUpdate, PresetUpdate
 from frameflow.db.repositories.presets import (
     delete_preset,
     get_preset,
@@ -20,6 +20,7 @@ from frameflow.db.repositories.presets import (
     list_preset_assets,
     list_presets,
     preset_asset_refs,
+    set_default_preset,
     update_preset,
 )
 from frameflow.domain.enums import PresetAssetKind
@@ -82,6 +83,14 @@ def put_preset(preset_id: str, body: PresetUpdate, ctx: ContextDep) -> Preset:
         return update_preset(
             tx, preset_id, expected_revision=body.expected_revision, value=body.value
         )
+
+
+@router.put("/presets/{preset_id}/default", response_model=Preset, responses=ERROR_RESPONSES)
+def put_preset_default(
+    preset_id: str, body: PresetDefaultUpdate, ctx: ContextDep
+) -> Preset:
+    with ctx.db.transaction() as tx:
+        return set_default_preset(tx, preset_id, body.is_default)
 
 
 @router.delete("/presets/{preset_id}", status_code=204, responses=ERROR_RESPONSES)

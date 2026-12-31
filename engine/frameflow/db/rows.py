@@ -31,7 +31,7 @@ JSON_FIELDS = {
 # Field names that are JSON columns only on the named row models. ``style`` is a plain TEXT
 # column elsewhere (``RecapScript.style``), and ``voice`` is JSON only on presets.
 SCOPED_JSON_FIELDS = {"voice": {"Preset"}, "style": {"SubtitleStyleLibraryItem"}}
-BOOL_FIELDS = {"voice_enabled", "is_active"}
+BOOL_FIELDS = {"voice_enabled", "is_active", "is_default"}
 
 
 def is_json(name: str, model: type[BaseModel]) -> bool:
