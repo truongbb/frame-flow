@@ -14,6 +14,13 @@ export const ALLOWED_VIETNAMESE: readonly { file: string; literal: string; reaso
   },
 ];
 
+/** Engine protocol messages used only as keys in the translated detail lookup. */
+export const PROTOCOL_LITERALS: readonly { file: string; literal: string }[] = [
+  "Automatic retry time limit reached",
+  "Automatic action failed; scheduled another attempt",
+  "Work changed before the automatic action; checking again later",
+].map((literal) => ({ file: "features/settings/AutoModeSection.tsx", literal }));
+
 /** Files that may set inline styles, with the keys whose values are computed at run time. */
 export const STYLE_ALLOWLIST: Readonly<Record<string, { keys: readonly string[]; reason: string }>> = {
   "components/ui/progress.tsx": {
