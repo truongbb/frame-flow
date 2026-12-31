@@ -1390,6 +1390,77 @@
         "title": "AssetRef",
         "type": "object"
       },
+      "AttentionItemView": {
+        "additionalProperties": false,
+        "description": "One video that waits for a human, and what it waits for.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approve",
+              "needs_review",
+              "failed",
+              "ai_failed",
+              "ai_config"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "project_id",
+          "project_name",
+          "source_id",
+          "title",
+          "kind",
+          "key"
+        ],
+        "title": "AttentionItemView",
+        "type": "object"
+      },
+      "AttentionView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItemView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AttentionView",
+        "type": "object"
+      },
       "AudioMix": {
         "additionalProperties": false,
         "properties": {
@@ -8706,6 +8777,17 @@
             ],
             "title": "Source Artifact Id"
           },
+          "source_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Size Bytes"
+          },
           "thumbnail_artifact_id": {
             "anyOf": [
               {
@@ -8956,7 +9038,12 @@
           "start_from": {
             "anyOf": [
               {
-                "const": "download",
+                "enum": [
+                  "download",
+                  "translate",
+                  "voice",
+                  "preview"
+                ],
                 "type": "string"
               },
               {
@@ -12520,6 +12607,97 @@
         "summary": "Download Artifact",
         "tags": [
           "assets"
+        ]
+      }
+    },
+    "/attention": {
+      "get": {
+        "operationId": "attention_attention_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Attention",
+        "tags": [
+          "attention"
         ]
       }
     },

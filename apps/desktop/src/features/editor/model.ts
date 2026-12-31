@@ -825,8 +825,11 @@ export function validateDraft(d: EditorDraft): Record<string, string[]> {
   const add = (k: string, m: string) => {
     (errors[k] ??= []).push(m);
   };
-  let prev: DraftSegment | null = null;
+  // Like the engine: cues of different caption regions may be on screen at the same time, so a cue
+  // only has to start after the previous cue of its own region.
+  const prevByRegion = new Map<string | null, DraftSegment>();
   for (const s of d.segments) {
+    const prev = prevByRegion.get(s.region_id ?? null) ?? null;
     if (!(Number.isInteger(s.start_ms) && s.start_ms >= 0))
       add(`segments[${s.id}].start_ms`, translate("studio.subtitles.validation.startInvalid"));
     if (!Number.isInteger(s.end_ms) || s.end_ms <= s.start_ms)
@@ -839,7 +842,7 @@ export function validateDraft(d: EditorDraft): Record<string, string[]> {
       add(`segments[${s.id}].source_text`, translate("studio.subtitles.validation.tooLong", { max: MAX_TEXT }));
     if (Array.from(s.translated_text ?? "").length > MAX_TEXT)
       add(`segments[${s.id}].translated_text`, translate("studio.subtitles.validation.tooLong", { max: MAX_TEXT }));
-    prev = s;
+    prevByRegion.set(s.region_id ?? null, s);
   }
   return errors;
 }

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type MouseEvent } from "react";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { EmptyState } from "@/components/app/EmptyState";
 import { Field } from "@/components/app/Field";
@@ -95,10 +95,19 @@ export function SubtitleStyleLibraryPage() {
   </div>;
 }
 
+/** A click on the card's background opens it, like a preset card; its own controls keep their action. */
+function openOnBackground(open: () => void) {
+  return (e: MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    if (!e.currentTarget.contains(target) || target.closest("a, button, input, audio, video, [role=dialog]")) return;
+    open();
+  };
+}
+
 function StyleCard({ item, onEdit, onDuplicate, onDelete }: { item: SubtitleStyleLibraryItem; onEdit(): void; onDuplicate(): void; onDelete(): void }) {
   const t = useT();
   const fontSrc = useStyleFont(item);
-  return <li className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+  return <li className="flex cursor-pointer flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent-border-strong" onClick={openOnBackground(onEdit)}>
     <div className="flex min-w-0 items-start gap-3">
       <div className="w-36 shrink-0">
         <SubtitleSample value={item.style} frame="landscape" fontSrc={fontSrc} text={t("subtitleStyleLibrary.sampleLine")}
@@ -109,7 +118,7 @@ function StyleCard({ item, onEdit, onDuplicate, onDelete }: { item: SubtitleStyl
         <p className="text-sm text-muted">{t("subtitleStyleLibrary.summary", { font: item.font_sha256 ? t("subtitleStyleLibrary.ownFont") : item.style.font_family, size: item.style.font_size_px })}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <IconButton icon={Icons.manual} label={t("subtitleStyleLibrary.edit", { name: item.name })} onClick={onEdit} />
+        <IconButton icon={Icons.edit} label={t("subtitleStyleLibrary.edit", { name: item.name })} onClick={onEdit} />
         <IconButton icon={Icons.copy} label={t("subtitleStyleLibrary.duplicate", { name: item.name })} onClick={onDuplicate} />
         <IconButton icon={Icons.delete} variant="destructive" label={t("subtitleStyleLibrary.delete", { name: item.name })} onClick={onDelete} />
       </div>

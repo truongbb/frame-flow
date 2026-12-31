@@ -12,8 +12,15 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from frameflow.ai import retry, runs
-from frameflow.ai.evidence_batches import consume_batch, select_batch
+from frameflow.ai import history, retry, runs
+from frameflow.ai.evidence_batches import (
+    MAX_PARALLEL_EVIDENCE_REQUESTS,
+    consume_batch,
+    parallel_batch_request,
+    plan_parallel_batches,
+    run_bounded,
+    select_batch,
+)
 from frameflow.ai.prompts import MAX_CALLS_PER_TURN
 from frameflow.db.repositories.jobs import get_job
 from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError, ValidationFailed
@@ -104,7 +111,7 @@ def _request_media_metrics(messages: list[dict[str, Any]]) -> tuple[int, int]:
     return count, size
 
 
-_SOURCE_CONTEXT_MARK = "CURRENT SOURCE CONTEXT:\n"
+_SOURCE_CONTEXT_MARK = history.SOURCE_CONTEXT_MARK
 
 _EVIDENCE_BLOCKED_NOTICE = (
     "Repeated requests for the same evidence made no content progress. "
@@ -168,7 +175,9 @@ class AICoordinator:
         self.initial_context = initial_context
         self.check_completion = check_completion
         self.stopping = threading.Event()
-        self.thread = threading.Thread(target=self._loop, name="frameflow-ai", daemon=True)
+        # Set by the lease heartbeat when the active run was cancelled or its lease lost.
+        self._lost = threading.Event()
+        self.thread =threading.Thread(target=self._loop, name="frameflow-ai", daemon=True)
         self._active: dict[str, Any] | None = None
         self._active_lock = threading.Lock()
 
@@ -224,25 +233,40 @@ class AICoordinator:
                 checkpoint["messages"].append(
                     {"role": "user", "content": _EVIDENCE_BLOCKED_NOTICE}
                 )
+        request_options = {
+            "expected_revision": run["connection_revision"],
+            "timeout_s": checkpoint.get("request_timeout_s") or _MAX_REQUEST_TIMEOUT_S,
+        }
         try:
             request_messages, selected_media, more_media = select_batch(checkpoint["messages"])
+            chunks = None
+            if more_media or (checkpoint.get("evidence_batch_count") and selected_media):
+                # Media that needs several requests (or what a partly failed round left over)
+                # is reviewed in small chunks at the same time, not one request after another.
+                planned = plan_parallel_batches(checkpoint["messages"])
+                if more_media or len(planned) > 1:
+                    chunks = planned
         except ValidationFailed as error:
             self._pause(run, error.message, step="review_required")
             return
-        if more_media:
-            definitions = []
-        elif checkpoint.get("evidence_batch_count"):
+        if chunks is not None:
+            self._request_parallel(run, generate_turn, chunks, request_options)
+            return
+        recovery_prompt = checkpoint.get("response_recovery_prompt")
+        if checkpoint.get("evidence_batch_count"):
             request_messages.append({
                 "role": "user",
                 "content": "This is the final pending evidence batch. Combine its media with "
                 "the saved observations from earlier batches and continue the workflow. "
-                "Earlier observations cover only their identified samples; retain uncertainty.",
+                "Earlier observations cover only their identified samples; retain uncertainty."
+                if selected_media else
+                "All requested media was reviewed in evidence chunks; their observations are "
+                "saved above. Combine them and continue the workflow. Each observation covers "
+                "only its identified samples; retain uncertainty.",
             })
-        if recovery_prompt := checkpoint.get("response_recovery_prompt"):
-            request_messages.append({
-                "role": "user",
-                "content": _BATCH_RESPONSE_RECOVERY if more_media else recovery_prompt,
-            })
+        # The saved batch recovery notice forbids tools: it must not reach this tool turn.
+        if recovery_prompt and recovery_prompt != _BATCH_RESPONSE_RECOVERY:
+            request_messages.append({"role": "user", "content": recovery_prompt})
         self._checkpoint(
             run,
             step="request_inflight",
@@ -250,60 +274,10 @@ class AICoordinator:
             checkpoint=checkpoint,
             error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
         )
-        request_options = {
-            "expected_revision": run["connection_revision"],
-            "timeout_s": checkpoint.get("request_timeout_s") or _MAX_REQUEST_TIMEOUT_S,
-        }
-        media_count, media_bytes = _request_media_metrics(request_messages)
-        request_started = perf_counter()
-        try:
-            result = generate_turn(
-                self.ctx,
-                run["connection_id"],
-                request_messages,
-                definitions,
-                **request_options,
-            )
-        except Exception:
-            log.info(
-                "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
-                "elapsed_ms=%.1f status=error",
-                run["id"], run["source_id"], run["turn_count"] + 1,
-                media_count, media_bytes, (perf_counter() - request_started) * 1000,
-            )
-            raise
-        log.info(
-            "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
-            "elapsed_ms=%.1f status=ok",
-            run["id"], run["source_id"], run["turn_count"] + 1,
-            media_count, media_bytes, (perf_counter() - request_started) * 1000,
+        result = self._timed_request(
+            run, generate_turn, request_messages, definitions, request_options,
+            run["turn_count"] + 1,
         )
-        if more_media:
-            observation = result.assistant_message.get("content")
-            if (result.tool_calls or not isinstance(observation, str)
-                    or not observation.strip() or len(observation) > 8000):
-                detail = (
-                    "The model did not return text observations for this evidence batch. "
-                    "Pending media is kept; no requested tools were executed."
-                )
-                checkpoint["response_recovery_prompt"] = _BATCH_RESPONSE_RECOVERY
-                usage = _accumulate_usage(run["usage"], result.usage)
-                if self._schedule_retry(
-                    run, FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, detail, status_code=502),
-                    retry.INVALID_RESPONSE, processed=True, usage=usage,
-                ):
-                    return
-                self._pause(run, detail, step="review_required", checkpoint=checkpoint, usage=usage)
-                return
-            checkpoint.pop("response_recovery_prompt", None)
-            consume_batch(checkpoint["messages"], selected_media)
-            checkpoint["messages"].append({
-                "role": "assistant", "content": observation, "evidence_batch_summary": True,
-            })
-            checkpoint["evidence_batch_count"] = checkpoint.get("evidence_batch_count", 0) + 1
-            self._next(run, "request", checkpoint=checkpoint,
-                       usage=_accumulate_usage(run["usage"], result.usage))
-            return
         # A usable response, rather than merely an HTTP success, ends automatic recovery.
         checkpoint.pop("response_recovery_prompt", None)
         consume_batch(checkpoint["messages"], selected_media)
@@ -321,6 +295,169 @@ class AICoordinator:
             "tool" if result.tool_calls else "gate",
             checkpoint=checkpoint,
             usage=_accumulate_usage(run["usage"], result.usage),
+        )
+
+    def _timed_request(
+        self, run: dict[str, Any], generate_turn: Callable[..., Any],
+        messages: list[dict[str, Any]], definitions: list[dict[str, Any]],
+        options: dict[str, Any], turn: int,
+    ) -> Any:
+        """One provider call with its metrics logged (never the media or text itself).
+
+        A long history is sent compacted (``history``); the saved checkpoint is not changed. A
+        large request the provider rejects (HTTP 400/413, maybe over the context window) is sent
+        once more, compacted further, within the same turn: a rejected request is not billed.
+        Safe to run in a worker thread: it reads ``run`` and never writes the checkpoint.
+        """
+        size = history.text_bytes(messages)
+        level = history.level_for(size)
+        request = history.compact(messages, level)
+        sent = history.text_bytes(request) if level else size
+        try:
+            return self._attempt(run, generate_turn, request, definitions, options, turn, level, sent)
+        except FrameFlowError as error:
+            if level >= history.AGGRESSIVE or not history.should_retry_compacted(error, sent):
+                raise
+            smaller = history.compact(messages, history.AGGRESSIVE)
+            smaller_size = history.text_bytes(smaller)
+            if not history.worth_retrying(sent, smaller_size):
+                raise
+            log.warning(
+                "AI model request rejected run_id=%s turn=%s http_status=%s rejection=%s "
+                "text_bytes=%s: retrying once with compaction=aggressive text_bytes=%s",
+                run["id"], turn, (error.details or {}).get("http_status"),
+                (error.details or {}).get("rejection") or "unknown", sent, smaller_size,
+            )
+            return self._attempt(
+                run, generate_turn, smaller, definitions, options, turn,
+                history.AGGRESSIVE, smaller_size,
+            )
+
+    def _attempt(
+        self, run: dict[str, Any], generate_turn: Callable[..., Any],
+        messages: list[dict[str, Any]], definitions: list[dict[str, Any]],
+        options: dict[str, Any], turn: int, level: int, text_bytes: int,
+    ) -> Any:
+        media_count, media_bytes = _request_media_metrics(messages)
+        started = perf_counter()
+        status = "error"
+        try:
+            result = generate_turn(
+                self.ctx, run["connection_id"], messages, definitions, **options
+            )
+            status = "ok"
+            return result
+        finally:
+            log.info(
+                "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
+                "text_bytes=%s compaction=%s elapsed_ms=%.1f status=%s",
+                run["id"], run["source_id"], turn, media_count, media_bytes, text_bytes,
+                history.LEVEL_NAMES[level], (perf_counter() - started) * 1000, status,
+            )
+
+    def _request_parallel(
+        self, run: dict[str, Any], generate_turn: Callable[..., Any],
+        chunks: list[set[tuple[int, int]]], options: dict[str, Any],
+    ) -> None:
+        """Review all pending media in small observation-only requests sent at the same time.
+
+        Only this (the coordinator's) thread writes the run: the workers just call the provider.
+        Each chunk that answers properly is saved and its media dropped; the others stay pending
+        and go through the usual retry rules.
+        """
+        checkpoint = run["checkpoint"]
+        messages = checkpoint["messages"]
+        # Turns left in the run's budget decide how many chunks go now; the rest stay pending.
+        sent = chunks[: max(1, run["max_turns"] - run["turn_count"])]
+        recovery = checkpoint.get("response_recovery_prompt")
+        requests = []
+        for number, selected in enumerate(sent, 1):
+            request = parallel_batch_request(messages, selected, number, len(chunks))
+            if recovery:
+                request.append({"role": "user", "content": _BATCH_RESPONSE_RECOVERY})
+            requests.append(request)
+        base_turn = run["turn_count"]
+        self._checkpoint(
+            run,
+            step="request_inflight",
+            turn_count=base_turn + len(sent),
+            checkpoint=checkpoint,
+            error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
+        )
+        wall_started = perf_counter()
+
+        def task(request: list[dict[str, Any]], turn: int) -> Callable[[], Any]:
+            return lambda: self._timed_request(run, generate_turn, request, [], options, turn)
+
+        outcomes = run_bounded(
+            [task(request, base_turn + number) for number, request in enumerate(requests, 1)],
+            max_workers=MAX_PARALLEL_EVIDENCE_REQUESTS,
+            should_stop=lambda: self.stopping.is_set() or self._lost.is_set(),
+        )
+        log.info(
+            "AI evidence parallel run_id=%s source_id=%s chunks=%s sent=%s wall_ms=%.1f",
+            run["id"], run["source_id"], len(chunks), len(sent),
+            (perf_counter() - wall_started) * 1000,
+        )
+
+        usage = run["usage"]
+        answered = 0  # requests that got a response: they are billed, valid or not
+        saved = 0
+        invalid = False
+        first_error: Exception | None = None
+        for number, (selected, outcome) in enumerate(zip(sent, outcomes, strict=True), 1):
+            if outcome.error is not None:
+                first_error = first_error or outcome.error
+                continue
+            if not outcome.done:
+                continue  # never started (shutting down): nothing was sent or billed
+            result = outcome.value
+            answered += 1
+            usage = _accumulate_usage(usage, result.usage)
+            observation = result.assistant_message.get("content")
+            if (result.tool_calls or not isinstance(observation, str)
+                    or not observation.strip() or len(observation) > 8000):
+                invalid = True
+                continue
+            consume_batch(messages, selected)
+            messages.append({
+                "role": "assistant",
+                "content": f"[Evidence chunk {number} of {len(chunks)}] {observation}",
+                "evidence_batch_summary": True,
+            })
+            saved += 1
+        if saved:
+            checkpoint["evidence_batch_count"] = checkpoint.get("evidence_batch_count", 0) + saved
+        if first_error is not None:
+            # Keep what the other chunks achieved, then let the usual error handling classify
+            # the failure (retry, pause or stop) exactly as for a single request.
+            if answered:
+                self._checkpoint(
+                    run, step="request_inflight", turn_count=base_turn + len(sent),
+                    checkpoint=checkpoint, usage=usage,
+                )
+                run["turn_count"] = base_turn + answered
+                run["usage"] = usage
+            raise first_error
+        if invalid:
+            detail = (
+                "The model did not return text observations for this evidence batch. "
+                "Pending media is kept; no requested tools were executed."
+            )
+            checkpoint["response_recovery_prompt"] = _BATCH_RESPONSE_RECOVERY
+            if self._schedule_retry(
+                run, FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, detail, status_code=502),
+                retry.INVALID_RESPONSE, processed=True, usage=usage, billed_turns=answered,
+            ):
+                return
+            self._pause(
+                run, detail, step="review_required", checkpoint=checkpoint, usage=usage,
+                turn_count=base_turn + answered,
+            )
+            return
+        checkpoint.pop("response_recovery_prompt", None)
+        self._next(
+            run, "request", checkpoint=checkpoint, usage=usage, turn_count=base_turn + answered
         )
 
     def _dispatch(
@@ -658,13 +795,16 @@ class AICoordinator:
     def _schedule_retry(
         self, run: dict[str, Any], error: FrameFlowError, kind: str, *,
         processed: bool = False, usage: dict[str, Any] | None = None,
+        billed_turns: int | None = None,
     ) -> bool:
         """Requeue the run for a later automatic retry; False when it must stop instead.
 
         ``processed``: the request was, or may have been, billed. It keeps its turn, so a retry
-        needs another one within the run's limit.
+        needs another one within the run's limit. ``billed_turns`` counts the turns of several
+        concurrent requests (one by default).
         """
-        if processed and run["turn_count"] + 1 >= run["max_turns"]:
+        turns = int(processed) if billed_turns is None else billed_turns
+        if processed and run["turn_count"] + max(turns, 1) >= run["max_turns"]:
             return False
         checkpoint = run["checkpoint"]
         delay = retry.schedule(
@@ -678,7 +818,7 @@ class AICoordinator:
             run,
             state="queued",
             step="request",
-            turn_count=run["turn_count"] + int(processed),
+            turn_count=run["turn_count"] + turns,
             checkpoint=checkpoint,
             error_detail=f"{message}. Retrying in {math.ceil(delay)} s "
             f"({attempt}/{retry.MAX_RETRIES})",
@@ -779,9 +919,10 @@ class AICoordinator:
         if run is None:
             return False
         heartbeat_stop = threading.Event()
+        lost = self._lost = threading.Event()
         heartbeat = threading.Thread(
             target=self._heartbeat,
-            args=(run, heartbeat_stop),
+            args=(run, heartbeat_stop, lost),
             daemon=True,
             name="frameflow-ai-lease",
         )
@@ -824,7 +965,9 @@ class AICoordinator:
                 self._active = None
         return True
 
-    def _heartbeat(self, run: dict[str, Any], stop: threading.Event) -> None:
+    def _heartbeat(
+        self, run: dict[str, Any], stop: threading.Event, lost: threading.Event | None = None
+    ) -> None:
         interval = runs.LEASE_SECONDS / 3
         delay = interval
         while not stop.wait(delay):
@@ -837,6 +980,9 @@ class AICoordinator:
                     )
                 delay = interval
             except AttemptFenceRejected:
+                # Cancelled or the lease went to another worker: stop sending parallel requests.
+                if lost is not None:
+                    lost.set()
                 return
             except (FrameFlowError, sqlite3.Error):
                 log.warning("AI lease heartbeat could not update")

@@ -423,3 +423,23 @@ def test_an_extraction_keeps_the_box_the_user_drew(run_context, source_with_acti
     placed = get_render_spec(ctx.db.connection(), src.id).value
     assert placed.subtitle_box is not None and placed.subtitle_box.model_dump() != BOX
     assert placed.subtitle_box_user_set is False
+
+
+def test_voice_restart_is_refused_when_the_subtitle_box_moved_after_extraction(
+    run_context, source_with_active_set
+):
+    from frameflow.errors import DependenciesStale
+    from frameflow.services.source_start import _require_translation
+
+    ctx, _ = run_context
+    src, _ = source_with_active_set
+    conn = ctx.db.connection()
+    _ocr_extraction(ctx, src, BOX)
+    _boxed(ctx, src, MOVED)
+    with pytest.raises(DependenciesStale, match="Vùng phụ đề đã đổi"):
+        _require_translation(conn, get_source_video(conn, src.id))
+    _boxed(ctx, src, BOX)  # the box matches the extraction again: that check no longer fires
+    try:
+        _require_translation(conn, get_source_video(conn, src.id))
+    except DependenciesStale as exc:
+        assert "Vùng phụ đề" not in str(exc)

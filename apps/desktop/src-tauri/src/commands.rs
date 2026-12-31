@@ -18,7 +18,20 @@ pub struct DesktopControl {
     pub settings: std::sync::Mutex<DesktopSettings>,
     pub operation: AsyncMutex<()>,
 }
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_notification::NotificationExt;
+
+/// Shows one operating-system notification. The window only asks for it while it is not focused,
+/// so JavaScript gets no direct notification permission: it can only reach this command.
+#[tauri::command]
+pub fn notify_os(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
+}
 
 #[tauri::command]
 pub fn get_sidecar_connection(
@@ -231,6 +244,18 @@ pub async fn set_models_dir(
     }
     *control.settings.lock().unwrap() = next;
     Ok(result)
+}
+
+/// Opens one web link in the default browser. Only http and https are accepted, so a saved source
+/// link can never start a local program or file. JavaScript gets no opener permission of its own.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "invalid link".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("only web links can be opened".into());
+    }
+    tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>)
+        .map_err(|_| "could not open the link".to_string())
 }
 
 #[derive(Deserialize)]

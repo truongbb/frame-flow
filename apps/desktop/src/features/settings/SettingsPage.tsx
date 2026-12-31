@@ -36,8 +36,10 @@ const isProviderTab = (id: string) => PROVIDER_TABS.some((tab) => tab.id === id)
 export function SettingsPage() {
   const t = useT();
   const [params, setParams] = useSearchParams();
-  const requested = params.get("section") ?? "providers";
-  const section = SECTIONS.some(({ id }) => id === requested) || isProviderTab(requested) ? requested : "providers";
+  // `pending` was the old address of the unknown-outcome charges, which now live with the providers.
+  const asked = params.get("section") ?? "general";
+  const requested = asked === "pending" ? "providers" : asked;
+  const section = SECTIONS.some(({ id }) => id === requested) || isProviderTab(requested) ? requested : "general";
   const entry = isProviderTab(section) ? "providers" : section;
   const [visited, setVisited] = useState(() => new Set([section]));
   if (!visited.has(section)) setVisited(new Set(visited).add(section));

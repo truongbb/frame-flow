@@ -37,6 +37,7 @@ from frameflow.db.repositories.localization import (
     put_translation_cache,
     segment_is_current,
 )
+from frameflow.db.repositories.render_specs import name_region_ids, voice_view
 from frameflow.db.repositories.segments import get_segment, list_active_segments
 from frameflow.db.repositories.voice import (
     insert_voice_artifact,
@@ -194,7 +195,9 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
         raise DependenciesStale(
             "The source has no active segments", details={"affected_ids": [source.id]}
         )
-    active = list_active_segments(conn, source.active_extraction_id)
+    # Character name cards are shown translated, never voiced.
+    active = voice_view(conn, source.id, list_active_segments(conn, source.active_extraction_id))
+    names = name_region_ids(conn, source.id)
     by_id = {s.id: s for s in active}
     skipped: list[str] = []
     synth: list[dict[str, str]] = []
@@ -207,7 +210,7 @@ def _resolve(ctx: JobContext) -> dict[str, object]:
     else:
         for ref in inp.segment_refs:
             seg = by_id.get(ref.segment_id)
-            if seg is not None and seg.content_hash == ref.content_hash:
+            if seg is not None and seg.content_hash == ref.content_hash and (seg.region_id or "") not in names:
                 synth.append({"segment_id": seg.id, "content_hash": seg.content_hash})
             else:
                 skipped.append(ref.segment_id)
@@ -896,7 +899,7 @@ class _TtsJob:
             if not _settings_unchanged(tx.conn, self.run):
                 return stale_outcome([])
             current = check_voice_dependencies(tx.conn, self.run.source_video_id, engine=VoiceEngine(self.run.voice_config.adapter.removesuffix("_local")) if is_clone_adapter(self.run.voice_config.adapter) else None)
-            now_active = list_active_segments(tx.conn, self.run.active_extraction_id)
+            now_active = voice_view(tx.conn, self.run.source_video_id, list_active_segments(tx.conn, self.run.active_extraction_id))
             if (
                 current.missing_segment_ids
                 or current.overflow_segment_ids
@@ -943,7 +946,7 @@ def handle_tts(ctx: JobContext) -> HandlerOutcome:
 def _run_tts(ctx: JobContext, run: TtsRun, job: _TtsJob) -> HandlerOutcome:
     conn = ctx.db.connection()
     source = load_source(conn, run.source_video_id)
-    active = list_active_segments(conn, run.active_extraction_id)
+    active = voice_view(conn, run.source_video_id, list_active_segments(conn, run.active_extraction_id))
     duration = source_duration_ms(source.duration_ms, active)
     enabled = [i for i, s in enumerate(active) if s.voice_enabled]
     report = check_voice_dependencies(conn, run.source_video_id, engine=VoiceEngine(run.voice_config.adapter.removesuffix("_local")) if is_clone_adapter(run.voice_config.adapter) else None)

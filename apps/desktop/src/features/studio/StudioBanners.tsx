@@ -136,6 +136,7 @@ export function StudioBanners() {
   const serverAhead = useEditorState((e) => e.serverAhead);
   const unsupportedStash = useEditorState((e) => e.unsupportedStash);
   const fieldErrors = useEditorState((e) => e.fieldErrors);
+  const draftSegments = useEditorState((e) => e.history?.present.segments);
   // The stores ignore these actions while a save or a run action is in progress.
   const busy = useStudioSelector((s, e) => s.saving || s.busy || e.saving);
   const { retryJob } = usePrimaryAction();
@@ -200,7 +201,7 @@ export function StudioBanners() {
       </Banner>}
       {/* Field names and their messages are engine text, shown as received. */}
       {Object.entries(fieldErrors).map(([field, errors]) =>
-        <Banner key={field} tone="danger" icon={Icons.error} role="alert">{`${field}: ${errors.join("; ")}`}</Banner>)}
+        <Banner key={field} tone="danger" icon={Icons.error} role="alert">{fieldErrorText(t, field, errors, draftSegments ?? [])}</Banner>)}
       {/* A failed Start, mode or engine change: nothing else on the page shows it. */}
       <ErrorBanner error={error} onDismiss={() => studio.setState({ error: null })} />
       {retryJob && <Banner tone="info" icon={Icons.info} role="status">
@@ -229,4 +230,25 @@ function DiscardDialog({ kind, onClose, onConfirm }: { kind: "conflict" | "stash
       </AlertDialogContent>
     </AlertDialog>
   );
+}
+
+const FIELD_KEY = /^segments\[([^\]]+)\]\.(\w+)$/;
+const clock = (ms: number) => {
+  const total = Math.max(0, ms) / 1000;
+  const m = Math.floor(total / 60);
+  return `${m}:${(total - m * 60).toFixed(1).padStart(4, "0")}`;
+};
+
+/** "Câu 67 (2:26.0 – 2:27.0): …" instead of a raw `segments[<id>].start_ms` key. */
+export function fieldErrorText(
+  t: T, field: string, errors: string[],
+  segments: readonly { id: string; start_ms: number; end_ms: number }[],
+): string {
+  const match = FIELD_KEY.exec(field);
+  const index = match ? segments.findIndex((s) => s.id === match[1]) : -1;
+  if (!match || index < 0) return `${field}: ${errors.join("; ")}`;
+  const segment = segments[index]!;
+  return t("studio.save.segmentField", {
+    n: index + 1, start: clock(segment.start_ms), end: clock(segment.end_ms), message: errors.join("; "),
+  });
 }

@@ -124,7 +124,8 @@ def test_truncated_batch_reply_counts_usage_and_retries_without_tools(
     _drain(worker)
     saved = runs.get_run(ctx, project.id, view.id)
     assert saved.usage == {"input_tokens": 10, "output_tokens": 7}
-    assert saved.turn_count == 1
+    # Two chunks go out together: the budget decides how many (the lost one is billed as well).
+    assert saved.turn_count == (1 if max_turns == 1 else 2)
     if max_turns == 1:
         assert saved.state == "waiting_review"
         assert provider.calls == 1
@@ -133,10 +134,13 @@ def test_truncated_batch_reply_counts_usage_and_retries_without_tools(
     assert (saved.state, saved.retry_code) == ("queued", "MODEL_INVALID_RESPONSE")
     clock.advance(5)
     _drain(worker)
-    retry_request = provider.messages[1]
-    assert [part for part in retry_request[0]["content"] if part["type"] == "audio"] == media[:1]
-    assert "Do not call tools" in retry_request[-1]["content"]
-    assert "apply_segment_changes" not in retry_request[-1]["content"]
+    lost = [part for part in provider.messages[0][0]["content"] if part["type"] == "audio"]
+    assert lost in ([media[0]], [media[1]])
+    # Only the lost chunk is pending: it is the final batch, so tools stay available.
+    retry_request = provider.messages[2]
+    assert [part for part in retry_request[0]["content"] if part["type"] == "audio"] == lost
+    assert any("cut off" in str(m.get("content")) for m in retry_request)
+    assert not any("Do not call tools" in str(m.get("content")) for m in retry_request)
     assert runs.get_run(ctx, project.id, view.id).usage == saved.usage
     assert provider.calls == 3
 

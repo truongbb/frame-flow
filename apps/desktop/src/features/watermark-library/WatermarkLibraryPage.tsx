@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { EmptyState } from "@/components/app/EmptyState";
 import { Icons } from "@/components/app/icons";
@@ -99,11 +99,20 @@ export function WatermarkLibraryPage() {
   </div>;
 }
 
+/** A click on the card's background opens it, like a preset card; its own controls keep their action. */
+function openOnBackground(open: () => void) {
+  return (e: MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    if (!e.currentTarget.contains(target) || target.closest("a, button, input, audio, video, [role=dialog]")) return;
+    open();
+  };
+}
+
 function WatermarkCard({ item, onEdit, onDuplicate, onDelete }: { item: WatermarkLibraryItem; onEdit(): void; onDuplicate(): void; onDelete(): void }) {
   const t = useT();
   const sources = useItemSources(item);
   const placement = item.placement;
-  return <li className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+  return <li className="flex cursor-pointer flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent-border-strong" onClick={openOnBackground(onEdit)}>
     <div className="flex min-w-0 items-start gap-3">
       <div className="w-36 shrink-0">
         <WatermarkPreview watermark={previewWatermarkOfItem(item, `card-${item.id}`)} frame="landscape" imageSrc={sources.imageSrc} fontSrc={sources.fontSrc}
@@ -120,7 +129,7 @@ function WatermarkCard({ item, onEdit, onDuplicate, onDelete }: { item: Watermar
           : t("watermarkLibrary.placementFree")}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <IconButton icon={Icons.manual} label={t("watermarkLibrary.edit", { name: item.name })} onClick={onEdit} />
+        <IconButton icon={Icons.edit} label={t("watermarkLibrary.edit", { name: item.name })} onClick={onEdit} />
         <IconButton icon={Icons.copy} label={t("watermarkLibrary.duplicate", { name: item.name })} onClick={onDuplicate} />
         <IconButton icon={Icons.delete} variant="destructive" label={t("watermarkLibrary.delete", { name: item.name })} onClick={onDelete} />
       </div>

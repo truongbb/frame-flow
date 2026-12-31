@@ -204,12 +204,39 @@ class OutputSettings(DomainModel):
 
 class SubtitleRegion(DomainModel):
     id: str
+    # "label": an on-screen character name or introduction card (name, age, relation). It is
+    # translated and shown in its own style, but never voiced.
     kind: Literal["dialogue", "label"]
     rect: NormalizedRect
     mask_id: UUIDStr | None = None
     style: SubtitleStyle | None = None
     enabled: bool = True
     voice: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def names_are_never_voiced(cls, data: object) -> object:
+        # Older setups could switch voice on for a label region; a name card is never spoken.
+        if isinstance(data, dict) and data.get("kind") == "label" and data.get("voice"):
+            return {**data, "voice": False}
+        return data
+
+
+# A character name card stands apart from the dialogue: bold yellow, a little smaller.
+NAME_CAPTION_COLOR = "#FFD400FF"
+
+
+def name_caption_style(base: SubtitleStyle) -> SubtitleStyle:
+    """The default style of a character name region, derived from the main subtitle style."""
+    return base.model_copy(update={
+        "primary_color": NAME_CAPTION_COLOR,
+        "font_weight": 700,
+        "font_size_px": max(8, round(base.font_size_px * 0.85)),
+        "outline_color": "#000000FF",
+        "outline_px": max(base.outline_px, 2.0),
+        "background_rgba": None,
+        "background_end_rgba": None,
+    })
 
 
 class RenderSpecValue(DomainModel):

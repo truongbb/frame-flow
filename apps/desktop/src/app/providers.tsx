@@ -22,7 +22,11 @@ export interface NativeBridge {
   pickDirectory(title?: string): Promise<string | null>;
   pickVideoFiles(): Promise<string[]>;
   revealInFolder(projectId: string, relPath: string): Promise<void>;
+  /** Opens one http(s) link in the default browser. */
+  openExternalUrl(url: string): Promise<void>;
   requestMediaUrl(projectId: string, artifactId: string): Promise<string>;
+  /** Shows one operating-system notification; does nothing outside the desktop app. */
+  notifyOs(title: string, body: string): Promise<void>;
   /** Registers a window close-requested listener; call `event.preventDefault()` to keep the window open. Resolves to the unlisten function. */
   onCloseRequested(handler: (event: { preventDefault(): void }) => void | Promise<void>): Promise<() => void>;
   /** Closes the window without emitting a close-requested event. */

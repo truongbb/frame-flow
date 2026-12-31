@@ -1,0 +1,402 @@
+"""Requested media is reviewed in small chunks sent to the provider at the same time."""
+
+import json
+import threading
+import time
+from typing import Any
+
+import pytest
+from frameflow.ai import evidence_batches, runs
+from frameflow.ai.contracts import AITurn
+from frameflow.ai.coordinator import AICoordinator
+from frameflow.api.context import AppContext
+from frameflow.api.schemas.ai_runs import AIRunCreate
+from frameflow.config import SidecarSettings
+from frameflow.errors import ErrorCode, FrameFlowError
+from frameflow.security.keystore import MemoryKeyStore
+
+
+@pytest.fixture
+def run_context(app_db, app_data_dir, publisher, frozen_clock, project):
+    ctx = AppContext(
+        settings=SidecarSettings(app_data_dir, "t" * 32, ()),
+        db=app_db,
+        publisher=publisher,
+        clock=frozen_clock,
+        probes=None,
+        keystore=MemoryKeyStore(),
+    )
+    with app_db.transaction() as tx:
+        tx.conn.execute(
+            "INSERT INTO ai_connections (id,label,provider,protocol,base_url,model,"
+            "timeout_s,revision,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("connection", "Gemini", "gemini", "gemini_native",
+             "https://example.com/v1beta", "gemini-test", 20, 1, tx.now_iso),
+        )
+
+    def create(source, **kwargs):
+        return runs.create_run(
+            ctx,
+            project.id,
+            source.id,
+            AIRunCreate(
+                connection_id="connection",
+                expected_editor_revision=source.editor_revision,
+                **kwargs,
+            ),
+        )
+
+    return ctx, create
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = time.time()
+
+    def time(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = _Clock()
+    monkeypatch.setattr("frameflow.ai.runs.time", fake)
+    monkeypatch.setattr("frameflow.ai.coordinator.time", fake)
+    return fake
+
+
+def _drain(coordinator: AICoordinator) -> None:
+    for _ in range(100):
+        if not coordinator.process_once():
+            return
+    pytest.fail("run did not reach a pause or terminal state")
+
+
+def _blocks(letters: str, size: int) -> list[dict[str, str]]:
+    return [{"type": "audio", "mime_type": "audio/wav", "data_base64": c * size} for c in letters]
+
+
+def _coordinator(ctx, generate, letters: str, size: int) -> AICoordinator:
+    return AICoordinator(
+        ctx,
+        generate=generate,
+        definitions=lambda: [{"name": "get_quality_report"}],
+        initial_context=lambda *_: [{"role": "user", "content": [
+            {"type": "text", "text": "Evidence for requested samples."}, *_blocks(letters, size),
+        ]}],
+        check_completion=lambda *_: {"status": "pass"},
+    )
+
+
+def _media(messages: list[dict[str, Any]]) -> str:
+    return "".join(
+        b["data_base64"][0] for m in messages if isinstance(m.get("content"), list)
+        for b in m["content"] if b.get("type") == "audio"
+    )
+
+
+def _checkpoint(ctx, run_id: str) -> dict[str, Any]:
+    return json.loads(ctx.db.connection().execute(
+        "SELECT checkpoint FROM ai_runs WHERE id=?", (run_id,)
+    ).fetchone()[0])
+
+
+def test_plan_splits_all_pending_media_in_order_and_keeps_block_positions() -> None:
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "a"}, *_blocks("AB", 250_000)]},
+        {"role": "user", "content": "plain"},
+        {"role": "user", "content": [*_blocks("C", 250_000), {"type": "text", "text": "t"},
+                                     *_blocks("DE", 250_000)]},
+    ]
+    chunks = evidence_batches.plan_parallel_batches(messages)
+    assert chunks == [{(0, 1), (0, 2)}, {(2, 0), (2, 2)}, {(2, 3)}]
+    request = evidence_batches.parallel_batch_request(messages, chunks[1], 2, 3)
+    assert _media(request) == "CD"
+    assert "original content blocks 1, 3" in json.dumps(request)
+    assert "(2 of 3)" in request[-1]["content"]
+
+
+def test_a_block_over_the_chunk_size_gets_its_own_chunk() -> None:
+    messages = [{"role": "user", "content": _blocks("ABC", 800_000)}]
+    assert evidence_batches.plan_parallel_batches(messages) == [{(0, 0)}, {(0, 1)}, {(0, 2)}]
+
+
+def test_run_bounded_honours_the_worker_limit_and_the_stop_signal() -> None:
+    lock = threading.Lock()
+    active = peak = 0
+
+    def task() -> int:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return 1
+
+    outcomes = evidence_batches.run_bounded([task] * 8, max_workers=3)
+    assert peak == 3 and all(o.done and o.value == 1 for o in outcomes)
+    stopped = evidence_batches.run_bounded([task] * 3, max_workers=3, should_stop=lambda: True)
+    assert not any(o.done for o in stopped)
+
+
+def test_chunks_overlap_and_observations_are_saved_in_chunk_order(
+    run_context, source_with_active_set, project, caplog
+):
+    caplog.set_level("INFO", logger="frameflow.ai.coordinator")
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    lock = threading.Lock()
+    barrier = threading.Barrier(3, timeout=10)
+    state = {"started": 0, "active": 0, "peak": 0}
+    requests: list[list[dict[str, Any]]] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        if not media:  # the final turn, with tools
+            assert definitions
+            requests.append(json.loads(json.dumps(messages)))
+            return AITurn({"role": "assistant", "content": "Finished"}, [], {"input_tokens": 1})
+        assert definitions == []
+        with lock:
+            state["started"] += 1
+            first_wave = state["started"] <= 3
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            requests.append(json.loads(json.dumps(messages)))
+        if first_wave:
+            barrier.wait()  # only passes when three requests are in flight together
+        with lock:
+            state["active"] -= 1
+        return AITurn({"role": "assistant", "content": f"saw {media}"}, [], {"input_tokens": 1})
+
+    # 8 samples of 250 KB: four chunks of two samples, three at a time.
+    coordinator = _coordinator(ctx, generate, "ABCDEFGH", 250_000)
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert final.state == "completed"
+    assert state["peak"] == 3
+    assert final.turn_count == 5 and final.usage == {"input_tokens": 5}
+    observations = [
+        m["content"] for m in _checkpoint(ctx, view.id)["messages"] if m.get("evidence_batch_summary")
+    ]
+    # The checkpoint of a completed run is the history: observations follow chunk order.
+    assert observations == [
+        "[Evidence chunk 1 of 4] saw AB", "[Evidence chunk 2 of 4] saw CD",
+        "[Evidence chunk 3 of 4] saw EF", "[Evidence chunk 4 of 4] saw GH",
+    ]
+    assert "data_base64" not in json.dumps(_checkpoint(ctx, view.id)["messages"])
+    # Every chunk request carried only its own media, labelled with the original block numbers.
+    chunk_requests = sorted((r for r in requests if _media(r)), key=_media)
+    assert [_media(r) for r in chunk_requests] == ["AB", "CD", "EF", "GH"]
+    assert "original content blocks 2, 3" in json.dumps(chunk_requests[0])
+    assert "original content blocks 8, 9" in json.dumps(chunk_requests[3])
+    assert "other requested media is reviewed in separate requests" in json.dumps(chunk_requests[0])
+    final_request = requests[-1]
+    assert _media(final_request) == ""
+    assert [m["content"] for m in final_request if m.get("evidence_batch_summary")] == observations
+    assert "reviewed in evidence chunks" in final_request[-1]["content"]
+    assert caplog.text.count("AI model request") == 5
+    assert "AI evidence parallel" in caplog.text and "chunks=4" in caplog.text
+    assert "wall_ms=" in caplog.text
+
+
+def test_a_failed_chunk_stays_pending_while_the_others_are_saved(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    failed_once = threading.Event()
+    received: list[tuple[str, bool]] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        received.append((media, bool(definitions)))
+        if media == "C" and not failed_once.is_set():
+            failed_once.set()
+            raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=502)
+        return AITurn({"role": "assistant", "content": f"saw {media or 'all'}"}, [],
+                      {"input_tokens": 1})
+
+    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)  # four chunks of one sample
+    assert coordinator.process_once()  # initialize
+    assert coordinator.process_once()  # chunk C fails, the other three are saved
+    waiting = runs.get_run(ctx, project.id, view.id)
+    assert (waiting.state, waiting.step) == ("queued", "request")
+    assert waiting.retry_code == "MODEL_OUTCOME_UNKNOWN"
+    assert waiting.turn_count == 4  # three answered chunks and the failed (maybe billed) one
+    assert waiting.usage == {"input_tokens": 3}
+    saved = _checkpoint(ctx, view.id)
+    pending = [b["data_base64"][0] for b in saved["messages"][0]["content"]
+               if b.get("type") == "audio"]
+    assert pending == ["C"]
+    assert [m["content"] for m in saved["messages"] if m.get("evidence_batch_summary")] == [
+        "[Evidence chunk 1 of 4] saw A", "[Evidence chunk 2 of 4] saw B",
+        "[Evidence chunk 4 of 4] saw D",
+    ]
+    clock.advance(5)
+    _drain(coordinator)
+    # The failed sample alone is the final batch: sent once more, now with tools.
+    assert received[-1] == ("C", True)
+    assert sum(1 for media, _ in received if media == "C") == 2
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+
+
+def test_several_failed_chunks_are_retried_in_parallel_again(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    attempts: dict[str, int] = {}
+    lock = threading.Lock()
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        with lock:
+            attempts[media] = attempts.get(media, 0) + 1
+            first = attempts[media] == 1
+        if media in {"B", "C"} and first:
+            raise FrameFlowError(ErrorCode.PROVIDER_UNREACHABLE, "Down", status_code=503)
+        return AITurn({"role": "assistant", "content": f"saw {media or 'all'}"}, [], {})
+
+    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)
+    _drain(coordinator)
+    waiting = runs.get_run(ctx, project.id, view.id)
+    assert waiting.state == "queued" and waiting.retry_code == "PROVIDER_UNREACHABLE"
+    # An unreachable provider processed nothing: only the two answered chunks are counted.
+    assert waiting.turn_count == 2
+    clock.advance(5)
+    _drain(coordinator)
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+    assert attempts["B"] == attempts["C"] == 2 and attempts["A"] == attempts["D"] == 1
+
+
+def test_the_turn_budget_limits_how_many_chunks_are_sent(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=3)
+    received: list[str] = []
+    lock = threading.Lock()
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        with lock:
+            received.append(media)
+        return AITurn({"role": "assistant", "content": f"saw {media}"}, [], {"input_tokens": 1})
+
+    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert sorted(received) == ["A", "B", "C"]  # the fourth chunk does not fit
+    assert (final.state, final.turn_count) == ("waiting_review", 3)
+    assert final.error_detail == runs.TURN_LIMIT_DETAIL
+    pending = [b["data_base64"][0] for b in _checkpoint(ctx, view.id)["messages"][0]["content"]
+               if b.get("type") == "audio"]
+    assert pending == ["D"]
+
+
+def test_media_that_fits_one_request_is_sent_once_with_tools(
+    run_context, source_with_active_set, project
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0])
+    calls: list[tuple[str, bool]] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        calls.append((_media(messages), bool(definitions)))
+        return AITurn({"role": "assistant", "content": "Done"}, [], {"input_tokens": 1})
+
+    coordinator = _coordinator(ctx, generate, "ABC", 450_000)  # 1.35 MB: one batch
+    _drain(coordinator)
+    final = runs.get_run(ctx, project.id, view.id)
+    assert calls == [("ABC", True)]
+    assert (final.state, final.turn_count) == ("completed", 1)
+    assert "evidence_batch_count" not in _checkpoint(ctx, view.id)
+
+
+def test_invalid_chunks_are_retried_without_losing_saved_ones(
+    run_context, source_with_active_set, project, clock
+):
+    ctx, create = run_context
+    view = create(source_with_active_set[0], max_turns=20)
+    lock = threading.Lock()
+    attempts: dict[str, int] = {}
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        media = _media(messages)
+        with lock:
+            attempts[media] = attempts.get(media, 0) + 1
+            first = attempts[media] == 1
+        bad = media in {"A", "C"} and first
+        return AITurn(
+            {"role": "assistant", "content": "" if bad else f"saw {media or 'all'}"},
+            [], {"input_tokens": 1},
+        )
+
+    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)
+    assert coordinator.process_once() and coordinator.process_once()
+    waiting = runs.get_run(ctx, project.id, view.id)
+    assert waiting.retry_code == "MODEL_INVALID_RESPONSE"
+    assert (waiting.turn_count, waiting.usage) == (4, {"input_tokens": 4})
+    saved = _checkpoint(ctx, view.id)
+    assert saved["response_recovery_prompt"]
+    assert [m["content"] for m in saved["messages"] if m.get("evidence_batch_summary")] == [
+        "[Evidence chunk 2 of 4] saw B", "[Evidence chunk 4 of 4] saw D",
+    ]
+    clock.advance(5)
+    _drain(coordinator)
+    assert runs.get_run(ctx, project.id, view.id).state == "completed"
+    assert attempts["A"] == attempts["C"] == 2
+    assert "response_recovery_prompt" not in _checkpoint(ctx, view.id)
+
+
+def test_a_lost_lease_stops_sending_further_evidence_chunks(
+    run_context, source_with_active_set, project, clock, monkeypatch
+):
+    ctx, create = run_context
+    create(source_with_active_set[0], max_turns=20)
+    received: list[str] = []
+
+    def generate(_ctx, _conn, messages, definitions, **_kwargs):
+        received.append(_media(messages))
+        return AITurn({"role": "assistant", "content": "saw"}, [], {"input_tokens": 1})
+
+    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)
+    real = evidence_batches.run_bounded
+    seen: dict[str, Any] = {}
+
+    def lease_lost_first(tasks, **kwargs):
+        seen["should_stop"] = kwargs["should_stop"]
+        assert kwargs["should_stop"]() is False
+        coordinator._lost.set()  # what the lease heartbeat does when the run is cancelled
+        assert kwargs["should_stop"]() is True
+        return real(tasks, **kwargs)
+
+    monkeypatch.setattr("frameflow.ai.coordinator.run_bounded", lease_lost_first)
+    assert coordinator.process_once()  # initialize
+    assert coordinator.process_once()  # request: the wave is cut off before any chunk is sent
+    assert received == []
+
+
+def test_the_heartbeat_flags_a_cancelled_run(run_context, source_with_active_set, monkeypatch):
+    from frameflow.errors import AttemptFenceRejected
+
+    ctx, create = run_context
+    create(source_with_active_set[0])
+    coordinator = _coordinator(ctx, None, "A", 10)
+    run = runs.claim(ctx.db)
+    assert run is not None
+    monkeypatch.setattr(runs, "LEASE_SECONDS", 0.03)
+
+    def rejected(*_args, **_kwargs):
+        raise AttemptFenceRejected("cancelled")
+
+    monkeypatch.setattr(runs, "leased_run", rejected)
+    lost = threading.Event()
+    coordinator._heartbeat(run, threading.Event(), lost)
+    assert lost.is_set()

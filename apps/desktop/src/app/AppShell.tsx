@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/app/StatusBadge";
 import { ThemeSwitch } from "@/components/app/ThemeSwitch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AttentionNotifier } from "@/features/jobs/attention-notifier";
 import { useSyncStatus } from "@/features/jobs/sync-context";
 import type { SyncStatus } from "@/features/jobs/sync-engine";
 import { ModelOnboarding } from "@/features/settings/ModelOnboarding";
@@ -243,6 +244,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </NavigationSlot.Provider>
       </div>
       <ToastViewport />
+      <AttentionNotifier />
       {ready && <ModelOnboarding />}
     </div>
   );

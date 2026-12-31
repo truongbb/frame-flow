@@ -71,14 +71,34 @@ def _setup_definitions() -> list[dict[str, Any]]:
         ),
         _definition(
             "set_caption_regions",
-            "Confirm OCR caption candidates after inspecting recent source frames. Posters, signs, packaging and filmed scene text must be scene and are never covered. Label regions are shown without voice by default.",
+            "Classify OCR caption tracks after inspecting recent source frames. dialogue: spoken "
+            "subtitle lines (voiced). name: on-screen character name/introduction cards (name, "
+            "age, relation or title shown next to a character); they are covered, translated and "
+            "shown in their own style (bold yellow by default) but never voiced, and every "
+            "selected name cue needs a Vietnamese translation. scene: signs, banners, posters, "
+            "ads, shop signs, books, newspapers, packaging, product or screen text; never "
+            "translated or covered. A track that mixes name cards with scene text: kind name and "
+            "list only the name cues in cues.",
             {
                 "regions": {"type": "array", "items": {"type": "object", "properties": {
                     "track_id": {"type": "string"},
-                    "kind": {"type": "string", "enum": ["dialogue", "label", "scene"]},
-                    "voice": {"type": "boolean"},
-                    "style": {"type": "object"},
-                    "translations": {"type": "array", "items": {"type": "object"}},
+                    "kind": {"type": "string", "enum": ["dialogue", "name", "scene"]},
+                    "voice": {"type": "boolean", "description": "dialogue only; name is never voiced"},
+                    "cues": {
+                        "type": "array",
+                        "description": "Optional: only these cues of the track (start_ms/end_ms copied from caption_tracks); the others stay visible, untranslated.",
+                        "items": {"type": "object", "properties": {
+                            "start_ms": {"type": "integer"}, "end_ms": {"type": "integer"},
+                        }, "required": ["start_ms", "end_ms"]},
+                    },
+                    "style": {"type": "object", "description": "SubtitleStyle fields merged into the region's style"},
+                    "translations": {
+                        "type": "array",
+                        "description": "Vietnamese text per cue: {start_ms, end_ms, text}",
+                        "items": {"type": "object", "properties": {
+                            "start_ms": {"type": "integer"}, "end_ms": {"type": "integer"}, "text": {"type": "string"},
+                        }, "required": ["start_ms", "end_ms", "text"]},
+                    },
                 }, "required": ["track_id", "kind"], "additionalProperties": False}},
                 "evidence_ids": {"type": "array", "items": {"type": "string"}},
                 "reason": {"type": "string"},
@@ -357,6 +377,7 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     from frameflow.ai.content import get_speech_plan
     from frameflow.db.repositories.extractions import get_extraction
     from frameflow.db.repositories.render_specs import get_render_spec
+    from frameflow.media.extraction.cover import restore_caption_rects
 
     spec = get_render_spec(ctx.db.connection(), source.id)
     extraction = (
@@ -377,7 +398,12 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
         "caption_tracks": extraction.confidence_summary.get("caption_tracks", [])
         if extraction
         else [],
-        "render_spec": spec.value.model_dump(mode="json") if spec else None,
+        # What the render draws: static overlay lines (disclaimers, handles) are already left out
+        # of the stored subtitle cover at render time, so the AI must not see them as defects.
+        "render_spec": (
+            restore_caption_rects(spec.value, extraction.confidence_summary)
+            if extraction is not None else spec.value
+        ).model_dump(mode="json") if spec else None,
         "localization_settings": source.localization_settings.model_dump(mode="json")
         if source.localization_settings
         else None,
@@ -398,6 +424,16 @@ def source_context(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
 
 _MAX_LISTED_PROBLEMS = 50
 _DEFAULT_GOAL = "Prepare the source, localize it and approve a preview."
+_VOICE_GOAL = (
+    "The translation is approved. Plan speech, synthesize the voices, render a preview and "
+    "approve it."
+)
+
+
+def _goal_for(run: dict[str, Any]) -> str:
+    if (run.get("checkpoint") or {}).get("start_from") == "voice":
+        return _VOICE_GOAL
+    return _DEFAULT_GOAL
 
 
 def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]]:
@@ -406,13 +442,16 @@ def initial_context(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]
     return [
         {
             "role": "system",
-            "content": workflow_prompt(run_voice_engine(run, ctx.db.connection())),
+            "content": workflow_prompt(
+                run_voice_engine(run, ctx.db.connection()),
+                start_from=(run.get("checkpoint") or {}).get("start_from"),
+            ),
         },
         {
             "role": "user",
             "content": json.dumps(
                 {
-                    "goal": run.get("goal") or _DEFAULT_GOAL,
+                    "goal": run.get("goal") or _goal_for(run),
                     "source": source_context(ctx, run),
                     "limits": {"max_turns": run["max_turns"], "max_repairs": run["max_repairs"]},
                 },
@@ -438,6 +477,20 @@ def _latest_reports(ctx: AppContext, run: dict[str, Any]) -> dict[tuple[str, str
     for row in rows:
         if row["kind"] in ("source", "translation") or row["speech_revision"] == speech["revision"]:
             latest[(row["kind"], row["subject_id"])] = json.loads(row["report_json"])
+    # Voice reused from an earlier run (see media.reused_voice_track) keeps the audio reviews
+    # that run recorded for those exact candidates: the audio is byte-for-byte the same.
+    reused = media.reused_voice_track(ctx, run)
+    if reused is not None:
+        for cid in json.loads(reused["candidates_json"]):
+            if ("audio", cid) in latest:
+                continue
+            row = ctx.db.connection().execute(
+                "SELECT report_json FROM ai_quality_reports WHERE run_id=? AND kind='audio' "
+                "AND subject_id=? ORDER BY rowid DESC LIMIT 1",
+                (reused["run_id"], cid),
+            ).fetchone()
+            if row is not None:
+                latest[("audio", cid)] = json.loads(row["report_json"])
     return latest
 
 
@@ -597,7 +650,12 @@ def readiness(
                 "before reviewing; it keeps user-edited cues until the user approves the new set.",
             }
         )
-    for scope in ("source", "translation"):
+    # A voice-step restart starts from a translation the user already approved.
+    reviewed_scopes = () if (run.get("checkpoint") or {}).get("start_from") == "voice" else (
+        "source",
+        "translation",
+    )
+    for scope in reviewed_scopes:
         if reports.get((scope, source.id), {}).get("status") != "pass":
             issues.append(
                 {

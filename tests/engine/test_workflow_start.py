@@ -239,7 +239,7 @@ def test_start_ready_starts_the_downloaded_sources_without_a_run(
     assert ready.id not in {x["source_id"] for x in again["results"]}
 
 
-@pytest.mark.parametrize("start_from", ["extract", "translate", "tts"])
+@pytest.mark.parametrize("start_from", ["extract", "tts"])
 def test_stage_starts_are_gone(client, project_headers, make_downloaded, app_db, start_from):
     _connect(app_db)
     src = make_downloaded(proxy_path=PROXY)

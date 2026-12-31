@@ -78,8 +78,19 @@ def test_get_source_includes_artifact_ids_review_and_jobs(
     body = api_client.get(f"/sources/{s.id}", headers=project_headers).json()
     assert body["source_artifact_id"] == src.id and body["thumbnail_artifact_id"] == thumb.id
     assert body["proxy_artifact_id"] is None and body["active_extraction_status"] is None
+    assert body["source_size_bytes"] == 1
     assert body["review"]["state"] == "processing"
     assert [j["id"] for j in body["jobs"]] == [j2.id, j1.id]
+
+
+def test_get_source_size_is_null_before_the_video_is_downloaded(
+    api_client, project_headers, make_source_video
+):
+    s = make_source_video()
+    body = api_client.get(f"/sources/{s.id}", headers=project_headers).json()
+    assert body["source_size_bytes"] is None
+    listed = api_client.get(f"/projects/{s.project_id}/sources", headers=project_headers).json()
+    assert "source_size_bytes" not in listed["items"][0]
 
 
 def test_summary_current_job_is_latest_non_terminal_job(

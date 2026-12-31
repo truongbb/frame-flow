@@ -52,13 +52,19 @@ def has_ai_run(conn: sqlite3.Connection, source_id: str) -> bool:
     )
 
 
-def start_run_now(tx: Transaction, source: SourceVideo) -> str | None:
+def start_run_now(
+    tx: Transaction, source: SourceVideo, *, start_from: str | None = None
+) -> str | None:
     """Queue the AI run; None when one is already active. Raises AIConfigMissing."""
     from frameflow.ai.runs import start_workflow_run
 
     note = get_source_workflow_note(tx.conn, source.id)
     run_id = start_workflow_run(
-        tx, source=source, settings=get_workflow_settings(tx.conn), note=note
+        tx,
+        source=source,
+        settings=get_workflow_settings(tx.conn),
+        note=note,
+        start_from=start_from,
     )
     if run_id is not None:
         set_workflow_blocked(tx, source.id, None)

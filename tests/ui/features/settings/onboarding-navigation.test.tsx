@@ -99,9 +99,14 @@ it("asks before downloading models and keeps installation visible after navigati
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Model installation" })).toBeNull());
 });
 
+it("opens the General section by default", async () => {
+  renderApp({ route: "/settings", api: settingsApi() });
+  expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-pressed", "true");
+});
+
 it("loads only opened settings sections and preserves an unsaved provider draft between tabs", async () => {
   const api = settingsApi();
-  const { user } = renderApp({ route: "/settings", api });
+  const { user } = renderApp({ route: "/settings?section=providers", api });
   const provider = await screen.findByRole("group", { name: "Provider llm-test" });
   const model = within(provider).getByLabelText("Model");
   await user.clear(model); await user.type(model, "my-draft-model");

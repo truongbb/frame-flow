@@ -162,7 +162,7 @@ def test_media_batch_retry_keeps_only_unprocessed_media(
         media = [b["data_base64"][0] for m in messages if isinstance(m.get("content"), list)
                  for b in m["content"] if b.get("type") == "audio"]
         received.append(media)
-        if len(received) == 2:
+        if media == ["B"] and received.count(["B"]) == 1:
             raise FrameFlowError(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, "Unknown", status_code=502)
         return AITurn({"role": "assistant", "content": "Observed sample."}, [], {})
 
@@ -176,10 +176,10 @@ def test_media_batch_retry_keeps_only_unprocessed_media(
     _drain(coordinator)
     waiting = runs.get_run(ctx, project.id, view.id)
     assert (waiting.state, waiting.step) == ("queued", "request")
-    assert received == [["A"], ["B"]]
+    assert sorted(received) == [["A"], ["B"]]  # both chunks went out at the same time
     clock.advance(5)
     _drain(coordinator)
-    assert received == [["A"], ["B"], ["B"]]
+    assert sorted(received) == [["A"], ["B"], ["B"]]
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
 
 
@@ -212,8 +212,9 @@ def test_invalid_batch_observations_keep_media_and_never_execute_tools(
         _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "waiting_review"
-    assert final.usage == {"input_tokens": 6}
-    assert final.turn_count == 6
+    # Both chunks of each of the six rounds were sent (and billed) at the same time.
+    assert final.usage == {"input_tokens": 12}
+    assert final.turn_count == 12
     assert final.retry_next_at is None
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
@@ -226,17 +227,21 @@ def test_invalid_batch_observation_is_retried_without_tools_or_losing_media(
 ):
     ctx, create = run_context
     view = create(source_with_active_set[0])
-    calls = 0
+    seen: list[tuple[str, bool]] = []
 
     def generate(_ctx, _conn, messages, definitions, **_kwargs):
-        nonlocal calls
-        calls += 1
         assert definitions == []
-        if calls == 2:
-            assert any("previous response for this evidence batch was invalid" in m.get("content", "")
-                       for m in messages if isinstance(m.get("content"), str))
+        media = "".join(b["data_base64"][0] for m in messages if isinstance(m.get("content"), list)
+                        for b in m["content"] if b.get("type") == "audio")
+        recovering = any(
+            "previous response for this evidence batch was invalid" in m.get("content", "")
+            for m in messages if isinstance(m.get("content"), str)
+        )
+        seen.append((media, recovering))
+        # Chunk "A" answers badly the first time only.
+        invalid = media == "A" and ("A", False) not in seen[:-1]
         return AITurn(
-            {"role": "assistant", "content": "" if calls == 1 else f"Observed {calls}."},
+            {"role": "assistant", "content": "" if invalid else f"Observed {media}."},
             [],
             {"input_tokens": 1},
         )
@@ -256,19 +261,26 @@ def test_invalid_batch_observation_is_retried_without_tools_or_losing_media(
         check_completion=lambda *_: {"status": "pass"},
     )
     assert coordinator.process_once()  # initialize
-    assert coordinator.process_once()  # first model response is invalid
+    assert coordinator.process_once()  # chunk A is invalid, chunk B is saved
     paused = runs.get_run(ctx, project.id, view.id)
     assert paused.state == "queued"
     assert paused.retry_code == "MODEL_INVALID_RESPONSE"
-    assert paused.turn_count == 1
-    assert paused.usage == {"input_tokens": 1}
+    assert paused.turn_count == 2
+    assert paused.usage == {"input_tokens": 2}
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
     ).fetchone()[0])
-    assert sum(len(b.get("data_base64", "")) for b in checkpoint["messages"][0]["content"]) == 1_600_000
+    # Only the rejected chunk's media is still pending.
+    assert sum(len(b.get("data_base64", "")) for b in checkpoint["messages"][0]["content"]) == 800_000
+    assert [m["content"] for m in checkpoint["messages"] if m.get("evidence_batch_summary")] == [
+        "[Evidence chunk 2 of 2] Observed B."
+    ]
     clock.advance(5)
     _drain(coordinator)
-    assert calls >= 3
+    assert sorted(seen[:2]) == [("A", False), ("B", False)]
+    # The rejected chunk is alone now: it goes out as the final batch, without the
+    # observation-only notice (a tool turn must stay free to call tools).
+    assert seen[2:] == [("A", False)]
     completed = runs.get_run(ctx, project.id, view.id)
     assert completed.state == "completed"
     assert completed.turn_count == 3
@@ -1616,3 +1628,22 @@ def test_shutdown_requeue_drops_a_stale_retry_note(
     run = runs.get_run(ctx, project.id, view.id)
     assert (run.state, run.error_detail, run.retry_next_at) == ("queued", None, None)
     assert "auto_retry" not in _saved_checkpoint(ctx, view.id)
+
+
+def test_continue_keeps_the_voice_step_start(app_db, run_context, source_with_active_set, project):
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    _put_ai_settings(app_db)
+    voice = create(source)
+    app_db.connection().execute(
+        "UPDATE ai_runs SET state='failed', checkpoint=json_set(checkpoint,'$.start_from','voice') "
+        "WHERE id=?",
+        (voice.id,),
+    )
+    started = runs.continue_run(ctx, project.id, source.id, None)
+    assert _saved_checkpoint(ctx, started.id)["start_from"] == "voice"
+    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (started.id,))
+    plain = create(source)
+    app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (plain.id,))
+    again = runs.continue_run(ctx, project.id, source.id, None)
+    assert "start_from" not in _saved_checkpoint(ctx, again.id)

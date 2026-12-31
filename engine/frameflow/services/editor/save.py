@@ -15,7 +15,11 @@ from frameflow.api.schemas.editor import (
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.editor_revision import cas_editor_revision
 from frameflow.db.repositories.artifacts import get_artifact_for_project
-from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
+from frameflow.db.repositories.render_specs import (
+    get_render_spec,
+    name_region_ids,
+    upsert_render_spec,
+)
 from frameflow.db.repositories.segments import (
     insert_segments,
     list_active_segments,
@@ -181,6 +185,22 @@ def persist_segment_changes(
     new_settings: LocalizationSettings | None = None,
     mark_user_edits: bool = True,
 ) -> None:
+    # A character name card is shown translated, never spoken: refuse turning its voice on.
+    names = name_region_ids(tx.conn, source.id)
+    new_ids = {r.id for r in result.created}
+    voiced_names = [
+        r.id for r in result.segments
+        if r.voice_enabled and r.region_id in names
+        and (r.id in new_ids or r.id in result.voice_enabled_changed)
+    ]
+    if voiced_names:
+        raise ValidationFailed(
+            "Character name captions are never voiced",
+            field_errors={
+                f"segments[{sid}].voice_enabled": ["Character names are never voiced"]
+                for sid in voiced_names[:20]
+            },
+        )
     plan = plan_invalidations(
         active,
         result,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -371,6 +372,36 @@ def _latest_plan(conn: sqlite3.Connection, source: SourceVideo) -> dict[str, Any
     }
 
 
+def _carry_voice(
+    tx: Transaction,
+    run: dict[str, Any],
+    source: SourceVideo,
+    before: dict[str, Any],
+    utterances: list[dict[str, Any]],
+) -> bool:
+    """Move an unchanged speech plan and its voice to the current editor revision.
+
+    Only when the plan's newest voice track was made with the voice settings the video has now
+    (same text, voice, seed and fit): a changed voice or fitting still synthesizes again."""
+    from frameflow.ai.media_bridge import voice_matches_settings
+    from frameflow.services.ai_voice import carry_ai_voice_forward
+
+    track = tx.conn.execute(
+        "SELECT * FROM ai_voice_tracks WHERE source_id=? AND editor_revision=? "
+        "AND speech_revision=? ORDER BY rowid DESC LIMIT 1",
+        (source.id, before["editor_revision"], before["revision"]),
+    ).fetchone()
+    if track is None or not voice_matches_settings(tx.conn, run, source, utterances, track):
+        return False
+    carry_ai_voice_forward(
+        tx.conn,
+        source.id,
+        old_revision=before["editor_revision"],
+        new_revision=source.editor_revision,
+    )
+    return True
+
+
 def get_speech_plan(ctx: AppContext, run: dict[str, Any]) -> dict[str, Any]:
     conn = ctx.db.connection()
     if conn.in_transaction:
@@ -384,6 +415,14 @@ def _scoped_plan(conn: sqlite3.Connection, run: dict[str, Any]) -> dict[str, Any
     if source is None:
         raise NotFound("Source not found")
     return _latest_plan(conn, source)
+
+
+def name_segment_ids(conn: sqlite3.Connection, source_id: str, segments: Iterable[Segment]) -> set[str]:
+    """Cues shown in a character name region ("label"): translated on screen, never spoken."""
+    from frameflow.db.repositories.render_specs import name_region_ids
+
+    names = name_region_ids(conn, source_id)
+    return {s.id for s in segments if s.region_id is not None and s.region_id in names}
 
 
 def save_speech_plan(
@@ -408,6 +447,9 @@ def save_speech_plan(
             if source.active_extraction_id
             else {}
         )
+        # Character name cards are shown, never spoken, whatever their cue's own flag says.
+        names = name_segment_ids(tx.conn, source.id, active.values())
+        voiced = {key for key, segment in active.items() if segment.voice_enabled and key not in names}
         seen: set[str] = set()
         ids: set[str] = set()
         last_end = 0
@@ -415,7 +457,7 @@ def save_speech_plan(
         referenced = {ref for item in ordered for ref in item.segment_ids}
         spoken = {ref for item in ordered if item.voice_enabled for ref in item.segment_ids}
         unknown = sorted(referenced - active.keys())
-        missing = sorted({key for key, segment in active.items() if segment.voice_enabled} - spoken)
+        missing = sorted(voiced - spoken)
         if unknown or missing:
             message = (
                 "Speech plan references inactive or unknown segments" if unknown
@@ -442,8 +484,13 @@ def save_speech_plan(
                 or (source.duration_ms is not None and item.end_ms > source.duration_ms)
             ):
                 raise ValidationFailed("Speech utterance time windows overlap or exceed the source")
+            if item.voice_enabled and refs & names:
+                raise ValidationFailed(
+                    "Character name captions are never voiced: leave them out of spoken utterances",
+                    details={"name_segment_ids": sorted(refs & names)[:50]},
+                )
             if item.voice_enabled and (
-                not item.spoken_text or any(not active[ref].voice_enabled for ref in refs)
+                not item.spoken_text or any(ref not in voiced for ref in refs)
             ):
                 raise ValidationFailed("Speech utterance enables voice for a disabled or empty cue")
             if item.voice_enabled:
@@ -453,7 +500,13 @@ def save_speech_plan(
         before = _latest_plan(tx.conn, source)
         after = [item.model_dump(mode="json") for item in ordered]
         revision = before["revision"]
-        if before["stale"] or before["utterances"] != after:
+        if before["stale"] and before["utterances"] == after and _carry_voice(
+            tx, run, source, before, after
+        ):
+            # A timing-only or style-only subtitle edit left what is said unchanged: the plan and
+            # its voice stay current instead of being synthesized again.
+            pass
+        elif before["stale"] or before["utterances"] != after:
             revision += 1
             tx.conn.execute(
                 "INSERT INTO ai_speech_plans VALUES (?, ?, ?, ?, ?, ?)",

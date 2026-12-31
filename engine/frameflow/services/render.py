@@ -21,7 +21,7 @@ from frameflow.db.repositories.artifacts import get_artifact, insert_artifact, l
 from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.job_inputs import get_job_input, set_job_input
 from frameflow.db.repositories.jobs import get_job
-from frameflow.db.repositories.render_specs import get_render_spec
+from frameflow.db.repositories.render_specs import get_render_spec, voice_view
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.snapshots import insert_render_snapshot
 from frameflow.db.repositories.sources import get_source_video_for_project
@@ -256,10 +256,14 @@ def build_snapshot_body(
             current_active_extraction_id=source.active_extraction_id,
         )
     affected: list[str] = []
+    # Why: "voice" (missing/outdated voice), "separation", "font", "asset"; the rest is "other".
+    causes: list[str] = []
 
-    def stale(item: str) -> None:
+    def stale(item: str, cause: str = "other") -> None:
         if item not in affected:
             affected.append(item)
+        if cause not in causes:
+            causes.append(cause)
 
     source_artifact = _source_artifact(conn, project.id, source.id, source.source_path)
     if source_artifact is None:
@@ -272,7 +276,7 @@ def build_snapshot_body(
     if extraction is None:
         stale("active_extraction")
     else:
-        segments = list_active_segments(conn, extraction.id)
+        segments = voice_view(conn, source.id, list_active_segments(conn, extraction.id))
         for sid in _invalid_segment_ids(segments, source.duration_ms):
             stale(sid)
     regions = {r.id: r for r in spec.value.subtitle_regions} if spec is not None else {}
@@ -313,14 +317,14 @@ def build_snapshot_body(
             if sid in active_voice_ids
         ]
     ):
-        stale(sid)
+        stale(sid, "voice")
     pinned_voices: list[PinnedArtifact] = []
     voice_track: PinnedArtifact | None = None
     if ai_voice is not None:
         track, candidates = ai_voice
         for artifact in [track, *candidates]:
             if _ready_in_project(conn, artifact.id, project.id) is None:
-                stale(artifact.id)
+                stale(artifact.id, "voice")
         voice_track = _pin(track)
         pinned_voices = [_pin(artifact) for artifact in candidates]
     elif voice_enabled:
@@ -333,7 +337,7 @@ def build_snapshot_body(
             or ref.artifact_id != saved_track.id
             or _ready_in_project(conn, saved_track.id, project.id) is None
         ):
-            stale("voice_track")
+            stale("voice_track", "voice")
         else:
             voice_track = _pin(saved_track)
         for seg_id, voice in report.voice_artifacts.items():
@@ -341,14 +345,14 @@ def build_snapshot_body(
                 continue
             voice_artifact = _ready_in_project(conn, voice.artifact_id, project.id)
             if voice_artifact is None:
-                stale(seg_id)
+                stale(seg_id, "voice")
             else:
                 pinned_voices.append(_pin(voice_artifact))
     if voice_artifact_ids is not None:
         current_ids = {v.id for v in report.voice_artifacts.values()}
         requested = set(voice_artifact_ids)
         for vid in sorted(requested ^ current_ids):
-            stale(vid)
+            stale(vid, "voice")
 
     assets: list[PinnedArtifact] = []
     separation: list[PinnedArtifact] = []
@@ -373,7 +377,7 @@ def build_snapshot_body(
         for aid in dict.fromkeys(referenced):
             asset = _ready_in_project(conn, aid, project.id)
             if asset is None:
-                stale(aid)
+                stale(aid, "asset")
             else:
                 assets.append(_pin(asset))
         mode = str(value.audio.music_mode)
@@ -384,7 +388,7 @@ def build_snapshot_body(
             )
             vocals = _ready_in_project(conn, ids.vocals_artifact_id if ids else None, project.id)
             if background is None or (mode == "background_plus_vocals" and vocals is None):
-                stale("separation")
+                stale("separation", "separation")
             else:
                 separation.append(_pin(background))
                 if mode == "background_plus_vocals" and vocals is not None:
@@ -392,13 +396,14 @@ def build_snapshot_body(
     for bundled in prepared.bundled_fonts:
         font = _ready_in_project(conn, bundled.id, project.id)
         if font is None:
-            stale(bundled.id)
+            stale(bundled.id, "font")
         elif all(p.artifact_id != font.id for p in assets):
             assets.append(_pin(font))
 
     if affected:
         raise DependenciesStale(
-            "Render dependencies are missing or stale", details={"affected_ids": affected}
+            "Render dependencies are missing or stale",
+            details={"affected_ids": affected, "causes": causes},
         )
     assert source_artifact is not None and extraction is not None and spec is not None
     return RenderSnapshotBody(

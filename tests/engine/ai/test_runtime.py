@@ -580,9 +580,16 @@ def test_other_server_statuses_stay_unknown_and_unmarked(app_context, status):
 
 @pytest.mark.parametrize("status", [302, 400, 404, 413, 422])
 def test_a_rejected_request_is_not_an_unknown_outcome(app_context, status):
-    """The same request would be rejected again, so these are not retried."""
+    """The same request would be rejected again, so these are not retried as they are.
+
+    The status (and why a 400/413 was refused) lets the run retry once with a smaller history.
+    """
     error = _call_with(app_context, httpx.Response(status))
-    assert error.code == ErrorCode.PROVIDER_REQUEST_FAILED and not error.details
+    assert error.code == ErrorCode.PROVIDER_REQUEST_FAILED
+    expected = None if status == 302 else {"http_status": status}
+    if status == 413:
+        expected = {"http_status": 413, "rejection": "too_large"}
+    assert error.details == expected
 
 
 def test_read_timeout_is_unknown_and_reports_the_timeout_used(app_context):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -126,7 +126,7 @@ def _media_file(
                 )
                 .fetchone()
             )
-            if linked is None:
+            if linked is None and artifact_id not in _reused_candidate_artifact_ids(ctx, run):
                 raise NotFound("Media artifact does not belong to this AI run")
         return project, source, resolve_existing_project_file(root, artifact.path), artifact
     if source.source_path is None:
@@ -319,19 +319,14 @@ def audio_excerpt(
 
     if not 0 <= start_ms < end_ms or end_ms - start_ms > 30000:
         raise ValidationFailed("Audio excerpt must be a positive interval of at most 30 seconds")
-    candidate = None
     if candidate_id:
-        candidate = (
-            ctx.db.connection()
-            .execute(
-                "SELECT * FROM ai_audio_candidates WHERE id=? AND run_id=?",
-                (candidate_id, run["id"]),
-            )
-            .fetchone()
+        # The run's own candidates, or the reused voice track's (same source as candidate_views).
+        candidate = next(
+            (c for c in candidate_views(ctx, run) if c["id"] == candidate_id), None
         )
         if candidate is None:
             raise NotFound("Audio candidate not found")
-        artifact_id = candidate["fitted_artifact_id"] or candidate["raw_artifact_id"]
+        artifact_id = candidate["artifact_id"]
     project, source, audio, original = _media_file(ctx, run, artifact_id)
     ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
     root = Path(project.root_path)
@@ -510,6 +505,7 @@ def synthesize(
         "settings": settings.model_dump(mode="json"),
         "voice_engine": engine.value,
         "voice_config": config.model_dump(mode="json"),
+        "fresh_voice": (run.get("checkpoint") or {}).get("start_from") == "voice",
     }
 
     def create(tx: Transaction) -> Job:
@@ -569,6 +565,52 @@ def _ai_auto_voice_refusal(
     }
 
 
+def reused_voice_track(ctx: AppContext, run: Mapping[str, Any]) -> sqlite3.Row | None:
+    """The voice track an earlier run made for this exact speech plan, when it still matches.
+
+    A retry or a resumed run is a new run; without this it would synthesize and listen to every
+    line again although nothing that affects the voice changed.
+
+    A run restarted from the voice step ("Tạo voice") asked for a fresh voice, so it reuses nothing.
+    """
+    if (run.get("checkpoint") or {}).get("start_from") == "voice":
+        return None
+    _, source = scoped_source(ctx, dict(run))
+    speech = _speech(ctx, dict(run))
+    conn = ctx.db.connection()
+    earlier: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM ai_voice_tracks WHERE source_id=? AND editor_revision=? "
+        "AND speech_revision=? AND run_id<>? ORDER BY rowid DESC LIMIT 1",
+        (source.id, source.editor_revision, speech["revision"], run["id"]),
+    ).fetchone()
+    if earlier is not None and voice_matches_settings(
+        conn, run, source, speech["utterances"], earlier
+    ):
+        return earlier
+    return None
+
+
+def _reused_candidate_artifact_ids(ctx: AppContext, run: Mapping[str, Any]) -> set[str]:
+    """Audio artifacts of the reused voice track's candidates; this run may listen to them."""
+    reused = reused_voice_track(ctx, run)
+    if reused is None:
+        return set()
+    found: set[str] = set()
+    for cid in json.loads(reused["candidates_json"]):
+        row = (
+            ctx.db.connection()
+            .execute(
+                "SELECT raw_artifact_id, fitted_artifact_id FROM ai_audio_candidates "
+                "WHERE id=? AND run_id=?",
+                (cid, reused["run_id"]),
+            )
+            .fetchone()
+        )
+        if row is not None:
+            found.update(a for a in (row["raw_artifact_id"], row["fitted_artifact_id"]) if a)
+    return found
+
+
 def candidate_views(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]]:
     speech = _speech(ctx, run)
     rows = (
@@ -580,6 +622,15 @@ def candidate_views(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]
         )
         .fetchall()
     )
+    if not rows and (reused := reused_voice_track(ctx, run)) is not None:
+        ids = json.loads(reused["candidates_json"])
+        rows = [
+            r for cid in ids
+            if (r := ctx.db.connection().execute(
+                "SELECT * FROM ai_audio_candidates WHERE id=? AND run_id=?",
+                (cid, reused["run_id"]),
+            ).fetchone()) is not None
+        ]
     return [
         {
             "id": r["id"],
@@ -592,6 +643,75 @@ def candidate_views(ctx: AppContext, run: dict[str, Any]) -> list[dict[str, Any]
         }
         for r in rows
     ]
+
+
+def voice_matches_settings(
+    conn: sqlite3.Connection,
+    run: Mapping[str, Any],
+    source: SourceVideo,
+    utterances: list[dict[str, Any]],
+    track_row: sqlite3.Row,
+) -> bool:
+    """Whether a saved voice track was made with the voice, engine and fitting the video uses now.
+
+    Each candidate's raw-audio key and fit must equal what synthesis would produce today for the
+    same utterances, so a changed voice, reference, model, seed, text or fitting never reuses it.
+    """
+    from frameflow.db.repositories.localization import get_effective_provider_config
+    from frameflow.domain.localization import ProviderRole
+    from frameflow.media.localization.fitting import borrow_limit_for, plan_fit, raw_tts_key
+
+    if source.localization_settings is None:
+        return False
+    engine = run_voice_engine(run, conn)
+    if track_row["voice_engine"] is not None and track_row["voice_engine"] != engine.value:
+        return False
+    settings = effective_localization_settings(conn, source, engine=engine)
+    if settings is None:
+        return False
+    config = get_effective_provider_config(conn, settings.voice.provider, ProviderRole.tts)
+    if config is None:
+        return False
+    saved: dict[str, sqlite3.Row] = {}
+    for cid in json.loads(track_row["candidates_json"]):
+        row = conn.execute(
+            "SELECT utterance_id, synthesis_hash, duration_ms, fit_json, status "
+            "FROM ai_audio_candidates WHERE id=? AND run_id=?",
+            (cid, track_row["run_id"]),
+        ).fetchone()
+        if row is None or row["status"] != "ready":
+            return False
+        saved[row["utterance_id"]] = row
+    enabled = [u for u in utterances if u.get("voice_enabled", True)]
+    if set(saved) != {u["id"] for u in enabled}:
+        return False
+    ordered = sorted(utterances, key=lambda u: u["start_ms"])
+    for u in enabled:
+        row = saved[u["id"]]
+        key = raw_tts_key(
+            text=u["spoken_text"],
+            config=config,
+            voice=settings.voice,
+            seed_variant=u.get("seed_variant", 0),
+        )
+        if row["synthesis_hash"] != key:
+            return False
+        following = next(
+            (o["start_ms"] for o in ordered if o["start_ms"] >= u["end_ms"] and o["id"] != u["id"]),
+            None,
+        )
+        fit = plan_fit(
+            raw_ms=row["duration_ms"],
+            start_ms=u["start_ms"],
+            end_ms=u["end_ms"],
+            borrow_limit_ms=borrow_limit_for(
+                u["end_ms"], following, source.duration_ms or u["end_ms"]
+            ),
+            options=settings.fitting,
+        )
+        if json.loads(row["fit_json"]) != json.loads(json.dumps(fit.as_dict())):
+            return False
+    return True
 
 
 def enqueue_render(ctx: AppContext, run: dict[str, Any], *, final: bool = False) -> dict[str, Any]:
@@ -610,6 +730,10 @@ def enqueue_render(ctx: AppContext, run: dict[str, Any], *, final: bool = False)
         .fetchone()
     )
     if track_row is None:
+        # A retry or a resumed run is a new run: it can use the voice an earlier run already made
+        # for this exact plan, when that voice still matches the video's voice settings.
+        track_row = reused_voice_track(ctx, run)
+    if track_row is None:
         raise DependenciesStale("Generate fitting voice audio for the current speech plan first")
     track = get_artifact_for_project(ctx.db.connection(), track_row["artifact_id"], project.id)
     if track is None:
@@ -620,7 +744,7 @@ def enqueue_render(ctx: AppContext, run: dict[str, Any], *, final: bool = False)
             ctx.db.connection()
             .execute(
                 "SELECT fitted_artifact_id FROM ai_audio_candidates WHERE id=? AND run_id=?",
-                (cid, run["id"]),
+                (cid, track_row["run_id"]),
             )
             .fetchone()
         )
@@ -758,13 +882,18 @@ def _synthesize_one(
         voice=settings.voice,
         seed_variant=utterance.get("seed_variant", 0),
     )
-    # A new plan can reuse identical raw inference; fitting is recomputed for its new timing.
+    # A new plan, or a new run for the same video (retry, resume), can reuse identical raw
+    # inference; the key covers text, voice settings and seed. Fitting is recomputed for its timing.
+    # A voice-step restart ("Tạo voice") wants fresh inference, so it only reuses its own run's.
+    fresh_voice = bool(payload.get("fresh_voice"))
     cached = (
         ctx.db.connection()
         .execute(
-            "SELECT raw_artifact_id FROM ai_audio_candidates WHERE run_id=? AND synthesis_hash=? "
-            "AND raw_artifact_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-            (payload["run_id"], key),
+            "SELECT raw_artifact_id FROM ai_audio_candidates WHERE source_id=? AND synthesis_hash=? "
+            "AND raw_artifact_id IS NOT NULL"
+            + (" AND run_id=?" if fresh_voice else "")
+            + " ORDER BY created_at DESC LIMIT 1",
+            (payload["source_id"], key, *((payload["run_id"],) if fresh_voice else ())),
         )
         .fetchone()
     )

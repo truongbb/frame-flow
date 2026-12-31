@@ -21,6 +21,7 @@ from frameflow.api.schemas.sources import (
     SourceSummaryModel,
     VideoLogEntry,
 )
+from frameflow.db.repositories.artifacts import get_artifact_by_path
 from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.db.repositories.extractions import get_extraction_config, upsert_extraction_config
 from frameflow.db.repositories.jobs import list_jobs
@@ -121,9 +122,15 @@ def source_detail(source_id: str, project: ProjectDep, ctx: ContextDep) -> Sourc
         reverse=True,
     )
     extraction_config, pending_extraction = build_extraction_view(conn, source)
+    video = (
+        get_artifact_by_path(conn, source.project_id, source.source_path)
+        if summary.source_artifact_id and source.source_path
+        else None
+    )
     return SourceDetail.model_validate(
         {
             **SourceSummaryModel.fields_of(summary),
+            "source_size_bytes": video.size_bytes if video is not None else None,
             "jobs": jobs,
             "extraction_config": extraction_config,
             "pending_extraction": pending_extraction,

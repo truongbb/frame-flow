@@ -10,6 +10,7 @@ import { useResource } from "@/lib/use-resource";
 import { BreadcrumbSlot, NavigationSlot } from "@/lib/ui/navigation-slot";
 import { getBatch } from "@/features/jobs/api";
 import { useStudio, useStudioContext } from "./StudioContext";
+import { VideoInfoButton } from "./VideoInfo";
 
 /**
  * The studio's part of the shell breadcrumb: a back link to the batch or project in the
@@ -43,7 +44,7 @@ export function StudioCrumbs() {
       {breadcrumbSlot && createPortal(
         <>
           {batchId && <><span aria-hidden="true">/</span><Link to={paths.batch(projectId, batchId)}>{batchName}</Link></>}
-          {source && <><span aria-hidden="true">/</span><strong aria-current="page" className="min-w-0 truncate font-semibold text-text-strong">{source.title || t("shell.video")}</strong></>}
+          {source && <><span aria-hidden="true">/</span><strong aria-current="page" className="min-w-0 truncate font-semibold text-text-strong">{source.title || t("shell.video")}</strong><VideoInfoButton /></>}
         </>,
         breadcrumbSlot,
       )}

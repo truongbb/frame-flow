@@ -20,7 +20,7 @@ from frameflow.api.schemas.editor import (
 from frameflow.db.repositories.artifacts import get_artifact, get_artifact_by_path, list_artifacts
 from frameflow.db.repositories.extractions import get_extraction
 from frameflow.db.repositories.jobs import list_jobs
-from frameflow.db.repositories.render_specs import get_render_spec
+from frameflow.db.repositories.render_specs import get_render_spec, is_voiced
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.snapshots import get_render_snapshot
 from frameflow.db.repositories.sources import get_source_video_for_project
@@ -92,6 +92,7 @@ def compute_dependencies(
     ai_voice: CurrentAIVoice | None = None,
 ) -> DependencyStatus:
     report = report or check_voice_dependencies(conn, source.id)
+    names = {r.id for r in render_spec.subtitle_regions if r.kind == "label"}
     if ai_voice is None and report.voice_track is None:
         ai_voice = current_ai_voice(conn, source=source, project_id=project.id)
     old_rows = {v.segment_id for v in list_voice_artifacts(conn, [s.id for s in segments])}
@@ -109,7 +110,7 @@ def compute_dependencies(
         report = VoiceDependencyReport(
             source.id,
             missing_segment_ids=[
-                s.id for s in segments if s.voice_enabled and s.id not in ai_voice.segment_ids
+                s.id for s in segments if is_voiced(s, names) and s.id not in ai_voice.segment_ids
             ],
             voice_track=ai_voice.track,
         )
@@ -205,8 +206,9 @@ def load_editor_state(conn: sqlite3.Connection, *, project: Project, source_id: 
     )
     voices = report.voice_artifacts
     rows = []
+    names = {r.id for r in spec.subtitle_regions if r.kind == "label"}
     for s in segs:
-        if not s.voice_enabled:
+        if not is_voiced(s, names):
             vs = SegmentVoiceState(state="disabled")
         elif ai_voice is not None:
             # Voiced by the AI track (possibly merged with neighbours into one utterance).

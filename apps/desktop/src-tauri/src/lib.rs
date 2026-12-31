@@ -18,10 +18,13 @@ pub fn run() {
     let shutting_down = Arc::new(AtomicBool::new(false));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::AppUpdater::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_sidecar_connection,
+            commands::notify_os,
+            commands::open_external_url,
             commands::request_media_url,
             commands::restart_sidecar,
             commands::reveal_in_folder,

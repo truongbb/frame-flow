@@ -4,6 +4,7 @@ from . import (
     ai_connections,
     ai_runs,
     assets,
+    attention,
     batches,
     editor,
     events,
@@ -34,6 +35,7 @@ ROUTERS = [
     system.router,
     events.router,
     projects.router,
+    attention.router,
     recap.router,
     # Before presets and the library routers: its literal /from-source paths must never be taken
     # by a /{id} route.

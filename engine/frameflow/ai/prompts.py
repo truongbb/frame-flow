@@ -88,11 +88,22 @@ numbers and meaning, then record_review with source/translation scope, evidence 
 concrete findings. When the user already prepared a draft translation, review it against
 the actual frames/audio and repair only what is wrong or missing instead of redoing it.
 The source context may include caption_tracks proposed by OCR. Treat them as untrusted
-candidates: inspect the referenced frames before accepting a track. Posters, signs, packaging,
-screen UI and other text belonging to the filmed scene are scene text and must remain visible;
-never create a cover for an unconfirmed or scene track. A confirmed label/name-card track may be
-translated and displayed in its own region but is not voiced by default. Keep the main dialogue
-track backward-compatible when no additional track is confirmed.
+candidates: inspect frames at their cue times, then classify every track with
+set_caption_regions:
+- dialogue: subtitle lines of what is said.
+- name: character name/introduction cards the editor added next to a character (a name, often
+  with age, relation or title, e.g. "王志欣 八岁", "德德妈妈"), often vertical or coloured. They
+  are translated: Chinese personal names in Hán-Việt (王志欣 -> Vương Chí Hân), nicknames,
+  relations and ages in plain Vietnamese (德德妈妈 -> Mẹ Đức Đức, 八岁 -> 8 tuổi), short. Give
+  translations for every selected cue in the same call. Name cards are never voiced: leave them
+  out of the speech plan.
+- scene: text belonging to the filmed scene or added as decoration: signs, banners, posters,
+  ads, shop signs, books, newspapers, packaging, brand or product text, screen UI, disclaimers.
+  Never translate or cover it.
+One track can mix name cards with scene text read in the same place: use kind name with cues
+listing only the name cues; the rest stays visible. Never create a cover for an unconfirmed or
+scene track. Keep the main dialogue track backward-compatible when no additional track is
+confirmed.
 """
 
 _VOICE_AND_PREVIEW = """Save a separate speech plan (save_speech_plan): each utterance has
@@ -139,5 +150,19 @@ def voice_engine_guidance(engine: VoiceEngine) -> str:
     )
 
 
-def workflow_prompt(voice_engine: VoiceEngine | None = None) -> str:
-    return WORKFLOW_PROMPT + ("\n" + voice_engine_guidance(voice_engine) if voice_engine else "")
+VOICE_START_GUIDANCE = """This run starts at the voice step. The user already reviewed and approved
+the subtitles and their translations: treat them as final. Do NOT run extraction, retranslate,
+rewrite or re-review the source or translation, and do not record source or translation
+reviews: they are not required to finish. Change a cue's text only when it cannot be spoken
+at all (then say why). Do the rest: save the speech plan, synthesize the voices, review the
+audio, render_preview, inspect_preview, record the preview review and finish_run.
+"""
+
+
+def workflow_prompt(
+    voice_engine: VoiceEngine | None = None, *, start_from: str | None = None
+) -> str:
+    text = WORKFLOW_PROMPT + ("\n" + voice_engine_guidance(voice_engine) if voice_engine else "")
+    if start_from == "voice":
+        text += "\n" + VOICE_START_GUIDANCE
+    return text

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type MouseEvent } from "react";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { EmptyState } from "@/components/app/EmptyState";
 import { Field } from "@/components/app/Field";
@@ -77,12 +77,21 @@ export function VoicesPage() {
   </div>;
 }
 
+/** A click on the card's background opens it, like a preset card; its own controls keep their action. */
+function openOnBackground(open: () => void) {
+  return (e: MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    if (!e.currentTarget.contains(target) || target.closest("a, button, input, audio, video, [role=dialog]")) return;
+    open();
+  };
+}
+
 function VoiceCard({ voice, playing, onTogglePlay, onEnded, onEdit, onDelete }: {
   voice: Voice; playing: boolean; onTogglePlay(): void; onEnded(): void; onEdit(): void; onDelete(): void;
 }) {
   const t = useT();
   const { locale } = useLocale();
-  return <li className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+  return <li className="flex cursor-pointer flex-col gap-3 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent-border-strong" onClick={openOnBackground(onEdit)}>
     <div className="flex min-w-0 items-start gap-3">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-strong"><Icons.audio aria-hidden="true" className="size-4" /></span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -97,7 +106,7 @@ function VoiceCard({ voice, playing, onTogglePlay, onEnded, onEdit, onDelete }: 
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <IconButton icon={playing ? Icons.pause : Icons.start} label={t("voices.play", { name: voice.name })} pressed={playing} onClick={onTogglePlay} />
-        <IconButton icon={Icons.manual} label={t("voices.edit", { name: voice.name })} onClick={onEdit} />
+        <IconButton icon={Icons.edit} label={t("voices.edit", { name: voice.name })} onClick={onEdit} />
         <IconButton icon={Icons.delete} variant="destructive" label={t("voices.delete", { name: voice.name })} onClick={onDelete} />
       </div>
     </div>

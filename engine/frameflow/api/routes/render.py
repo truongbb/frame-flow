@@ -30,7 +30,7 @@ def renderer(ctx: ContextDep) -> dict[str, str]:
     }
 
 
-def _enqueue(
+def enqueue_render(
     source_id: UUIDStr,
     body: RenderEnqueueRequest,
     project: Project,
@@ -67,7 +67,7 @@ def _enqueue(
 def render(
     source_id: str, body: RenderEnqueueRequest, project: ProjectDep, ctx: ContextDep
 ) -> RenderEnqueueResponse:
-    return _enqueue(source_id, body, project, ctx, "final")
+    return enqueue_render(source_id, body, project, ctx, "final")
 
 
 @router.post(
@@ -79,4 +79,4 @@ def render(
 def preview_render(
     source_id: str, body: RenderEnqueueRequest, project: ProjectDep, ctx: ContextDep
 ) -> RenderEnqueueResponse:
-    return _enqueue(source_id, body, project, ctx, "preview")
+    return enqueue_render(source_id, body, project, ctx, "preview")

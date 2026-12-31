@@ -11,6 +11,7 @@ from frameflow.db.repositories.localization import (
     find_voice_artifact,
     get_effective_provider_config,
 )
+from frameflow.db.repositories.render_specs import voice_view
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video
 from frameflow.db.repositories.voice_tracks import get_voice_track
@@ -62,6 +63,8 @@ def check_voice_dependencies(
         if source.active_extraction_id
         else []
     )
+    # Character name cards are shown translated, never voiced.
+    active = voice_view(conn, source.id, active)
     enabled = [s for s in active if s.voice_enabled]
     settings = effective_localization_settings(conn, source, engine=engine)
     config = (

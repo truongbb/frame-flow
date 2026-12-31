@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from frameflow.db.repositories.artifacts import get_artifact_for_project
+from frameflow.db.repositories.render_specs import is_voiced, name_region_ids
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.voice_tracks import get_voice_track
 from frameflow.domain.artifact import Artifact
@@ -140,8 +141,9 @@ def final_voice_ready(conn: sqlite3.Connection, source: SourceVideo) -> bool:
     has its own current voice in a current track, or the AI's current voice says it."""
     if source.active_extraction_id is None:
         return False
+    names = name_region_ids(conn, source.id)
     voiced = {
-        s.id for s in list_active_segments(conn, source.active_extraction_id) if s.voice_enabled
+        s.id for s in list_active_segments(conn, source.active_extraction_id) if is_voiced(s, names)
     }
     if not voiced:
         return True

@@ -264,17 +264,31 @@ describe("more menu and preset chip", () => {
     await user.click((await openMenu(user)).getByRole("menuitem", { name: "Open output folder" }));
     expect(native.revealed).toEqual([["p1", "outputs/s1"]]);
   });
-  it("start new pipeline is off while a draft is unsaved, and says why", async () => {
+  it("retry from step stays on while a draft is unsaved: it is saved first", async () => {
     const { user } = renderStudio({ api: studioApi({ setupStatus: "review", editor: boxed(), preview: "playable" }), panel: "subtitles" });
     await typeTranslation("Đổi");
-    const item = (await openMenu(user)).getByRole("menuitem", { name: "Start new pipeline" });
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    expect(item).toHaveAccessibleDescription("Save your changes first.");
+    const menu = await openMenu(user);
+    for (const name of ["Translate (rerun the whole AI)", "Make voice", "Render preview"]) {
+      expect(menu.getByRole("menuitem", { name })).not.toHaveAttribute("aria-disabled");
+    }
   });
-  it("offers a new pipeline when Retry took the primary action of a ready video", async () => {
+  it("offers each step with what it reruns when Retry took the primary action of a ready video", async () => {
     const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { review: { job_id: "t1", job_kind: "translate", job_state: "cancelled" } } });
     const { user } = renderStudio({ api });
-    expect((await openMenu(user)).getByRole("menuitem", { name: "Start new pipeline" })).not.toHaveAttribute("aria-disabled");
+    const menu = await openMenu(user);
+    expect(menu.getByText("Retry from step…")).toBeInTheDocument();
+    expect(menu.getByRole("menuitem", { name: "Make voice" })).toHaveAccessibleDescription("Keeps your translation; makes the voice again and renders the preview.");
+    expect(menu.getByRole("menuitem", { name: "Render preview" })).toHaveAccessibleDescription("Only renders the preview again, with the current voice, volume and style.");
+  });
+  it.each([
+    ["Translate (rerun the whole AI)", "translate"], ["Make voice", "voice"], ["Render preview", "preview"],
+  ])("retry from step: %s starts from %s", async (name, startFrom) => {
+    const api = studioApi({ setupStatus: "ready_to_start", editor: boxed(), detail: { review: { job_id: "t1", job_kind: "translate", job_state: "cancelled" } } })
+      .on("POST", "/sources/s1/start", { started: true, job_ids: ["j1"] });
+    const { user } = renderStudio({ api });
+    await user.click((await openMenu(user)).getByRole("menuitem", { name }));
+    await waitFor(() => expect(posts(api, "/sources/s1/start")).toHaveLength(1));
+    expect(posts(api, "/sources/s1/start")[0].body).toEqual({ expected_editor_revision: 4, start_from: startFrom });
   });
   it("applying a preset is off while the AI holds the video", async () => {
     const { user } = renderStudio({ api: studioApi({ detail: { workflow_status: "ai_running" } }) });

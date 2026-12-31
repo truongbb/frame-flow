@@ -420,6 +420,21 @@ describe("regions panel", () => {
     expect(masks.queryByRole("alert")).toBeNull();
   });
 
+  it("lists character name regions, which are never voiced", async () => {
+    const rect = { x: 0.1, y: 0.3, width: 0.06, height: 0.25 };
+    const regions = [
+      { id: "track_12", kind: "label" as const, rect, mask_id: null, style: null, enabled: true, voice: true },
+      { id: "track_3", kind: "dialogue" as const, rect, mask_id: null, style: null, enabled: true, voice: true },
+    ];
+    await renderPanel(studioApi({ editor: { render_spec: { ...structuredClone(DEFAULT_RENDER_SPEC), subtitle_regions: regions } } }), "vi");
+    expect(screen.getByRole("button", { name: "1. Tên nhân vật" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2. Thoại" })).toBeInTheDocument();
+    const nameVoice = screen.getByRole("switch", { name: "Đọc thành tiếng vùng phụ đề track_12" });
+    expect(nameVoice).toBeDisabled();
+    expect(nameVoice).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Đọc thành tiếng vùng phụ đề track_3" })).toBeEnabled();
+  });
+
   it("shows the box form in Vietnamese", async () => {
     renderStudio({ api: studioApi(withBox()), panel: "regions", locale: "vi" });
     expect(await screen.findByRole("button", { name: "Vẽ khung phụ đề" })).toBeInTheDocument();

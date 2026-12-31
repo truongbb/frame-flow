@@ -119,6 +119,8 @@ class SourcePage(ApiModel):
 
 class SourceDetail(SourceSummaryModel):
     jobs: list[Job]  # newest first
+    # Size in bytes of the downloaded video file (detail only), for the studio's video info.
+    source_size_bytes: int | None = None
     # M3 (detail only): saved extraction settings and an extraction awaiting review.
     extraction_config: ExtractionConfig | None = None
     pending_extraction: Extraction | None = None

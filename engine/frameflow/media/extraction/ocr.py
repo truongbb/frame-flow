@@ -546,6 +546,29 @@ def run_ocr(env: ModeEnv) -> ModeOutcome:
                     CaptionPosition(t_ms, bounds, _band_glyph_height(bands, bounds))
                 )
             env.progress((i + 1) / len(frames), "Reading on-screen text")
+    if geometry and band_observations:
+        from frameflow.media.extraction.static_overlay import (
+            find_static_overlays,
+            strip_static_lines,
+        )
+
+        # A line on screen unchanged for most of the video (a disclaimer, a handle) is scene
+        # text: choose each frame's caption again without it, and track nothing of it.
+        if overlays := find_static_overlays(band_observations):
+            assert callable(select_band)
+            band_observations = [
+                (t, strip_static_lines(bands, overlays)) for t, bands in band_observations
+            ]
+            samples, positions = [], []
+            for t_ms, bands in band_observations:
+                env.cancel.raise_if_cancelled()
+                sample = classify_ocr_result(t_ms, select_band(bands, region))
+                samples.append(sample)
+                bounds = getattr(env.ocr, "last_subtitle_bounds", None)
+                if isinstance(bounds, NormalizedRect) and sample.kind == "text":
+                    positions.append(
+                        CaptionPosition(t_ms, bounds, _band_glyph_height(bands, bounds))
+                    )
     cues = merge_ocr_samples(
         samples,
         fps=fps,

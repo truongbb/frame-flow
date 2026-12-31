@@ -40,8 +40,11 @@ class SetupResponse(ApiModel):
 
 class SourceStartRequest(ApiModel):
     expected_editor_revision: int
+    # Where the restart begins (absent = "translate" = the full AI run):
     # "download": fetch (and proxy) a source that is not downloaded yet, then run the AI.
-    start_from: Literal["download"] | None = None
+    # "voice": a new AI run that treats the translation as approved (409 if not translated).
+    # "preview": no AI run; render a preview from the current voice (409 if the voice is stale).
+    start_from: Literal["download", "translate", "voice", "preview"] | None = None
 
 
 class SourceStartResponse(ApiModel):

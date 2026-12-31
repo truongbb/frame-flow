@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING, Literal
 from frameflow.db.connection import Database, Transaction
 from frameflow.db.repositories.batches import bump_batch_revision
 from frameflow.db.repositories.jobs import list_jobs
+from frameflow.db.repositories.segments import list_active_segments
 from frameflow.db.repositories.sources import get_source_video_for_project, list_sources_by_batch
 from frameflow.db.repositories.workflow import set_workflow_blocked
 from frameflow.domain.enums import JobKind
 from frameflow.domain.job import Job
-from frameflow.errors import FrameFlowError, NotFound, RevisionConflict
+from frameflow.domain.source import SourceVideo
+from frameflow.errors import DependenciesStale, FrameFlowError, NotFound, RevisionConflict
 from frameflow.jobs.chains import build_chain
 from frameflow.media.extraction.service import require_downloaded
 from frameflow.services.source_view import SourceSummary, build_source_summary, live_jobs
@@ -31,6 +33,11 @@ from frameflow.services.workflow_start import (
 
 if TYPE_CHECKING:
     import sqlite3
+
+
+# Where a restart begins. "preview" never queues an AI run (see start_preview); "translate" is
+# today's full run; "voice" is a run that treats the translation as approved.
+AiStartFrom = Literal["download", "translate", "voice"]
 
 
 @dataclass(frozen=True)
@@ -65,7 +72,7 @@ def start_source(
     source_id: str,
     expected_editor_revision: int,
     after_commit: Callable[[], None] | None = None,
-    start_from: Literal["download"] | None = None,
+    start_from: AiStartFrom | None = None,
 ) -> SourceStartResult:
     """Start one source: download/proxy only if still missing, then the AI run.
 
@@ -96,7 +103,34 @@ def start_source(
         source_id=source.id,
         expected_editor_revision=expected_editor_revision,
         after_commit=after_commit,
+        voice_only=start_from == "voice",
     )
+
+
+def start_preview(
+    db: Database,
+    *,
+    project_id: str,
+    source_id: str,
+    enqueue: Callable[[], str],
+) -> SourceStartResult:
+    """Re-render the preview from the current voice, without an AI run.
+
+    Same idempotency as start_source: running jobs or an active run are returned instead.
+    ``enqueue`` creates the preview render job (it raises DependenciesStale when the voice or
+    translation is stale) and returns its id.
+    """
+    conn = db.connection()
+    source = get_source_video_for_project(conn, source_id, project_id)
+    if source is None:
+        raise NotFound("Source not found")
+    active = _active_job_ids(conn, source.id)
+    if active:
+        return SourceStartResult(False, active)
+    run_id = active_run_id(conn, source.id)
+    if run_id is not None:
+        return SourceStartResult(False, [], ai_run_id=run_id)
+    return SourceStartResult(True, [enqueue()])
 
 
 def _start_download(
@@ -134,8 +168,12 @@ def _start_ai(
     source_id: str,
     expected_editor_revision: int,
     after_commit: Callable[[], None] | None,
+    voice_only: bool = False,
 ) -> SourceStartResult:
-    """The AI needs only a downloaded source: no extraction config, region or voice."""
+    """The AI needs only a downloaded source: no extraction config, region or voice.
+
+    ``voice_only`` restarts at the voice step: the subtitles must already be translated.
+    """
     with db.transaction() as tx:
         current = get_source_video_for_project(tx.conn, source_id, project_id)
         if current is None:
@@ -149,6 +187,8 @@ def _start_ai(
                 current_active_extraction_id=current.active_extraction_id,
             )
         require_downloaded(current)
+        if voice_only:
+            _require_translation(tx.conn, current)
         if current.proxy_path is None:
             jobs = build_chain(tx, current, [JobKind.proxy], None)
             _handoff(tx, current.id, jobs)
@@ -158,12 +198,40 @@ def _start_ai(
                 tx.after_commit(after_commit)
             return SourceStartResult(True, [j.id for j in jobs])
         # Nothing left for code to do: queue the run now (AIConfigMissing rolls back).
-        run_id = start_run_now(tx, current)
+        run_id = start_run_now(tx, current, start_from="voice" if voice_only else None)
         if run_id is None:
             return SourceStartResult(False, [], ai_run_id=active_run_id(tx.conn, current.id))
         if current.batch_id:
             bump_batch_revision(tx, current.batch_id)
         return SourceStartResult(True, [], ai_run_id=run_id)
+
+
+def _require_translation(conn: sqlite3.Connection, source: SourceVideo) -> None:
+    """A voice restart needs every active subtitle already translated (and a proxy to render).
+
+    It also needs the subtitles to still describe the subtitle box: when the user moved the box
+    after extraction, the subtitles must be read again, which only a run from Translate does.
+    """
+    from frameflow.ai import setup_tools
+    from frameflow.db.repositories.render_specs import get_render_spec
+
+    spec = get_render_spec(conn, source.id)
+    if setup_tools.subtitle_region_changed(conn, source, spec.value if spec else None):
+        raise DependenciesStale(
+            "Vùng phụ đề đã đổi, cần chạy lại từ bước Dịch (subtitle box changed: "
+            "run again from the Translate step)."
+        )
+    segments = (
+        list_active_segments(conn, source.active_extraction_id)
+        if source.active_extraction_id
+        else []
+    )
+    if not segments or any(not (s.translated_text or "").strip() for s in segments):
+        raise DependenciesStale(
+            "The subtitles are not fully translated yet. Run the translation step first."
+        )
+    if source.proxy_path is None:
+        raise DependenciesStale("The editing proxy is missing. Run the full workflow instead.")
 
 
 def _ready_to_start(conn: sqlite3.Connection, summary: SourceSummary) -> bool:

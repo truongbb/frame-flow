@@ -337,10 +337,19 @@ def _hold_covers(
 ) -> tuple[int, int, int, int] | None:
     """``box`` (left, top, right, bottom) grown just enough to hold the caption covers on its
     line, corners included; None when none of them is on its line."""
-    left, top, right, bottom = box
     held = [c for c in covers if c.y < box[3] and c.y + c.h > box[1]]
-    if not held:
-        return None
+    return _grown(box, held, style, play_res) if held else None
+
+
+def _grown(
+    box: tuple[int, int, int, int],
+    held: Sequence[PixelRect],
+    style: SubtitleStyle,
+    play_res: tuple[int, int],
+) -> tuple[int, int, int, int]:
+    """``box`` (left, top, right, bottom) grown just enough to hold all of ``held``, corners
+    included."""
+    left, top, right, bottom = box
     x0, y0 = min(c.x for c in held), min(c.y for c in held)
     x1, y1 = max(c.x + c.w for c in held), max(c.y + c.h for c in held)
     top, bottom = min(top, y0), max(bottom, y1)
@@ -351,6 +360,50 @@ def _hold_covers(
     arc = math.ceil(radius - math.sqrt(max(0.0, radius * radius - rest * rest)))
     left, right = min(left, x0 - arc), max(right, x1 + arc)
     return max(0, left), max(0, top), min(play_res[0], right), min(play_res[1], bottom)
+
+
+# A line is shown this much longer at most, before or after its time, while the caption it
+# replaces is on screen and its box is there anyway.
+TEXT_HOLD_MS = 1000
+
+
+def _shown_over_captions(
+    seg_times: str,
+    spans: Sequence[tuple[str, BoxSpan]],
+    under_line: Callable[[PixelRect], bool],
+) -> tuple[str, list[tuple[str, BoxSpan]]]:
+    """The line's ASS times stretched over its box's spans just before and after it (while a
+    caption under its box is on: up to ``TEXT_HOLD_MS``), and the spans with those parts made
+    the line's own. The spans before and after a line never reach another line in the same box,
+    so the stretched line overlaps none."""
+
+    def ms(clock: str) -> int:
+        h, m, s = clock.split(":")
+        return round((int(h) * 3600 + int(m) * 60 + float(s)) * 1000)
+
+    start, end = (ms(t) for t in seg_times.split(","))
+    held = [b for _, b in spans if b.beyond_line and any(under_line(c) for c in b.covers)]
+    first = max(min((b.start_ms for b in held if b.end_ms <= start), default=start), start - TEXT_HOLD_MS)
+    last = min(max((b.end_ms for b in held if b.start_ms >= end), default=end), end + TEXT_HOLD_MS)
+    if (first, last) == (start, end):
+        return seg_times, list(spans)
+    out: list[tuple[str, BoxSpan]] = []
+    for _, b in spans:
+        parts = (
+            [(b.start_ms, b.end_ms, False)]
+            if not b.beyond_line
+            else [
+                (b.start_ms, min(b.end_ms, first), True),
+                (max(b.start_ms, first), min(b.end_ms, last), False),
+                (max(b.start_ms, last), b.end_ms, True),
+            ]
+        )
+        for a, z, beyond in parts:
+            if z > a:
+                out.append(
+                    (f"{_ass_time(a)[0]},{_ass_time(z)[0]}", replace(b, start_ms=a, end_ms=z, beyond_line=beyond))
+                )
+    return f"{_ass_time(first)[0]},{_ass_time(last)[0]}", out
 
 
 def _rounded_events(
@@ -414,13 +467,44 @@ def _rounded_events(
         top = (py + pad - box_h, py - box_h / 2, py - pad)[row]
     left, top = round(left), round(top)
     line_box = (left, top, left + round(box_w), top + round(box_h))
+    seg_times, spans = _shown_over_captions(
+        seg_times,
+        spans,
+        lambda c: c.y < line_box[3] and c.y + c.h > line_box[1],
+    )
+    # The captions the box holds while the line is on: all of them at once, so the box stays the
+    # same for the whole line (a box that changed under still text would show the text jump off
+    # its middle), with the lines centred on them, so the box is centred on the lines.
+    held = [
+        c
+        for _, span in spans
+        if not span.beyond_line
+        for c in span.covers
+        if c.y < line_box[3] and c.y + c.h > line_box[1]
+    ]
+    if held:
+        middle = (min(c.y for c in held) + max(c.y + c.h for c in held)) / 2
+        shift = round(middle - (top + box_h / 2))
+        lowest, highest = -top, height - round(box_h) - top  # the lines stay in the frame
+        if lowest <= highest:
+            shift = max(lowest, min(highest, shift))
+        py, top = py + shift, top + shift
+        if box:
+            # Across too: a caption wider than the lines (or off their middle) leaves them in the
+            # middle of the box that holds it.
+            centre = (min(c.x for c in held) + max(c.x + c.w for c in held)) / 2
+            across = round(centre - (left + box_w / 2))
+            lowest, highest = -left, play_res[0] - round(box_w) - left
+            if lowest <= highest:
+                across = max(lowest, min(highest, across))
+            px, left = px + across, left + across
+        line_box = (left, top, left + round(box_w), top + round(box_h))
     events: list[str] = []
     boxes: list[tuple[str, tuple[int, int, int, int]]] = []
-    for times, span in spans or [(seg_times, BoxSpan(0, 0))]:
-        grown = _hold_covers(line_box, span.covers, style, play_res)
-        if grown is None and span.beyond_line:
-            continue  # that caption is not under this line's box
-        boxes.append((times, grown or line_box))
+    for times, span in spans:
+        if span.beyond_line and (grown := _hold_covers(line_box, span.covers, style, play_res)):
+            boxes.append((times, grown))  # before or after the line, while its caption is on
+    boxes.append((seg_times, _grown(line_box, held, style, play_res) if held else line_box))
     layer = 1 if style.background_end_rgba is None else GRADIENT_STRIPS
     for times, edges in boxes:
         events += _box_events(times, edges, style, play_res)
@@ -541,6 +625,7 @@ def serialize_ass(
         end, _ = _ass_time(seg.end_ms, minimum_cs=start_cs + 1)
         if rounded:
             assert measure is not None
+            seg_spans = spans_of.get(id(seg), ())
             lines += _rounded_events(
                 f"{start},{end}",
                 text,
@@ -553,10 +638,7 @@ def serialize_ass(
                 box=box,
                 clamp=box is not common,
                 margins=margins,
-                spans=[
-                    (f"{_ass_time(b.start_ms)[0]},{_ass_time(b.end_ms)[0]}", b)
-                    for b in spans_of.get(id(seg), ())
-                ],
+                spans=[(f"{_ass_time(b.start_ms)[0]},{_ass_time(b.end_ms)[0]}", b) for b in seg_spans],
             )
             continue
         body = _escape_ass_text(text)
@@ -834,9 +916,11 @@ def _box_spans(
     geometry: RenderGeometry,
     *,
     mirror: bool,
+    optional: Sequence[CaptionCover] = (),
 ) -> tuple[list[list[BoxSpan]], list[tuple[int, int, PixelRect]]]:
     """For each line, the captions its background box has to hold, and when; and the captions no
-    line's box holds (no line on screen around them), which get a box of their own.
+    line's box holds (no line on screen around them), which get a box of their own. ``optional``
+    covers are held by the lines on screen with them, but get no box of their own.
 
     The box changes only where a caption under it comes or goes. While a caption is on screen
     just before or after its line, the line's box is already or still there, so that the blur
@@ -854,7 +938,8 @@ def _box_spans(
 
     grow = math.ceil(max(1.0, geometry.content_width / geometry.crop_width)) + 1
     placed: list[tuple[int, int, PixelRect]] = []
-    for c in captions:
+    alone_ok: set[int] = set()
+    for number, c in enumerate([*captions, *optional]):
         px = source_rect_to_output(c.rect, geometry, mirror=mirror)
         # The box is there from before the blur comes on until after it goes: libass counts
         # centiseconds, so its start is rounded down and its end up.
@@ -862,6 +947,8 @@ def _box_spans(
             # The blur grows to even source pixels: hold those as well.
             held = PixelRect(px.x - grow, px.y - grow, px.w + 2 * grow, px.h + 2 * grow)
             placed.append((cs_down(c.start_ms), cs_up(c.end_ms), held))
+            if number < len(captions):
+                alone_ok.add(id(placed[-1]))
     if not placed:
         return [], []
     placed.sort(key=lambda p: p[:2])
@@ -918,7 +1005,21 @@ def _box_spans(
             if gap_start < tail:
                 spans[prior[3]] += split(gap_start, tail, staying, beyond=True)
     kept = {id(p) for found in captions_of.values() for p in found}
-    return spans, [p for p in placed if id(p) not in kept]
+    return spans, [p for p in placed if id(p) not in kept and id(p) in alone_ok]
+
+
+def _other_covers(spec: RenderSpecValue, aspect: float) -> list[CaptionCover]:
+    """The timed blurs of the other masks (neither the subtitle box's nor a region's), where and
+    when the render blurs them (``plan``): a line's box over one of them holds it too, so no
+    blurred caption sticks out of the box. A mask without keyframes is not a caption: none."""
+    linked = {spec.subtitle_box_mask_id, *(r.mask_id for r in spec.subtitle_regions)}
+    return [
+        CaptionCover(cover_pad(k.rect, glyph_of(k), aspect), start, end)
+        for m in spec.masks
+        if m.enabled and m.id not in linked and str(m.mode) == "blur"
+        for k, (start, end) in zip(m.keyframes, caption_windows(m.keyframes), strict=True)
+        if end > start
+    ]
 
 
 def _region_spans(
@@ -937,7 +1038,9 @@ def _region_spans(
         for s in group
         if s.end_ms > s.start_ms
     ]
-    return _box_spans(group, covers, geometry, mirror=spec.transform.mirror)[0]
+    return _box_spans(
+        group, covers, geometry, mirror=spec.transform.mirror, optional=_other_covers(spec, aspect)
+    )[0]
 
 
 def place_subtitles(
@@ -1026,6 +1129,7 @@ def place_subtitles(
             + unplaced_covers(spec, segments, geometry, font_path=font_path, aspect=aspect),
             geometry,
             mirror=spec.transform.mirror,
+            optional=_other_covers(spec, aspect),
         )
         if boxed
         else ([], [])

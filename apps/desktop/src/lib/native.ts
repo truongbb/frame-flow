@@ -20,7 +20,15 @@ export const defaultNative = {
   async revealInFolder(projectId: string, relPath: string): Promise<void> {
     await invoke("reveal_in_folder", { projectId, relPath });
   },
+  /** Opens one http(s) link in the default browser; the native side refuses any other scheme. */
+  async openExternalUrl(url: string): Promise<void> {
+    if (isDesktop()) await invoke("open_external_url", { url });
+    else window.open(url, "_blank", "noopener,noreferrer");
+  },
   requestMediaUrl,
+  async notifyOs(title: string, body: string): Promise<void> {
+    if (isDesktop()) await invoke("notify_os", { title, body });
+  },
   async onCloseRequested(handler: (event: { preventDefault(): void }) => void | Promise<void>): Promise<() => void> {
     if (!isDesktop()) return () => undefined;
     return getCurrentWindow().onCloseRequested(handler);

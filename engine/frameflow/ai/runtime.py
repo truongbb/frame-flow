@@ -79,11 +79,44 @@ _CONNECT_TIMEOUT_S = 15.0
 _TRANSIENT_STATUSES = frozenset({408, 409, 423, 425, 499})
 
 
+# How much of a rejected request's body is read to tell "too large" from "invalid setting". It
+# is only classified, never logged or kept: it may echo prompt content.
+_MAX_ERROR_BODY_BYTES = 8 * 1024
+_TOO_LARGE = re.compile(
+    r"context|token|too (?:long|large|big)|exceed|maximum|payload|request size|length"
+)
+_INVALID_SETTING = re.compile(
+    r"model|api[ _-]?key|not found|not supported|unsupported|unknown (?:name|field)|"
+    r"signature|permission|location|region"
+)
+
+
+def _rejection(response: httpx.Response) -> str | None:
+    """Why a 400/413 was refused: "too_large", "invalid" (a setting) or None when unclear."""
+    if response.status_code == 413:
+        return "too_large"
+    raw = bytearray()
+    try:
+        for chunk in response.iter_bytes():
+            raw.extend(chunk[: _MAX_ERROR_BODY_BYTES - len(raw)])
+            if len(raw) >= _MAX_ERROR_BODY_BYTES:
+                break
+    except (httpx.HTTPError, ValueError):
+        return None
+    text = raw.decode("utf-8", "replace").lower()
+    if _TOO_LARGE.search(text):
+        return "too_large"
+    if _INVALID_SETTING.search(text):
+        return "invalid"
+    return None
+
+
 def _failed_request(
     status: int,
     paid: bool,
     headers: Mapping[str, str] | None = None,
     elapsed_s: float | None = None,
+    rejection: str | None = None,
 ) -> FrameFlowError:
     if status in (401, 403):
         return _request_error(ErrorCode.PROVIDER_AUTH_FAILED, "API credential rejected", 401)
@@ -123,8 +156,16 @@ def _failed_request(
         if paid:
             return _unknown_outcome()
         return _request_error(ErrorCode.PROVIDER_UNREACHABLE, "API endpoint unavailable", 502)
-    return _request_error(
-        ErrorCode.PROVIDER_REQUEST_FAILED, f"API request rejected (HTTP {status})", 502
+    # The status (and for a 400/413 why it was refused) lets the run retry once with a smaller
+    # history when the request may have overflowed the model's context window.
+    details: dict[str, Any] = {"http_status": status}
+    if rejection is not None:
+        details["rejection"] = rejection
+    return FrameFlowError(
+        ErrorCode.PROVIDER_REQUEST_FAILED,
+        f"API request rejected (HTTP {status})",
+        status_code=502,
+        details=details,
     )
 
 
@@ -214,9 +255,9 @@ def _request_json(
         ):
             status = response.status_code
             if not response.is_success:
-                raise _failed_request(
-                    response.status_code, paid, response.headers, time.monotonic() - started
-                )
+                elapsed = time.monotonic() - started
+                rejection = _rejection(response) if status in (400, 413) else None
+                raise _failed_request(status, paid, response.headers, elapsed, rejection)
             raw = bytearray()
             for chunk in response.iter_bytes():
                 response_bytes += len(chunk)

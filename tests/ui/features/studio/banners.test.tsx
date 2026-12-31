@@ -114,7 +114,7 @@ describe("AI lock", () => {
     const button = await screen.findByRole("button", { name: "Continue" });
     // Start is not offered another way while the AI is paused.
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    expect(await screen.findByRole("menuitem", { name: /Start new pipeline/ })).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByRole("menuitem", { name: "Make voice" })).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{Escape}");
     api.fail("GET", "/sources/s1", { status: 500, code: "INTERNAL_ERROR" });
     await user.click(button);

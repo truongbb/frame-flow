@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attention */
+        get: operations["attention_attention_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/batches/{batch_id}": {
         parameters: {
             query?: never;
@@ -2614,6 +2631,32 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /**
+         * AttentionItemView
+         * @description One video that waits for a human, and what it waits for.
+         */
+        AttentionItemView: {
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "approve" | "needs_review" | "failed" | "ai_failed" | "ai_config";
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Source Id */
+            source_id: string;
+            /** Title */
+            title: string | null;
+        };
+        /** AttentionView */
+        AttentionView: {
+            /** Items */
+            items: components["schemas"]["AttentionItemView"][];
+        };
         /** AudioMix */
         AudioMix: {
             /** Music Artifact Id */
@@ -5033,6 +5076,8 @@ export interface components {
             source: components["schemas"]["SourceVideo"];
             /** Source Artifact Id */
             source_artifact_id: string | null;
+            /** Source Size Bytes */
+            source_size_bytes?: number | null;
             /** Thumbnail Artifact Id */
             thumbnail_artifact_id: string | null;
             voice_engine: components["schemas"]["VoiceEngine"] | null;
@@ -5100,7 +5145,7 @@ export interface components {
             /** Expected Editor Revision */
             expected_editor_revision: number;
             /** Start From */
-            start_from?: "download" | null;
+            start_from?: ("download" | "translate" | "voice" | "preview") | null;
         };
         /** SourceStartResponse */
         SourceStartResponse: {
@@ -6584,6 +6629,89 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    attention_attention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionView"];
+                };
             };
             /** @description Unauthorized */
             401: {

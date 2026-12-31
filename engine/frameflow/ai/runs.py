@@ -131,8 +131,17 @@ def _insert_run(
     max_repairs: int,
     goal: str | None,
     allow_user_edits: bool,
+    start_from: str | None = None,
 ) -> str:
     run_id = new_id()
+    checkpoint: dict[str, Any] = {
+        "initial_editor_revision": source.editor_revision,
+        "initial_extraction_id": source.active_extraction_id,
+        "allow_user_edits": allow_user_edits,
+    }
+    if start_from is not None:
+        # "voice": the translation is already approved, so the run skips source/translation review.
+        checkpoint["start_from"] = start_from
     # A run is starting: a stale "AI config missing" flag no longer applies.
     set_workflow_blocked(tx, source.id, None)
     tx.conn.execute(
@@ -152,13 +161,7 @@ def _insert_run(
             max_turns,
             max_repairs,
             goal,
-            json.dumps(
-                {
-                    "initial_editor_revision": source.editor_revision,
-                    "initial_extraction_id": source.active_extraction_id,
-                    "allow_user_edits": allow_user_edits,
-                }
-            ),
+            json.dumps(checkpoint),
             tx.now_iso,
             tx.now_iso,
             effective_voice_engine(tx.conn, source.id).value,
@@ -199,6 +202,7 @@ def start_workflow_run(
     settings: WorkflowSettings,
     note: str | None,
     allow_user_edits: bool | None = None,
+    start_from: str | None = None,
 ) -> str | None:
     """Queue an AI run; None when the source already has an active run.
 
@@ -224,6 +228,7 @@ def start_workflow_run(
         max_repairs=settings.max_repairs,
         goal=note or None,
         allow_user_edits=user_opts_in(note) if allow_user_edits is None else allow_user_edits,
+        start_from=start_from,
     )
 
 
@@ -336,11 +341,16 @@ def continue_run(ctx: AppContext, project_id: str, source_id: str, note: str | N
             raise InvalidStateTransition("There is no previous AI run to continue")
         workflow_note = get_source_workflow_note(tx.conn, source.id)
         goal, user_texts = _continue_note(ctx, project_id, last, note, workflow_note)
+        # A continued "Tạo voice" run stays a voice-step run (approved translation, fresh voice).
+        previous = tx.conn.execute(
+            "SELECT json_extract(checkpoint, '$.start_from') FROM ai_runs WHERE id=?", (last.id,)
+        ).fetchone()
         run_id = start_workflow_run(
             tx,
             source=source,
             settings=get_workflow_settings(tx.conn),
             note=goal,
+            start_from=previous[0] if previous and isinstance(previous[0], str) else None,
             # Only user-authored text the model actually receives can opt in.
             allow_user_edits=user_opts_in(*user_texts),
         )

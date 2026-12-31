@@ -7,7 +7,7 @@ import { openProjectId, useProjectStore } from "@/features/projects/project-stor
 import { SyncEngine, type SyncStatus } from "./sync-engine";
 import { toJobLike, useSyncStore, type BatchEntry, type JobEntry } from "./sync-store";
 
-const SyncContext = createContext<SyncEngine | null>(null);
+export const SyncContext = createContext<SyncEngine | null>(null);
 
 /** Builds, starts and stops one SyncEngine per sidecar connection generation. */
 export function SyncProvider({ children }: { children: ReactNode }) {

@@ -306,23 +306,40 @@ class RapidOcrBackend:
 
     def recognize_all_subtitles(self, image: np.ndarray, region: NormalizedRect) -> list[Any]:
         """Return all OCR bands as unconfirmed caption candidates."""
-        from frameflow.media.extraction.caption_tracks import CaptionBand
+        from frameflow.media.extraction.caption_tracks import CaptionBand, CaptionLine
         from frameflow.media.extraction.ocr import clean_ocr_text
 
         height, width = (int(size) for size in image.shape[:2])
+
+        def place(boxes: list[_TextBox]) -> NormalizedRect | None:
+            left = max(0.0, min(b.left for b in boxes) - 4) / width
+            top = max(0.0, min(b.top for b in boxes) - 4) / height
+            right = min(float(width), max(b.right for b in boxes) + 4) / width
+            bottom = min(float(height), max(b.bottom for b in boxes) + 4) / height
+            if right <= left or bottom <= top:
+                return None
+            return NormalizedRect(x=left, y=top, width=right - left, height=bottom - top)
+
         output = []
         for band in self._subtitle_bands(image):
             result = self._result(band)
-            left = max(0.0, min(b.left for b in band) - 4) / width
-            top = max(0.0, min(b.top for b in band) - 4) / height
-            right = min(float(width), max(b.right for b in band) + 4) / width
-            bottom = min(float(height), max(b.bottom for b in band) + 4) / height
-            if right <= left or bottom <= top:
+            rect = place(band)
+            if rect is None:
                 continue
+            lines = []
+            for row in _reading_rows(band):
+                row_rect = place(row.boxes)
+                if row_rect is not None:
+                    lines.append(CaptionLine(
+                        text=" ".join(b.text for b in sorted(row.boxes, key=lambda b: b.left)),
+                        rect=row_rect,
+                        glyph_height=median(b.height for b in row.boxes) / height,
+                    ))
             output.append(CaptionBand(
                 text=clean_ocr_text(result.text), confidence=result.confidence,
-                rect=NormalizedRect(x=left, y=top, width=right-left, height=bottom-top),
+                rect=rect,
                 glyph_height=median(b.height for b in band) / height,
+                lines=tuple(lines),
             ))
         return output
 
@@ -338,22 +355,13 @@ class RapidOcrBackend:
         if not bands:
             return OcrResult("", None)
 
+        from frameflow.media.extraction.caption_tracks import MIN_SUBTITLE_SCORE, subtitle_score
+
         def score(band: Any) -> float:
-            left, right = band.rect.x, band.rect.x + band.rect.width
-            y = band.rect.y + band.rect.height / 2
-            center = (left + right) / 2
-            coverage = min(1.0, (right - left) / 0.6)
-            return float(
-                
-                coverage * 2 + (1 - abs(center - 0.5) * 2)
-                + (0.6 if y >= 0.4 else 0)
-                - abs(y - (region.y + region.height / 2)) * 0.5
-                + (band.confidence or 0) * 0.2
-                
-            )
+            return subtitle_score(band.rect, band.confidence, region)
 
         chosen = max(bands, key=score)
-        if score(chosen) < 2:
+        if score(chosen) < MIN_SUBTITLE_SCORE:
             return OcrResult("", None)
         self.last_subtitle_bounds = chosen.rect
         return OcrResult(chosen.text, chosen.confidence)

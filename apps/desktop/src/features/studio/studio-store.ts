@@ -40,6 +40,10 @@ import { watermarkFromSource } from "@/features/watermark-library/api";
 import { styleFromSource } from "@/features/subtitle-style-library/api";
 import * as libraryApi from "./library-api";
 
+/** The steps a video can be restarted from: "translate" reruns the whole AI, "voice" keeps the approved translation,
+ *  "preview" only renders the preview again. */
+export type RestartStep = "translate" | "voice" | "preview";
+
 /** A clip and its transcript waiting for Save. `libraryVoiceId`: the library voice the clip was copied from (a pick or an
  *  applied preset's voice), so the Audio panel and the preset chip can tell it from a file chosen outside the library.
  *  `fromPreset`: an applied preset brought that library voice, so applying another preset drops it. */
@@ -106,8 +110,10 @@ export interface StudioState {
   setUi(patch: Partial<StudioState["ui"]>): void;
   saveAll(): Promise<SaveAllResult>; discardAll(): void;
   reloadDiscarding(part: "setup" | "extraction"): Promise<void>;
-  /** Hand the video to the AI (the only workflow); an AI run that already finished is simply run again. */
-  startAI(): Promise<void>;
+  /** Hand the video to the AI (the only workflow); an AI run that already finished is simply run again.
+   *  `from` restarts at a step instead: unsaved drafts are saved first, then "translate" reruns the whole AI,
+   *  "voice" keeps the approved translation, "preview" only renders the preview again (no AI run). */
+  startAI(from?: RestartStep): Promise<void>;
   renderPreview(): Promise<void>; exportFull(): Promise<void>; generateVoice(): Promise<void>; rebuildVoiceTrack(): Promise<void>;
   /** The Subtitles panel's Start and "Use new subtitles", run like Start: the studio is busy until each settles. */
   startExtractionJob(): Promise<ExtractionRequestResult>;
@@ -235,6 +241,19 @@ function failureText(e: unknown): string {
   const key = typeof code === "string" ? `errors.${code}` : "";
   if (key && hasMessage(key)) return translate(key);
   return e instanceof Error ? engineText(translate, e.message) : String(e);
+}
+
+/**
+ * What a DEPENDENCIES_STALE restart tells the user. "voice" needs the translation; "preview" can miss the voice, but
+ * also the separated audio or a font/image/music file, which the engine names in `details.causes`.
+ */
+function staleStartMessage(from: "voice" | "preview", err: ApiError): string {
+  if (from === "voice") return translate("studio.start.needsTranslation");
+  const causes = err.details?.causes;
+  if (!Array.isArray(causes) || causes.includes("voice")) return translate("studio.start.needsVoice");
+  if (causes.includes("separation")) return translate("studio.start.needsSeparation");
+  if (causes.includes("font") || causes.includes("asset")) return translate("studio.start.needsAsset");
+  return failureText(err);
 }
 
 export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
@@ -779,20 +798,40 @@ export function createStudioStore({ api, projectId: p, sourceId: s, editor }: {
         }
         await get().reloadDetail();
       },
-      startAI() {
+      async startAI(from) {
+        // A restart reruns over what is on screen: save the drafts first, and give up if they cannot be saved.
+        if (from && selectDirty(get(), ed())) {
+          const saved = await get().saveAll();
+          if (!saved.ok) return;
+        }
         return run(async () => {
           const st = get();
           const detail = st.detail;
           if (!detail) return;
           if (noteChanged(st)) await putSourceWorkflow(api, p, s, { note: st.noteEdit || null });
           // The engine reads the subtitle box itself: an AI run re-extracts when the box moved since the last extraction.
-          const r: SourceStartResponse = await startSource(api, p, s, {
-            expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
-          });
+          let r: SourceStartResponse;
+          try {
+            r = await startSource(api, p, s, {
+              expected_editor_revision: latestServer(ed())?.editor_revision ?? detail.source.editor_revision,
+              ...(from ? { start_from: from } : {}),
+            });
+          } catch (e) {
+            // "voice" and "preview" need what the earlier steps made: say which step to run first.
+            if (from && from !== "translate" && toApiError(e).code === "DEPENDENCIES_STALE") {
+              notify(staleStartMessage(from, toApiError(e)), "error");
+              return;
+            }
+            throw e;
+          }
           await fetchDetail();
           set({ noteEdit: null });
           if (!r.started) { notify(translate(detail.workflow_status === "ai_needs_you" ? "studio.start.aiPaused" : "studio.start.alreadyRunning"), "warning"); return; }
-          notify(translate("studio.start.startedAi"));
+          if (from === "preview") {
+            patchVideo({ jobId: r.job_ids[0] ?? null, notice: translate("studio.video.previewQueued"), error: null });
+            return;
+          }
+          notify(translate(from === "voice" ? "studio.start.startedVoice" : "studio.start.startedAi"));
         });
       },
 

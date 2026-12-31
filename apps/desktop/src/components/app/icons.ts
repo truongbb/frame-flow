@@ -1,7 +1,7 @@
 import {
   AudioLines, BrainCircuit, Captions, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
   CircleCheck, CircleExclamationPoint, CircleStop, Clapperboard, Clock, CloudDownload, Columns2, Cookie, Cpu, Crop, Download,
-  Ellipsis, EyeOff, ExternalLink, FileText, Film, FolderOpen, Globe, Hand, Image, Info, KeyRound, Languages, Layers, LayoutGrid,
+  Ellipsis, EyeOff, ExternalLink, FileText, Film, FolderOpen, Globe, Hand, Image, Info, KeyRound, Pencil, Languages, Layers, LayoutGrid,
   Library, ListChecks, Maximize, Merge, Mic, Monitor, Moon, PanelBottom, PanelLeftClose, PanelLeftOpen, PanelRight, Pause, Play, Plug, PlugZap, Plus, Redo2,
   RefreshCw, RotateCcw, Save, Scissors, ScrollText, Search, Settings, Sparkles, Split, SquareDashed, Stamp, Stethoscope, Sun,
   Trash, TriangleExclamationPoint, Type, Undo2, Upload, Volume2, VolumeX, WandSparkles, Wrench, X,
@@ -23,6 +23,7 @@ export const Icons = {
   region: SquareDashed,
   ai: Sparkles,
   manual: Hand,
+  edit: Pencil,
   logs: ScrollText,
   export: Download,
   render: Clapperboard,

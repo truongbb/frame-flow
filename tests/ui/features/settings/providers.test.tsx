@@ -14,7 +14,7 @@ import { translateIn } from "@/i18n";
 import { alertDialogNode, card, holdClosingAlertDialogs, resetStores, settingsApi } from "./settings-support";
 
 beforeEach(resetStores);
-const ROUTE = "/settings";
+const ROUTE = "/settings?section=providers";
 const SECRET = "sk-test-123";
 const lastPut = (api: ReturnType<typeof settingsApi>, path: string) => api.calls.filter((c) => c.method === "PUT" && c.path === path).at(-1)?.body;
 
@@ -243,7 +243,7 @@ it("shows the Vietnamese voice pace help for the ViZipVoice speed option", async
 });
 
 it("keeps the provider draft when the language changes", async () => {
-  const { user } = renderWithApi(<><LanguageSwitch /><SettingsPage /></>, settingsApi());
+  const { user } = renderWithApi(<><LanguageSwitch /><SettingsPage /></>, settingsApi(), undefined, { route: "/?section=providers" });
   const model = within(await card("llm-test")).getByLabelText("Model");
   expect(model).toHaveValue("m1");
   await user.clear(model); await user.type(model, "gpt-x");
@@ -257,14 +257,14 @@ it("keeps the provider draft when the language changes", async () => {
 
 it("formats provider amounts in the active locale", async () => {
   const api = settingsApi().on("GET", "/settings/providers", { providers: [fx.providerView({ usage_today: 1.5 })] });
-  renderWithApi(<SettingsPage />, api, undefined, { locale: "vi" });
+  renderWithApi(<SettingsPage />, api, undefined, { route: "/?section=providers", locale: "vi" });
   const unit = translateIn("vi", "settings.providers.money");
   expect(await screen.findByText(translateIn("vi", "settings.providers.usageToday", { amount: "1,5", unit }))).toBeVisible();
   expect(screen.queryByText(/1\.5/)).toBeNull();
 });
 
 it("shows provider validation messages in the active language", async () => {
-  const { user } = renderWithApi(<SettingsPage />, settingsApi(), undefined, { locale: "vi" });
+  const { user } = renderWithApi(<SettingsPage />, settingsApi(), undefined, { route: "/?section=providers", locale: "vi" });
   const group = await screen.findByRole("group", { name: translateIn("vi", "settings.providers.group", { id: "llm-test" }) });
   const price = within(group).getByLabelText(translateIn("vi", "settings.providers.fields.price", { unit: "1k_tokens" }));
   await user.clear(price); await user.type(price, "abc");

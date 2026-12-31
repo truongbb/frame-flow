@@ -16,13 +16,46 @@ from frameflow.media.extraction.cues import Cue
 
 
 @dataclass(frozen=True)
+class CaptionLine:
+    """One reading row of a band: its text, place and glyph height (normalized)."""
+
+    text: str
+    rect: NormalizedRect
+    glyph_height: float
+
+
+@dataclass(frozen=True)
 class CaptionBand:
-    """One OCR text band in normalized display coordinates."""
+    """One OCR text band in normalized display coordinates.
+
+    ``lines`` are its rows when the backend reports them (empty: the band is one line), so a
+    static overlay line joined to a caption row can be taken out of the band alone."""
 
     text: str
     confidence: float | None
     rect: NormalizedRect
     glyph_height: float
+    lines: tuple[CaptionLine, ...] = ()
+
+
+# A band scoring below this is not taken for the subtitle at all.
+MIN_SUBTITLE_SCORE = 2.0
+
+
+def subtitle_score(rect: NormalizedRect, confidence: float | None, region: NormalizedRect) -> float:
+    """How much a text band looks like the subtitle: wide, centred, in the lower part of the
+    frame, near the setup's caption region and confidently read."""
+    left, right = rect.x, rect.x + rect.width
+    y = rect.y + rect.height / 2
+    center = (left + right) / 2
+    coverage = min(1.0, (right - left) / 0.6)
+    return float(
+        coverage * 2
+        + (1 - abs(center - 0.5) * 2)
+        + (0.6 if y >= 0.4 else 0)
+        - abs(y - (region.y + region.height / 2)) * 0.5
+        + (confidence or 0) * 0.2
+    )
 
 
 @dataclass(frozen=True)

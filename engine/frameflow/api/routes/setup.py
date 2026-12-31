@@ -10,6 +10,8 @@ from fastapi import APIRouter, File, Form, Response, UploadFile
 
 from frameflow.api.deps import ContextDep, ProjectDep
 from frameflow.api.errors import ERROR_RESPONSES
+from frameflow.api.routes.render import enqueue_render
+from frameflow.api.schemas.render import RenderEnqueueRequest
 from frameflow.api.schemas.setup import (
     AppliedPresetPut,
     AppliedPresetResponse,
@@ -33,7 +35,7 @@ from frameflow.media.tools import resolve_ffmpeg_tools
 from frameflow.media.voice_reference import store_reference_upload
 from frameflow.security.paths import resolve_project_path
 from frameflow.services.setup import save_setup, set_source_voice_reference
-from frameflow.services.source_start import start_ready_sources, start_source
+from frameflow.services.source_start import start_preview, start_ready_sources, start_source
 
 router = APIRouter(tags=["setup"])
 
@@ -60,14 +62,28 @@ def post_source_start(
     ctx: ContextDep,
 ) -> SourceStartResponse:
     """202 with the new chain, or 200 with the jobs of the chain that is already active."""
-    result = start_source(
-        ctx.db,
-        project_id=project.id,
-        source_id=source_id,
-        expected_editor_revision=body.expected_editor_revision,
-        start_from=body.start_from,
-        after_commit=ctx.worker.wake if ctx.worker else None,
-    )
+    if body.start_from == "preview":
+        result = start_preview(
+            ctx.db,
+            project_id=project.id,
+            source_id=source_id,
+            enqueue=lambda: enqueue_render(
+                source_id,
+                RenderEnqueueRequest(expected_editor_revision=body.expected_editor_revision),
+                project,
+                ctx,
+                "preview",
+            ).job_id,
+        )
+    else:
+        result = start_source(
+            ctx.db,
+            project_id=project.id,
+            source_id=source_id,
+            expected_editor_revision=body.expected_editor_revision,
+            start_from=body.start_from,
+            after_commit=ctx.worker.wake if ctx.worker else None,
+        )
     if not result.started:
         response.status_code = 200
     return SourceStartResponse(

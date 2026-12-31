@@ -64,21 +64,23 @@ function RegionsForm() {
     <Section icon={Icons.region} title={t("studio.regions.boxes")}>
       {spec.subtitle_regions?.length ? <div className="flex flex-col gap-1" aria-label={t("studio.regions.captionRegions")}>
         <p className="text-xs text-muted">{t("studio.regions.captionRegionsHint")}</p>
-        <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-4 px-2 text-xs text-muted" aria-hidden="true">
-          <span>{t("studio.regions.captionRegions")}</span>
+        <div className="flex items-center gap-4 px-2 text-xs text-muted" aria-hidden="true">
+          <span className="flex-1">{t("studio.regions.captionRegions")}</span>
           <span className="w-11 text-center">{t("studio.regions.captionRegionShowColumn")}</span>
           <span className="w-11 text-center">{t("studio.regions.captionRegionVoiceColumn")}</span>
         </div>
-        {spec.subtitle_regions.map((region, index) => <div key={region.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-4 rounded border border-border px-2 py-1 text-sm">
-          <Button type="button" size="sm" variant="ghost" className="justify-start" aria-pressed={selectedBoxId === `${REGION_BOX_PREFIX}${region.id}`}
+        {spec.subtitle_regions.map((region, index) => <div key={region.id} className="flex items-center gap-4 rounded border border-border px-2 py-1 text-sm">
+          <Button type="button" size="sm" variant="ghost" className="flex-1 justify-start" aria-pressed={selectedBoxId === `${REGION_BOX_PREFIX}${region.id}`}
             title={t("studio.regions.captionRegionSelect")}
             onClick={() => selectBox(ctx, `${REGION_BOX_PREFIX}${region.id}`)}>
             {`${index + 1}. ${t(region.kind === "label" ? "studio.regions.captionRegionLabel" : "studio.regions.captionRegionDialogue")}`}
           </Button>
-          <Switch className="justify-self-center" checked={region.enabled} disabled={blocked} aria-label={`${t("studio.regions.captionRegionEnabled")} ${region.id}`} onCheckedChange={(enabled) =>
-            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, enabled } : r) } }))} />
-          <Switch className="justify-self-center" checked={region.voice} disabled={blocked || !region.enabled} aria-label={`${t("studio.regions.captionRegionVoice")} ${region.id}`} onCheckedChange={(voice) =>
-            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, voice } : r) } }))} />
+          <span className="flex w-11 justify-center"><Switch checked={region.enabled} disabled={blocked} aria-label={`${t("studio.regions.captionRegionEnabled")} ${region.id}`} onCheckedChange={(enabled) =>
+            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, enabled } : r) } }))} /></span>
+          {/* A character name card is translated on screen but never spoken. */}
+          <span className="flex w-11 justify-center" title={region.kind === "label" ? t("studio.regions.captionRegionNameNoVoice") : undefined}><Switch checked={region.kind !== "label" && region.voice}
+            disabled={blocked || !region.enabled || region.kind === "label"} aria-label={`${t("studio.regions.captionRegionVoice")} ${region.id}`} onCheckedChange={(voice) =>
+            edit((d) => ({ ...d, render_spec: { ...d.render_spec, subtitle_regions: d.render_spec.subtitle_regions.map((r) => r.id === region.id ? { ...r, voice } : r) } }))} /></span>
         </div>)}
       </div> : null}
       <DrawButtons kinds={["subtitle", "logo"]} />

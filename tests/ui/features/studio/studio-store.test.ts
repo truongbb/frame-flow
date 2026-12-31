@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { createEditorStore } from "@/features/editor/store";
 import { createEditorPersistence, draftStorageKey } from "@/features/editor/project-persistence";
@@ -21,6 +21,9 @@ import { fx } from "../../support/fixtures";
 import { fixtureEditorState, fixturePlayablePreview, fixturePreview } from "../editor/fixtures";
 
 const BOX = { x: 0.1, y: 0.8, width: 0.8, height: 0.1 };
+
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ui/notifications", async (orig) => ({ ...(await orig<typeof import("@/lib/ui/notifications")>()), notify }));
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -441,6 +444,66 @@ describe("studio store: follow-up rules", () => {
     put.resolve({ state: { ...state, editor_revision: 5 }, id_map: {} });
     await expect(saving).resolves.toMatchObject({ ok: true });
     expect(studio.getState().setup.conflict).toBe(false);
+  });
+  describe("retry from a step", () => {
+    const startApi = (state: EditorState) => baseApi({ editor: state, preview: fixturePlayablePreview(state) })
+      .on("PUT", "/sources/s1/editor", (b) => ({ state: { ...state, editor_revision: 5, render_spec: (b as EditorSaveRequest).render_spec }, id_map: {} }))
+      .on("POST", "/sources/s1/start", { started: true, job_ids: ["j1"] });
+    const startBody = (api: MockApi) => api.calls.find((c) => c.method === "POST" && c.path === "/sources/s1/start")!.body;
+    it("saves the unsaved drafts first, then starts from the step on the saved revision", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+      const api = startApi(state);
+      const { studio, editor } = await loadStudio(api);
+      editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+      await studio.getState().startAI("voice");
+      expect(api.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /sources/s1/editor", "POST /sources/s1/start"]);
+      expect(startBody(api)).toEqual({ expected_editor_revision: 5, start_from: "voice" });
+    });
+    it("sends the step as it is, and nothing for a plain start", async () => {
+      for (const step of ["translate", "preview"] as const) {
+        const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+        const api = startApi(state);
+        const { studio } = await loadStudio(api);
+        await studio.getState().startAI(step);
+        expect(startBody(api)).toEqual({ expected_editor_revision: 4, start_from: step });
+        // No AI run: the preview job is the one the studio now follows.
+        if (step === "preview") expect(studio.getState().video.jobId).toBe("j1");
+      }
+    });
+    it("does not start when the drafts cannot be saved", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+      const api = startApi(state).fail("PUT", "/sources/s1/editor", { status: 500, code: "INTERNAL_ERROR", message: "Disk full" });
+      const { studio, editor } = await loadStudio(api);
+      editor.getState().apply((d) => patchSegment(d, "a", { translated_text: "Xin chào" }));
+      await studio.getState().startAI("preview");
+      expect(api.calls.some((c) => c.path === "/sources/s1/start")).toBe(false);
+    });
+    it("tells which earlier step to run when the voice or translation is not ready", async () => {
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+      const api = startApi(state).fail("POST", "/sources/s1/start", { status: 409, code: "DEPENDENCIES_STALE", message: "Render dependencies are missing or stale" });
+      const { studio } = await loadStudio(api);
+      await studio.getState().startAI("preview");
+      expect(studio.getState().error).toBeNull();
+      expect(studio.getState().busy).toBe(false);
+    });
+    it.each([
+      [undefined, "studio.start.needsVoice"],
+      [["voice"], "studio.start.needsVoice"],
+      [["separation"], "studio.start.needsSeparation"],
+      [["font"], "studio.start.needsAsset"],
+      [["other"], "errors.DEPENDENCIES_STALE"],
+    ] as const)("names the real cause of a stale preview restart (%j)", async (causes, key) => {
+      notify.mockClear();
+      const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });
+      const api = startApi(state).fail("POST", "/sources/s1/start", {
+        status: 409, code: "DEPENDENCIES_STALE", message: "Render dependencies are missing or stale",
+        ...(causes ? { details: { affected_ids: ["x"], causes: [...causes] } } : {}),
+      });
+      const { studio } = await loadStudio(api);
+      await studio.getState().startAI("preview");
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(translate(key), "error");
+    });
   });
   it("does not save while a pipeline action runs, and says so", async () => {
     const state = fixtureEditorState({ project_id: "p1", source_id: "s1" });

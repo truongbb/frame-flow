@@ -230,6 +230,7 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     }
     finally { deleteInFlight.current = false; setDeletePending(false); }
   }
+  const outputReady = !!render && renderState === "completed";
   const openDeleteDialog = () => { setDeleteError(null); setDeleteDialog(true); };
   const [thumbPending, setThumbPending] = useState(false);
   async function remakeThumbnail() {
@@ -344,8 +345,10 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
       {summary.ai_run?.error && !aiActive && <p className="text-sm text-danger wrap-anywhere">{t("batch.card.aiStopped", { reason: compactAIRunError(t, summary.ai_run.error) })}
         {aiLeft.length > 0 && <> {t("studio.ai.pending.summary", { items: aiLeft.join("; ") })}</>}</p>}
       {aiRetriesUsed && <p className="text-sm text-muted">{aiRetriesUsed}</p>}
-      {summary.ai_run && !aiActive && <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>{t("batch.card.askAiRevise")}</Link></Button>
+      {((summary.ai_run && !aiActive) || outputReady) && <div className="flex flex-wrap items-center gap-2" data-slot="card-actions">
+        {summary.ai_run && !aiActive && <Button asChild variant="soft" size="sm"><Link to={summary.ai_run.state === "completed" ? approveTo : paths.source(projectId, source.id, "ai")}>
+          <Icons.ai aria-hidden="true" />{t("batch.card.askAiRevise")}</Link></Button>}
+        {outputReady && <Button type="button" variant="default" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>}
       </div>}
       {running && active && activeLabel && <JobProgress bar={false} label={activeLabel} progress={activeProgress} startedAt={active.startedAt} action={<JobActions projectId={projectId} jobId={active.job?.id ?? (active === frontier ? review.job_id! : currentJob?.id ?? render!.job_id)} state={active.state} cancelOnly onChanged={() => void onChanged?.()} />} />}
       <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
@@ -358,9 +361,6 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
         </Button>}
         <ErrorBanner error={deleteError} />
       </ConfirmDialog>
-      {render && renderState === "completed" && <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void native.revealInFolder(projectId, `outputs/${source.id}`).catch(() => notify(t("studio.menu.openOutputFailed"), "error"))}><Icons.folder aria-hidden="true" />{t("batch.card.output")}</Button>
-      </div>}
     </div>
   </article>;
 }

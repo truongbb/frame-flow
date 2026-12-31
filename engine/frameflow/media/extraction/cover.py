@@ -144,10 +144,39 @@ def main_region_keyframes(
 
 
 def stored_keyframes(confidence_summary: dict[str, object]) -> tuple[MaskKeyframe, ...]:
+    """The extraction's caption keyframes, without static overlay lines (a disclaimer, a handle)
+    that older extractions read as captions (``static_overlay``)."""
+    from frameflow.media.extraction.static_overlay import without_static_captions
+
     raw = confidence_summary.get("subtitle_keyframes", [])
     if not isinstance(raw, list):
         return ()
-    return tuple(MaskKeyframe.model_validate(k) for k in raw)
+    keyframes = [MaskKeyframe.model_validate(k) for k in raw]
+    return tuple(without_static_captions(keyframes, confidence_summary.get("caption_tracks")))
+
+
+def without_static_followed(
+    spec: RenderSpecValue, confidence_summary: dict[str, object]
+) -> RenderSpecValue:
+    """The subtitle cover saved from an older extraction (its followed captions and its
+    keyframes), without the static overlay lines that extraction took for captions.
+
+    Applied on reading (render snapshot, preview, editor state): the stored spec is not changed,
+    and the user's mask needs no edit for an existing video to render right."""
+    from frameflow.media.extraction.static_overlay import without_static_captions
+
+    mask = next((m for m in spec.masks if m.id == spec.subtitle_box_mask_id), None)
+    if mask is None or not (mask.captions or mask.keyframes):
+        return spec
+    tracks = confidence_summary.get("caption_tracks")
+    captions = without_static_captions(mask.captions, tracks)
+    keyframes = without_static_captions(mask.keyframes, tracks)
+    if captions == mask.captions and keyframes == mask.keyframes:
+        return spec
+    cleaned = mask.model_copy(update={"captions": captions, "keyframes": keyframes})
+    return spec.model_copy(update={
+        "masks": [cleaned if m.id == mask.id else m for m in spec.masks],
+    })
 
 
 def restore_caption_rects(
@@ -159,10 +188,12 @@ def restore_caption_rects(
     Each keyframe whose caption's place is unknown (``has_own_rect`` False) becomes one keyframe
     per detected caption on screen during it, at that caption's own rect and glyph height, timed
     as its cover was (one sample either side, never into a neighbour's): from then on it reads
-    as a measured keyframe. One with no caption detected during it is left as it is.
+    as a measured keyframe. One with no caption detected during it is left as it is. Followed
+    captions lose the static overlay lines an older extraction took for captions.
     """
     from frameflow.media.render.caption_cover import caption_windows, has_own_rect
 
+    spec = without_static_followed(spec, confidence_summary)
     mask = next((m for m in spec.masks if m.id == spec.subtitle_box_mask_id), None)
     if mask is None or all(has_own_rect(k, spec, mask) for k in mask.keyframes):
         return spec

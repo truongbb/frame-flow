@@ -4,6 +4,16 @@ description = "Read the in-memory sidecar connection."
 commands.allow = ["get_sidecar_connection"]
 
 [[permission]]
+identifier = "allow-notify-os"
+description = "Show one operating-system notification."
+commands.allow = ["notify_os"]
+
+[[permission]]
+identifier = "allow-open-external-url"
+description = "Open one http or https link in the default browser."
+commands.allow = ["open_external_url"]
+
+[[permission]]
 identifier = "allow-request-media-url"
 description = "Resolve and grant one registered artifact."
 commands.allow = ["request_media_url"]
