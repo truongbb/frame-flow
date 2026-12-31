@@ -41,7 +41,7 @@ const ACTION_LABELS: Readonly<Record<string, MessageKey>> = {
   active: "settings.autoMode.running",
   quota_wait: "settings.autoMode.waitingQuota",
   retry_wait: "settings.autoMode.queued",
-  done: "settings.autoMode.detailExportCompleted",
+  done: "settings.autoMode.actionCompleted",
   cancelled: "settings.autoMode.detailCancelled",
 };
 const DETAIL_LABELS: Readonly<Record<string, MessageKey>> = {
@@ -61,7 +61,7 @@ function detailText(t: ReturnType<typeof useT>, detail: string): string {
   const key = DETAIL_LABELS[detail];
   if (key) return t(key);
   // Stable implementation codes never reach the UI verbatim; human-readable service messages do.
-  return /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(detail) ? t("settings.autoMode.activityUpdated") : detail;
+  return /\s/.test(detail) ? detail : t("settings.autoMode.activityUpdated");
 }
 
 function AutoModeForm({ saved }: { saved: AutoModeSettings }) {

@@ -414,6 +414,7 @@ export const en = {
       detailRetryScheduled: "Automatic action failed; scheduled another attempt",
       detailWorkChanged: "Work changed before the automatic action; checking again later",
       actionStart: "Start video",
+      actionCompleted: "Completed",
       actionRetryJob: "Retry download or render",
       actionRetryAi: "Retry AI run",
       actionResumeReview: "Resume review",

@@ -192,6 +192,7 @@ def test_current_preview_exports_once(
     run_context, project, bundled_test_font, make_artifact, monkeypatch
 ):
     from frameflow.api.routes import render as render_routes
+    from frameflow.db.repositories.artifacts import mark_artifacts_stale
     from frameflow.domain.enums import JobAttemptState, JobState
     from frameflow.jobs.service import start_attempt, transition_job
     from frameflow.services.auto_mode_actions import apply_action, next_action
@@ -229,6 +230,11 @@ def test_current_preview_exports_once(
 
     action = next_action(ctx, source.id)
     assert action.kind == "export"
+    with ctx.db.transaction() as tx:
+        mark_artifacts_stale(tx, [preview.id])
+    assert apply_action(ctx, source.id, action) is False
+    with ctx.db.transaction() as tx:
+        tx.conn.execute("UPDATE artifacts SET status='ready' WHERE id=?", (preview.id,))
     assert apply_action(ctx, source.id, action) is True
     assert apply_action(ctx, source.id, action) is False
     queued = ctx.db.connection().execute(
@@ -236,3 +242,36 @@ def test_current_preview_exports_once(
         (source.id,),
     ).fetchone()[0]
     assert queued == 1
+
+
+def test_quality_review_resumes_when_content_is_ai_owned(run_context, source_with_active_set):
+    from frameflow.services.auto_mode_actions import next_action
+
+    ctx, create = run_context
+    source, _segment = source_with_active_set
+    run = create(source)
+    with ctx.db.transaction() as tx:
+        tx.conn.execute(
+            "UPDATE ai_runs SET state='waiting_review',step='review_required',issues=? WHERE id=?",
+            (json.dumps([{"type": "audio_review_required"}]), run.id),
+        )
+    action = next_action(ctx, source.id)
+    assert action.kind == "resume_review"
+    assert action.target == run.id
+
+
+def test_approved_segment_keeps_review_human_owned(run_context, source_with_active_set):
+    from frameflow.services.auto_mode_actions import next_action
+
+    ctx, create = run_context
+    source, segment = source_with_active_set
+    run = create(source)
+    with ctx.db.transaction() as tx:
+        tx.conn.execute("UPDATE segments SET review_status='approved' WHERE id=?", (segment.id,))
+        tx.conn.execute(
+            "UPDATE ai_runs SET state='waiting_review',step='review_required',issues=? WHERE id=?",
+            (json.dumps([{"type": "audio_review_required"}]), run.id),
+        )
+    action = next_action(ctx, source.id)
+    assert action.kind == "needs_human"
+    assert action.detail == "human_review_required"

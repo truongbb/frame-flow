@@ -411,6 +411,7 @@ export const vi = {
       recentActions: "Hoạt động gần đây",
       activityUpdated: "Đã cập nhật hoạt động",
       settingsUpdated: "Đã cập nhật cài đặt",
+      actionCompleted: "Đã hoàn tất",
       detailRetryLimit: "Đã hết thời gian tự động thử lại",
       detailRetryScheduled: "Thao tác tự động lỗi; đã lên lịch thử lại",
       detailWorkChanged: "Nội dung đã đổi trước thao tác tự động; sẽ kiểm tra lại sau",

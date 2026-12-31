@@ -107,6 +107,10 @@ def next_action(
     review = compute_source_review(conn, source)
     fp = _fingerprint(source, review)
     current = _now(now)
+    from frameflow.services.source_view import _has_current_final_render
+
+    if _has_current_final_render(conn, source, jobs):
+        return AutoAction("done", fp, "export_completed", revision=source.editor_revision)
     active_jobs = [j for j in live_jobs(jobs) if j.state != JobState.waiting_review]
     if active_jobs:
         return AutoAction("running", fp, "already_running", revision=source.editor_revision)
@@ -215,10 +219,6 @@ def next_action(
         if state == "cancelled":
             return AutoAction("cancelled", fp, "cancelled", revision=source.editor_revision)
         if state == "completed":
-            from frameflow.services.source_view import _has_current_final_render
-
-            if _has_current_final_render(conn, source, jobs):
-                return AutoAction("done", fp, "export_completed", revision=source.editor_revision)
             summary = build_source_summary(conn, source)
             if review.job_state == JobState.failed:
                 return AutoAction(
