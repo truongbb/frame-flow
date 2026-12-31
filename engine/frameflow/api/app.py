@@ -50,6 +50,7 @@ from frameflow.media.sources.services import (
 )
 from frameflow.media.sources.thumbnail_repair import stop_thumbnail_repairs
 from frameflow.process_tree import terminate_descendants
+from frameflow.services.auto_mode import start_auto_mode_hook, stop_auto_mode_hook
 
 _schema_models: list[type[BaseModel]] = [
     ErrorEnvelope,
@@ -88,9 +89,10 @@ STARTUP_HOOKS: list[Callable[[AppContext], None]] = [
     lambda ctx: cleanup_recap_scratch(ctx.settings.app_data_dir) if ctx.settings.run_job_worker else None,
     start_recap_worker_hook,
     start_ai_coordinator,
+    start_auto_mode_hook,
 ]
 
-SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_thumbnail_repairs, stop_recap_worker_hook, stop_ai_coordinator, stop_job_worker_hook]
+SHUTDOWN_HOOKS: list[Callable[[AppContext], None]] = [stop_auto_mode_hook, stop_thumbnail_repairs, stop_recap_worker_hook, stop_ai_coordinator, stop_job_worker_hook]
 
 
 def create_app(

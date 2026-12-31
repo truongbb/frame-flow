@@ -952,6 +952,17 @@ class AICoordinator:
             return False
         message = _RETRY_MESSAGES.get(kind, error.message)
         attempt = checkpoint["auto_retry"]["attempt"]
+        if kind == retry.RATE_LIMITED:
+            from frameflow.db.repositories.auto_mode import get_settings
+            from frameflow.services.auto_mode_quota import quota_resume_at
+
+            if get_settings(self.ctx.db.connection()).enabled:
+                deadline = quota_resume_at(
+                    run["connection_id"], self.ctx.clock.now(),
+                    (error.details or {}).get("retry_after_s"),
+                )
+                checkpoint["auto_mode_quota_until"] = deadline.timestamp()
+                checkpoint["auto_retry"]["next_at"] = deadline.timestamp()
         self._checkpoint(
             run,
             state="queued",

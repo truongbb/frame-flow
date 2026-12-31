@@ -668,6 +668,10 @@ def interrupted_changes(
 
 # A run a worker can take now: a queued one whose retry wait is over, or one whose job ended.
 _DUE = """(r.state='queued' AND (
+        json_extract(r.checkpoint, '$.auto_mode_quota_until') IS NULL OR (
+            json_extract(r.checkpoint, '$.auto_mode_quota_until') <= :now
+            AND EXISTS (SELECT 1 FROM auto_mode WHERE id=1
+                AND json_extract(settings_json, '$.enabled')=1))) AND (
         COALESCE(json_extract(r.checkpoint, '$.auto_retry.next_at'), 0) <= :now
         OR json_extract(r.checkpoint, '$.auto_retry.next_at') > :latest))
     OR (r.state='waiting_job' AND (

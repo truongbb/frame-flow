@@ -109,6 +109,7 @@ def clear(checkpoint: dict[str, Any]) -> None:
     """The step succeeded or the user resumed: the next failure gets a fresh budget."""
     checkpoint.pop("auto_retry", None)
     checkpoint.pop("auto_retries_used", None)
+    checkpoint.pop("auto_mode_quota_until", None)
 
 
 def give_up(checkpoint: dict[str, Any]) -> bool:

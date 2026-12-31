@@ -1,5 +1,6 @@
 import { AIConnectionsSection } from "./AIConnectionsSection";
 import { AboutSection } from "./AboutSection";
+import { AutoModeSection } from "./AutoModeSection";
 import { GeneralSection } from "./GeneralSection";
 import { ModelsSection } from "./ModelsSection";
 import { ProvidersSection } from "./ProvidersSection";
@@ -19,6 +20,7 @@ const SECTIONS: { id: string; label: MessageKey; icon: LucideIcon }[] = [
   { id: "general", label: "nav.settingsSections.general", icon: Icons.settings },
   { id: "providers", label: "nav.settingsSections.providers", icon: Icons.provider },
   { id: "workflow", label: "nav.settingsSections.workflow", icon: Icons.workflow },
+  { id: "auto-mode", label: "nav.settingsSections.autoMode", icon: Icons.autoRun },
   { id: "ai-connections", label: "nav.settingsSections.aiConnections", icon: Icons.ai },
   { id: "cookies", label: "nav.settingsSections.cookies", icon: Icons.cookies },
   { id: "tools", label: "nav.settingsSections.tools", icon: Icons.tools },
@@ -43,7 +45,7 @@ export function SettingsPage() {
   const entry = isProviderTab(section) ? "providers" : section;
   const [visited, setVisited] = useState(() => new Set([section]));
   if (!visited.has(section)) setVisited(new Set(visited).add(section));
-  const sections = { general: <GeneralSection />, workflow: <WorkflowSection active={section === "workflow"} />, "ai-connections": <AIConnectionsSection />, cookies: <SourceCredentialsSection />, tools: <ToolsSection />, about: <AboutSection /> };
+  const sections = { general: <GeneralSection />, workflow: <WorkflowSection active={section === "workflow"} />, "auto-mode": <AutoModeSection active={section === "auto-mode"} />, "ai-connections": <AIConnectionsSection />, cookies: <SourceCredentialsSection />, tools: <ToolsSection />, about: <AboutSection /> };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("settings.page.title")} description={t("settings.page.description")} />

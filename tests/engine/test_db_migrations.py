@@ -472,7 +472,7 @@ def test_0025_turns_every_existing_connection_on(tmp_path):
     assert migrate(db) == SCHEMA_VERSION
     assert tuple(conn.execute("SELECT enabled, revision FROM ai_connections").fetchone()) == (1, 3)
     # The previous database is kept before the upgrade, as for every migration.
-    assert list((tmp_path / "backups").glob("v24.db.before-v25-*.sqlite3"))
+    assert list((tmp_path / "backups").glob(f"v24.db.before-v{SCHEMA_VERSION}-*.sqlite3"))
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE ai_connections SET enabled=2")
     db.close()

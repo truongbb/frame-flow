@@ -177,6 +177,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auto-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Auto Mode */
+        get: operations["get_auto_mode_auto_mode_get"];
+        /** Put Auto Mode */
+        put: operations["put_auto_mode_auto_mode_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/batches/{batch_id}": {
         parameters: {
             query?: never;
@@ -2829,6 +2847,100 @@ export interface components {
              * @default 1
              */
             voice_volume: number;
+        };
+        /** AutoModeActionView */
+        AutoModeActionView: {
+            /** Action */
+            action: string;
+            /** At */
+            at: string;
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+        };
+        /** AutoModeCounts */
+        AutoModeCounts: {
+            /**
+             * Gave Up
+             * @default 0
+             */
+            gave_up: number;
+            /**
+             * Needs Human
+             * @default 0
+             */
+            needs_human: number;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Running
+             * @default 0
+             */
+            running: number;
+            /**
+             * Waiting Quota
+             * @default 0
+             */
+            waiting_quota: number;
+        };
+        /** AutoModeItem */
+        AutoModeItem: {
+            /** Detail */
+            detail?: string | null;
+            /** Id */
+            id: string;
+            /** Next Attempt At */
+            next_attempt_at?: string | null;
+            /** Project Id */
+            project_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Started At */
+            started_at: string;
+            /** State */
+            state: string;
+        };
+        /** AutoModeSettings */
+        AutoModeSettings: {
+            /**
+             * Allow Connection Switch
+             * @default false
+             */
+            allow_connection_switch: boolean;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Max Concurrent Videos
+             * @default 10
+             */
+            max_concurrent_videos: number;
+            /**
+             * Time Limit Hours
+             * @default 3
+             */
+            time_limit_hours: number;
+        };
+        /** AutoModeStatus */
+        AutoModeStatus: {
+            counts: components["schemas"]["AutoModeCounts"];
+            /** Items */
+            items: components["schemas"]["AutoModeItem"][];
+            /** Next Resume At */
+            next_resume_at?: string | null;
+            /** Recent Actions */
+            recent_actions: components["schemas"]["AutoModeActionView"][];
+            settings: components["schemas"]["AutoModeSettings"];
         };
         /**
          * AutoRunUntil
@@ -7021,6 +7133,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttentionView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_auto_mode_auto_mode_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoModeStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_auto_mode_auto_mode_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoModeSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoModeStatus"];
                 };
             };
             /** @description Unauthorized */

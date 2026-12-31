@@ -12,6 +12,7 @@ import { AttentionNotifier } from "@/features/jobs/attention-notifier";
 import { useSyncStatus } from "@/features/jobs/sync-context";
 import type { SyncStatus } from "@/features/jobs/sync-engine";
 import { ModelOnboarding } from "@/features/settings/ModelOnboarding";
+import { AutoModePill } from "@/features/settings/AutoModePill";
 import { UpdateSection } from "@/features/settings/UpdateSection";
 import { useAppUpdate } from "@/lib/updates";
 import { useT, type MessageKey, type T } from "@/i18n";
@@ -203,6 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
+          <div className={cn("shrink-0 px-3 pb-2", !expanded && "flex justify-center px-1")}><AutoModePill expanded={expanded} /></div>
           {/* The engine and live-update state lives here, not in the top bar; focus mode has no sidebar and keeps it in the header. */}
           <footer className={cn("flex h-10 shrink-0 items-center gap-2 border-t border-border", expanded ? "justify-between px-3" : "justify-center")}>
             {status(!expanded)}

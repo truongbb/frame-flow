@@ -39,3 +39,4 @@ class AppContext:
     recap_worker_thread: Thread | None = None
     # Lazy background refresh for thumbnails produced before the quality profile changed.
     thumbnail_repairs: object | None = None
+    auto_mode_worker: object | None = None
