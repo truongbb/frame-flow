@@ -1627,6 +1627,10 @@ export const vi = {
     regions: {
       boxes: "Khung",
       captionRegions: "Vùng phụ đề",
+      captionRegionsHint: "Mỗi dòng là một vùng chữ khác trên video mà AI đã xác nhận (Thoại: lời nói, Nhãn: chữ minh họa). Bấm tên để xem vùng trên khung hình.",
+      captionRegionShowColumn: "Hiện",
+      captionRegionVoiceColumn: "Lồng tiếng",
+      captionRegionSelect: "Chọn để xem vùng này trên khung hình",
       captionRegionDialogue: "Thoại",
       captionRegionLabel: "Nhãn",
       captionRegionEnabled: "Bật vùng phụ đề",

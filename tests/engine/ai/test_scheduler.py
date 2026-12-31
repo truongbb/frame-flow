@@ -265,7 +265,7 @@ def test_pool_stop_requests_all_workers_before_joining() -> None:
     assert all(worker.stopping.is_set() for worker in pool.workers)
 
 
-@pytest.mark.parametrize("value", [0, 6, True, 1.0])
+@pytest.mark.parametrize("value", [0, 11, True, 1.0])
 def test_pool_rejects_unbounded_or_non_integer_concurrency(value: object) -> None:
     with pytest.raises(ValueError, match="AI concurrency"):
         AICoordinatorPool(object(), concurrency=value)  # type: ignore[arg-type]
@@ -286,9 +286,9 @@ def test_pool_start_and_stop_are_idempotent() -> None:
     pool.stop()
 
 
-def test_default_pool_has_five_workers() -> None:
+def test_default_pool_has_ten_workers() -> None:
     pool = AICoordinatorPool(object())  # type: ignore[arg-type]
-    assert len(pool.workers) == 5
+    assert len(pool.workers) == 10
 
 
 def test_five_workers_never_take_the_same_run(scheduler_context):

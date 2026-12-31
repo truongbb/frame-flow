@@ -1626,6 +1626,10 @@ export const en = {
     regions: {
       boxes: "Boxes",
       captionRegions: "Caption regions",
+      captionRegionsHint: "Each row is another text area in the video that the AI confirmed (Dialogue: spoken lines, Label: on-screen text). Click a name to see it on the frame.",
+      captionRegionShowColumn: "Show",
+      captionRegionVoiceColumn: "Voice",
+      captionRegionSelect: "Select to see this area on the frame",
       captionRegionDialogue: "Dialogue",
       captionRegionLabel: "Label",
       captionRegionEnabled: "Enable caption region",

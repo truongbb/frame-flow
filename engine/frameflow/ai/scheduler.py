@@ -18,13 +18,13 @@ if TYPE_CHECKING:
     from frameflow.api.context import AppContext
 
 
-DEFAULT_AI_CONCURRENCY = 5
-MAX_AI_CONCURRENCY = 5
+DEFAULT_AI_CONCURRENCY = 10
+MAX_AI_CONCURRENCY = 10
 _STOP_JOIN_S = 2.0
 
 
 class AICoordinatorPool:
-    """Run at most five independent coordinators concurrently.
+    """Run at most ten independent coordinators concurrently.
 
     ``coordinator_factory`` exists for deterministic lifecycle tests and keeps the pool
     independent of provider calls. Production workers still use ``AICoordinator`` and
