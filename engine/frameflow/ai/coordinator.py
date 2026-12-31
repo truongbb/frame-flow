@@ -12,7 +12,7 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from frameflow.ai import history, retry, runs
+from frameflow.ai import audio_review, history, retry, runs
 from frameflow.ai.evidence_batches import (
     MAX_PARALLEL_EVIDENCE_REQUESTS,
     consume_batch,
@@ -300,7 +300,7 @@ class AICoordinator:
     def _timed_request(
         self, run: dict[str, Any], generate_turn: Callable[..., Any],
         messages: list[dict[str, Any]], definitions: list[dict[str, Any]],
-        options: dict[str, Any], turn: int,
+        options: dict[str, Any], turn: int, chunk: str = "",
     ) -> Any:
         """One provider call with its metrics logged (never the media or text itself).
 
@@ -314,7 +314,9 @@ class AICoordinator:
         request = history.compact(messages, level)
         sent = history.text_bytes(request) if level else size
         try:
-            return self._attempt(run, generate_turn, request, definitions, options, turn, level, sent)
+            return self._attempt(
+                run, generate_turn, request, definitions, options, turn, level, sent, chunk
+            )
         except FrameFlowError as error:
             if level >= history.AGGRESSIVE or not history.should_retry_compacted(error, sent):
                 raise
@@ -330,28 +332,36 @@ class AICoordinator:
             )
             return self._attempt(
                 run, generate_turn, smaller, definitions, options, turn,
-                history.AGGRESSIVE, smaller_size,
+                history.AGGRESSIVE, smaller_size, chunk,
             )
+
+    def _should_stop(self) -> bool:
+        return self.stopping.is_set() or self._lost.is_set()
 
     def _attempt(
         self, run: dict[str, Any], generate_turn: Callable[..., Any],
         messages: list[dict[str, Any]], definitions: list[dict[str, Any]],
-        options: dict[str, Any], turn: int, level: int, text_bytes: int,
+        options: dict[str, Any], turn: int, level: int, text_bytes: int, chunk: str = "",
     ) -> Any:
+        from frameflow.ai.runtime import stop_check
+
         media_count, media_bytes = _request_media_metrics(messages)
         started = perf_counter()
         status = "error"
         try:
-            result = generate_turn(
-                self.ctx, run["connection_id"], messages, definitions, **options
-            )
+            # Waiting for a connection's request slot must end once the run is stopped or lost.
+            with stop_check(self._should_stop):
+                result = generate_turn(
+                    self.ctx, run["connection_id"], messages, definitions, **options
+                )
             status = "ok"
             return result
         finally:
             log.info(
-                "AI model request run_id=%s source_id=%s turn=%s media_count=%s media_bytes=%s "
+                "AI model request run_id=%s source_id=%s turn=%s%s media_count=%s media_bytes=%s "
                 "text_bytes=%s compaction=%s elapsed_ms=%.1f status=%s",
-                run["id"], run["source_id"], turn, media_count, media_bytes, text_bytes,
+                run["id"], run["source_id"], turn, f" chunk={chunk}" if chunk else "",
+                media_count, media_bytes, text_bytes,
                 history.LEVEL_NAMES[level], (perf_counter() - started) * 1000, status,
             )
 
@@ -367,8 +377,9 @@ class AICoordinator:
         """
         checkpoint = run["checkpoint"]
         messages = checkpoint["messages"]
-        # Turns left in the run's budget decide how many chunks go now; the rest stay pending.
-        sent = chunks[: max(1, run["max_turns"] - run["turn_count"])]
+        # The whole round is one turn: its chunks are slices of one review, and the connection's
+        # request limit (not the turn budget) bounds how many are in flight.
+        sent = chunks
         recovery = checkpoint.get("response_recovery_prompt")
         requests = []
         for number, selected in enumerate(sent, 1):
@@ -380,19 +391,21 @@ class AICoordinator:
         self._checkpoint(
             run,
             step="request_inflight",
-            turn_count=base_turn + len(sent),
+            turn_count=base_turn + 1,
             checkpoint=checkpoint,
             error_detail=None,  # a retry is under way: drop its "Retrying in ..." note
         )
         wall_started = perf_counter()
 
-        def task(request: list[dict[str, Any]], turn: int) -> Callable[[], Any]:
-            return lambda: self._timed_request(run, generate_turn, request, [], options, turn)
+        def task(request: list[dict[str, Any]], number: int) -> Callable[[], Any]:
+            return lambda: self._timed_request(
+                run, generate_turn, request, [], options, base_turn + 1, f"{number}/{len(chunks)}"
+            )
 
         outcomes = run_bounded(
-            [task(request, base_turn + number) for number, request in enumerate(requests, 1)],
+            [task(request, number) for number, request in enumerate(requests, 1)],
             max_workers=MAX_PARALLEL_EVIDENCE_REQUESTS,
-            should_stop=lambda: self.stopping.is_set() or self._lost.is_set(),
+            should_stop=self._should_stop,
         )
         log.info(
             "AI evidence parallel run_id=%s source_id=%s chunks=%s sent=%s wall_ms=%.1f",
@@ -428,15 +441,23 @@ class AICoordinator:
             saved += 1
         if saved:
             checkpoint["evidence_batch_count"] = checkpoint.get("evidence_batch_count", 0) + saved
+        # The round is billed as one turn as soon as any chunk got a response.
+        billed = 1 if answered else 0
         if first_error is not None:
             # Keep what the other chunks achieved, then let the usual error handling classify
             # the failure (retry, pause or stop) exactly as for a single request.
             if answered:
                 self._checkpoint(
-                    run, step="request_inflight", turn_count=base_turn + len(sent),
+                    run, step="request_inflight", turn_count=base_turn + 1,
                     checkpoint=checkpoint, usage=usage,
                 )
-                run["turn_count"] = base_turn + answered
+                # A failed chunk that may have been billed adds its own turn in the handler:
+                # the round must not count twice.
+                maybe_billed = (
+                    isinstance(first_error, FrameFlowError)
+                    and _retry_kind(first_error) in {retry.INVALID_RESPONSE, retry.OUTCOME_UNKNOWN}
+                )
+                run["turn_count"] = base_turn + (0 if maybe_billed else 1)
                 run["usage"] = usage
             raise first_error
         if invalid:
@@ -447,17 +468,17 @@ class AICoordinator:
             checkpoint["response_recovery_prompt"] = _BATCH_RESPONSE_RECOVERY
             if self._schedule_retry(
                 run, FrameFlowError(ErrorCode.PROVIDER_REQUEST_FAILED, detail, status_code=502),
-                retry.INVALID_RESPONSE, processed=True, usage=usage, billed_turns=answered,
+                retry.INVALID_RESPONSE, processed=True, usage=usage, billed_turns=billed,
             ):
                 return
             self._pause(
                 run, detail, step="review_required", checkpoint=checkpoint, usage=usage,
-                turn_count=base_turn + answered,
+                turn_count=base_turn + billed,
             )
             return
         checkpoint.pop("response_recovery_prompt", None)
         self._next(
-            run, "request", checkpoint=checkpoint, usage=usage, turn_count=base_turn + answered
+            run, "request", checkpoint=checkpoint, usage=usage, turn_count=base_turn + billed
         )
 
     def _dispatch(
@@ -520,10 +541,31 @@ class AICoordinator:
                 ],
             }
         else:
-            result = self._dispatch(
-                dict(run, command_id=command_id), call["name"], call["arguments"]
-            )
+            try:
+                with audio_review.review_hooks(self._review_hooks(run)):
+                    result = self._dispatch(
+                        dict(run, command_id=command_id), call["name"], call["arguments"]
+                    )
+            except FrameFlowError as error:
+                # Every reviewer request of review_audio_candidates failed with a provider error:
+                # run the same tool call again later, like a failed model turn.
+                kind = _retry_kind(error)
+                if call["name"] != audio_review.TOOL_NAME or kind is None:
+                    raise
+                if self._schedule_retry(run, error, kind, step="tool"):
+                    return
+                result = {
+                    "status": "error",
+                    "issues": [{
+                        "type": "audio_review_unavailable",
+                        "detail": f"The reviewer requests failed ({error.message}). Call "
+                        "review_audio_candidates again later, or listen with get_audio_excerpt.",
+                    }],
+                }
         status = result["status"]
+        provider_usage = result.pop("provider_usage", None)
+        if isinstance(provider_usage, dict) and provider_usage:
+            run["usage"] = _accumulate_usage(run["usage"], provider_usage)
         if status == "waiting_job":
             job_id = result["job_id"]
             job = get_job(self.ctx.db.connection(), job_id)
@@ -665,7 +707,26 @@ class AICoordinator:
             issues=issues or run["issues"],
             changes=changes,
             job_id=None,
+            usage=run["usage"],
         )
+
+    def _review_hooks(self, run: dict[str, Any]) -> audio_review.ReviewHooks:
+        """review_audio_candidates' reviewer requests go through this run's request path."""
+        if self.generate is None:
+            from frameflow.ai.runtime import generate_turn
+        else:
+            generate_turn = self.generate
+        options = {
+            "expected_revision": run["connection_revision"],
+            "timeout_s": run["checkpoint"].get("request_timeout_s") or _MAX_REQUEST_TIMEOUT_S,
+        }
+
+        def request(messages: list[dict[str, Any]], label: str) -> Any:
+            return self._timed_request(
+                run, generate_turn, messages, [], options, run["turn_count"], label
+            )
+
+        return audio_review.ReviewHooks(request, self._should_stop)
 
     def _repair(self, run: dict[str, Any], issues: list[dict[str, Any]], *, origin: str) -> None:
         from frameflow.ai.content import get_speech_plan
@@ -795,7 +856,7 @@ class AICoordinator:
     def _schedule_retry(
         self, run: dict[str, Any], error: FrameFlowError, kind: str, *,
         processed: bool = False, usage: dict[str, Any] | None = None,
-        billed_turns: int | None = None,
+        billed_turns: int | None = None, step: str = "request",
     ) -> bool:
         """Requeue the run for a later automatic retry; False when it must stop instead.
 
@@ -817,7 +878,7 @@ class AICoordinator:
         self._checkpoint(
             run,
             state="queued",
-            step="request",
+            step=step,
             turn_count=run["turn_count"] + turns,
             checkpoint=checkpoint,
             error_detail=f"{message}. Retrying in {math.ceil(delay)} s "

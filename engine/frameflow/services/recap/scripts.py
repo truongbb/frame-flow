@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from frameflow.ai.connections import get_connection
+from frameflow.ai.connections import get_connection, require_enabled
 from frameflow.ai.recap_prompts import build_script_prompt
 from frameflow.ai.runtime import generate_turn
 from frameflow.db.repositories.recap import get_recap_script, insert_script_version
@@ -281,7 +281,7 @@ def _generate(
 ) -> RecapScript:
     if not connection_id:
         raise ValidationFailed("AI connection required")
-    connection = get_connection(ctx, connection_id)
+    connection = require_enabled(get_connection(ctx, connection_id))
     path = resolve_project_path(Path(row["root_path"]), row["rel_path"])
     if not path.is_file() or sha256(data := path.read_bytes()).hexdigest() != row["sha256"]:
         raise ValidationFailed("Transcript changed")

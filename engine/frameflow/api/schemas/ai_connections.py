@@ -41,6 +41,14 @@ class AIConnectionCredential(BaseModel):
     expected_revision: Revision | None = None
 
 
+class AIConnectionEnabled(BaseModel):
+    """Turn a connection on or off. Not part of its configuration: the revision does not change,
+    so runs already using the connection go on."""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
 class AIModelsDraft(BaseModel):
     """An unsaved connection whose models are listed; its key is used once and never stored."""
 
@@ -60,6 +68,7 @@ class AIConnectionView(BaseModel):
     model: str
     timeout_s: float
     revision: int
+    enabled: bool = True  # off: never picked for a new AI run
     key_present: bool
     key_hint: str | None = None  # masked; null when no key is saved or it is not known yet
     capabilities: dict[str, bool | None]

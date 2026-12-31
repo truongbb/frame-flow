@@ -458,3 +458,21 @@ def test_preview_recap_v21_upgrades_without_losing_data(tmp_path):
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert migrate(db) == SCHEMA_VERSION
     db.close()
+
+
+def test_0025_turns_every_existing_connection_on(tmp_path):
+    db = Database(tmp_path / "v24.db")
+    assert migrate(db, target=24) == 24
+    conn = db.connection()
+    conn.execute(
+        "INSERT INTO ai_connections (id,label,provider,protocol,base_url,model,timeout_s,"
+        "revision,updated_at) VALUES ('c','Gemini','gemini','gemini_native',"
+        "'https://example.com/v1beta','gemini-test',20,3,'2026-12-11T08:00:00.000Z')"
+    )
+    assert migrate(db) == SCHEMA_VERSION
+    assert tuple(conn.execute("SELECT enabled, revision FROM ai_connections").fetchone()) == (1, 3)
+    # The previous database is kept before the upgrade, as for every migration.
+    assert list((tmp_path / "backups").glob("v24.db.before-v25-*.sqlite3"))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE ai_connections SET enabled=2")
+    db.close()

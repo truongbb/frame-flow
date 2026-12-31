@@ -82,6 +82,21 @@
         "title": "AIConnectionCredential",
         "type": "object"
       },
+      "AIConnectionEnabled": {
+        "additionalProperties": false,
+        "description": "Turn a connection on or off. Not part of its configuration: the revision does not change,\nso runs already using the connection go on.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AIConnectionEnabled",
+        "type": "object"
+      },
       "AIConnectionUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -196,6 +211,11 @@
             },
             "title": "Capabilities",
             "type": "object"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -700,6 +720,18 @@
               }
             ],
             "title": "Max Turns"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "request_timeout_s": {
             "anyOf": [
@@ -3191,6 +3223,7 @@
           "MODEL_NOT_INSTALLED",
           "MODEL_IN_USE",
           "AI_CONFIG_MISSING",
+          "AI_CONNECTION_DISABLED",
           "MODEL_DOWNLOAD_FAILED",
           "MODEL_CHECKSUM_MISMATCH",
           "MODEL_DISK_SPACE_LOW",
@@ -20282,6 +20315,139 @@
           }
         },
         "summary": "Put Ai Credential",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/ai-connections/{connection_id}/enabled": {
+      "put": {
+        "description": "Turn a connection on or off; its revision is unchanged, so runs using it go on.",
+        "operationId": "put_ai_connection_enabled_settings_ai_connections__connection_id__enabled_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIConnectionEnabled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Put Ai Connection Enabled",
         "tags": [
           "settings"
         ]

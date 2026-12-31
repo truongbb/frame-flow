@@ -425,20 +425,122 @@ def name_segment_ids(conn: sqlite3.Connection, source_id: str, segments: Iterabl
     return {s.id for s in segments if s.region_id is not None and s.region_id in names}
 
 
+_PATCHABLE_UTTERANCE_FIELDS = frozenset(SpeechUtterance.model_fields) - {"id"}
+
+
 def save_speech_plan(
     ctx: AppContext, run: dict[str, Any], utterances: list[dict[str, Any]], command_id: str
 ) -> dict[str, Any]:
     if not utterances or len(utterances) > 5000 or not command_id:
         raise ValidationFailed("AI speech planning requires utterances and a command id")
-    try:
-        validated = _UTTERANCES.validate_python(utterances)
-    except ValidationError as exc:
-        raise ValidationFailed("Invalid speech utterances") from exc
+    return _write_speech_plan(ctx, run, command_id, utterances=utterances)
+
+
+def update_speech_utterances(
+    ctx: AppContext, run: dict[str, Any], changes: list[dict[str, Any]], command_id: str
+) -> dict[str, Any]:
+    """Change only the given utterances of the current speech plan.
+
+    The patched plan goes through the same checks, revision and voice handling as a full
+    ``save_speech_plan``; the result lists what changed instead of repeating the plan."""
+    if not changes or len(changes) > 5000 or not command_id:
+        raise ValidationFailed("Give the utterance changes: a list of {id, fields to change}")
+    return _write_speech_plan(ctx, run, command_id, changes=changes)
+
+
+def _patched_plan(
+    current: list[dict[str, Any]], changes: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The plan with ``changes`` applied (several changes to one id apply in order)."""
+    not_objects = [(n, c) for n, c in enumerate(changes) if not isinstance(c, dict)]
+    if not_objects:
+        raise ValidationFailed(
+            "Each utterance change must be an object {id, fields to change}; not objects: "
+            + "; ".join(f"#{n}={json.dumps(c, default=str, ensure_ascii=False)[:60]}"
+                        for n, c in not_objects[:10])
+        )
+    by_id = {item["id"]: dict(item) for item in current}
+    unknown = sorted({str(c.get("id")) for c in changes if c.get("id") not in by_id})
+    if unknown:
+        raise ValidationFailed(
+            "Unknown utterance ids in changes: " + ", ".join(unknown[:50])
+            + ". They are not in the current speech plan: read get_source_context, or send a "
+            "full save_speech_plan to add or remove utterances.",
+            details={"unknown_utterance_ids": unknown[:50], "unknown_count": len(unknown)},
+        )
+    for change in changes:
+        bad = sorted(set(change) - _PATCHABLE_UTTERANCE_FIELDS - {"id"})
+        if bad or len(change) < 2:
+            raise ValidationFailed(
+                f"Utterance change {change['id']!r} must set at least one of "
+                f"{sorted(_PATCHABLE_UTTERANCE_FIELDS)}"
+                + (f"; not allowed: {bad}" if bad else "")
+            )
+        by_id[change["id"]].update({k: v for k, v in change.items() if k != "id"})
+    changed = [
+        key for key, item in by_id.items() if item != next(c for c in current if c["id"] == key)
+    ]
+    return list(by_id.values()), changed
+
+
+
+# A small overlap between neighbouring windows (or a last window a little past the video) is
+# settled here instead of failing the whole save: the model used to stop and ask the user.
+MAX_AUTO_TRIM_MS = 1500
+MIN_WINDOW_MS = 300
+
+
+def _settle_windows(ordered: list[Any], duration_ms: int | None) -> tuple[list[Any], list[str]]:
+    out: list[Any] = []
+    notes: list[str] = []
+    for item in ordered:
+        if out:
+            prev = out[-1]
+            overlap = prev.end_ms - item.start_ms
+            if 0 < overlap <= MAX_AUTO_TRIM_MS and item.start_ms - prev.start_ms >= MIN_WINDOW_MS:
+                out[-1] = prev.model_copy(update={"end_ms": item.start_ms})
+                notes.append(f"{prev.id}: end {prev.end_ms} -> {item.start_ms} ms (overlapped {item.id})")
+        if duration_ms is not None:
+            past = item.end_ms - duration_ms
+            if 0 < past <= MAX_AUTO_TRIM_MS and duration_ms - item.start_ms >= MIN_WINDOW_MS:
+                notes.append(f"{item.id}: end {item.end_ms} -> {duration_ms} ms (video end)")
+                item = item.model_copy(update={"end_ms": duration_ms})
+        out.append(item)
+    return out, notes
+
+def _write_speech_plan(
+    ctx: AppContext,
+    run: dict[str, Any],
+    command_id: str,
+    *,
+    utterances: list[dict[str, Any]] | None = None,
+    changes: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    patching = utterances is None
+    validated: list[SpeechUtterance] = []
+    if utterances is not None:
+        try:
+            validated = _UTTERANCES.validate_python(utterances)
+        except ValidationError as exc:
+            raise ValidationFailed("Invalid speech utterances") from exc
     with ctx.db.transaction() as tx:
         previous = _previous(tx, run, command_id, "speech")
         if previous is not None:
             return previous
         source = assert_run_write(tx, run)
+        changed_ids: list[str] = []
+        if patching:
+            current = _latest_plan(tx.conn, source)
+            merged, changed_ids = _patched_plan(current["utterances"], changes or [])
+            try:
+                validated = _UTTERANCES.validate_python(merged)
+            except ValidationError as exc:
+                raise ValidationFailed(
+                    "Invalid speech utterance changes: "
+                    + "; ".join(
+                        f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5]
+                    )
+                ) from exc
         active = (
             {
                 segment.id: segment
@@ -453,7 +555,11 @@ def save_speech_plan(
         seen: set[str] = set()
         ids: set[str] = set()
         last_end = 0
-        ordered = sorted(validated, key=lambda item: (item.start_ms, item.end_ms, item.id))
+        last_id: str | None = None
+        ordered, adjusted = _settle_windows(
+            sorted(validated, key=lambda item: (item.start_ms, item.end_ms, item.id)),
+            source.duration_ms,
+        )
         referenced = {ref for item in ordered for ref in item.segment_ids}
         spoken = {ref for item in ordered if item.voice_enabled for ref in item.segment_ids}
         unknown = sorted(referenced - active.keys())
@@ -478,12 +584,33 @@ def save_speech_plan(
             refs = set(item.segment_ids)
             if item.id in ids or len(refs) != len(item.segment_ids):
                 raise ValidationFailed("Speech plan contains duplicate segment or utterance ids")
-            if (
-                item.start_ms < last_end
-                or item.end_ms <= item.start_ms
-                or (source.duration_ms is not None and item.end_ms > source.duration_ms)
-            ):
-                raise ValidationFailed("Speech utterance time windows overlap or exceed the source")
+            if item.end_ms <= item.start_ms:
+                problem = f"ends at {item.end_ms} ms, not after its start {item.start_ms} ms"
+            elif item.start_ms < last_end:
+                problem = (
+                    f"starts at {item.start_ms} ms, before the previous utterance {last_id} "
+                    f"ends at {last_end} ms"
+                )
+            elif source.duration_ms is not None and item.end_ms > source.duration_ms:
+                problem = f"ends at {item.end_ms} ms, after the video ends at {source.duration_ms} ms"
+            else:
+                problem = ""
+            if problem:
+                # Name the utterance and the fix: a vague message made the model guess at rules
+                # that do not exist (a window may run past its cue into the following gap).
+                raise ValidationFailed(
+                    f"Speech utterance {item.id} {problem}. Utterance windows must not overlap "
+                    "each other or run past the video; a window may extend past its own cue into "
+                    "the silence before the next utterance. Fix only these windows with "
+                    "update_speech_utterances (start_ms/end_ms) and keep everything else.",
+                    details={
+                        "utterance_id": item.id,
+                        "previous_utterance_id": last_id,
+                        "start_ms": item.start_ms,
+                        "end_ms": item.end_ms,
+                        "previous_end_ms": last_end,
+                    },
+                )
             if item.voice_enabled and refs & names:
                 raise ValidationFailed(
                     "Character name captions are never voiced: leave them out of spoken utterances",
@@ -497,6 +624,7 @@ def save_speech_plan(
                 seen.update(refs)
             ids.add(item.id)
             last_end = item.end_ms
+            last_id = item.id
         before = _latest_plan(tx.conn, source)
         after = [item.model_dump(mode="json") for item in ordered]
         revision = before["revision"]
@@ -520,11 +648,17 @@ def save_speech_plan(
                 ),
             )
             mark_voice_track_stale(tx, source.id)
-        response = {
+        response: dict[str, Any] = {
+            **({"auto_adjusted": adjusted} if adjusted else {}),
             "revision": revision,
             "applied_revision": source.editor_revision,
-            "utterances": after,
         }
+        if patching:
+            # The plan was not sent whole, so it is not returned whole either.
+            response["changed_ids"] = changed_ids
+            response["utterance_count"] = len(after)
+        else:
+            response["utterances"] = after
         _record(
             tx,
             run,

@@ -188,6 +188,22 @@
 
   * {
     scrollbar-color: var(--color-scrollbar) transparent;
+    scrollbar-width: thin;
+  }
+
+  /* WebKit (the macOS app) ignores scrollbar-width: a slim 6px rounded thumb. */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-scrollbar);
+    border-radius: 9999px;
   }
 
   ::placeholder {

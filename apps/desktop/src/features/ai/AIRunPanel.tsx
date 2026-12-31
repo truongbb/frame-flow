@@ -11,11 +11,13 @@ import { Field } from "@/components/app/Field";
 import { Icons } from "@/components/app/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/app/NativeSelect";
 import {
   changeAIRun, continueAIRun, getAIRun, listAIRuns, type AIRun, type AIRunState,
 } from "./ai-api";
 import { AIRunChanges } from "./AIRunChanges";
+import { answerDraft, setAnswerDraft, useAnswerDraft } from "./answer-draft";
 import { ReviewGuidance } from "./ReviewGuidance";
 import { runStateLabel } from "./run-state";
 import { retriesUsedNotice, retryNotice } from "./retry-notice";
@@ -80,6 +82,7 @@ export function AIRunPanel({
   const [pollError, setPollError] = useState<ApiError | null>(null);
   const active = runs.data?.runs.find((r) => !TERMINAL.has(r.state));
   const run = runs.data?.runs.find((r) => r.id === selectedId) ?? active ?? runs.data?.runs[0];
+  const answer = useAnswerDraft(run?.id);
   const resumeLimit = run ? resumeLimits[run.id] ?? Math.min(200,
     run.turn_count >= run.max_turns ? run.max_turns + 20 : run.max_turns) : 20;
   const resumeLimitValid = !!run && Number.isInteger(resumeLimit) && resumeLimit <= 200
@@ -225,13 +228,24 @@ export function AIRunPanel({
           <p id={`${heading}-retry-help`} className="m-0 text-sm text-muted">{t("studio.ai.run.retryModelHelp")}</p>
         </div>}
         {run.step === "tool_unknown" && <p className="m-0 text-sm text-danger">{t("studio.ai.run.toolUnknown")}</p>}
+        {PAUSED.has(run.state) && <Field label={t("studio.ai.run.answer")} htmlFor={`${heading}-answer`} help={t("studio.ai.run.answerHelp")}>
+          <Textarea id={`${heading}-answer`} rows={3} maxLength={3500} value={answer} disabled={busy}
+            placeholder={t("studio.ai.run.answerPlaceholder")}
+            onChange={(e) => setAnswerDraft(run.id, e.target.value)} />
+        </Field>}
         <div className="flex flex-wrap items-center gap-2">
           {PAUSED.has(run.state) && <Button type="button" size="sm" disabled={busy || draftBlocked || !canResume} onClick={() =>
-            void mutate(() => changeAIRun(api, projectId, run.id, "resume", {
-              max_turns: resumeLimit, max_repairs: resumeRepair, request_timeout_s: resumeTimeout,
-              expected_editor_revision: editorRevision,
-              ...(run.step === "request_unknown" && { retry_model_request: retryModel }),
-            }))
+            void mutate(async () => {
+              const note = answerDraft(run.id).trim();
+              const result = await changeAIRun(api, projectId, run.id, "resume", {
+                max_turns: resumeLimit, max_repairs: resumeRepair, request_timeout_s: resumeTimeout,
+                expected_editor_revision: editorRevision,
+                ...(run.step === "request_unknown" && { retry_model_request: retryModel }),
+                ...(note && { note }),
+              });
+              setAnswerDraft(run.id, "");
+              return result;
+            })
           }><Icons.start aria-hidden="true" />{t("studio.ai.run.resume")}</Button>}
           {!TERMINAL.has(run.state) && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmCancel(true)}>
             <Icons.cancel aria-hidden="true" />{t("studio.ai.run.cancel")}

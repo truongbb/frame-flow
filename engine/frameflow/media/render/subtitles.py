@@ -69,6 +69,20 @@ class BoxSpan:
     beyond_line: bool = False
 
 
+@dataclass(frozen=True)
+class _OtherCover(PixelRect):
+    """The blur of another mask (a tracked face or plate may be one, not a caption): a line holds
+    it only where it is under the line's own box, not merely at its height."""
+
+
+def _on_line(c: PixelRect, box: tuple[int, int, int, int]) -> bool:
+    """Whether ``c`` is on the line whose box is ``box`` (left, top, right, bottom): at its height
+    and, for another mask's blur, across its width too."""
+    if not (c.y < box[3] and c.y + c.h > box[1]):
+        return False
+    return not isinstance(c, _OtherCover) or (c.x < box[2] and c.x + c.w > box[0])
+
+
 class SubtitleCue(Protocol):
     """The read-only cue fields shared by persisted snapshots and draft previews."""
 
@@ -337,7 +351,7 @@ def _hold_covers(
 ) -> tuple[int, int, int, int] | None:
     """``box`` (left, top, right, bottom) grown just enough to hold the caption covers on its
     line, corners included; None when none of them is on its line."""
-    held = [c for c in covers if c.y < box[3] and c.y + c.h > box[1]]
+    held = [c for c in covers if _on_line(c, box)]
     return _grown(box, held, style, play_res) if held else None
 
 
@@ -470,7 +484,7 @@ def _rounded_events(
     seg_times, spans = _shown_over_captions(
         seg_times,
         spans,
-        lambda c: c.y < line_box[3] and c.y + c.h > line_box[1],
+        lambda c: _on_line(c, line_box),
     )
     # The captions the box holds while the line is on: all of them at once, so the box stays the
     # same for the whole line (a box that changed under still text would show the text jump off
@@ -480,7 +494,7 @@ def _rounded_events(
         for _, span in spans
         if not span.beyond_line
         for c in span.covers
-        if c.y < line_box[3] and c.y + c.h > line_box[1]
+        if _on_line(c, line_box)
     ]
     if held:
         middle = (min(c.y for c in held) + max(c.y + c.h for c in held)) / 2
@@ -945,7 +959,8 @@ def _box_spans(
         # centiseconds, so its start is rounded down and its end up.
         if px is not None and cs_up(c.end_ms) > cs_down(c.start_ms):
             # The blur grows to even source pixels: hold those as well.
-            held = PixelRect(px.x - grow, px.y - grow, px.w + 2 * grow, px.h + 2 * grow)
+            make = PixelRect if number < len(captions) else _OtherCover
+            held = make(px.x - grow, px.y - grow, px.w + 2 * grow, px.h + 2 * grow)
             placed.append((cs_down(c.start_ms), cs_up(c.end_ms), held))
             if number < len(captions):
                 alone_ok.add(id(placed[-1]))

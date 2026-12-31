@@ -236,6 +236,8 @@ def optional_multimodal(
         connection = get_connection(ctx.app, connection_id)
     except NotFound:
         return None
+    if getattr(connection, "enabled", True) is False:
+        return None  # a turned-off connection is not used for the optional image pass
     if connection.capabilities.get("image") is not True:
         return None
 

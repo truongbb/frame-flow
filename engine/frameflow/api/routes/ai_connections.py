@@ -8,6 +8,7 @@ from frameflow.api.errors import ERROR_RESPONSES, ErrorEnvelope
 from frameflow.api.schemas.ai_connections import (
     AIConnectionCreate,
     AIConnectionCredential,
+    AIConnectionEnabled,
     AIConnectionsView,
     AIConnectionUpdate,
     AIConnectionView,
@@ -52,6 +53,14 @@ def delete_ai_connection(
 ) -> Response:
     connections.delete_connection(ctx, connection_id, expected_revision)
     return Response(status_code=204)
+
+
+@router.put("/{connection_id}/enabled")
+def put_ai_connection_enabled(
+    connection_id: str, body: AIConnectionEnabled, ctx: ContextDep
+) -> AIConnectionView:
+    """Turn a connection on or off; its revision is unchanged, so runs using it go on."""
+    return connections.set_enabled(ctx, connection_id, body.enabled)
 
 
 @router.put("/{connection_id}/credential")

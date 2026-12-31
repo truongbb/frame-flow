@@ -12,15 +12,18 @@ import { StatusBadge } from "@/components/app/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { useT, type MessageKey, type T } from "@/i18n";
 import { engineText } from "@/i18n/engine";
 import { useApi, useGeneration } from "@/lib/api/context";
 import { ApiError } from "@/lib/api/errors";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
+import { cn } from "@/lib/utils";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
 import {
-  deleteAIConnection, listAIConnections, listAIModels, listDraftAIModels, probeAIConnection, saveAIConnection, updateAICredential,
+  deleteAIConnection, isConnectionEnabled, listAIConnections, listAIModels, listDraftAIModels, probeAIConnection, saveAIConnection,
+  setAIConnectionEnabled, updateAICredential,
   type AICapability, type AIConnection, type AIConnectionInput, type AIModel, type AIProtocol,
 } from "@/features/ai/ai-api";
 
@@ -75,6 +78,11 @@ const PROTOCOL_LABEL: Record<AIProtocol, MessageKey> = {
   openai_chat_completions: "settings.aiConnections.protocols.openai_chat_completions",
   anthropic_messages: "settings.aiConnections.protocols.anthropic_messages",
 };
+
+/** Saved connections start collapsed for an overview, except one that needs fixing (no key yet, or its last check failed). */
+function startsExpanded(connection: AIConnection): boolean {
+  return PROBE_TONE[connection.probe_status] === "danger" || (!connection.key_present && connection.probe_status !== "ok");
+}
 
 function inputFrom(connection: AIConnection): AIConnectionInput {
   const { label, provider, protocol, base_url, model, timeout_s } = connection;
@@ -183,10 +191,14 @@ function CheckPanel({ connection, open, onOpenChange }: { connection: AIConnecti
   </Collapsible.Root>;
 }
 
-function ConnectionCard({ connection, preset = "gemini", initialError = null, onSaved, onRemove }: {
+function ConnectionCard({ connection, preset = "gemini", initialError = null, open = true, onOpenChange, onSaved, onRemove }: {
   /** The saved connection, or null for a new one that starts from `preset`. */
   connection: AIConnection | null;
   preset?: Preset;
+  /** Whether the form shows. Collapsing only hides it: the draft, a typed key and the model list are kept. */
+  open?: boolean;
+  /** Absent for a new connection, which is always open. */
+  onOpenChange?(open: boolean): void;
   /** Shown from the start: why the key of a just-saved connection was not stored. */
   initialError?: ApiError | null;
   onSaved(connection: AIConnection, keyError?: ApiError): void;
@@ -270,26 +282,49 @@ function ConnectionCard({ connection, preset = "gemini", initialError = null, on
     return found;
   }
 
+  const toggleEnabled = (enabled: boolean) => void run(async () => {
+    if (!connection) return;
+    const result = await setAIConnectionEnabled(api, connection.id, enabled);
+    onSaved(result);
+    notify(t(isConnectionEnabled(result) ? "settings.toasts.connectionEnabled" : "settings.toasts.connectionDisabled", { name: result.label }));
+  });
+
   const name = connection?.label ?? t("settings.aiConnections.newConnection");
-  return <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4" role="group" aria-label={name}>
+  const enabled = connection ? isConnectionEnabled(connection) : true;
+  const bodyId = `${id}-body`;
+  return <div className={cn("flex flex-col gap-3 rounded-lg border border-border bg-surface p-4", !enabled && "bg-surface-2")} role="group" aria-label={name}>
     <div className="flex flex-wrap items-center gap-2">
-      <strong className="text-md font-semibold text-text-strong">{name}</strong>
+      {connection && onOpenChange && <IconButton icon={open ? Icons.expand : Icons.forward} size="sm" aria-expanded={open} aria-controls={bodyId}
+        label={t(open ? "settings.aiConnections.collapse" : "settings.aiConnections.expand", { label: connection.label })} onClick={() => onOpenChange(!open)} />}
+      <strong className={cn("text-md font-semibold text-text-strong", !enabled && "text-muted")}>{name}</strong>
       {connection && <>
         <StatusBadge tone={PROBE_TONE[connection.probe_status] ?? "neutral"}>{probeLabel(t, connection.probe_status)}</StatusBadge>
         <StatusBadge tone={connection.key_present ? "ok" : "warn"}>{t(connection.key_present ? "settings.aiConnections.keySaved" : "settings.aiConnections.noKey")}</StatusBadge>
+        {dirty && <StatusBadge tone="warn">{t("settings.aiConnections.unsaved")}</StatusBadge>}
       </>}
       {busy && <span role="status" className="text-sm text-muted">{t("settings.aiConnections.working")}</span>}
       <div className="ml-auto flex items-center gap-2">
         {connection
           ? <>
+            <label className="flex items-center gap-2 text-sm text-text">
+              <Switch size="sm" checked={enabled} disabled={busy} aria-label={t("settings.aiConnections.enabledLabel", { label: connection.label })}
+                onCheckedChange={toggleEnabled} />
+              <span aria-hidden="true">{t(enabled ? "settings.aiConnections.enabled" : "settings.aiConnections.disabled")}</span>
+            </label>
             <IconButton icon={Icons.testConnection} label="settings.aiConnections.check" variant="outline" size="sm" disabled={dirty || busy}
               disabledReason={dirty ? t("settings.aiConnections.saveFirst") : null}
-              onClick={() => { setCheckOpen(true); void probe(); }} />
+              onClick={() => { setCheckOpen(true); onOpenChange?.(true); void probe(); }} />
             <IconButton icon={Icons.delete} label="settings.aiConnections.remove" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirm("connection")} />
           </>
           : <IconButton icon={Icons.close} label="common.discard" size="sm" disabled={busy} onClick={onRemove} />}
       </div>
     </div>
+    {connection && <p className="-mt-1 text-sm text-muted">
+      {t(PROTOCOL_LABEL[connection.protocol])} · <span className="font-mono">{connection.model}</span>
+      {!enabled && <> · {t("settings.aiConnections.offHint")}</>}
+      {!open && connection.probe_detail && <span className="block text-danger">{engineText(t, connection.probe_detail)}</span>}
+    </p>}
+    <div id={bodyId} hidden={!open} className={cn("flex flex-col gap-3", !open && "hidden")}>
     <form className="flex flex-col gap-3" onSubmit={submit}>
       <FieldPair>
         <Field label={t("settings.aiConnections.fields.name")} htmlFor={`${id}-name`}>
@@ -328,13 +363,14 @@ function ConnectionCard({ connection, preset = "gemini", initialError = null, on
       </div>
       {connection?.probe_detail && <p className="text-sm text-danger" role="alert">{engineText(t, connection.probe_detail)}</p>}
     </form>
+    {connection && !newEndpoint && <KeyRow connection={connection} disabled={dirty || busy} onDelete={() => setConfirm("key")}
+      onSave={(key) => void run(async () => {
+        onSaved(await updateAICredential(api, connection, key)); notify(t("settings.toasts.keySaved"));
+      }, true)} />}
+    {connection && <CheckPanel connection={connection} open={checkOpen} onOpenChange={setCheckOpen} />}
+    </div>
     <ErrorBanner error={error} onDismiss={() => setError(null)} />
     {connection && <>
-      {!newEndpoint && <KeyRow connection={connection} disabled={dirty || busy} onDelete={() => setConfirm("key")}
-        onSave={(key) => void run(async () => {
-          onSaved(await updateAICredential(api, connection, key)); notify(t("settings.toasts.keySaved"));
-        }, true)} />}
-      <CheckPanel connection={connection} open={checkOpen} onOpenChange={setCheckOpen} />
       <ConfirmDialog open={confirm !== null}
         title={t(confirmKind === "key" ? "settings.aiConnections.key.deleteTitle" : "settings.aiConnections.removeTitle")}
         message={confirmKind === "key" ? t("settings.aiConnections.key.deleteMessage", { label: connection.label }) : t("settings.aiConnections.removeMessage", { label: connection.label })}
@@ -359,8 +395,16 @@ export function AIConnectionsSection() {
   const [adding, setAdding] = useState<Preset | null>(null);
   // Saving remounts the card (its key holds the revision), so a failed key save is handed to the new card from here.
   const [keyError, setKeyError] = useState<{ id: string; error: ApiError } | null>(null);
+  // Per-connection open/closed, kept here so a save (which remounts the card) does not fold it. Unset: startsExpanded.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const list = connections.data?.connections ?? [];
+  const isOpen = (connection: AIConnection) => expanded[connection.id] ?? startsExpanded(connection);
+  const setAll = (open: boolean) => setExpanded(Object.fromEntries(list.map((c) => [c.id, open])));
   const adopt = (saved: AIConnection, error?: ApiError) => {
     setKeyError(error ? { id: saved.id, error } : null);
+    // Pin how the card looks now: a saved key or a passing check must not fold the card being worked on.
+    const before = list.find((c) => c.id === saved.id);
+    setExpanded((current) => saved.id in current ? current : { ...current, [saved.id]: before ? startsExpanded(before) : true });
     connections.setData((previous) => {
       const current = previous?.connections ?? [];
       if (current.some((c) => c.id === saved.id)) return { connections: current.map((c) => c.id === saved.id ? saved : c) };
@@ -372,11 +416,19 @@ export function AIConnectionsSection() {
     <ErrorBanner error={connections.error} onRetry={() => void connections.reload()} />
     {connections.loading && <LoadingState label={t("settings.aiConnections.loading")} />}
     {connections.data && <>
+      {list.length > 1 && <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" disabled={list.every(isOpen)} onClick={() => setAll(true)}>{t("settings.aiConnections.expandAll")}</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={!list.some(isOpen)} onClick={() => setAll(false)}>{t("settings.aiConnections.collapseAll")}</Button>
+      </div>}
       {connections.data.connections.map((connection) => <ConnectionCard key={`${generation}:${connection.id}:${connection.revision}`}
+        open={isOpen(connection)} onOpenChange={(open) => setExpanded((current) => ({ ...current, [connection.id]: open }))}
         connection={connection} initialError={keyError?.id === connection.id ? keyError.error : null} onSaved={adopt} onRemove={() => connections.setData((previous) => ({
           connections: (previous?.connections ?? []).filter((c) => c.id !== connection.id),
         }))} />)}
-      {adding && <ConnectionCard key={`${generation}:${adding}`} connection={null} preset={adding} onSaved={(saved, error) => { adopt(saved, error); setAdding(null); }} onRemove={() => setAdding(null)} />}
+      {adding && <ConnectionCard key={`${generation}:${adding}`} connection={null} preset={adding} onSaved={(saved, error) => {
+        // A connection just added stays open, so its key and check are at hand.
+        setExpanded((current) => ({ ...current, [saved.id]: true })); adopt(saved, error); setAdding(null);
+      }} onRemove={() => setAdding(null)} />}
       {!adding && <div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="outline"><Icons.add aria-hidden="true" />{t("settings.aiConnections.add")}<Icons.expand aria-hidden="true" /></Button></DropdownMenuTrigger>

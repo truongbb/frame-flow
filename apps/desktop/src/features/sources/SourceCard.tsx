@@ -41,6 +41,7 @@ import { retriesUsedNotice, retryNotice } from "@/features/ai/retry-notice";
 import { JobProgress } from "@/lib/ui/JobProgress";
 import { ConfirmDialog } from "@/components/app/ConfirmDialog";
 import { deleteSource, regenerateThumbnail } from "./api";
+import { changeAIRun } from "@/features/ai/ai-api";
 
 const SETUP_TONE: Record<SetupStatus, Tone> = {
   downloading: "info", ready_to_start: "accent", processing: "info", review: "warn", done: "ok", failed: "danger",
@@ -231,6 +232,18 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
     finally { deleteInFlight.current = false; setDeletePending(false); }
   }
   const outputReady = !!render && renderState === "completed";
+  const [aiPausing, setAiPausing] = useState(false);
+  /** Same as the Studio's "pause the AI to edit": the run stops and keeps its progress. */
+  async function pauseAI(runId: string) {
+    if (aiPausing) return;
+    setAiPausing(true);
+    try {
+      await changeAIRun(api, projectId, runId, "cancel");
+      notify(t("batch.card.aiPausedForEdit"), "success");
+      await onChanged?.();
+    } catch (error) { notify(toApiError(error).message, "error"); }
+    finally { setAiPausing(false); }
+  }
   const openDeleteDialog = () => { setDeleteError(null); setDeleteDialog(true); };
   const [thumbPending, setThumbPending] = useState(false);
   async function remakeThumbnail() {
@@ -303,6 +316,9 @@ export function SourceCard({ projectId, summary, onChanged }: { projectId: strin
           disabled={locked}
           onClick={() => navigate(paths.extraction(projectId, source.id))}
         />}
+        {aiActive && summary.ai_run?.id && <span className="ml-auto inline-flex">
+          <IconButton icon={Icons.pause} size="sm" label={t("studio.ai.pause")} disabled={aiPausing} onClick={() => void pauseAI(summary.ai_run!.id)} />
+        </span>}
         {downloadFailedHere && <span className="ml-auto inline-flex">
           <IconButton icon={Icons.retry} size="sm" label={t("batch.card.retryDownload")} disabled={locked} onClick={() => void runStage("download")} />
         </span>}

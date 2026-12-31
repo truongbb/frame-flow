@@ -1205,6 +1205,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/ai-connections/{connection_id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Ai Connection Enabled
+         * @description Turn a connection on or off; its revision is unchanged, so runs using it go on.
+         */
+        put: operations["put_ai_connection_enabled_settings_ai_connections__connection_id__enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/ai-connections/{connection_id}/models": {
         parameters: {
             query?: never;
@@ -2178,6 +2198,15 @@ export interface components {
             /** Expected Revision */
             expected_revision?: number | null;
         };
+        /**
+         * AIConnectionEnabled
+         * @description Turn a connection on or off. Not part of its configuration: the revision does not change,
+         *     so runs already using the connection go on.
+         */
+        AIConnectionEnabled: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** AIConnectionUpdate */
         AIConnectionUpdate: {
             /** Base Url */
@@ -2203,6 +2232,11 @@ export interface components {
             capabilities: {
                 [key: string]: boolean | null;
             };
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
             /** Id */
             id: string;
             /** Key Hint */
@@ -2380,6 +2414,8 @@ export interface components {
             max_repairs?: number | null;
             /** Max Turns */
             max_turns?: number | null;
+            /** Note */
+            note?: string | null;
             /** Request Timeout S */
             request_timeout_s?: number | null;
             /**
@@ -3232,7 +3268,7 @@ export interface components {
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "LIBRARY_ITEM_IN_USE" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "PROJECT_FOLDER_MISSING" | "RECAP_DISABLED" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
+        ErrorCode: "UNAUTHORIZED" | "ORIGIN_NOT_ALLOWED" | "PATH_OUTSIDE_PROJECT" | "NOT_FOUND" | "ARTIFACT_MISSING" | "VALIDATION_FAILED" | "PROJECT_ROOT_INVALID" | "REVISION_CONFLICT" | "DEPENDENCIES_STALE" | "INVALID_STATE_TRANSITION" | "ACKNOWLEDGEMENT_REQUIRED" | "DUPLICATE_SOURCE" | "DUPLICATE_PROJECT_ROOT" | "INTERNAL_ERROR" | "DATABASE_BUSY" | "STALE_RESULT" | "ATTEMPT_FENCED" | "SNAPSHOT_CORRUPT" | "PRESET_ASSET_CORRUPT" | "LIBRARY_ITEM_IN_USE" | "SCHEMA_TOO_NEW" | "CONFIG_INVALID" | "SIDECAR_BIND_FAILED" | "SIDECAR_INTERRUPTED" | "SPEND_PRICE_UNKNOWN" | "SPEND_CAP_REACHED" | "SPEND_LIMIT_UNSET" | "PROVIDER_OUTCOME_UNKNOWN" | "SOURCE_AUTH_REQUIRED" | "SOURCE_EXTRACTOR_FAILED" | "SOURCE_UNAVAILABLE" | "SOURCE_RATE_LIMITED" | "SOURCE_REFERENCE_INVALID" | "SOURCE_NETWORK_ERROR" | "MEDIA_PROBE_FAILED" | "MEDIA_TRANSCODE_FAILED" | "TOOL_NOT_INSTALLED" | "TOOL_UPDATE_FAILED" | "TOOL_CHECKSUM_MISMATCH" | "TOOL_SMOKE_TEST_FAILED" | "TOOL_UPDATE_IN_PROGRESS" | "TOOL_ROLLBACK_UNAVAILABLE" | "CREDENTIAL_INVALID" | "CREDENTIAL_UNREADABLE" | "ASSET_INVALID" | "MODEL_NOT_INSTALLED" | "MODEL_IN_USE" | "AI_CONFIG_MISSING" | "AI_CONNECTION_DISABLED" | "MODEL_DOWNLOAD_FAILED" | "MODEL_CHECKSUM_MISMATCH" | "MODEL_DISK_SPACE_LOW" | "BACKEND_UNAVAILABLE" | "FFMPEG_UNAVAILABLE" | "NO_AUDIO_STREAM" | "IMAGE_SUBTITLES_UNSUPPORTED" | "ASR_TIMESTAMPS_INVALID" | "EXTRACTION_NO_CONTENT" | "EXTRACTION_REPLACEMENT_PENDING" | "EDITS_WOULD_BE_REPLACED" | "SOURCE_NOT_READY" | "SOURCE_HASH_MISMATCH" | "SEPARATION_OUTPUT_INVALID" | "JOB_CANCELLED" | "PROVIDER_NOT_CONFIGURED" | "PROVIDER_UNREACHABLE" | "PROVIDER_RATE_LIMITED" | "PROVIDER_AUTH_FAILED" | "PROVIDER_REQUEST_FAILED" | "TRANSLATION_RESPONSE_INVALID" | "TTS_AUDIO_INVALID" | "TTS_OVERFLOW" | "RENDER_FAILED" | "RENDER_OUTPUT_INVALID" | "ENCODER_UNAVAILABLE" | "WORKER_LOCKED" | "PROJECT_BUSY" | "PROJECT_FOLDER_MISSING" | "RECAP_DISABLED" | "LOCAL_PROVIDER_UNAVAILABLE" | "LOCAL_MODEL_MISSING" | "TTS_LOCAL_OOM" | "TTS_LOCAL_FAILED";
         /** ErrorEnvelope */
         ErrorEnvelope: {
             code: components["schemas"]["ErrorCode"];
@@ -11843,6 +11879,113 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIConnectionView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_ai_connection_enabled_settings_ai_connections__connection_id__enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIConnectionEnabled"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

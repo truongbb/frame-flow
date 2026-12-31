@@ -2,6 +2,7 @@ import { ToastViewport } from "@/lib/ui/notifications";
 import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import { AI_CONNECTIONS } from "@/features/ai/ai-api";
+import { aiSetupBlocker } from "@/features/ai/use-ai-setup";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { connection } from "../ai/fixtures";
 import { renderApp } from "../../support/render-app";
@@ -174,4 +175,32 @@ it("puts the engine status beside the Voice engine label, outside its accessible
   expect(label.parentElement).toContainElement(ready);
   expect(label).not.toContainElement(ready);
   expect(screen.getByLabelText("Voice engine")).toHaveAccessibleName("Voice engine");
+});
+
+it("does not offer a turned-off connection, and says so while it is still the saved choice", async () => {
+  const api = settingsApi()
+    .on("GET", "/settings/workflow", manual)
+    .on("GET", AI_CONNECTIONS, { connections: [
+      connection({ id: "c1", label: "Gemini", enabled: false }),
+      connection({ id: "c2", label: "Backup", enabled: true }),
+      connection({ id: "c3", label: "Spare", enabled: false }),
+    ] })
+    .on("GET", "/voice-engines", ENGINES);
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await user.click(screen.getByRole("button", { name: "Workflow" }));
+  const select = await screen.findByLabelText("AI connection");
+  expect(select).toHaveValue("c1");
+  expect(select).toHaveAccessibleDescription(/This connection is turned off/);
+  expect(screen.getByRole("option", { name: "Gemini · gemini-test (off)" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /Spare/ })).toBeNull();
+  await user.selectOptions(select, "c2");
+  expect(select).not.toHaveAccessibleDescription(/turned off/);
+  expect(screen.queryByRole("option", { name: /Gemini/ })).toBeNull();
+});
+
+it("blocks an AI start while the workflow connection is turned off", () => {
+  const settings = { ...manual, voice_engine: "vizip" as const };
+  expect(aiSetupBlocker({ settings, connection: connection({ enabled: false }) })).toBe("studio.ai.setup.disabled");
+  expect(aiSetupBlocker({ settings, connection: connection({ enabled: true }) })).toBeNull();
+  expect(aiSetupBlocker({ settings, connection: connection() })).toBeNull(); // older engines: on
 });

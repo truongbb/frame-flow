@@ -300,3 +300,17 @@ def test_a_voice_step_restart_makes_a_fresh_voice(first_run, render_probe, finis
     result = _synthesize(ctx, again, finish_like_worker, "synth-fresh")
     assert result.output_artifact_id and result.output_artifact_id != outcome.output_artifact_id
     assert len(fake_tts.calls) == 4  # no cross-run raw cache: both lines are spoken again
+
+
+def test_a_run_can_listen_to_the_videos_frozen_reference_voice(first_run, make_artifact):
+    ctx, _create, source, _cues, _speech, run, _outcome = first_run
+    reference = make_artifact(kind="voice_reference", rel_path="voices/ref.wav", content=b"RIFF0000WAVE")
+    current = get_source_video(ctx.db.connection(), source.id).localization_settings
+    frozen = current.model_copy(update={"voice": current.voice.model_copy(update={
+        "reference_artifact_id": reference.id, "reference_sha256": reference.sha256,
+        "reference_text": "xin chào",
+    })})
+    with ctx.db.transaction() as tx:
+        set_localization_settings(tx, source.id, frozen)
+    _project, _source, path, artifact = media_bridge._media_file(ctx, run, reference.id)
+    assert artifact is not None and artifact.id == reference.id and path.name == "ref.wav"

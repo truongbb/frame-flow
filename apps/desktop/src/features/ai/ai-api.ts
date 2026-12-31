@@ -16,6 +16,8 @@ export interface AIConnectionInput {
 export interface AIConnection extends AIConnectionInput {
   id: string;
   revision: number;
+  /** Off: never picked for a new AI run (runs already using it go on). Missing from older engines: on. */
+  enabled?: boolean;
   key_present: boolean;
   /** A masked form of the stored key (e.g. "sk-K••••3xXA"); null when there is none to show. */
   key_hint?: string | null;
@@ -49,6 +51,14 @@ export function updateAICredential(api: ApiLike, connection: AIConnection, key: 
     ? api.delete<AIConnection>(`${path}?expected_revision=${connection.revision}`)
     : api.put<AIConnection>(path, { api_key: key, expected_revision: connection.revision });
 }
+
+/** Turn a connection on or off. Not a configuration change: the revision stays, so no expected_revision. */
+export function setAIConnectionEnabled(api: ApiLike, id: string, enabled: boolean) {
+  return api.put<AIConnection>(`${connectionPath(id)}/enabled`, { enabled });
+}
+
+/** Older engines do not send `enabled`: a connection is on unless it says otherwise. */
+export const isConnectionEnabled = (connection: Pick<AIConnection, "enabled">) => connection.enabled !== false;
 
 export function probeAIConnection(api: ApiLike, id: string) {
   return api.post<AIConnection>(`${connectionPath(id)}/probe`);
@@ -109,7 +119,7 @@ export function getAIRun(api: ApiLike, projectId: string, id: string, signal?: A
   return api.get<AIRun>(runPath(id), { projectId, signal });
 }
 
-export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel", input?: { max_turns?: number; max_repairs?: number; request_timeout_s?: number; retry_model_request?: boolean; expected_editor_revision?: number }) {
+export function changeAIRun(api: ApiLike, projectId: string, id: string, action: "resume" | "cancel", input?: { max_turns?: number; max_repairs?: number; request_timeout_s?: number; retry_model_request?: boolean; expected_editor_revision?: number; note?: string }) {
   return api.post<AIRun>(`${runPath(id)}/${action}`, input, { projectId });
 }
 

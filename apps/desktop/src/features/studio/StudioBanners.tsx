@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icons, type LucideIcon } from "@/components/app/icons";
 import { changeAIRun } from "@/features/ai/ai-api";
+import { answerDraft, setAnswerDraft } from "@/features/ai/answer-draft";
 import { attentionLabel } from "@/features/jobs/states";
 import { paths } from "@/app/paths";
 import { CONFLICT_BANNER } from "./conflict-focus";
@@ -90,7 +91,9 @@ function AIStoppedBanner() {
     if (resuming) return;
     setResuming(true); setError(null);
     try {
-      await changeAIRun(api, projectId, run.id, "resume", { expected_editor_revision: revision });
+      const note = answerDraft(run.id).trim();  // typed in the AI panel's "Answer the AI"
+      await changeAIRun(api, projectId, run.id, "resume", { expected_editor_revision: revision, ...(note && { note }) });
+      setAnswerDraft(run.id, "");
       resumed.current = run.id;
       // Locks the studio, which then follows the run, even when the reload below fails.
       const { detail } = studio.getState();

@@ -14,7 +14,7 @@ def test_upgrade_backs_up_wal_data_before_changing_schema(tmp_path):
         conn.execute("CREATE TABLE backup_probe (value TEXT)")
         conn.execute("INSERT INTO backup_probe VALUES ('keep me')")
 
-        migrate(db)
+        migrate(db, target=24)
 
         backups = list((tmp_path / "backups").glob("frameflow.db.before-v24-*.sqlite3"))
         assert len(backups) == 1
@@ -25,7 +25,7 @@ def test_upgrade_backs_up_wal_data_before_changing_schema(tmp_path):
                 "SELECT 1 FROM sqlite_master WHERE name='watermark_library'"
             ).fetchone() is None
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
-        migrate(db)
+        migrate(db, target=24)
         assert list((tmp_path / "backups").iterdir()) == backups
     finally:
         db.close()

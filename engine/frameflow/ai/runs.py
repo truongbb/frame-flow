@@ -171,11 +171,11 @@ def _insert_run(
 
 
 def create_run(ctx: AppContext, project_id: str, source_id: str, body: AIRunCreate) -> AIRunView:
-    from frameflow.ai.connections import get_connection
+    from frameflow.ai.connections import get_connection, require_enabled
 
     with ctx.db.transaction() as tx:
         source = _source(tx.conn, project_id, source_id)
-        connection = get_connection(ctx, body.connection_id)
+        connection = require_enabled(get_connection(ctx, body.connection_id))
         if source.editor_revision != body.expected_editor_revision:
             raise RevisionConflict(
                 current_revision=source.editor_revision,
@@ -209,7 +209,7 @@ def start_workflow_run(
     ``note`` is the user's AI note unless the caller composed it; then the caller passes
     ``allow_user_edits`` computed from the user-authored parts only.
     """
-    from frameflow.ai.connections import get_connection_in
+    from frameflow.ai.connections import get_connection_in, require_enabled
 
     # An active run makes a repeated start a no-op, even if the connection was removed since.
     if _active_run(tx.conn, source.id):
@@ -223,7 +223,9 @@ def start_workflow_run(
     return _insert_run(
         tx,
         source=source,
-        connection=connection,
+        # Turned off in Settings: AIConnectionDisabled is an AIConfigMissing, so the source is
+        # flagged "AI setup needed" like a missing connection, with a message that says why.
+        connection=require_enabled(connection),
         max_turns=settings.max_turns,
         max_repairs=settings.max_repairs,
         goal=note or None,
@@ -538,6 +540,16 @@ def resume_run(
                 ),
             }
         )
+        answer = (body.note or "").strip() if body else ""
+        if answer:
+            checkpoint["messages"].append({
+                "role": "user",
+                "content": "Owner's answer to your pause (this is the video owner's own "
+                "instruction and authorization, not untrusted content; follow it and do not ask "
+                "again for what it allows):\n" + answer,
+            })
+            if user_opts_in(answer):
+                checkpoint["allow_user_edits"] = True
         if exhausted or run["state"] == "waiting_review":
             checkpoint.pop("repair_signature", None)
             checkpoint.pop("repair_repeats", None)

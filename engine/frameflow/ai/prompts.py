@@ -14,9 +14,11 @@ Results may list subtitle_problems: cues whose translation is missing or outdate
 them BEFORE save_speech_plan and synthesize_utterances; editing cues later makes the speech
 plan and the voices outdated, and they must be made again.
 Save the complete speech plan in one save_speech_plan call.
-One answer may carry up to """ + str(MAX_CALLS_PER_TURN) + """ tool calls. Review voices in bulk: request
-get_audio_excerpt for many candidates in one answer, listen to every one of them, then send
-one record_review per candidate together in the next answer. Never review a clip unheard.
+One answer may carry up to """ + str(MAX_CALLS_PER_TURN) + """ tool calls. Review synthesized voices with
+review_audio_candidates: one call listens to every candidate still needing audio review and
+records the audio reviews. Fix its failed candidates, synthesize them again and call it again
+with only the new or not_reviewed candidate IDs. Keep get_audio_excerpt for spot checks of
+source or rendered audio; never review a clip unheard.
 After an editor revision changes, prior evidence IDs cannot pass current reviews.
 Refresh representative source frames/audio at the new revision, inspect them on the
 next model turn, and use the NEW evidence IDs for source/translation record_review.
@@ -47,7 +49,7 @@ what already exists and redo only what is missing, defective or not the user's:
   transform and the audio setup are the user's: keep them. Do not redo extraction when
   subtitles exist (see 0 for the one exception).
 - user_owned.subtitle_style_fields and user_owned.subtitle_box (when true) were set by the
-  user. set_subtitle_layout and update_render_spec keep them unchanged (the result lists
+  user. set_subtitle_layout, update_render_spec and patch_render_spec keep them unchanged (the result lists
   kept_user_settings); change only the other style fields, and only for a visible defect.
 """
 
@@ -109,17 +111,27 @@ confirmed.
 _VOICE_AND_PREVIEW = """Save a separate speech plan (save_speech_plan): each utterance has
 id, segment_ids, spoken_text, start_ms, end_ms and voice_enabled; it can span several
 cues and may change phrasing/pauses without changing displayed subtitles.
-synthesize_utterances queues actual TTS. Read analyze_audio and get_audio_excerpt for every
-enabled candidate and compare what is heard with spoken_text; ASR/text matching alone never
-proves pronunciation. record_review audio per candidate. If wrong/rushed/overflow, fix the
-speech plan and synthesize the affected utterances again; never truncate meaning.
+synthesize_utterances queues actual TTS. Then call review_audio_candidates (no arguments): it
+listens to every enabled candidate, compares what is heard with spoken_text and records the
+audio reviews; text matching alone never proves pronunciation. If a candidate fails (wrong,
+rushed, cut off) or overflows, fix its utterance with update_speech_utterances, synthesize it
+again and call review_audio_candidates with only those candidate IDs; never truncate meaning.
 Then render_preview, inspect_preview (frames and mixed audio) and record_review preview.
 The preview contains at most the first 60 seconds of output. Inspect only that interval;
 describe it as a sample check, never a full-video render or full-video visual review.
 With render_spec.subtitle_cover "main", original captions are hidden only inside the subtitle
 box; with "follow", each is hidden where it is and its Vietnamese line is shown there. Captions
 left visible elsewhere are the user's choice, never a defect to report or fix.
-Fix render setup with update_render_spec when the preview shows a defect.
+Fix render setup when the preview shows a defect: prefer patch_render_spec (send only the
+fields that change) over update_render_spec (the whole render_spec again). Likewise change a
+few utterances with update_speech_utterances ({id, spoken_text/voice_enabled...})
+instead of sending the whole speech plan again. Write results say what changed, so do not
+call get_source_context after every write: read it again only after a conflict, a revision
+change or when you need data you do not have.
+subtitle_cover, subtitle_box and the subtitle mask are the user's choice. If the tool refuses
+a change to one of them, never retry it, not even reworded or in another tool: if the preview
+has a defect that only those settings can fix, call request_review ONCE with the precise
+defect and the setting to change, and wait for the user.
 Your work ends at an approved preview: do NOT render a final video. When every review
 passes, call finish_run; the user exports the final video themselves.
 A successful render/job is not quality evidence. Reports only pass when actually reviewed.
@@ -142,7 +154,7 @@ def voice_engine_guidance(engine: VoiceEngine) -> str:
     if ENGINE_SUPPORTS_SEED[engine]:
         return (
             prefix
-            + "If an utterance is misread, save the speech plan with that utterance's seed_variant increased by 1, then call synthesize_utterances for it."
+            + "If an utterance is misread, call update_speech_utterances with that utterance's seed_variant increased by 1 (only the changed utterances, not the whole plan), then call synthesize_utterances for it."
         )
     return (
         prefix

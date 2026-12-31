@@ -113,8 +113,8 @@ def test_migration_0024_keeps_a_legacy_preset_with_inline_watermarks(tmp_path):
         f"INSERT INTO presets ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
         tuple(row.values()),
     )
-    assert SCHEMA_VERSION == 24
-    assert migrate(db) == 24
+    assert SCHEMA_VERSION >= 24
+    assert migrate(db) == SCHEMA_VERSION
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"watermark_library", "subtitle_style_library"} <= tables
     stored = get_preset(conn, preset.id)

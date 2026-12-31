@@ -3,13 +3,14 @@ import type { MessageKey } from "@/i18n";
 import { getWorkflowSettings } from "@/features/settings/api";
 import type { WorkflowSettings } from "@/lib/api/types";
 import { useResource } from "@/lib/use-resource";
-import { listAIConnections, type AIConnection } from "./ai-api";
+import { isConnectionEnabled, listAIConnections, type AIConnection } from "./ai-api";
 
 interface AISetup { settings: WorkflowSettings; connection: AIConnection | null }
 
 /** Why no AI run could work with this setup; null when one can. */
 export function aiSetupBlocker({ connection }: AISetup): MessageKey | null {
   if (!connection) return "studio.ai.setup.missing";
+  if (!isConnectionEnabled(connection)) return "studio.ai.setup.disabled";
   return connection.capabilities.tools === false ? "studio.ai.run.noTools" : null;
 }
 

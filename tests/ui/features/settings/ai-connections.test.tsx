@@ -14,6 +14,8 @@ const addFrom = async (user: ReturnType<typeof renderWithApi>["user"], preset: s
   await user.click(await screen.findByRole("menuitem", { name: preset }));
   return within(await screen.findByRole("group", { name: "New AI connection" }));
 };
+/** Saved connections with a key start collapsed: open one to reach its form. */
+const expand = async (user: ReturnType<typeof renderWithApi>["user"], name: string) => user.click(await screen.findByRole("button", { name: `Expand ${name}` }));
 const enterModel = async (user: ReturnType<typeof renderWithApi>["user"], form: ReturnType<typeof within>, model: string) => {
   await user.selectOptions(form.getByLabelText("Model"), "Enter another ID…");
   await user.clear(form.getByLabelText("Model"));
@@ -137,6 +139,7 @@ it("never uses the stored key for a changed address", async () => {
     .on("PUT", `${path}/credential`, { ...moved, revision: 3, key_present: true });
   const { user } = renderWithApi(<SettingsPage />, api);
   await open(user);
+  await expand(user, "Gemini");
   const card = within(await screen.findByRole("group", { name: "Gemini" }));
   await user.clear(card.getByLabelText("Base URL"));
   await user.type(card.getByLabelText("Base URL"), "https://gateway.test/v1");
@@ -157,6 +160,7 @@ it("replaces the stored key from its row", async () => {
     .on("PUT", `${path}/credential`, connection({ key_present: true, key_hint: "sk-K••••3xXA", revision: 2 }));
   const { user } = renderWithApi(<SettingsPage />, api);
   await open(user);
+  await expand(user, "Gemini");
   const row = await screen.findByRole("group", { name: "API key of this connection" });
   expect(row).toHaveTextContent("Gemini key••••••••"); // no hint from the engine
   expect(screen.queryByLabelText("API key")).toBeNull();
@@ -210,6 +214,7 @@ it("keeps the delete-key copy while the confirmation closes after a failed delet
     .fail("DELETE", `${AI_CONNECTIONS}/${saved.id}/credential?expected_revision=${saved.revision}`, { status: 500, code: "INTERNAL_ERROR", message: "keychain locked" });
   const { user } = renderWithApi(<SettingsPage />, api);
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
+  await expand(user, saved.label);
   await user.click(await screen.findByRole("button", { name: "Delete key" }));
   await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete key" }));
   await waitFor(() => expect(alertDialogNode()).toHaveAttribute("data-state", "closed"));
@@ -231,4 +236,75 @@ it("shows an unknown probe status as received instead of crashing", async () => 
   await user.click(screen.getByRole("button", { name: "AI Connections" }));
   const card = within(await screen.findByRole("group", { name: saved.label }));
   expect(card.getByText("quota_exceeded")).toBeVisible();
+});
+
+it("folds saved connections into an overview and keeps a draft while folded", async () => {
+  const ready = connection({ key_present: true, probe_status: "ok" });
+  const noKey = connection({ id: "connection-2", label: "OpenAI", provider: "openai", protocol: "openai_chat_completions", base_url: "https://api.openai.com/v1", model: "gpt-test" });
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [ready, noKey] });
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const readyCard = within(await screen.findByRole("group", { name: "Gemini" }));
+  const noKeyCard = within(screen.getByRole("group", { name: "OpenAI" }));
+  // A ready connection starts folded, one that still needs its key starts open.
+  expect(readyCard.getByRole("button", { name: "Expand Gemini" })).toHaveAttribute("aria-expanded", "false");
+  expect(readyCard.queryByRole("textbox", { name: "Connection name" })).toBeNull();
+  expect(readyCard.getByText("gemini-test", { selector: "span" })).toBeVisible();
+  expect(readyCard.getByRole("switch", { name: "Use connection Gemini" })).toBeChecked();
+  expect(noKeyCard.getByRole("button", { name: "Collapse OpenAI" })).toHaveAttribute("aria-expanded", "true");
+  expect(noKeyCard.getByRole("textbox", { name: "Connection name" })).toBeVisible();
+
+  await user.click(readyCard.getByRole("button", { name: "Expand Gemini" }));
+  await user.clear(readyCard.getByRole("textbox", { name: "Connection name" }));
+  await user.type(readyCard.getByRole("textbox", { name: "Connection name" }), "Gemini draft");
+  await user.click(readyCard.getByRole("button", { name: "Collapse Gemini" }));
+  expect(readyCard.queryByRole("textbox", { name: "Connection name" })).toBeNull();
+  expect(readyCard.getByText("Unsaved changes")).toBeVisible();
+  await user.click(readyCard.getByRole("button", { name: "Expand Gemini" }));
+  expect(readyCard.getByRole("textbox", { name: "Connection name" })).toHaveValue("Gemini draft");
+
+  await user.click(screen.getByRole("button", { name: "Collapse all" }));
+  expect(screen.queryByRole("textbox", { name: "Connection name" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Collapse all" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Expand all" }));
+  expect(screen.getAllByRole("textbox", { name: "Connection name" })).toHaveLength(2);
+  expect(readyCard.getByRole("textbox", { name: "Connection name" })).toHaveValue("Gemini draft");
+  expect(api.calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+it("turns a connection off and on from its folded row without a revision", async () => {
+  const saved = connection({ key_present: true, probe_status: "ok", revision: 3 });
+  const path = `${AI_CONNECTIONS}/${saved.id}/enabled`;
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("PUT", path, { ...saved, enabled: false });
+  const { user } = renderWithApi(<><SettingsPage /><ToastViewport /></>, api);
+  await open(user);
+  const card = within(await screen.findByRole("group", { name: "Gemini" }));
+  await user.click(card.getByRole("switch", { name: "Use connection Gemini" }));
+  await waitFor(() => expect(card.getByRole("switch", { name: "Use connection Gemini" })).not.toBeChecked());
+  expect(api.calls.find((c) => c.method === "PUT" && c.path === path)?.body).toEqual({ enabled: false });
+  expect(card.getByText(/Off: not used for new AI runs/)).toBeVisible();
+  expect(await screen.findByText(/turned off\. New AI runs will not use it/)).toBeInTheDocument();
+  // Still folded: the switch is not a configuration edit.
+  expect(card.getByRole("button", { name: "Expand Gemini" })).toBeInTheDocument();
+
+  api.on("PUT", path, { ...saved, enabled: true });
+  await user.click(card.getByRole("switch", { name: "Use connection Gemini" }));
+  await waitFor(() => expect(card.getByRole("switch", { name: "Use connection Gemini" })).toBeChecked());
+  expect(api.calls.filter((c) => c.path === path).map((c) => c.body)).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+it("keeps a card open after its first key is saved", async () => {
+  const saved = connection();
+  const path = `${AI_CONNECTIONS}/${saved.id}`;
+  const api = settingsApi().on("GET", AI_CONNECTIONS, { connections: [saved] })
+    .on("PUT", `${path}/credential`, connection({ key_present: true, key_hint: "sk-K••••3xXA", revision: 2 }));
+  const { user } = renderWithApi(<SettingsPage />, api);
+  await open(user);
+  const row = await screen.findByRole("group", { name: "API key of this connection" });
+  await user.click(within(row).getByRole("button", { name: "Add API key" }));
+  await user.type(screen.getByLabelText("API key"), "fake-test-only");
+  await user.click(screen.getByRole("button", { name: "Save key" }));
+  expect(await screen.findByText("sk-K••••3xXA")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Collapse Gemini" })).toHaveAttribute("aria-expanded", "true");
 });

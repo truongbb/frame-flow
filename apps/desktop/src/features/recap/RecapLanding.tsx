@@ -93,7 +93,7 @@ function RecapProjects({ projectId }: { projectId: string }) {
         {t("recap.connection")}
         <NativeSelect value={connectionId ?? ""} onChange={(event) => setConnection(event.target.value)} disabled={busy || !connectionId}>
           {connections.length === 0 && <option value="">{t("recap.connectionRequired")}</option>}
-          {connections.map(({ id, label, model }) => <option key={id} value={id}>{label} · {model}</option>)}
+          {connections.filter((c) => c.enabled !== false || c.id === connection).map(({ id, label, model }) => <option key={id} value={id}>{label} · {model}</option>)}
         </NativeSelect>
       </label>
       <Button type="submit" disabled={busy || !name.trim() || !connectionId}>{t("recap.create")}</Button>

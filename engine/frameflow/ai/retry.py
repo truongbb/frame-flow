@@ -54,12 +54,17 @@ REPLAY_SAFE_TOOLS = frozenset(
         # receipt by command_id
         "apply_segment_changes",
         "save_speech_plan",
+        "update_speech_utterances",
         "run_extraction",
         "run_separation",
         "synthesize_utterances",
         "render_preview",
+        # Each report row's id derives from command_id and candidate (INSERT OR IGNORE), and a
+        # replay skips candidates that already have it; re-cut evidence rows are never shown.
+        "review_audio_candidates",
         # same value again
         "update_render_spec",
+        "patch_render_spec",  # merging the same patch again gives the same value
         "select_voice_reference",
     }
 )

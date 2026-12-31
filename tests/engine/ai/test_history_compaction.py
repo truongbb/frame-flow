@@ -211,6 +211,13 @@ def test_which_rejections_are_retried_compacted(details, size, retry):
                b'number of tokens allowed (1048576)."}}'), "too_large"),
         (400, b'{"error": {"message": "models/nope is not found for API version v1beta"}}',
          "invalid"),
+        (400, b'{"error": {"message": "Invalid API token"}}', "invalid"),
+        (400, b'{"error": {"message": "max_tokens is too large: 100000"}}', "invalid"),
+        (400, (b'{"error": {"message": "This model\'s maximum context length is 8192 tokens. '
+               b'However, you requested 9000 tokens."}}'), "too_large"),
+        (400, b'{"error": {"message": "Request too large for this model"}}', "too_large"),
+        (400, b'{"error": {"message": "Too many tokens in the prompt"}}', "too_large"),
+        (400, b'{"error": {"message": "Something about a token"}}', None),
         (413, b"", "too_large"),
         (422, b"context too long", None),  # only a 400/413 body is classified
     ],

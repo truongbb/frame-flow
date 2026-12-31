@@ -22,6 +22,7 @@ from frameflow.api.schemas.ai_connections import (
 )
 from frameflow.domain.time import format_utc
 from frameflow.errors import (
+    AIConnectionDisabled,
     ErrorCode,
     FrameFlowError,
     InvalidStateTransition,
@@ -142,6 +143,7 @@ def _view(row: Row) -> AIConnectionView:
         model=row["model"],
         timeout_s=row["timeout_s"],
         revision=row["revision"],
+        enabled=bool(row["enabled"]),
         key_present=row["credential_ref"] is not None,
         key_hint=row["key_hint"] if row["credential_ref"] is not None else None,
         capabilities=json.loads(row["capabilities_json"]),
@@ -167,6 +169,25 @@ def get_connection_in(conn: Connection, connection_id: str) -> AIConnectionView:
 def list_connections(ctx: AppContext) -> list[AIConnectionView]:
     rows = ctx.db.connection().execute("SELECT * FROM ai_connections ORDER BY label, id")
     return [_view(row) for row in rows]
+
+
+def set_enabled(ctx: AppContext, connection_id: str, enabled: bool) -> AIConnectionView:
+    """Turn a connection on or off without a new revision: runs pinned to it keep working."""
+    with ctx.db.transaction() as tx:
+        conn = tx.conn
+        _row(conn, connection_id)
+        conn.execute(
+            "UPDATE ai_connections SET enabled=?, updated_at=? WHERE id=?",
+            (int(enabled), format_utc(ctx.clock.now()), connection_id),
+        )
+        return _view(_row(conn, connection_id))
+
+
+def require_enabled(connection: AIConnectionView) -> AIConnectionView:
+    """A turned-off connection is never picked for a new AI run."""
+    if getattr(connection, "enabled", True) is False:
+        raise AIConnectionDisabled(connection.label)
+    return connection
 
 
 def create_connection(ctx: AppContext, body: AIConnectionCreate) -> AIConnectionView:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from frameflow.ai import media_bridge as media
@@ -200,7 +202,8 @@ def _base_definitions() -> list[dict[str, Any]]:
         ),
         _definition(
             "save_speech_plan",
-            "Save separate spoken text; full utterance plan. "
+            "Save separate spoken text; full utterance plan (first save, or to add/remove "
+            "utterances; use update_speech_utterances to change a few). "
             "Do not alter display subtitles merely to change phrasing for TTS.",
             {
                 "utterances": {
@@ -231,6 +234,35 @@ def _base_definitions() -> list[dict[str, Any]]:
             ["utterances"],
         ),
         _definition(
+            "update_speech_utterances",
+            "Change only some utterances of the saved speech plan (e.g. seed_variant + 1 for one "
+            "misread utterance, or new spoken_text) without sending the whole plan again. Each "
+            "change is {id, ...fields to change}: spoken_text, seed_variant, voice_enabled, "
+            "segment_ids, start_ms, end_ms. Same checks and revision as save_speech_plan. The "
+            "result lists changed_ids, not the plan. Unknown ids are refused.",
+            {
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": string,
+                            "segment_ids": strings,
+                            "spoken_text": string,
+                            "seed_variant": {"type": "integer", "minimum": 0, "maximum": 99},
+                            "start_ms": timestamp,
+                            "end_ms": timestamp,
+                            "voice_enabled": {"type": "boolean"},
+                        },
+                        "required": ["id"],
+                        "additionalProperties": False,
+                    },
+                    "minItems": 1,
+                }
+            },
+            ["changes"],
+        ),
+        _definition(
             "synthesize_utterances",
             "Generate actual voice with the video's saved TTS/reference. "
             "Returns a child job; unchanged raw audio is reused. Overflow needs speech repair.",
@@ -238,6 +270,16 @@ def _base_definitions() -> list[dict[str, Any]]:
         ),
         _definition(
             "analyze_audio", "Read measured audio/timing reports. These do not prove naturalness."
+        ),
+        _definition(
+            "review_audio_candidates",
+            "Audio review of synthesized voice in one call: every candidate is listened to by "
+            "parallel reviewer requests that compare the heard audio with its spoken_text "
+            "(pronunciation, missing/extra words, tones, pace, clipping, cut-offs) and the audio "
+            "reports are recorded for you. Default: all current candidates still needing audio "
+            "review. Returns failed candidates (heard_text, issues) and not_reviewed IDs to "
+            "send again. Use instead of get_audio_excerpt + record_review per candidate.",
+            {"candidate_ids": strings},
         ),
         _definition(
             "record_review",
@@ -262,7 +304,8 @@ def _base_definitions() -> list[dict[str, Any]]:
         _definition("get_quality_report", "Read current revision's gates and unresolved issues."),
         _definition(
             "update_render_spec",
-            "Adjust the subtitle style or logo masks using a complete valid render_spec. The "
+            "Adjust the subtitle style or logo masks using a complete valid render_spec (prefer "
+            "patch_render_spec: it sends only what changes). The "
             "subtitle box and subtitle_cover are the user's choice and cannot be changed. "
             "Preserve user setup, logo, voice/reference and locked content. Every box "
             '(subtitle_box, masks[].rect, keyframes[].rect) is an object {"x", "y", "width", '
@@ -271,6 +314,18 @@ def _base_definitions() -> list[dict[str, Any]]:
             "any, limit it to those times.",
             {"render_spec": {"type": "object"}, "reason": string},
             ["render_spec", "reason"],
+        ),
+        _definition(
+            "patch_render_spec",
+            "Preferred over update_render_spec for small corrections: send only what changes. "
+            "patch is a partial render_spec merged into the current one (objects such as "
+            "subtitle_style are merged field by field; a list such as masks is replaced only "
+            "when you give it). Same rules as update_render_spec: the subtitle box, "
+            "subtitle_cover and the subtitle mask are the user's choice. If a patch is refused "
+            "for one of them, do not try again: request_review once. The result lists what "
+            "changed.",
+            {"patch": {"type": "object"}, "reason": string},
+            ["patch", "reason"],
         ),
         _definition(
             "render_preview",
@@ -544,6 +599,12 @@ def record_review(
         if scope not in ("source", "translation") and row["speech_revision"] != speech["revision"]:
             raise ValidationFailed("Review evidence belongs to a different speech plan")
         metadata = json.loads(row["metadata_json"])
+        if metadata.get("delegated_review"):
+            # Heard by review_audio_candidates' reviewer, not by this model.
+            raise ValidationFailed(
+                "That audio was reviewed by review_audio_candidates. Call it again for the "
+                "candidate, or listen yourself with get_audio_excerpt and use that evidence ID."
+            )
         if metadata.get("created_turn", -1) >= run["turn_count"]:
             raise ValidationFailed("Inspect the returned media in a model turn before reviewing it")
         evidence.append((row, metadata))
@@ -749,8 +810,9 @@ def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
     )
     if base.subtitle_box is None:
         return value
-    if value.subtitle_box != base.subtitle_box or value.subtitle_cover != base.subtitle_cover:
-        raise ValidationFailed(fixed)
+    for field in ("subtitle_box", "subtitle_cover"):
+        if getattr(value, field) != getattr(base, field):
+            raise ValidationFailed(f"{fixed} Refused field: {field}.", details={"field": field})
     from frameflow.ai.setup_tools import _covers_captions
 
     def areas(mask: Any) -> list[Any]:
@@ -765,7 +827,8 @@ def _with_region_of(base: Any, value: Any, detected: Any) -> Any:
         hidden = sum(any(_covers_captions(r, [k.rect]) for r in rects) for k in detected)
         # One hit may be a logo the OCR read; two are captions.
         if hidden >= 2:
-            raise ValidationFailed(fixed)
+            field = f"masks[{mask.id}]"
+            raise ValidationFailed(f"{fixed} Refused field: {field}.", details={"field": field})
     linked = next((m for m in base.masks if m.id == base.subtitle_box_mask_id), None)
     if linked is None:
         return value
@@ -807,15 +870,39 @@ def _keep_user_owned(base: Any, value: Any) -> tuple[Any, list[str]]:
     return restored, kept
 
 
+def _deep_merge(base: Any, patch: Any) -> Any:
+    """``base`` with ``patch`` on top: objects merge field by field, anything else is replaced."""
+    if not isinstance(base, dict) or not isinstance(patch, dict):
+        return patch
+    merged = dict(base)
+    for key, value in patch.items():
+        merged[key] = _deep_merge(base[key], value) if key in base else value
+    return merged
+
+
+def _changed_paths(before: Any, after: Any, prefix: str = "") -> list[str]:
+    """Dotted names of the fields whose value differs (a list counts as one field)."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        return [
+            path
+            for key in sorted(before.keys() | after.keys())
+            for path in _changed_paths(
+                before.get(key), after.get(key), f"{prefix}.{key}" if prefix else str(key)
+            )
+        ]
+    return [] if before == after else [prefix]
+
+
 def _update_render(
     ctx: AppContext,
     run: dict[str, Any],
-    render_spec: dict[str, Any],
+    render_spec: dict[str, Any] | None,
     reason: str,
     *,
     allow_create: bool = False,
     allow_music_mode: bool = False,
     keep_region: bool = False,
+    patch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from frameflow.ai.runs import assert_run_write
     from frameflow.db.repositories.render_specs import get_render_spec, upsert_render_spec
@@ -830,16 +917,20 @@ def _update_render(
     from frameflow.services.editor.save import validate_render_spec_assets
     from pydantic import ValidationError
 
-    try:
-        value = RenderSpecValue.model_validate(render_spec)
-    except ValidationError as exc:
-        # Name the fields: the AI has few repairs, and a bare refusal gives it nothing to fix.
-        errors = [
-            f"{'.'.join(map(str, e['loc'])) or 'render_spec'}: {e['msg']}" for e in exc.errors()[:5]
-        ]
-        raise ValidationFailed(
-            "Render setup does not match the render schema: " + "; ".join(errors)
-        ) from None
+    def validated(spec: Any) -> Any:
+        try:
+            return RenderSpecValue.model_validate(spec)
+        except ValidationError as exc:
+            # Name the fields: the AI has few repairs, and a bare refusal gives it nothing to fix.
+            errors = [
+                f"{'.'.join(map(str, e['loc'])) or 'render_spec'}: {e['msg']}"
+                for e in exc.errors()[:5]
+            ]
+            raise ValidationFailed(
+                "Render setup does not match the render schema: " + "; ".join(errors)
+            ) from None
+
+    value = validated(render_spec) if patch is None else None
     if not reason.strip():
         raise ValidationFailed("Explain the render setup correction")
     # Render-only revisions are tracked by the change receipt; source text remains unchanged.
@@ -849,6 +940,10 @@ def _update_render(
         if prior is None and not allow_create:
             raise ValidationFailed("Save the video's render setup first")
         base = prior.value if prior is not None else default_render_spec_value()
+        if patch is not None:
+            if not patch:
+                raise ValidationFailed("The patch is empty: give the fields to change")
+            value = validated(_deep_merge(base.model_dump(mode="json"), patch))
         value, kept_user = _keep_user_owned(base, value)
         value = normalize_subtitle_box_masks(value)
         audio = (
@@ -856,14 +951,17 @@ def _update_render(
             if allow_music_mode
             else value.audio
         )
-        if (
-            value.transform != base.transform
-            or value.watermarks != base.watermarks
-            or audio != base.audio
+        for field, changed in (
+            ("transform", value.transform != base.transform),
+            ("watermarks", value.watermarks != base.watermarks),
+            ("audio", audio != base.audio),
         ):
-            raise ValidationFailed(
-                "AI may adjust subtitles/masks; preserve user transform, logos and audio setup"
-            )
+            if changed:
+                raise ValidationFailed(
+                    "AI may adjust subtitles/masks; preserve user transform, logos and audio "
+                    f"setup. Refused field: {field}.",
+                    details={"field": field},
+                )
         detected = source_keyframes(tx.conn, source.active_extraction_id)
         if keep_region:
             value = _with_region_of(base, value, detected)
@@ -886,10 +984,12 @@ def _update_render(
             "DELETE FROM ai_quality_reports WHERE run_id=? AND kind IN ('preview','final')",
             (run["id"],),
         )
+        changed_fields = _changed_paths(base.model_dump(mode="json"), value.model_dump(mode="json"))
     result: dict[str, Any] = {
         "status": "ok",
         "render_spec_revision": source.editor_revision,
         "reason": reason,
+        "changed_fields": changed_fields[:40],
     }
     if kept_user:
         result["kept_user_settings"] = kept_user
@@ -901,11 +1001,172 @@ def _update_render(
     return result
 
 
+# --- loop guard for render setup writes -----------------------------------------------------
+# A model that is refused a change to a setting the user owns tends to send the same change
+# again (one run did so ten times). Per run, the refused calls are remembered in memory: an
+# identical call is answered at once, and a second refusal with the same message says plainly
+# that the change is not allowed.
+
+_RENDER_WRITES = frozenset({"update_render_spec", "patch_render_spec"})
+# What may change the outcome of a refused call: a successful setup write, or a pause for the user.
+_FORGETS_REFUSALS = _RENDER_WRITES | {
+    "set_subtitle_layout",
+    "set_caption_regions",
+    "run_extraction",
+    "request_review",
+}
+_RUNS_REMEMBERED = 256
+_refusals: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_refusals_lock = threading.Lock()
+
+
+def _call_key(run: dict[str, Any], name: str, arguments: dict[str, Any]) -> str:
+    """The call without its free-text reason (a reworded retry is the same call) and tied to the
+    editor revision, so an edit by the user clears what was refused before it."""
+    normalized = {k: v for k, v in arguments.items() if k != "reason"}
+    return (
+        f"{run.get('expected_editor_revision')}:{name}:"
+        + json.dumps(normalized, sort_keys=True, default=str, ensure_ascii=False)
+    )
+
+
+def _not_allowed(message: str, field: str | None) -> str:
+    return (
+        f"This change is not allowed and must not be retried"
+        f"{f' (field: {field})' if field else ''}: {message} Do not send it again in any form. "
+        "If the preview has a defect that only this setting can fix, call request_review once "
+        "to ask the user; otherwise continue with the setup as it is."
+    )
+
+
+def _repeat_refusal(run: dict[str, Any], name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+    with _refusals_lock:
+        state = _refusals.get(run["id"])
+        hit = state["seen"].get(_call_key(run, name, arguments)) if state else None
+    if hit is None:
+        return None
+    return {
+        "status": "error",
+        "issues": [
+            {
+                "type": "repeated_rejected_change",
+                "detail": _not_allowed(hit["message"], hit["field"]),
+                "details": {"field": hit["field"], "must_not_retry": True},
+            }
+        ],
+    }
+
+
+def _note_refusal(run: dict[str, Any], name: str, arguments: dict[str, Any], result: dict[str, Any]) -> None:
+    issues = result.get("issues") or []
+    if not issues or issues[0].get("type") != "VALIDATION_FAILED":
+        return
+    issue = issues[0]
+    message = str(issue.get("detail", ""))
+    field = (issue.get("details") or {}).get("field")
+    if not field:
+        # A fixable error (empty reason, empty patch, a schema mistake): the model may correct it,
+        # so it is neither remembered nor counted.
+        return
+    revision = run.get("expected_editor_revision")
+    with _refusals_lock:
+        state = _refusals.setdefault(run["id"], {"seen": {}, "last": None, "streak": 0})
+        _refusals.move_to_end(run["id"])
+        while len(_refusals) > _RUNS_REMEMBERED:
+            _refusals.popitem(last=False)
+        last = (revision, message)
+        state["streak"] = state["streak"] + 1 if state["last"] == last else 1
+        state["last"] = last
+        state["seen"][_call_key(run, name, arguments)] = {"message": message, "field": field}
+        repeated = state["streak"] >= 2
+    if repeated:
+        issue["detail"] = _not_allowed(message, field)
+        issue["details"] = {**(issue.get("details") or {}), "must_not_retry": True}
+
+
+def _forget_refusals(run: dict[str, Any]) -> None:
+    with _refusals_lock:
+        _refusals.pop(run["id"], None)
+
+
+
+_pause_pushback: dict[str, set[str]] = {}
+_pause_lock = threading.Lock()
+
+
+def _fixable_failure(run: dict[str, Any]) -> str | None:
+    """The latest refusal of the model's own command it can fix, asked about only once.
+
+    A VALIDATION_FAILED without ``details.field`` (user-owned guards carry one) in the recent
+    tool results, or carried over as an open issue from the previous run, is not a reason to
+    wake the user: the first request_review after it is turned back. A second one is honoured.
+    """
+    messages = (run.get("checkpoint") or {}).get("messages") or []
+    found: str | None = None
+    for message in reversed(messages[-12:]):
+        if message.get("role") != "tool":
+            continue
+        try:
+            body = json.loads(message.get("content") or "")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(body, dict) and body.get("status") == "ok":
+            return None  # a later command succeeded: the old refusal may be fixed already
+        issues = body.get("issues") if isinstance(body, dict) else None
+        for issue in issues or []:
+            if (
+                isinstance(issue, dict) and issue.get("type") == "VALIDATION_FAILED"
+                and not (issue.get("details") or {}).get("field")
+            ):
+                found = str(issue.get("detail") or "")[:600]
+                break
+        if found is not None:
+            break
+    if found is None and messages:
+        first = messages[0] if messages[0].get("role") == "user" else (
+            messages[1] if len(messages) > 1 else {}
+        )
+        text = str(first.get("content") or "")
+        if "Open issues from the previous run" in text and "VALIDATION_FAILED" in text:
+            start = text.find("VALIDATION_FAILED")
+            line = text[start:start + 400].split("\\n")[0]
+            # A refusal of a user-owned field is the user's call, never "fix it yourself".
+            if "'field'" not in line and '\\"field\\"' not in line and "must_not_retry" not in line:
+                found = line
+    if found is None:
+        return None
+    with _pause_lock:
+        seen = _pause_pushback.setdefault(run["id"], set())
+        if found in seen:
+            return None
+        seen.add(found)
+        if len(_pause_pushback) > 256:
+            _pause_pushback.pop(next(iter(_pause_pushback)))
+    return found
+
 def dispatch_tool(
     ctx: AppContext, run: dict[str, Any], name: str, arguments: dict[str, Any]
 ) -> dict[str, Any]:
     """Never trust model-provided project/run identifiers or filesystem paths."""
-    from frameflow.ai.content import apply_segment_changes, save_speech_plan
+    guarded = name in _RENDER_WRITES and isinstance(arguments, dict)
+    if guarded and (refusal := _repeat_refusal(run, name, arguments)) is not None:
+        return refusal
+    result = _dispatch_tool(ctx, run, name, arguments)
+    if guarded and result.get("status") == "error":
+        _note_refusal(run, name, arguments, result)
+    elif name in _FORGETS_REFUSALS and result.get("status") != "error":
+        _forget_refusals(run)
+    return result
+
+
+def _dispatch_tool(
+    ctx: AppContext, run: dict[str, Any], name: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    from frameflow.ai.content import (
+        apply_segment_changes,
+        save_speech_plan,
+        update_speech_utterances,
+    )
 
     known = {t["name"]: t for t in tool_definitions()}
     if name not in known or not isinstance(arguments, dict):
@@ -947,6 +1208,9 @@ def dispatch_tool(
         if name == "save_speech_plan":
             saved = save_speech_plan(ctx, run, command_id=run["command_id"], **arguments)
             return _with_subtitle_problems(ctx, run, {"status": "ok", **saved})
+        if name == "update_speech_utterances":
+            saved = update_speech_utterances(ctx, run, command_id=run["command_id"], **arguments)
+            return _with_subtitle_problems(ctx, run, {"status": "ok", **saved})
         if name == "synthesize_utterances":
             return media.synthesize(ctx, run, **arguments)
         if name == "analyze_audio":
@@ -957,6 +1221,10 @@ def dispatch_tool(
             }
         if name == "record_review":
             return record_review(ctx, run, **arguments)
+        if name == "review_audio_candidates":
+            from frameflow.ai.audio_review import review_audio_candidates
+
+            return review_audio_candidates(ctx, run, **arguments)
         if name == "get_quality_report":
             return {
                 "status": "ok",
@@ -964,6 +1232,10 @@ def dispatch_tool(
             }
         if name == "update_render_spec":
             return _update_render(ctx, run, keep_region=True, **arguments)
+        if name == "patch_render_spec":
+            return _update_render(
+                ctx, run, None, arguments["reason"], keep_region=True, patch=arguments["patch"]
+            )
         if name == "render_preview":
             return media.enqueue_render(ctx, run)
         if name == "inspect_preview":
@@ -985,6 +1257,21 @@ def dispatch_tool(
                 "coverage": "sampled frames/audio only",
             }
         if name == "request_review":
+            if (fixable := _fixable_failure(run)) is not None:
+                # "ok" with advice: the pushback must not cost a repair, nor hide the question
+                # when the run is at its repair limit; a second request_review is honoured.
+                return {
+                    "status": "ok",
+                    "paused": False,
+                    "advice": [{
+                        "type": "fix_before_asking",
+                        "detail": "Do not stop for this: the last refusal is a check on your own "
+                        f"command, not a user setting, and you can fix it yourself: {fixable} "
+                        "Correct only what it names (for speech windows use "
+                        "update_speech_utterances) and continue. If you still cannot, call "
+                        "request_review again.",
+                    }],
+                }
             return {
                 "status": "waiting_review",
                 "issues": [{"type": "owner_review", "detail": arguments["reason"]}],
@@ -1001,6 +1288,13 @@ def dispatch_tool(
         # cost a repair, and the same command runs again.
         if exc.code in ("DATABASE_BUSY", "REVISION_CONFLICT", "ATTEMPT_FENCE_REJECTED"):
             raise
+        if name == "review_audio_candidates":
+            from frameflow.ai.audio_review import retryable
+
+            if retryable(exc):
+                # Every reviewer request failed with a provider error: the coordinator runs the
+                # same tool call again later instead of charging a repair.
+                raise
         issue: dict[str, Any] = {"type": str(exc.code), "detail": exc.message}
         if exc.field_errors:
             issue["field_errors"] = exc.field_errors

@@ -33,6 +33,9 @@ class AIRunResume(BaseModel):
     request_timeout_s: int | None = Field(default=None, ge=1, le=300, strict=True)
     retry_model_request: bool = Field(default=False, strict=True)
     expected_editor_revision: int | None = Field(default=None, ge=0, strict=True)
+    # The owner's answer to a paused run ("you may change every utterance's timing"): it reaches
+    # the model as the owner's instruction, which the saved video note never did on resume.
+    note: str | None = Field(default=None, max_length=3500)
 
 
 class AIRunView(BaseModel):

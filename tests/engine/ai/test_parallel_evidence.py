@@ -151,7 +151,7 @@ def test_chunks_overlap_and_observations_are_saved_in_chunk_order(
     ctx, create = run_context
     view = create(source_with_active_set[0], max_turns=20)
     lock = threading.Lock()
-    barrier = threading.Barrier(3, timeout=10)
+    barrier = threading.Barrier(4, timeout=10)
     state = {"started": 0, "active": 0, "peak": 0}
     requests: list[list[dict[str, Any]]] = []
 
@@ -164,23 +164,24 @@ def test_chunks_overlap_and_observations_are_saved_in_chunk_order(
         assert definitions == []
         with lock:
             state["started"] += 1
-            first_wave = state["started"] <= 3
+            first_wave = state["started"] <= 4
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
             requests.append(json.loads(json.dumps(messages)))
         if first_wave:
-            barrier.wait()  # only passes when three requests are in flight together
+            barrier.wait()  # only passes when all four requests are in flight together
         with lock:
             state["active"] -= 1
         return AITurn({"role": "assistant", "content": f"saw {media}"}, [], {"input_tokens": 1})
 
-    # 8 samples of 250 KB: four chunks of two samples, three at a time.
+    # 8 samples of 250 KB: four chunks of two samples, all in flight together.
     coordinator = _coordinator(ctx, generate, "ABCDEFGH", 250_000)
     _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "completed"
-    assert state["peak"] == 3
-    assert final.turn_count == 5 and final.usage == {"input_tokens": 5}
+    assert state["peak"] == 4
+    # The round of four chunks is one turn, the final request another; usage counts all five.
+    assert final.turn_count == 2 and final.usage == {"input_tokens": 5}
     observations = [
         m["content"] for m in _checkpoint(ctx, view.id)["messages"] if m.get("evidence_batch_summary")
     ]
@@ -228,7 +229,7 @@ def test_a_failed_chunk_stays_pending_while_the_others_are_saved(
     waiting = runs.get_run(ctx, project.id, view.id)
     assert (waiting.state, waiting.step) == ("queued", "request")
     assert waiting.retry_code == "MODEL_OUTCOME_UNKNOWN"
-    assert waiting.turn_count == 4  # three answered chunks and the failed (maybe billed) one
+    assert waiting.turn_count == 1  # the whole round, failed (maybe billed) chunk included
     assert waiting.usage == {"input_tokens": 3}
     saved = _checkpoint(ctx, view.id)
     pending = [b["data_base64"][0] for b in saved["messages"][0]["content"]
@@ -267,15 +268,15 @@ def test_several_failed_chunks_are_retried_in_parallel_again(
     _drain(coordinator)
     waiting = runs.get_run(ctx, project.id, view.id)
     assert waiting.state == "queued" and waiting.retry_code == "PROVIDER_UNREACHABLE"
-    # An unreachable provider processed nothing: only the two answered chunks are counted.
-    assert waiting.turn_count == 2
+    # An unreachable provider processed nothing: the two answered chunks count as one turn.
+    assert waiting.turn_count == 1
     clock.advance(5)
     _drain(coordinator)
     assert runs.get_run(ctx, project.id, view.id).state == "completed"
     assert attempts["B"] == attempts["C"] == 2 and attempts["A"] == attempts["D"] == 1
 
 
-def test_the_turn_budget_limits_how_many_chunks_are_sent(
+def test_a_round_of_chunks_counts_as_one_turn_whatever_the_chunk_count(
     run_context, source_with_active_set, project
 ):
     ctx, create = run_context
@@ -289,15 +290,72 @@ def test_the_turn_budget_limits_how_many_chunks_are_sent(
             received.append(media)
         return AITurn({"role": "assistant", "content": f"saw {media}"}, [], {"input_tokens": 1})
 
-    coordinator = _coordinator(ctx, generate, "ABCD", 500_000)
+    coordinator = _coordinator(ctx, generate, "ABCDEFGH", 500_000)  # eight chunks, max_turns 3
     _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
-    assert sorted(received) == ["A", "B", "C"]  # the fourth chunk does not fit
-    assert (final.state, final.turn_count) == ("waiting_review", 3)
-    assert final.error_detail == runs.TURN_LIMIT_DETAIL
-    pending = [b["data_base64"][0] for b in _checkpoint(ctx, view.id)["messages"][0]["content"]
-               if b.get("type") == "audio"]
-    assert pending == ["D"]
+    assert sorted(m for m in received if m) == list("ABCDEFGH")  # every chunk is sent
+    assert (final.state, final.turn_count) == ("completed", 2)  # the round, then the final turn
+    assert final.usage == {"input_tokens": 9}  # but every response is accounted for
+
+
+def test_chunk_requests_carry_only_the_context_that_produced_their_media() -> None:
+    def evidence(call_id: str, letters: str) -> list[dict[str, Any]]:
+        return [
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": call_id, "name": "get_audio_excerpt", "arguments": {"start": 1}},
+            ]},
+            {"role": "tool", "tool_call_id": call_id, "name": "get_audio_excerpt",
+             "content": json.dumps({"status": "ok", "expected_text": f"words {call_id}"})},
+            {"role": "user", "content": [
+                {"type": "text", "text": f"Evidence for tool get_audio_excerpt ({call_id})."},
+                *_blocks(letters, 250_000),
+            ]},
+        ]
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "SYSTEM PROMPT"},
+        {"role": "user", "content": json.dumps(
+            {"goal": "Translate it", "source": {"segments": "S" * 50_000}, "limits": {"max_turns": 9}}
+        )},
+        *evidence("old", "AB"),
+        {"role": "assistant", "content": "an unrelated older reply"},
+        {"role": "tool", "tool_call_id": "x", "name": "get_source_context", "content": "OLD" * 99},
+        *evidence("new", "CDE"),
+    ]
+    chunks = evidence_batches.plan_parallel_batches(messages)
+    assert chunks == [{(4, 1), (4, 2)}, {(9, 1), (9, 2)}, {(9, 3)}]
+    request = evidence_batches.parallel_batch_request(messages, chunks[-1], len(chunks), len(chunks))
+    text = json.dumps(request)
+    assert request[0] == {"role": "system", "content": "SYSTEM PROMPT"}
+    lead = json.loads(request[1]["content"])
+    assert lead == {"goal": "Translate it", "limits": {"max_turns": 9}}  # source context left out
+    assert _media(request) == "E"
+    # The assistant call and result that produced this media are there, with the media's label.
+    assert [m["role"] for m in request] == ["system", "user", "assistant", "tool", "user", "user"]
+    assert request[2]["tool_calls"][0]["id"] == "new" and "words new" in request[3]["content"]
+    assert "original content blocks 4" in request[4]["content"][0]["text"]
+    # Nothing from older turns, and no other chunk's media.
+    assert "words old" not in text and "unrelated older reply" not in text and "OLD" not in text
+    assert "Evidence for tool get_audio_excerpt (old)" not in text
+    first = evidence_batches.parallel_batch_request(messages, chunks[0], 1, len(chunks))
+    assert _media(first) == "AB" and "words old" in json.dumps(first)
+    assert "words new" not in json.dumps(first)
+
+
+def test_every_tool_result_of_the_producing_turn_stays_paired_and_is_capped() -> None:
+    calls = [{"id": "c1", "name": "a", "arguments": {}}, {"id": "c2", "name": "b", "arguments": {}}]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "goal"},
+        {"role": "assistant", "content": "", "tool_calls": calls},
+        {"role": "tool", "tool_call_id": "c1", "name": "a", "content": "R" * 20_000},
+        {"role": "tool", "tool_call_id": "c2", "name": "b", "content": "second"},
+        {"role": "user", "content": [
+            {"type": "text", "text": "Evidence for tool a (c1)."}, *_blocks("A", 10)]},
+    ]
+    request = evidence_batches.parallel_batch_request(messages, {(4, 1)}, 1, 1)
+    assert [m["role"] for m in request] == ["user", "assistant", "tool", "tool", "user", "user"]
+    assert request[3]["content"] == "second"
+    assert len(request[2]["content"]) < 9_000 and "truncated" in request[2]["content"]
 
 
 def test_media_that_fits_one_request_is_sent_once_with_tools(
@@ -342,7 +400,7 @@ def test_invalid_chunks_are_retried_without_losing_saved_ones(
     assert coordinator.process_once() and coordinator.process_once()
     waiting = runs.get_run(ctx, project.id, view.id)
     assert waiting.retry_code == "MODEL_INVALID_RESPONSE"
-    assert (waiting.turn_count, waiting.usage) == (4, {"input_tokens": 4})
+    assert (waiting.turn_count, waiting.usage) == (1, {"input_tokens": 4})
     saved = _checkpoint(ctx, view.id)
     assert saved["response_recovery_prompt"]
     assert [m["content"] for m in saved["messages"] if m.get("evidence_batch_summary")] == [

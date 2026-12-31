@@ -52,6 +52,7 @@ class ErrorCode(StrEnum):
     MODEL_NOT_INSTALLED = "MODEL_NOT_INSTALLED"
     MODEL_IN_USE = "MODEL_IN_USE"
     AI_CONFIG_MISSING = "AI_CONFIG_MISSING"
+    AI_CONNECTION_DISABLED = "AI_CONNECTION_DISABLED"
     MODEL_DOWNLOAD_FAILED = "MODEL_DOWNLOAD_FAILED"
     MODEL_CHECKSUM_MISMATCH = "MODEL_CHECKSUM_MISMATCH"
     MODEL_DISK_SPACE_LOW = "MODEL_DISK_SPACE_LOW"
@@ -452,6 +453,20 @@ class AIConfigMissing(FrameFlowError):
         self, message: str = "The AI connection is missing", **kwargs: Unpack[ErrorOptions]
     ) -> None:
         super().__init__(ErrorCode.AI_CONFIG_MISSING, message, status_code=409, **kwargs)
+
+
+class AIConnectionDisabled(AIConfigMissing):
+    """The chosen AI connection is turned off; caught wherever a missing configuration is."""
+
+    def __init__(self, label: str) -> None:
+        FrameFlowError.__init__(
+            self,
+            ErrorCode.AI_CONNECTION_DISABLED,
+            f'The AI connection "{label}" is turned off. '
+            "Turn it on in Settings > AI connections, or choose another one",
+            status_code=409,
+            details={"label": label},
+        )
 
 
 class ModelDownloadFailed(FrameFlowError):

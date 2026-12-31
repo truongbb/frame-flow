@@ -124,11 +124,11 @@ def test_truncated_batch_reply_counts_usage_and_retries_without_tools(
     _drain(worker)
     saved = runs.get_run(ctx, project.id, view.id)
     assert saved.usage == {"input_tokens": 10, "output_tokens": 7}
-    # Two chunks go out together: the budget decides how many (the lost one is billed as well).
-    assert saved.turn_count == (1 if max_turns == 1 else 2)
+    # Two chunks go out together as one turn, whatever the budget (the lost one is billed too).
+    assert saved.turn_count == 1
     if max_turns == 1:
         assert saved.state == "waiting_review"
-        assert provider.calls == 1
+        assert provider.calls == 2
         return
 
     assert (saved.state, saved.retry_code) == ("queued", "MODEL_INVALID_RESPONSE")

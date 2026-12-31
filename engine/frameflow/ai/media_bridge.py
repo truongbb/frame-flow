@@ -6,6 +6,7 @@ import base64
 import json
 import subprocess
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -101,10 +102,24 @@ def _media_file(
 ) -> tuple[Project, SourceVideo, Path, Artifact | None]:
     project, source = scoped_source(ctx, run)
     root = Path(project.root_path)
+    if artifact_id == source.id:
+        # Models mix up the video's id with an artifact id; it means the original video.
+        artifact_id = None
     if artifact_id:
         artifact = get_artifact_for_project(ctx.db.connection(), artifact_id, project.id)
+        settings = source.localization_settings
+        reference = settings.voice.reference_artifact_id if settings is not None else None
+        if (
+            artifact is not None and artifact_id == reference and artifact.status == "ready"
+        ):
+            # The video's own frozen reference voice: listening to it is how the model compares
+            # the synthesized voice with the chosen speaker.
+            return project, source, resolve_existing_project_file(root, artifact.path), artifact
         if artifact is None or artifact.source_video_id != source.id or artifact.status != "ready":
-            raise NotFound("Media artifact not available for this source")
+            raise NotFound(
+                "Media artifact not available for this source. Omit artifact_id to use the "
+                "original video, or pass an artifact id from a tool result (not a source id)."
+            )
         # A run can inspect only its own outputs/evidence and this source's original media.
         if artifact.kind != "source":
             linked = (
@@ -306,6 +321,135 @@ def _audio_evidence_block(ffmpeg: Path, path: Path, run: dict[str, Any]) -> dict
     return _inline(path, "audio", "audio/wav")
 
 
+@dataclass(frozen=True)
+class ExcerptInput:
+    """Scoped media an audio excerpt is cut from (resolved on the coordinator thread)."""
+
+    project: Project
+    source: SourceVideo
+    audio: Path
+    original: Artifact | None
+    artifact_id: str | None
+    candidate_id: str | None
+
+
+@dataclass(frozen=True)
+class CutExcerpt:
+    """A cut excerpt on disk with its outbound media block; nothing is saved in the database."""
+
+    item: ExcerptInput
+    path: Path
+    block: dict[str, Any]
+    start_ms: int
+    end_ms: int
+    actual_ms: int
+
+
+def candidate_excerpt_inputs(
+    ctx: AppContext, run: dict[str, Any], candidates: list[dict[str, Any]]
+) -> dict[str, ExcerptInput]:
+    """Excerpt inputs for candidates taken from ``candidate_views`` (already scoped to this run
+    or its reused voice track), resolved without one ownership query per candidate."""
+    project, source = scoped_source(ctx, run)
+    root = Path(project.root_path)
+    found: dict[str, ExcerptInput] = {}
+    for candidate in candidates:
+        artifact = get_artifact_for_project(
+            ctx.db.connection(), candidate["artifact_id"], project.id
+        )
+        if artifact is None or artifact.source_video_id != source.id or artifact.status != "ready":
+            continue
+        found[candidate["id"]] = ExcerptInput(
+            project, source, resolve_existing_project_file(root, artifact.path), artifact,
+            artifact.id, candidate["id"],
+        )
+    return found
+
+
+def cut_excerpt(
+    ffmpeg: Path, item: ExcerptInput, run: dict[str, Any], start_ms: int, end_ms: int
+) -> CutExcerpt:
+    """Cut and encode one excerpt. Only files and subprocesses: safe in a worker thread."""
+    from frameflow.media.localization.wav import read_wav_info
+
+    if not 0 <= start_ms < end_ms or end_ms - start_ms > 30000:
+        raise ValidationFailed("Audio excerpt must be a positive interval of at most 30 seconds")
+    root = Path(item.project.root_path)
+    path = resolve_project_path(root, f"ai/{run['id']}/evidence/{new_id()}.wav")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cp = _run(
+        [
+            str(ffmpeg),
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            str(start_ms / 1000),
+            "-i",
+            str(item.audio),
+            "-t",
+            str((end_ms - start_ms) / 1000),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(path),
+        ]
+    )
+    if cp.returncode or not path.is_file():
+        raise ValidationFailed("Could not extract audio; the selected media may have no audio")
+    block = _audio_evidence_block(ffmpeg, path, run)
+    info = read_wav_info(path)
+    actual_ms = round(info.frames * 1000 / info.sample_rate)
+    return CutExcerpt(item, path, block, start_ms, end_ms, actual_ms)
+
+
+def save_excerpt(
+    ctx: AppContext,
+    run: dict[str, Any],
+    cut: CutExcerpt,
+    extra_metadata: dict[str, Any] | None = None,
+) -> str:
+    """Save a cut excerpt as an artifact and an evidence row; returns the evidence ID."""
+    item = cut.item
+    root = Path(item.project.root_path)
+    with ctx.db.transaction() as tx:
+        artifact = _artifact(
+            tx,
+            item.project.id,
+            item.source.id,
+            root,
+            cut.path,
+            ArtifactKind.voice,
+            sha256_json(
+                {
+                    "input": item.original.id if item.original else item.source.source_path,
+                    "start": cut.start_ms,
+                    "end": cut.end_ms,
+                }
+            ),
+        )
+    return _evidence(
+        ctx,
+        run,
+        artifact,
+        "audio",
+        {
+            "start_ms": cut.start_ms,
+            "end_ms": cut.start_ms + cut.actual_ms,
+            "input_artifact_id": item.artifact_id,
+            "candidate_id": item.candidate_id,
+            **(extra_metadata or {}),
+        },
+        item.candidate_id or item.artifact_id or item.source.id,
+    )
+
+
 def audio_excerpt(
     ctx: AppContext,
     run: dict[str, Any],
@@ -329,74 +473,19 @@ def audio_excerpt(
         artifact_id = candidate["artifact_id"]
     project, source, audio, original = _media_file(ctx, run, artifact_id)
     ffmpeg, _ = resolve_ffmpeg_tools(ctx.settings).require()
-    root = Path(project.root_path)
-    path = resolve_project_path(root, f"ai/{run['id']}/evidence/{new_id()}.wav")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cp = _run(
-        [
-            str(ffmpeg),
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-ss",
-            str(start_ms / 1000),
-            "-i",
-            str(audio),
-            "-t",
-            str((end_ms - start_ms) / 1000),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            str(path),
-        ]
-    )
-    if cp.returncode or not path.is_file():
-        raise ValidationFailed("Could not extract audio; the selected media may have no audio")
-    block = _audio_evidence_block(ffmpeg, path, run)
-    from frameflow.media.localization.wav import read_wav_info
-
-    info = read_wav_info(path)
-    actual_ms = round(info.frames * 1000 / info.sample_rate)
-    with ctx.db.transaction() as tx:
-        artifact = _artifact(
-            tx,
-            project.id,
-            source.id,
-            root,
-            path,
-            ArtifactKind.voice,
-            sha256_json(
-                {
-                    "input": original.id if original else source.source_path,
-                    "start": start_ms,
-                    "end": end_ms,
-                }
-            ),
-        )
-    eid = _evidence(
-        ctx,
+    cut = cut_excerpt(
+        ffmpeg,
+        ExcerptInput(project, source, audio, original, artifact_id, candidate_id),
         run,
-        artifact,
-        "audio",
-        {
-            "start_ms": start_ms,
-            "end_ms": start_ms + actual_ms,
-            "input_artifact_id": artifact_id,
-            "candidate_id": candidate_id,
-        },
-        candidate_id or artifact_id or source.id,
+        start_ms,
+        end_ms,
     )
+    eid = save_excerpt(ctx, run, cut)
     return {
         "status": "ok",
         "evidence_id": eid,
-        "media": [block],
-        "coverage": {"start_ms": start_ms, "end_ms": start_ms + actual_ms},
+        "media": [cut.block],
+        "coverage": {"start_ms": start_ms, "end_ms": start_ms + cut.actual_ms},
     }
 
 

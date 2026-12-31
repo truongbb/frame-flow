@@ -34,7 +34,9 @@ import { getProviderSettings, listModels } from "@/features/settings/api";
 import { createPreset, deletePreset, getPreset, updatePreset, usePresetAssetUrl } from "./api";
 import { GlossaryEditor, glossaryFromRows, glossaryRowErrors, rowsFromGlossary, type GlossaryRow } from "./GlossaryEditor";
 import { AUTO_RUN_VALUES, autoRunLabel } from "./labels";
+import { VOLUME_PREVIEW_SCOPE } from "@/features/editor/use-volume-preview";
 import { PresetAssetField } from "./PresetAssetField";
+import { PresetListen } from "./PresetListen";
 import { PresetSubtitleStyleField } from "./PresetSubtitleStyleField";
 import { PresetVoiceField } from "./PresetVoiceField";
 import { PresetWatermarkSlots } from "./PresetWatermarkSlots";
@@ -418,6 +420,7 @@ export function PresetEditor() {
     </Section>
     <Section icon={Icons.volume} title={t("presets.sections.audio")}>
       <p className="text-sm text-muted">{t(audio.music_mode === "original" ? "studio.audio.mixHelpOriginal" : audio.music_mode === "background_only" ? "studio.audio.mixHelpBackground" : "studio.audio.mixHelpBackgroundVocals")}</p>
+      <div {...VOLUME_PREVIEW_SCOPE} className="flex flex-col gap-3">
       <FieldPair>
         <Field label={t(audio.music_mode === "original" ? "presets.fields.originalVolume" : "studio.audio.backgroundVolume")}>
           <div className="flex items-center gap-3">
@@ -438,6 +441,8 @@ export function PresetEditor() {
           <output className="w-12 shrink-0 text-right text-sm text-muted tabular-nums">{percent.format(audio.vocals_volume)}</output>
         </div>
       </Field>}
+      </div>
+      <PresetListen referenceVoiceId={draft.voice.reference_asset_id} voiceVolume={audio.voice_volume} />
       <SectionErrors errors={errors} paths={["render_spec_defaults.audio"]} />
     </Section>
     </div>

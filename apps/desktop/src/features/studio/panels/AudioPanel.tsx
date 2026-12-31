@@ -12,6 +12,9 @@ import { NativeSelect } from "@/components/app/NativeSelect";
 import { Icons } from "@/components/app/icons";
 import { AddedMusicFields, AudioMixFields, VoiceSettingsFields, VoiceTrackPlayer } from "@/features/editor/AudioFields";
 import { updateAudio } from "@/features/editor/model";
+import { ListenButton } from "@/features/editor/ListenButton";
+import { VOLUME_PREVIEW_SCOPE } from "@/features/editor/use-volume-preview";
+import { useStudioVolumePreview } from "../use-studio-volume-preview";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { ACTIVE_JOB_STATES, JOB_TERMINAL_OR_REVIEW } from "@/features/jobs/states";
 import { useJob } from "@/features/jobs/sync-context";
@@ -65,9 +68,14 @@ function Mix() {
     return state === "missing" && s.owner() === "setup" ? "not_needed" : state;
   });
   const edit = (patch: Partial<typeof spec.audio>, key?: string) => studio.getState().editSpec(specOf((d) => updateAudio(d, patch)), key);
+  const listen = useStudioVolumePreview();
   return <>
     <Section icon={Icons.audio} title={t("studio.audio.mix")}>
-      <AudioMixFields audio={spec.audio} separation={separation} disabled={blocked} onChange={edit} />
+      {/* A press inside this block (the sliders and Listen) keeps the sound going; anywhere else stops it. */}
+      <div {...VOLUME_PREVIEW_SCOPE}>
+        <AudioMixFields audio={spec.audio} separation={separation} disabled={blocked} onChange={edit} />
+      </div>
+      <ListenButton preview={listen} disabled={blocked} help={t("studio.audio.listenHelp")} />
       {aboveFull(spec.audio) && <p className="text-sm text-muted" role="note">{t("studio.audio.previewCeiling")}</p>}
     </Section>
     <Section icon={Icons.audio} title={t("studio.audio.addedMusic")}>

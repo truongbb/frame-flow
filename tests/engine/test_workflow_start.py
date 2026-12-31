@@ -180,6 +180,26 @@ def test_direct_ai_start_without_connection_is_refused(
     assert _runs(app_db, src.id) == []
 
 
+def test_turned_off_connection_refuses_a_direct_start_and_blocks_a_handoff(
+    client, project_headers, make_downloaded, app_db
+):
+    _connect(app_db)
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE ai_connections SET enabled=0")
+    ready = make_downloaded(proxy_path=PROXY)
+    r = _start(client, project_headers, ready.id)
+    assert r.status_code == 409 and r.json()["code"] == "AI_CONNECTION_DISABLED", r.text
+    assert r.json()["details"] == {"label": "Gemini"}
+    assert _runs(app_db, ready.id) == []
+
+    src = make_downloaded()
+    started = _start(client, project_headers, src.id)
+    assert started.status_code == 202, started.text
+    _complete(app_db, started.json()["job_ids"][0])
+    assert _runs(app_db, src.id) == []
+    assert _blocked(app_db, src.id) == "ai_config_missing"
+
+
 def test_double_start_creates_one_run(client, project_headers, make_downloaded, app_db):
     _connect(app_db)
     src = make_downloaded(proxy_path=PROXY)

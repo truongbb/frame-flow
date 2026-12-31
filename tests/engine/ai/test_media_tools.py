@@ -8,7 +8,7 @@ from frameflow.ai.quality import analyze_wav
 from frameflow.db.repositories.job_inputs import get_job_input
 from frameflow.db.repositories.segments import list_active_segments
 from frameflow.domain.preset import FittingOptions
-from frameflow.errors import AttemptFenceRejected, ValidationFailed
+from frameflow.errors import AttemptFenceRejected, NotFound, ValidationFailed
 from frameflow.jobs.recovery import recover_on_startup
 from frameflow.jobs.service import cancel_job
 from frameflow.media.localization import wav
@@ -625,3 +625,16 @@ def test_synthesis_requires_a_library_voice(
     after = synth("s-3")
     assert all(i.get("type") != "voice_reference_required" for i in after.get("issues", []))
     assert after["status"] == "waiting_job" or "not configured" in after["issues"][0]["detail"]
+
+
+def test_a_source_id_given_as_artifact_id_means_the_original_video(
+    run_context, render_ready_source, ffmpeg_tools
+):
+    ctx, create = run_context
+    source = render_ready_source.source
+    create(source)
+    run = runs.claim(ctx.db)
+    result = media_bridge.get_frames(ctx, run, [0], artifact_id=source.id)
+    assert len(result["media"]) == 1
+    with pytest.raises(NotFound, match="Omit artifact_id"):
+        media_bridge.get_frames(ctx, run, [0], artifact_id="00000000-0000-4000-8000-000000000000")

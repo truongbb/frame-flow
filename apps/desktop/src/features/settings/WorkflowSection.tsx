@@ -16,7 +16,7 @@ import type { WorkflowSettings } from "@/lib/api/types";
 import { ErrorBanner } from "@/lib/ui/ErrorBanner";
 import { notify } from "@/lib/ui/notifications";
 import { toApiError, useResource } from "@/lib/use-resource";
-import { listAIConnections, type AIConnection } from "@/features/ai/ai-api";
+import { isConnectionEnabled, listAIConnections, type AIConnection } from "@/features/ai/ai-api";
 import { getVoiceEngines, getWorkflowSettings, putWorkflowSettings, type VoiceEngineStatus } from "./api";
 
 type VoiceEngine = WorkflowSettings["voice_engine"];
@@ -39,6 +39,9 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
+  // A turned-off connection cannot start a run: it stays listed (marked) only while it is the saved choice.
+  const chosenOff = connections.some((c) => c.id === connectionId && !isConnectionEnabled(c));
+  const connectionHelp = !connectionId ? t("settings.workflow.connectionRequired") : chosenOff ? t("settings.workflow.connectionDisabled") : undefined;
   const engine = engines.find((e) => e.engine === voiceEngine);
   const engineReady = engine?.status === "ready";
   const body: WorkflowSettings = {
@@ -82,11 +85,13 @@ function WorkflowForm({ saved, connections, engines, enginesFailed, onSaved }: {
     </Field>
     {/* One row of three fields; each help line sits under its own control, so it never shifts its neighbours. */}
     <div className="grid grid-cols-3 items-start gap-4">
-      <Field label={t("settings.workflow.connection")} htmlFor={`${id}-connection`} help={!connectionId ? t("settings.workflow.connectionRequired") : undefined}>
+      <Field label={t("settings.workflow.connection")} htmlFor={`${id}-connection`} help={connectionHelp}>
         <NativeSelect id={`${id}-connection`} value={connectionId} required disabled={busy}
-          aria-describedby={!connectionId ? `${id}-connection-help` : undefined} onChange={(e) => setConnectionId(e.target.value)}>
+          aria-describedby={connectionHelp ? `${id}-connection-help` : undefined} onChange={(e) => setConnectionId(e.target.value)}>
           <option value="">{t("settings.workflow.chooseConnection")}</option>
-          {connections.map((c) => <option key={c.id} value={c.id}>{c.label} · {c.model}</option>)}
+          {connections.filter((c) => isConnectionEnabled(c) || c.id === connectionId).map((c) => <option key={c.id} value={c.id}>
+            {c.label} · {c.model}{isConnectionEnabled(c) ? "" : ` ${t("settings.workflow.connectionOff")}`}
+          </option>)}
         </NativeSelect>
       </Field>
       <Field label={t("settings.workflow.maxTurns")} htmlFor={`${id}-turns`} help={t("settings.workflow.maxTurnsHelp")}>

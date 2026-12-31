@@ -212,9 +212,10 @@ def test_invalid_batch_observations_keep_media_and_never_execute_tools(
         _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
     assert final.state == "waiting_review"
-    # Both chunks of each of the six rounds were sent (and billed) at the same time.
+    # Both chunks of each of the six rounds were sent (and billed) at the same time; a round
+    # is one turn, while every response is still accounted for in the usage.
     assert final.usage == {"input_tokens": 12}
-    assert final.turn_count == 12
+    assert final.turn_count == 6
     assert final.retry_next_at is None
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
@@ -265,7 +266,7 @@ def test_invalid_batch_observation_is_retried_without_tools_or_losing_media(
     paused = runs.get_run(ctx, project.id, view.id)
     assert paused.state == "queued"
     assert paused.retry_code == "MODEL_INVALID_RESPONSE"
-    assert paused.turn_count == 2
+    assert paused.turn_count == 1
     assert paused.usage == {"input_tokens": 2}
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
@@ -283,7 +284,7 @@ def test_invalid_batch_observation_is_retried_without_tools_or_losing_media(
     assert seen[2:] == [("A", False)]
     completed = runs.get_run(ctx, project.id, view.id)
     assert completed.state == "completed"
-    assert completed.turn_count == 3
+    assert completed.turn_count == 2
     assert completed.usage == {"input_tokens": 3}
     checkpoint = json.loads(ctx.db.connection().execute(
         "SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)
@@ -375,7 +376,7 @@ def test_invalid_batch_response_does_not_retry_past_the_model_turn_limit(
     clock.advance(600)
     _drain(coordinator)
     final = runs.get_run(ctx, project.id, view.id)
-    assert (final.state, final.turn_count, calls) == ("waiting_review", 1, 1)
+    assert (final.state, final.turn_count, calls) == ("waiting_review", 1, 2)
     assert final.retry_next_at is None
 
 
@@ -1647,3 +1648,75 @@ def test_continue_keeps_the_voice_step_start(app_db, run_context, source_with_ac
     app_db.connection().execute("UPDATE ai_runs SET state='failed' WHERE id=?", (plain.id,))
     again = runs.continue_run(ctx, project.id, source.id, None)
     assert "start_from" not in _saved_checkpoint(ctx, again.id)
+
+
+def _set_enabled(app_db, enabled):
+    with app_db.transaction() as tx:
+        tx.conn.execute("UPDATE ai_connections SET enabled=? WHERE id='connection'", (int(enabled),))
+
+
+def test_turned_off_connection_is_never_picked_for_a_new_run(
+    app_db, run_context, source_with_active_set
+):
+    from frameflow.domain.workflow import WorkflowSettings
+    from frameflow.errors import AIConfigMissing, AIConnectionDisabled
+
+    _, create = run_context
+    source, _ = source_with_active_set
+    _set_enabled(app_db, False)
+    settings = WorkflowSettings(ai_connection_id="connection")
+    with app_db.transaction() as tx, pytest.raises(AIConnectionDisabled) as raised:
+        runs.start_workflow_run(tx, source=source, settings=settings, note=None)
+    # The workflow start paths catch a missing configuration: a turned-off one is one of those.
+    assert isinstance(raised.value, AIConfigMissing)
+    assert raised.value.code == ErrorCode.AI_CONNECTION_DISABLED
+    assert raised.value.details == {"label": "Gemini"}
+    # An explicit choice in the AI tab is refused too.
+    with pytest.raises(AIConnectionDisabled):
+        create(source)
+    assert app_db.connection().execute("SELECT COUNT(*) FROM ai_runs").fetchone()[0] == 0
+
+    _set_enabled(app_db, True)
+    with app_db.transaction() as tx:
+        assert runs.start_workflow_run(tx, source=source, settings=settings, note=None)
+
+
+def test_a_run_already_using_a_connection_goes_on_after_it_is_turned_off(
+    app_db, run_context, source_with_active_set, project
+):
+    from frameflow.ai.connections import set_enabled
+
+    ctx, create = run_context
+    source, _ = source_with_active_set
+    view = create(source)
+    revision = app_db.connection().execute(
+        "SELECT revision FROM ai_connections WHERE id='connection'"
+    ).fetchone()[0]
+    off = set_enabled(ctx, "connection", False)
+    # No new revision: the run's connection pin still matches, so its requests continue.
+    assert off.enabled is False and off.revision == revision
+    run = app_db.connection().execute("SELECT * FROM ai_runs WHERE id=?", (view.id,)).fetchone()
+    with app_db.transaction() as tx:
+        runs.check_pins(tx, dict(run))
+
+
+def test_resume_carries_the_owner_answer_to_the_model(run_context, source_with_active_set, project):
+    import json
+
+    from frameflow.api.schemas.ai_runs import AIRunResume
+
+    ctx, create = run_context
+    source = source_with_active_set[0]
+    view = create(source)
+    conn = ctx.db.connection()
+    conn.execute("UPDATE ai_runs SET state='waiting_review', step='review_required' WHERE id=?", (view.id,))
+    answer = "Đồng ý, được sửa thời gian mọi câu đọc. Không cần hỏi lại."
+    runs.resume_run(ctx, project.id, view.id, AIRunResume(note=answer))
+    checkpoint = json.loads(conn.execute("SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)).fetchone()[0])
+    last = checkpoint["messages"][-1]
+    assert last["role"] == "user" and answer in last["content"] and "Owner's answer" in last["content"]
+    # Without a note nothing extra is added.
+    conn.execute("UPDATE ai_runs SET state='waiting_review', step='review_required' WHERE id=?", (view.id,))
+    runs.resume_run(ctx, project.id, view.id, AIRunResume())
+    again = json.loads(conn.execute("SELECT checkpoint FROM ai_runs WHERE id=?", (view.id,)).fetchone()[0])
+    assert "Owner's answer" not in again["messages"][-1]["content"]

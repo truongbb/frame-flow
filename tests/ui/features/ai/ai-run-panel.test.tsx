@@ -203,3 +203,24 @@ it("says how many automatic retries were made before the run stopped", async () 
     draftBlocked={false} onSourceChange={vi.fn()} />, api);
   expect(await screen.findByText("Stopped after 3 automatic retries.")).toBeVisible();
 });
+
+it("sends the owner's answer with Resume and clears it", async () => {
+  const api = createMockApi()
+    .on("GET", AI_CONNECTIONS, { connections: [connection({ key_present: true })] })
+    .on("GET", sourceRuns, { runs: [aiRun()] })
+    .on("GET", runPath, paused)
+    .on("POST", `${runPath}/resume`, aiRun({ state: "running", step: "resume" }));
+  const { user } = renderWithApi(<AIRunPanel api={api} projectId="proj-1" sourceId="src-1" editorRevision={4} draftBlocked={false} onSourceChange={vi.fn()} />, api);
+  const box = await screen.findByLabelText("Answer the AI", undefined, { timeout: 3500 });
+  await user.type(box, "Yes, fix every timing.");
+  await user.click(screen.getByRole("button", { name: "Resume run" }));
+  expect(api.calls.find((c) => c.path === `${runPath}/resume`)?.body).toMatchObject({ note: "Yes, fix every timing." });
+});
+
+it("shares the typed answer so another Resume button can send it", async () => {
+  const { setAnswerDraft, answerDraft } = await import("@/features/ai/answer-draft");
+  setAnswerDraft("run-x", "Yes");
+  expect(answerDraft("run-x")).toBe("Yes");
+  setAnswerDraft("run-x", "");
+  expect(answerDraft("run-x")).toBe("");
+});

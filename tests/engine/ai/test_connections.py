@@ -133,3 +133,29 @@ def test_draft_models_route_checks_the_draft(api_client):
     bad = post(api_key="secret with spaces")
     assert bad.status_code == 422 and "secret with spaces" not in bad.text
     assert post(extra=1).status_code == 422
+
+
+def test_turning_a_connection_off_keeps_its_revision_and_configuration(api_client):
+    created = api_client.post(PREFIX, json={"label": "Demo", "model": "gemini-test"}).json()
+    assert created["enabled"] is True
+    path = f"{PREFIX}/{created['id']}"
+
+    off = api_client.put(f"{path}/enabled", json={"enabled": False})
+    assert off.status_code == 200, off.text
+    assert off.json()["enabled"] is False
+    # Not a configuration change: runs pinned to this revision keep working.
+    assert off.json()["revision"] == created["revision"]
+    assert off.json()["probe_status"] == created["probe_status"]
+    assert api_client.get(PREFIX).json()["connections"][0]["enabled"] is False
+
+    # Editing the configuration keeps the switch where the user left it.
+    edited = api_client.put(path, json={"expected_revision": created["revision"], "label": "Renamed"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["enabled"] is False
+
+    on = api_client.put(f"{path}/enabled", json={"enabled": True})
+    assert on.json()["enabled"] is True
+
+    assert api_client.put(f"{PREFIX}/missing/enabled", json={"enabled": True}).status_code == 404
+    bad = api_client.put(f"{path}/enabled", json={"enabled": True, "revision": 1})
+    assert bad.status_code == 422

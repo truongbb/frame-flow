@@ -667,3 +667,145 @@ def test_request_metrics_report_timing_and_sizes_without_content(
     assert "elapsed_ms=" in text and "request_bytes=" in text and "response_bytes=" in text
     for hidden in (KEY, "api.example", "private-answer", "System instruction", "aW1hZ2U="):
         assert hidden not in text
+
+
+@pytest.fixture
+def request_slots(monkeypatch):
+    from frameflow.ai import runtime
+
+    def limit(value: int | str) -> None:
+        monkeypatch.setenv(runtime.MAX_CONCURRENT_REQUESTS_ENV, str(value))
+        runtime.reset_request_slots()
+
+    runtime.reset_request_slots()
+    yield limit
+    runtime.reset_request_slots()
+
+
+def test_the_request_limit_comes_from_the_environment_with_a_safe_default(
+    monkeypatch, request_slots
+):
+    from frameflow.ai import runtime
+
+    monkeypatch.delenv(runtime.MAX_CONCURRENT_REQUESTS_ENV, raising=False)
+    assert runtime._max_concurrent_requests() == runtime.DEFAULT_MAX_CONCURRENT_REQUESTS == 8
+    for value, expected in (("3", 3), ("0", 8), ("-2", 8), ("many", 8), ("1000", 64)):
+        request_slots(value)
+        assert runtime._max_concurrent_requests() == expected
+
+
+def test_requests_of_several_runs_share_one_connection_limit(
+    app_context, request_slots, monkeypatch, caplog
+):
+    import threading
+
+    from frameflow.ai import runtime
+
+    caplog.set_level("INFO", logger="frameflow.ai.runtime")
+    monkeypatch.setattr(runtime, "_SLOT_LOG_AFTER_S", 0.01)
+    request_slots(2)
+    view = _connect(app_context)
+    lock = threading.Lock()
+    state = {"active": 0, "peak": 0, "calls": 0}
+
+    def provider(_request):
+        with lock:
+            state["active"] += 1
+            state["calls"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.05)
+        with lock:
+            state["active"] -= 1
+        return _native({"text": "ok"})
+
+    results: list[str] = []
+
+    def run(_name: str) -> None:  # one thread per request, two "runs" of three each
+        turn = generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, view.revision,
+            transport=httpx.MockTransport(provider),
+        )
+        with lock:
+            results.append(turn.assistant_message["content"])
+
+    threads = [threading.Thread(target=run, args=(f"{r}{n}",)) for r in "ab" for n in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert results == ["ok"] * 6 and state["calls"] == 6
+    assert state["peak"] == 2
+    assert "waited" in caplog.text and "connection slot" in caplog.text
+
+
+def test_a_slot_is_released_when_the_request_fails(app_context, request_slots):
+    from frameflow.ai.runtime import stop_check
+
+    request_slots(1)
+    view = _connect(app_context)
+    deadline = time.monotonic() + 10
+
+    def failing(_request):
+        raise httpx.ConnectError("refused")
+
+    # A leaked slot would make the second call wait: the deadline turns that into a failure.
+    with stop_check(lambda: time.monotonic() > deadline):
+        for _ in range(3):
+            with pytest.raises(FrameFlowError) as raised:
+                generate_turn(
+                    app_context, view.id, MESSAGES, TOOLS, view.revision,
+                    transport=httpx.MockTransport(failing),
+                )
+            assert raised.value.code == ErrorCode.PROVIDER_UNREACHABLE
+
+
+def test_waiting_for_a_slot_ends_when_the_run_is_stopped(app_context, request_slots):
+    import threading
+
+    from frameflow.ai.runtime import stop_check
+    from frameflow.errors import AttemptFenceRejected
+
+    request_slots(1)
+    view = _connect(app_context)
+    holding = threading.Event()
+    release = threading.Event()
+    calls: list[int] = []
+
+    def slow(_request):
+        calls.append(1)
+        holding.set()
+        release.wait(timeout=20)
+        return _native({"text": "ok"})
+
+    first = threading.Thread(
+        target=lambda: generate_turn(
+            app_context, view.id, MESSAGES, TOOLS, view.revision,
+            transport=httpx.MockTransport(slow),
+        )
+    )
+    first.start()
+    assert holding.wait(timeout=10)
+    stopped = threading.Event()
+    outcome: list[BaseException] = []
+
+    def second() -> None:
+        try:
+            with stop_check(stopped.is_set):
+                generate_turn(
+                    app_context, view.id, MESSAGES, TOOLS, view.revision,
+                    transport=httpx.MockTransport(slow),
+                )
+        except BaseException as error:  # noqa: BLE001 - the test inspects it
+            outcome.append(error)
+
+    waiter = threading.Thread(target=second)
+    waiter.start()
+    waiter.join(timeout=0.5)
+    assert waiter.is_alive() and not outcome  # still waiting for the only slot
+    stopped.set()
+    waiter.join(timeout=10)
+    assert not waiter.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], AttemptFenceRejected)
+    assert len(calls) == 1  # the stopped request never reached the provider
+    release.set()
+    first.join(timeout=10)

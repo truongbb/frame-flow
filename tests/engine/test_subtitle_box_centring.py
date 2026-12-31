@@ -132,6 +132,50 @@ def test_the_main_box_does_not_change_while_its_line_is_on():
     assert top <= 800 - 0.25 * 25 and bottom >= 865 + 0.25 * 25
 
 
+def _tracked_blur_spec(blur_rect):
+    """The main subtitle box (its caption under the line) and a tracked blur of another mask, at
+    the subtitle's height, on ``blur_rect`` for the whole line."""
+    box = NormalizedRect(x=0.05, y=0.795, width=0.9, height=0.08)
+    caption = NormalizedRect(x=0.3, y=0.80, width=0.4, height=0.03)
+    main = Mask(
+        id=new_id(), rect=box, mode=MaskMode.blur, blur_radius=20,
+        keyframes=[MaskKeyframe(start_ms=500, end_ms=2000, rect=caption, glyph_height=0.025)],
+    )
+    spec = default_render_spec_value()
+    spec = spec.model_copy(update={
+        "subtitle_style": _style(spec), "subtitle_box": box, "subtitle_box_mask_id": main.id,
+        "masks": [main],
+    })
+    if blur_rect is None:
+        return spec
+    tracked = Mask(
+        id=new_id(), rect=blur_rect, mode=MaskMode.blur, blur_radius=20,
+        keyframes=[MaskKeyframe(start_ms=0, end_ms=2500, rect=blur_rect, glyph_height=None)],
+    )
+    return spec.model_copy(update={"masks": [main, tracked]})
+
+
+def test_a_tracked_blur_beside_the_line_does_not_stretch_or_shift_its_box():
+    """A face or plate blur at the subtitle's height but off to one side, not under the line's
+    box: the box and the line are exactly what they are without it."""
+    geometry = resolve_render_geometry(720, H, default_render_spec_value().transform)
+    cues = [Cue(1000, 2000, "Ừ")]
+    alone = place_subtitles(cues, _tracked_blur_spec(None), geometry)
+    side = NormalizedRect(x=0.02, y=0.78, width=0.1, height=0.12)
+    assert place_subtitles(cues, _tracked_blur_spec(side), geometry) == alone
+
+
+def test_a_tracked_blur_under_the_line_box_is_still_held():
+    geometry = resolve_render_geometry(720, H, default_render_spec_value().transform)
+    cues = [Cue(1000, 2000, "Ừ")]
+    alone = place_subtitles(cues, _tracked_blur_spec(None), geometry)
+    under = NormalizedRect(x=0.40, y=0.78, width=0.4, height=0.12)  # tall: grows the box
+    held = place_subtitles(cues, _tracked_blur_spec(under), geometry)
+    assert held != alone
+    boxes, _ = _events(held)
+    assert min(top for *_t, top, _b in boxes) <= 0.78 * H
+
+
 def _title_spec(blur_keyframes):
     """The example 'Phần 4' title: the subtitle box's own cover off, the wide one-line Chinese
     title hidden by a mask of its own (0-1.5 s, no measured glyph height)."""

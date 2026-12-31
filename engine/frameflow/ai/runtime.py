@@ -7,14 +7,19 @@ import io
 import json
 import logging
 import math
+import os
 import re
 import ssl
+import threading
 import time
 import wave
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC
 from email.utils import parsedate_to_datetime
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -37,12 +42,21 @@ from frameflow.api.schemas.ai_connections import (
     AIProtocol,
     ProbeStatus,
 )
-from frameflow.errors import ErrorCode, FrameFlowError, ValidationFailed
+from frameflow.errors import AttemptFenceRejected, ErrorCode, FrameFlowError, ValidationFailed
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_BYTES = 20 * 1024 * 1024
 MAX_MODEL_PAGES = 8
+# Provider requests allowed at once per connection, across all runs; each beyond it waits.
+DEFAULT_MAX_CONCURRENT_REQUESTS = 8
+MAX_CONCURRENT_REQUESTS_ENV = "FRAMEFLOW_AI_MAX_CONCURRENT_REQUESTS"
+_MAX_CONCURRENT_REQUESTS_CAP = 64
+_SLOT_POLL_S = 0.25
+_SLOT_LOG_AFTER_S = 1.0
 log = logging.getLogger(__name__)
+_slots: dict[str, threading.BoundedSemaphore] = {}
+_slots_lock = threading.Lock()
+_stop_check: ContextVar[Callable[[], bool] | None] = ContextVar("frameflow_ai_stop", default=None)
 
 
 def _request_error(code: ErrorCode, message: str, status_code: int) -> FrameFlowError:
@@ -82,12 +96,17 @@ _TRANSIENT_STATUSES = frozenset({408, 409, 423, 425, 499})
 # How much of a rejected request's body is read to tell "too large" from "invalid setting". It
 # is only classified, never logged or kept: it may echo prompt content.
 _MAX_ERROR_BODY_BYTES = 8 * 1024
+# Anchored phrases: a bare "token", "context" or "maximum" also appears in setting errors such as
+# "Invalid API token" or "max_tokens is too large", which no smaller history can fix.
 _TOO_LARGE = re.compile(
-    r"context|token|too (?:long|large|big)|exceed|maximum|payload|request size|length"
+    r"context length|context window|too many tokens|request too large|payload too large|"
+    r"maximum context|exceeds? the maximum number of tokens|prompt is too long"
 )
 _INVALID_SETTING = re.compile(
-    r"model|api[ _-]?key|not found|not supported|unsupported|unknown (?:name|field)|"
-    r"signature|permission|location|region"
+    r"api[ _-]?(?:key|token)|invalid[ _-]?token|max[_ -]?(?:output[_ -]?|completion[_ -]?)?tokens|"
+    r"\bmodel\b.{0,60}(?:not found|not exist|not supported|unsupported|unavailable)|"
+    r"(?:unknown|invalid|unsupported) model|not found|not supported|unsupported|"
+    r"unknown (?:name|field)|signature|permission|location|region"
 )
 
 
@@ -104,10 +123,10 @@ def _rejection(response: httpx.Response) -> str | None:
     except (httpx.HTTPError, ValueError):
         return None
     text = raw.decode("utf-8", "replace").lower()
-    if _TOO_LARGE.search(text):
-        return "too_large"
     if _INVALID_SETTING.search(text):
         return "invalid"
+    if _TOO_LARGE.search(text):
+        return "too_large"
     return None
 
 
@@ -304,6 +323,65 @@ def _request_json(
         )
 
 
+def _max_concurrent_requests() -> int:
+    """The per-connection limit: the environment variable when valid, else the default."""
+    try:
+        value = int(os.environ.get(MAX_CONCURRENT_REQUESTS_ENV, ""))
+    except ValueError:
+        return DEFAULT_MAX_CONCURRENT_REQUESTS
+    return min(value, _MAX_CONCURRENT_REQUESTS_CAP) if value >= 1 else DEFAULT_MAX_CONCURRENT_REQUESTS
+
+
+def _slots_for(connection_id: str) -> threading.BoundedSemaphore:
+    with _slots_lock:
+        slots = _slots.get(connection_id)
+        if slots is None:
+            slots = _slots[connection_id] = threading.BoundedSemaphore(_max_concurrent_requests())
+        return slots
+
+
+def reset_request_slots() -> None:
+    """Forget the limits (tests, or after the environment variable changed).
+
+    Requests still holding a slot release the semaphore they took, so none is lost.
+    """
+    with _slots_lock:
+        _slots.clear()
+
+
+@contextmanager
+def stop_check(should_stop: Callable[[], bool] | None) -> Iterator[None]:
+    """Let a request that waits for a slot in this context give up once ``should_stop`` is true."""
+    token = _stop_check.set(should_stop)
+    try:
+        yield
+    finally:
+        _stop_check.reset(token)
+
+
+@contextmanager
+def _request_slot(connection_id: str) -> Iterator[None]:
+    """One of the connection's request slots, shared by every run in the process.
+
+    Many runs (and their parallel evidence chunks) can ask at once; a provider answers a flood
+    with HTTP 429. Only the HTTP call holds a slot, never anything that waits for another
+    slot, so this cannot deadlock. The time spent waiting is not part of the request timeout.
+    """
+    slots = _slots_for(connection_id)
+    should_stop = _stop_check.get()
+    waited_from = perf_counter()
+    while not slots.acquire(timeout=_SLOT_POLL_S):
+        if should_stop is not None and should_stop():
+            raise AttemptFenceRejected("The AI run stopped while waiting for a request slot")
+    waited = perf_counter() - waited_from
+    if waited > _SLOT_LOG_AFTER_S:
+        log.info("AI request waited %.1f s for a connection slot", waited)
+    try:
+        yield
+    finally:
+        slots.release()
+
+
 def generate_turn(
     ctx: AppContext,
     connection_id: str,
@@ -320,7 +398,8 @@ def generate_turn(
             raise ValidationFailed("AI request timeout must be between 1 and 300 seconds")
         connection = connection.model_copy(update={"timeout_s": timeout_s})
     url, body = generation_request(connection, messages, tools)
-    data = _request_json(connection, key, "POST", url, body=body, transport=transport)
+    with _request_slot(connection_id):
+        data = _request_json(connection, key, "POST", url, body=body, transport=transport)
     return parse_turn(connection, data)
 
 

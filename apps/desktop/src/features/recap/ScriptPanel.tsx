@@ -31,7 +31,7 @@ function ScriptEditor({ store, itemId, script }: { store: RecapStore; itemId: st
   const configured = project?.settings?.ai_connection_id;
   const connections = useResource(async () => {
     if (script || typeof configured === "string") return [];
-    return (await listAIConnections(api)).connections;
+    return (await listAIConnections(api)).connections.filter((c) => c.enabled !== false);
   }, [api, script, configured]);
   const [selectedConnection, setSelectedConnection] = useState("");
   const [busy, setBusy] = useState(false);

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import queue
+import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -16,7 +18,12 @@ MAX_BATCH_MEDIA_BYTES = 1_500_000
 # reviews up to MAX_PARALLEL_EVIDENCE_REQUESTS of them at once: a provider answers a small chunk
 # much faster than a big one, and the chunks do not depend on each other.
 PARALLEL_BATCH_MEDIA_BYTES = 600_000
-MAX_PARALLEL_EVIDENCE_REQUESTS = 3
+# The runtime's per-connection request limit bounds the total load, so a run may use more.
+MAX_PARALLEL_EVIDENCE_REQUESTS = 5
+# A chunk request carries the run's goal and the results that produced its media, cut to this.
+MAX_LEAD_CHARS = 6_000
+MAX_RESULT_CHARS = 8_000
+_EVIDENCE_TEXT = re.compile(r"Evidence for tool \S+ \(([^()\s]+)\)\.")
 BATCH_INSTRUCTION = (
     "Review only the media attached to this evidence batch. More requested media is still "
     "pending and will be sent in later batches. Reply with concise observations (at most "
@@ -53,6 +60,33 @@ def _media_blocks(messages: list[dict[str, Any]]) -> list[tuple[int, int, dict[s
     ]
 
 
+def _labelled(
+    mi: int, message: dict[str, Any], selected: set[MediaKey],
+) -> tuple[dict[str, Any], bool]:
+    """A list-content message with only the selected media blocks, labelled by position.
+
+    The flag tells whether any selected media remains in it.
+    """
+    content = []
+    indices = []
+    for bi, block in enumerate(message["content"]):
+        if block.get("type") == "text":
+            content.append(block)
+        elif (mi, bi) in selected:
+            indices.append(str(bi + 1))
+            content.append(block)
+    if indices:
+        label = "Attached media correspond to original content blocks " + ", ".join(indices)
+        label += " of this tool result, in order. Keep these indices in observations."
+        if content and content[0].get("type") == "text":
+            content[0] = {**content[0], "text": content[0].get("text", "") + " " + label}
+        else:
+            content.insert(0, {"type": "text", "text": label})
+    return {**message, "content": content or [
+        {"type": "text", "text": "[Media pending in a later evidence batch]"}
+    ]}, bool(indices)
+
+
 def _request_with(
     messages: list[dict[str, Any]], selected: set[MediaKey],
 ) -> list[dict[str, Any]]:
@@ -61,26 +95,8 @@ def _request_with(
     for mi, message in enumerate(messages):
         if not isinstance(message.get("content"), list):
             batch.append(message)
-            continue
-        content = []
-        indices = []
-        for bi, block in enumerate(message["content"]):
-            if block.get("type") == "text":
-                content.append(block)
-            else:
-                if (mi, bi) in selected:
-                    indices.append(str(bi + 1))
-                    content.append(block)
-        if indices:
-            label = "Attached media correspond to original content blocks " + ", ".join(indices)
-            label += " of this tool result, in order. Keep these indices in observations."
-            if content and content[0].get("type") == "text":
-                content[0] = {**content[0], "text": content[0].get("text", "") + " " + label}
-            else:
-                content.insert(0, {"type": "text", "text": label})
-        batch.append({**message, "content": content or [
-            {"type": "text", "text": "[Media pending in a later evidence batch]"}
-        ]})
+        else:
+            batch.append(_labelled(mi, message, selected)[0])
     return batch
 
 
@@ -131,11 +147,92 @@ def plan_parallel_batches(messages: list[dict[str, Any]]) -> list[set[MediaKey]]
     return chunks
 
 
+def _cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[... truncated for this evidence chunk]"
+
+
+def _lead_message(message: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's first user message cut down to the goal; None when nothing is left."""
+    content = message.get("content")
+    if isinstance(content, list):
+        text = [block for block in content if block.get("type") == "text"]
+        return {**message, "content": text} if text else None
+    if not isinstance(content, str):
+        return None
+    try:
+        value = json.loads(content)
+    except ValueError:
+        value = None
+    if isinstance(value, dict) and "goal" in value:
+        # The source context is a large snapshot the final request carries anyway.
+        content = json.dumps(
+            {key: value[key] for key in ("goal", "limits") if key in value}, ensure_ascii=False
+        )
+    return {**message, "content": _cut(content, MAX_LEAD_CHARS)}
+
+
+def _producer(messages: list[dict[str, Any]], mi: int) -> int | None:
+    """Index of the assistant message whose tool call produced the media message ``mi``."""
+    content = messages[mi].get("content")
+    if not isinstance(content, list) or not content or content[0].get("type") != "text":
+        return None
+    match = _EVIDENCE_TEXT.match(str(content[0].get("text", "")))
+    if match is None:
+        return None
+    for ai in range(mi - 1, -1, -1):
+        message = messages[ai]
+        if message.get("role") == "assistant" and any(
+            isinstance(call, dict) and call.get("id") == match.group(1)
+            for call in message.get("tool_calls") or []
+        ):
+            return ai
+    return None
+
+
+def _lean_context(messages: list[dict[str, Any]], selected: set[MediaKey]) -> list[dict[str, Any]]:
+    """Only what an observer of this chunk's media needs, in the original order."""
+    media_at = sorted({mi for mi, _ in selected})
+    keep: dict[int, dict[str, Any]] = {}
+    for mi, message in enumerate(messages):
+        if message.get("role") == "system":
+            keep[mi] = message
+    first_user = next((mi for mi, m in enumerate(messages) if m.get("role") == "user"), None)
+    if first_user is not None and first_user not in media_at:
+        lead = _lead_message(messages[first_user])
+        if lead is not None:
+            keep[first_user] = lead
+    for mi in media_at:
+        producer = _producer(messages, mi)
+        if producer is not None and producer not in keep:
+            keep[producer] = messages[producer]
+            ids = {call.get("id") for call in messages[producer].get("tool_calls") or []}
+            for ti in range(producer + 1, mi):
+                result = messages[ti]
+                if result.get("role") != "tool":
+                    break
+                if result.get("tool_call_id") in ids:
+                    content = result.get("content")
+                    keep[ti] = (
+                        {**result, "content": _cut(content, MAX_RESULT_CHARS)}
+                        if isinstance(content, str) else result
+                    )
+        keep[mi] = _labelled(mi, messages[mi], selected)[0]
+    return [keep[mi] for mi in sorted(keep)]
+
+
 def parallel_batch_request(
     messages: list[dict[str, Any]], selected: set[MediaKey], index: int, total: int,
 ) -> list[dict[str, Any]]:
-    """An observation-only request for one chunk; the other chunks' media is left out."""
-    batch = _request_with(messages, selected)
+    """An observation-only request for one chunk, without the rest of the history.
+
+    It carries the system prompt, the run's goal (trimmed), what produced this chunk's media
+    (the assistant's tool call and its results, so IDs, timestamps and expected text are known),
+    the chunk's media and the instruction. Resending the whole history to every chunk would
+    multiply the input tokens by the number of chunks.
+    """
+    batch = _lean_context(messages, selected)
     batch.append({
         "role": "user",
         "content": PARALLEL_BATCH_INSTRUCTION.format(index=index, total=total),

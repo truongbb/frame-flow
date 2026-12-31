@@ -425,3 +425,19 @@ describe("remaking the thumbnail from the video", () => {
     expect(await screen.findByText(/Could not make a thumbnail from this video/)).toBeInTheDocument();
   });
 });
+
+describe("pausing the AI from the card", () => {
+  it("cancels the running AI run so the video can be edited", async () => {
+    const summary = aiSummary({ ai_run: run({ id: "r9", state: "running" }) });
+    const api = createMockApi().on("POST", "/ai-runs/r9/cancel", {});
+    const onChanged = vi.fn();
+    const { user } = renderWithApi(<SourceCard projectId="p1" summary={summary} onChanged={onChanged} />, api);
+    await user.click(screen.getByRole("button", { name: translateIn("en", "studio.ai.pause") }));
+    expect(api.calls.some((c) => c.method === "POST" && c.path.startsWith("/ai-runs/r9/cancel"))).toBe(true);
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+  it("is not offered when no AI run is active", () => {
+    draw(aiSummary({ ai_run: run({ state: "completed" }) }));
+    expect(screen.queryByRole("button", { name: translateIn("en", "studio.ai.pause") })).toBeNull();
+  });
+});
